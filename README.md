@@ -26,27 +26,27 @@ Hardware-aware recommendations. OBS-ready.
 
 ```
 VoxForge/
-├── main.py                  # Точка входа (тестовая)
-├── pyproject.toml           # Зависимости + build
+├── main.py                  # Entry point (test)
+├── pyproject.toml           # Dependencies + build config
 ├── src/voxforge/
-│   ├── core/                # Приложение
-│   ├── ui/                  # GUI (WinUI3)
-│   │   ├── main_window.py   # Главное окно + анимации
-│   │   ├── voice_picker.py  # Карточки голосов
-│   │   ├── queue_panel.py   # Панель очереди
-│   │   ├── toast.py         # Toast-уведомления
-│   │   ├── theme.py         # Палитра WinUI3
+│   ├── core/                # App (CLI, API, config)
+│   ├── ui/                  # PyQt6 GUI (WinUI3 style)
+│   │   ├── main_window.py   # Main window + toast animations
+│   │   ├── voice_picker.py  # Voice picker cards
+│   │   ├── queue_panel.py   # Queue panel
+│   │   ├── toast.py         # Toast notification system
+│   │   ├── theme.py         # WinUI3 color palette + QSS
 │   │   └── __init__.py
-│   ├── tts/                 # Движки TTS
-│   │   ├── edge_engine.py   # Edge-tts (облако)
-│   │   ├── piper_engine.py  # Piper (ONNX, локально)
-│   │   ├── kokoro_engine.py # Kokoro-82M (локально)
-│   │   └── base.py          # Базовый класс
-│   ├── voices/              # Реестр голосов
-│   │   ├── model.py         # Voice, VoiceFilter
-│   │   └── registry.py      # VoiceRegistry
-│   ├── hardware/            # Сканер системы
-│   └── chat/                # Чат-листенеры
+│   ├── tts/                 # TTS engine adapters
+│   │   ├── edge_engine.py   # Microsoft Edge TTS (cloud)
+│   │   ├── piper_engine.py  # Piper TTS (ONNX, local)
+│   │   ├── kokoro_engine.py # Kokoro-82M TTS (local)
+│   │   └── base.py          # Base TTS engine
+│   ├── voices/              # Voice registry + search/filter
+│   │   ├── model.py         # Voice model + filter dataclass
+│   │   └── registry.py      # VoiceRegistry (discover, cache, rate)
+│   ├── hardware/            # Hardware scanner + engine recommendations
+│   └── chat/                # Chat platform listeners (Twitch, YouTube, Kick)
 ├── tests/
 └── docs/
 ```
@@ -212,8 +212,8 @@ curl -X POST http://localhost:8080/api/queue/clear
 - [x] Hardware profiler
 - [x] Chat listeners (Twitch, YouTube, Kick)
 - [x] UI: WinUI3 theme + MainWindow
-- [x] UI: VoiceCard + QueueCard карточки
-- [x] Toast-уведомления + анимации
+- [x] UI: VoiceCard + QueueCard widgets
+- [x] Toast notifications + animations
 - [ ] GUI polish (Qt6 styling)
 - [ ] HTTP API server
 - [ ] OBS plugin (Phase 2)
