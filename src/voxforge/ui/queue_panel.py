@@ -23,29 +23,44 @@ class QueuePanel(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
 
         # Header
         header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
+        
         self.status_label = QLabel("Очередь пуста")
-        self.status_label.setStyleSheet("color: #666; font-style: italic;")
+        self.status_label.setStyleSheet("""
+            color: #a0a0a0;
+            font-size: 13px;
+        """)
         header.addWidget(self.status_label)
+        header.addStretch()
         layout.addLayout(header)
 
         # Queue list
         self._queue_list = QListWidget(self)
+        self._queue_list.setObjectName("queue-list")
         self._queue_list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         layout.addWidget(self._queue_list)
 
         # Controls row
         controls = QHBoxLayout()
+        controls.setSpacing(8)
+        controls.setContentsMargins(0, 8, 0, 0)
         
         self.pause_btn = QPushButton("⏸ Пауза")
+        self.pause_btn.setObjectName("control-btn")
         self.pause_btn.clicked.connect(self._toggle_pause)
         
         self.skip_btn = QPushButton("⏭ Пропустить")
+        self.skip_btn.setObjectName("control-btn")
         self.skip_btn.clicked.connect(self._skip_message)
         
         self.clear_btn = QPushButton("✕ Очистить")
+        self.clear_btn.setObjectName("control-btn")
         self.clear_btn.clicked.connect(self._clear_queue)
         
         controls.addWidget(self.pause_btn)
@@ -55,8 +70,14 @@ class QueuePanel(QWidget):
 
         # Volume slider
         vol_layout = QHBoxLayout()
+        vol_layout.setSpacing(10)
+        vol_layout.setContentsMargins(0, 12, 0, 0)
+        
         vol_label = QLabel("Громкость:")
+        vol_label.setStyleSheet("color: #a0a0a0; font-size: 13px;")
+        
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider.setObjectName("volume-slider")
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(100)
         self.volume_slider.valueChanged.connect(self._set_volume)

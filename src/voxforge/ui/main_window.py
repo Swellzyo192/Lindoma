@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from PyQt6.QtWidgets import (
-    QMainWindow, QTabWidget, QVBoxLayout, QWidget, QHBoxLayout,
-    QPushButton, QLabel, QStatusBar, QFrame, QSplitter,
+    QMainWindow, QVBoxLayout, QWidget, QHBoxLayout,
+    QLabel, QStatusBar, QSplitter,
 )
 from PyQt6.QtCore import Qt
 
 from voxforge.ui.voice_picker import VoicePicker
 from voxforge.ui.queue_panel import QueuePanel
+from voxforge.ui.theme import WinUIPalette, WINUI_STYLESHEET
 
 
 class MainWindow(QMainWindow):
@@ -19,59 +20,107 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._registry = registry
         self.setWindowTitle("VoxForge — Multi-Engine Chat TTS")
-        self.resize(900, 700)
+        self.resize(960, 720)
+        self._apply_winui_style()
         self._setup_ui()
 
+    def _apply_winui_style(self):
+        """Apply WinUI3 Fluent Design dark theme."""
+        palette = self.palette()
+        WinUIPalette.apply_to_palette(palette)
+        self.setPalette(palette)
+        self.setStyleSheet(WINUI_STYLESHEET)
+
     def _setup_ui(self):
-        # Central widget with tabs
+        # Central widget
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
+        layout.setContentsMargins(16, 12, 16, 8)
+        layout.setSpacing(8)
 
-        # Header
+        # Header bar
         header = QHBoxLayout()
+        header.setSpacing(12)
+        
         title = QLabel("VoxForge")
-        title.setStyleSheet("font-size: 18px; font-weight: bold;")
+        title.setStyleSheet("""
+            font-size: 22px;
+            font-weight: 300;
+            color: #ffffff;
+            padding: 4px 0;
+        """)
         header.addWidget(title)
         
+        header.addStretch()
+        
         self.status_label = QLabel("Готов к работе")
-        header.addWidget(self.status_label, 1)
+        self.status_label.setStyleSheet("""
+            color: #a0a0a0;
+            font-size: 13px;
+            padding: 4px 12px;
+            background-color: #2a2a2a;
+            border-radius: 4px;
+        """)
+        header.addWidget(self.status_label)
         layout.addLayout(header)
 
         # Main splitter
         splitter = QSplitter(Qt.Orientation.Horizontal)
-
-        # Left panel: voice picker
+        splitter.setObjectName("main-splitter")
+        splitter.setHandleWidth(3)
+        
+        # Left panel
         left = QWidget()
+        left.setObjectName("left-panel")
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(8)
+        
         left_title = QLabel("🎙 Библиотека голосов")
-        left_title.setStyleSheet("font-weight: bold; padding: 8px;")
+        left_title.setStyleSheet("""
+            font-size: 15px;
+            font-weight: 600;
+            color: #ffffff;
+            padding: 8px 0 4px 0;
+        """)
         left_layout.addWidget(left_title)
         
         self.voice_picker = VoicePicker(self._registry)
-        left_layout.addWidget(self.voice_picker)
+        left_layout.addWidget(self.voice_picker, 1)
         splitter.addWidget(left)
 
-        # Right panel: queue
+        # Right panel
         right = QWidget()
+        right.setObjectName("right-panel")
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(8)
+        
         right_title = QLabel("📋 Очередь озвучки")
-        right_title.setStyleSheet("font-weight: bold; padding: 8px;")
+        right_title.setStyleSheet("""
+            font-size: 15px;
+            font-weight: 600;
+            color: #ffffff;
+            padding: 8px 0 4px 0;
+        """)
         right_layout.addWidget(right_title)
         
         self.queue_panel = QueuePanel(self._registry)
-        right_layout.addWidget(self.queue_panel)
+        right_layout.addWidget(self.queue_panel, 1)
         splitter.addWidget(right)
 
-        splitter.setSizes([400, 500])
+        splitter.setSizes([420, 540])
         layout.addWidget(splitter)
 
-        # Bottom status bar
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
-        self.status_bar.showMessage("Подключите чат → выберите голос → нажмите Старт")
+        self.status_bar.setStyleSheet("""
+            background-color: #1c1c1c;
+            color: #808080;
+            font-size: 12px;
+        """)
+        self.status_bar.showMessage("Подключите чат → выберите голос → Старт")
 
     def add_chat_message(self, message):
         """Add a message from chat to the queue."""

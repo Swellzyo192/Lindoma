@@ -22,30 +22,40 @@ class VoicePicker(QWidget):
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
 
         # Search bar
         search = QLineEdit(self)
+        search.setObjectName("search-input")
         search.setPlaceholderText("Поиск голосов...")
         search.textChanged.connect(self._filter_voices)
         layout.addWidget(search)
 
         # Filters row
         filter_layout = QHBoxLayout()
+        filter_layout.setSpacing(8)
+        filter_layout.setContentsMargins(0, 0, 0, 0)
         
         lang_label = QLabel("Язык:")
+        lang_label.setStyleSheet("color: #a0a0a0; font-size: 13px;")
         self.lang_combo = QComboBox()
+        self.lang_combo.setObjectName("filter-combo")
         self.lang_combo.addItems(["Все"] + self._registry.languages)
         self.lang_combo.currentTextChanged.connect(self._filter_voices)
         
         source_label = QLabel("Движок:")
+        source_label.setStyleSheet("color: #a0a0a0; font-size: 13px;")
         self.source_combo = QComboBox()
+        self.source_combo.setObjectName("filter-combo")
         self.source_combo.addItems(["Все"])
         for src in self._registry.available_sources:
             self.source_combo.addItem(src.value)
         self.source_combo.currentTextChanged.connect(self._filter_voices)
 
         sort_label = QLabel("Сортировка:")
+        sort_label.setStyleSheet("color: #a0a0a0; font-size: 13px;")
         self.sort_combo = QComboBox()
+        self.sort_combo.setObjectName("filter-combo")
         self.sort_combo.addItems(["Популярность", "Рейтинг", "Имя"])
         self.sort_combo.currentTextChanged.connect(self._filter_voices)
 
@@ -55,24 +65,38 @@ class VoicePicker(QWidget):
         filter_layout.addWidget(self.source_combo)
         filter_layout.addWidget(sort_label)
         filter_layout.addWidget(self.sort_combo)
+        filter_layout.addStretch()
         layout.addLayout(filter_layout)
+        layout.addSpacing(4)
 
         # Voice list
         self._list_widget = QListWidget(self)
+        self._list_widget.setObjectName("voice-list")
         self._list_widget.itemDoubleClicked.connect(self._select_voice)
-        layout.addWidget(self._list_widget)
+        layout.addWidget(self._list_widget, 1)
 
         # Preview controls
         preview_layout = QHBoxLayout()
+        preview_layout.setSpacing(8)
+        preview_layout.setContentsMargins(0, 8, 0, 0)
+        
         self.preview_btn = QPushButton("▶ Предпрослушать")
+        self.preview_btn.setObjectName("accent-btn")
         self.preview_btn.clicked.connect(self._play_preview)
+        
+        speed_label = QLabel("Скорость:")
+        speed_label.setStyleSheet("color: #a0a0a0; font-size: 13px;")
         self.preview_speed = QSpinBox()
+        self.preview_speed.setObjectName("speed-spin")
         self.preview_speed.setRange(0.5, 2.0)
         self.preview_speed.setValue(1.0)
         self.preview_speed.setSuffix("x")
+        self.preview_speed.setFixedWidth(80)
         
         preview_layout.addWidget(self.preview_btn)
+        preview_layout.addWidget(speed_label)
         preview_layout.addWidget(self.preview_speed)
+        preview_layout.addStretch()
         layout.addLayout(preview_layout)
 
     def _filter_voices(self):
