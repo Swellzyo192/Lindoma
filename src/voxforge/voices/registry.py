@@ -113,9 +113,14 @@ class VoiceRegistry:
             "name": lambda v: v.name.lower(),
             "downloads": lambda v: v.download_size_mb,
         }
-        key_fn = sort_key.get(filter_.sort, sort_key["popularity"])
-        reverse = filter_.sort in ("popularity", "rating", "downloads")
-        voices.sort(key=key_fn, reverse=reverse)
+        if filter_:
+            key_fn = sort_key.get(filter_.sort, sort_key["popularity"])
+            reverse = filter_.sort in ("popularity", "rating", "downloads")
+            voices.sort(key=key_fn, reverse=reverse)
+        else:
+            # Default sort by popularity
+            key_fn = sort_key["popularity"]
+            voices.sort(key=key_fn, reverse=True)
 
         return voices
 

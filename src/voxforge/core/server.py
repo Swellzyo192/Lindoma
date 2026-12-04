@@ -87,13 +87,11 @@ class APIServer:
         @self.app.get("/api/voices", response_model=list[VoiceResponse])
         async def list_voices():
             try:
-                voices = self.registry.filter_voices(type("F", (), {
-                    "language": None, "source": None, "query": None, "sort": "popularity"
-                })())
+                voices = self.registry.filter_voices(None)
                 return [VoiceResponse(
                     id=v.id, name=v.name, language=v.language,
                     source=v.source.value, quality=v.quality.value,
-                    is_favorite=v.id in self.registry.favorites(),
+                    is_favorite=v.id in self.registry.get_favorites(),
                 ) for v in voices]
             except Exception as e:
                 raise HTTPException(status_code=500, detail=str(e))
@@ -101,13 +99,11 @@ class APIServer:
         @self.app.get("/api/voices/{language}", response_model=list[VoiceResponse])
         async def list_voices_by_language(language: str):
             try:
-                voices = self.registry.filter_voices(type("F", (), {
-                    "language": language, "source": None, "query": None, "sort": "popularity"
-                })())
+                voices = self.registry.get_voices_by_language(language)
                 return [VoiceResponse(
                     id=v.id, name=v.name, language=v.language,
                     source=v.source.value, quality=v.quality.value,
-                    is_favorite=v.id in self.registry.favorites(),
+                    is_favorite=v.id in self.registry.get_favorites(),
                 ) for v in voices]
             except Exception as e:
                 raise HTTPException(status_code=500, detail=str(e))
@@ -189,9 +185,7 @@ class APIServer:
                 "queue_size": len(self._queue),
                 "current": self._current.request_id if self._current else None,
                 "settings": self._settings,
-                "registered_voices": len(self.registry.filter_voices(type("F", (), {
-                    "language": None, "source": None, "query": None, "sort": "popularity"
-                })())),
+                "registered_voices": len(self.registry.get_all_voices()),
             }
 
     async def run(self, host: str = "127.0.0.1", port: int = 8080):
