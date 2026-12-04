@@ -1,4 +1,4 @@
-"""MainWindow — primary app window with all panels."""
+"""MainWindow — primary app window with all panels and animations."""
 
 from __future__ import annotations
 
@@ -6,12 +6,49 @@ from PyQt6.QtWidgets import (
     QMainWindow, QVBoxLayout, QWidget, QHBoxLayout,
     QLabel, QStatusBar, QSplitter,
 )
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer
+
 
 from voxforge.ui.voice_picker import VoicePicker
 from voxforge.ui.queue_panel import QueuePanel
 from voxforge.ui.theme import WinUIPalette, WINUI_STYLESHEET
 
+
+# ============================================
+# Animation helpers
+# ============================================
+
+def _fade_in(widget: QWidget, duration: int = 300):
+    """Fade in a widget from opacity 0 to 1."""
+    anim = QPropertyAnimation(widget, b"windowOpacity")
+    anim.setDuration(duration)
+    anim.setStartValue(0.0)
+    anim.setEndValue(1.0)
+    anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
+    anim.start()
+
+
+def _slide_in(widget: QWidget, direction: str = "right", duration: int = 400):
+    """Slide a widget into view."""
+    if direction == "right":
+        widget.move(-200, widget.y())
+    elif direction == "left":
+        widget.move(widget.width() + 200, widget.y())
+    anim = QPropertyAnimation(widget, b"pos")
+    anim.setDuration(duration)
+    anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
+    if direction == "right":
+        anim.setStartValue(widget.pos())
+        anim.setEndValue(0, widget.y())
+    elif direction == "left":
+        anim.setStartValue(widget.pos())
+        anim.setEndValue(0, widget.y())
+    anim.start()
+
+
+# ============================================
+# MainWindow
+# ============================================
 
 class MainWindow(QMainWindow):
     """Main application window."""
@@ -21,6 +58,7 @@ class MainWindow(QMainWindow):
         self._registry = registry
         self.setWindowTitle("VoxForge — Multi-Engine Chat TTS")
         self.resize(960, 720)
+        self.setWindowOpacity(0.0)
         self._apply_winui_style()
         self._setup_ui()
 
@@ -121,6 +159,9 @@ class MainWindow(QMainWindow):
             font-size: 12px;
         """)
         self.status_bar.showMessage("Подключите чат → выберите голос → Старт")
+
+        # Startup animation
+        QTimer.singleShot(100, lambda: _fade_in(self, 400))
 
     def add_chat_message(self, message):
         """Add a message from chat to the queue."""
