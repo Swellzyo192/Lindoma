@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 from voxforge.voices.model import Voice, VoiceFilter, VoiceSource, VoiceQuality, VoiceGender
-from voxforge.tts.edge_engine import EdgeTTSEngine
-from voxforge.tts.piper_engine import PiperEngine
-from voxforge.tts.kokoro_engine import KokoroEngine
+
+if TYPE_CHECKING:
+    from voxforge.tts.edge_engine import EdgeTTSEngine
+    from voxforge.tts.piper_engine import PiperEngine
+    from voxforge.tts.kokoro_engine import KokoroEngine
 
 
 class VoiceRegistry:
@@ -21,13 +23,9 @@ class VoiceRegistry:
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         self._cache_file = self._cache_dir / "voice_cache.json"
-        
-        # Engine instances
-        self._engines = {
-            "edge": EdgeTTSEngine(),
-            "piper": PiperEngine(self._cache_dir),
-            "kokoro": KokoroEngine(self._cache_dir),
-        }
+
+        # Engine instances (lazily created)
+        self._engines: dict[str, object] = {}
 
         # User preferences (persisted)
         self._favorites: list[str] = []  # voice_ids
@@ -39,6 +37,20 @@ class VoiceRegistry:
 
     def _default_cache(self) -> Path:
         return Path.home() / ".config" / "voxforge" / "cache"
+
+    def _get_engine(self, name: str) -> object:
+        """Lazy engine loader to break circular import."""
+        if name not in self._engines:
+            if name == "edge":
+                from voxforge.tts.edge_engine import EdgeTTSEngine
+                self._engines["edge"] = EdgeTTSEngine()
+            elif name == "piper":
+                from voxforge.tts.piper_engine import PiperEngine
+                self._engines["piper"] = PiperEngine(self._cache_dir)
+            elif name == "kokoro":
+                from voxforge.tts.kokoro_engine import KokoroEngine
+                self._engines["kokoro"] = KokoroEngine(self._cache_dir)
+        return self._engines[name]
 
     def _load_cache(self):
         """Load user preferences from cache file."""
@@ -58,14 +70,18 @@ class VoiceRegistry:
         self._cache_file.write_text(json.dumps(data, indent=2, ensure_ascii=False))
 
     @property
-    def engines(self) -> dict[str, EdgeTTSEngine | PiperEngine | KokoroEngine]:
-        return dict(self._engines)
+    def engines(self) -> dict[str, object]:
+        return {
+            "edge": self._get_engine("edge"),
+            "piper": self._get_engine("piper"),
+            "kokoro": self._get_engine("kokoro"),
+        }
 
     @property
     def available_sources(self) -> list[VoiceSource]:
         """Which voice sources are available."""
         sources = []
-        for engine in self._engines.values():
+        for engine in self.engines.values():
             if engine.list_voices():
                 sources.append(VoiceSource(engine.id))
         return sources
@@ -73,7 +89,7 @@ class VoiceRegistry:
     def get_all_voices(self) -> list[Voice]:
         """Get all voices from all engines."""
         voices = []
-        for engine in self._engines.values():
+        for engine in self.engines.values():
             try:
                 voices.extend(engine.list_voices())
             except Exception:

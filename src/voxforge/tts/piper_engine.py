@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from voxforge.tts.base import BaseEngine
+from voxforge.tts._base_types import BaseEngine
 from voxforge.voices.model import (
     Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
 )

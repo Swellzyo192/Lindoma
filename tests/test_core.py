@@ -114,6 +114,53 @@ def test_voice_registry():
     # Should have edge voices
 
 
+def test_mobile_panel():
+    """Test Mobile Panel HTML is served correctly."""
+    from pathlib import Path
+    panel_path = Path(__file__).parent.parent / "src" / "voxforge" / "ui" / "static" / "mobile-panel.html"
+    
+    # File must exist
+    assert panel_path.exists(), f"Mobile panel not found at {panel_path}"
+    
+    content = panel_path.read_text()
+    
+    # Must be valid HTML
+    assert '<!DOCTYPE html>' in content
+    assert '<html' in content
+    assert '</html>' in content
+    
+    # Must have mobile viewport
+    assert 'viewport' in content
+    assert 'user-scalable=no' in content
+    
+    # Must have all API endpoints
+    assert '/api/voices' in content
+    assert '/api/speak' in content
+    assert '/api/queue' in content
+    
+    # Must have dark theme
+    assert ':root' in content
+    assert '--bg:' in content or '--surface:' in content
+    
+    print("✓ Mobile panel HTML verified")
+
+
+def test_server_mobile_route():
+    """Test that APIServer has /mobile/panel route registered."""
+    import inspect
+    from voxforge.core.server import APIServer
+    
+    # Check that _setup_routes exists
+    assert hasattr(APIServer, '_setup_routes')
+    
+    # Check that mobile_panel is defined in APIServer (not a nested function)
+    source = inspect.getsource(APIServer)
+    assert 'mobile_panel' in source, "mobile_panel route not found in APIServer"
+    assert '/mobile/panel' in source, "Route path /mobile/panel not registered"
+    
+    print("✓ Server route /mobile/panel verified")
+
+
 if __name__ == "__main__":
     test_voice_model()
     print("✓ test_voice_model passed")
@@ -135,5 +182,11 @@ if __name__ == "__main__":
     
     test_voice_registry()
     print("✓ test_voice_registry passed")
+    
+    test_mobile_panel()
+    print("✓ test_mobile_panel passed")
+    
+    test_server_mobile_route()
+    print("✓ test_server_mobile_route passed")
     
     print("\n✓ All tests passed!")

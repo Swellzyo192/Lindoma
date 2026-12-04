@@ -1,4 +1,4 @@
-"""Unit tests for ui/toast.py (ToastType, ToastWidget basics, ToastManager, convenience functions)."""
+"""Tests for ui/toast.py (ToastType, ToastWidget basics, ToastManager, convenience functions)."""
 
 import sys
 from pathlib import Path
@@ -6,6 +6,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import pytest
+Qt = pytest.importorskip("PyQt6.QtCore", reason="PyQt6 not installed")
+import voxforge.ui.toast  # noqa: E402
 from unittest.mock import patch, MagicMock, PropertyMock
 
 

@@ -18,19 +18,53 @@ class VoiceSource(str, Enum):
     ELEVENLABS = "elevenlabs"
     SYSTEM = "system"
 
+    @classmethod
+    def from_string(cls, value: str) -> VoiceSource:
+        try:
+            return cls(value.lower())
+        except ValueError:
+            valid = ", ".join(m.value for m in cls)
+            raise ValueError(f"Unknown VoiceSource: {value!r}. Valid: {valid}") from None
+
+    def __str__(self) -> str:
+        return self.value
+
 
 class VoiceQuality(str, Enum):
     X_LOW = "x_low"
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
+    STANDARD = "standard"
     NEURAL = "neural"  # for cloud engines
+
+    @classmethod
+    def from_string(cls, value: str) -> VoiceQuality:
+        try:
+            return cls(value.lower())
+        except ValueError:
+            valid = ", ".join(m.value for m in cls)
+            raise ValueError(f"Unknown VoiceQuality: {value!r}. Valid: {valid}") from None
+
+    def __str__(self) -> str:
+        return self.value
 
 
 class VoiceGender(str, Enum):
     MALE = "male"
     FEMALE = "female"
     NEUTRAL = "neutral"
+
+    @classmethod
+    def from_string(cls, value: str) -> VoiceGender:
+        try:
+            return cls(value.lower())
+        except ValueError:
+            valid = ", ".join(m.value for m in cls)
+            raise ValueError(f"Unknown VoiceGender: {value!r}. Valid: {valid}") from None
+
+    def __str__(self) -> str:
+        return self.value
 
 
 @dataclass(frozen=True)
@@ -44,7 +78,7 @@ class Voice:
     language: str                     # ISO 639-1 (en, ru, fr...)
     language_name: str                # "English", "Русский"...
     quality: VoiceQuality             # quality tier
-    gender: VoiceGender               # voice gender
+    gender: Optional[VoiceGender] = None
     accent: Optional[str] = None      # regional accent (us, gb, ru...)
 
     # Location
@@ -52,19 +86,13 @@ class Voice:
     download_size_mb: float = 0.0     # MB (0 for cloud voices)
 
     # Metadata
+    popularity: float = 0.0           # popularity score (computed or explicit)
     rating: float = 0.0               # user rating 0.0-5.0
     usage_count: int = 0              # times played
-    tags: list[str] = field(default_factory=list)  # ["calm", "fast", "whisper"...]
+    tags: tuple[str, ...] = field(default_factory=tuple)
     preview_path: Optional[Path] = None  # cached 3-sec preview WAV
 
     # Computed
-    @property
-    def popularity(self) -> float:
-        """Popularity score = 60% rating + 40% usage (normalized)."""
-        rating_norm = min(self.rating / 5.0, 1.0)
-        usage_norm = min(self.usage_count / 100.0, 1.0)
-        return 0.6 * rating_norm + 0.4 * usage_norm
-
     @property
     def is_cloud(self) -> bool:
         return not self.is_local
@@ -73,6 +101,11 @@ class Voice:
         # Normalize language to lowercase
         if self.language:
             object.__setattr__(self, 'language', self.language.lower())
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, Voice):
+            return NotImplemented
+        return self.id < other.id
 
 
 @dataclass

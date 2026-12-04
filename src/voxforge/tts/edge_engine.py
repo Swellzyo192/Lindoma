@@ -13,7 +13,7 @@ from typing import Optional
 
 import edge_tts
 
-from voxforge.tts.base import BaseEngine
+from voxforge.tts._base_types import BaseEngine
 from voxforge.voices.model import (
     Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
 )
@@ -158,7 +158,7 @@ class EdgeTTSEngine(BaseEngine):
         """Generate speech via edge-tts and return WAV bytes."""
         import asyncio
 
-        rate = f"+{int(speed * 20)}%" if speed > 1.0 else f"{int(speed * 100)}%"
+        rate = f"+{int((speed - 1.0) * 100)}%"
 
         async def _generate():
             comm = edge_tts.Communicate(text, voice_id, rate=rate)

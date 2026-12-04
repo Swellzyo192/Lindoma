@@ -6,7 +6,8 @@ from PyQt6.QtWidgets import (
     QMainWindow, QVBoxLayout, QWidget, QHBoxLayout,
     QLabel, QStatusBar, QSplitter,
 )
-from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer
+from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, QSequentialAnimationGroup, QParallelAnimationGroup
+from PyQt6.QtGui import QLinearGradient, QPalette, QColor
 
 
 from voxforge.ui.voice_picker import VoicePicker
@@ -18,7 +19,7 @@ from voxforge.ui.theme import WinUIPalette, WINUI_STYLESHEET
 # Animation helpers
 # ============================================
 
-def _fade_in(widget: QWidget, duration: int = 300):
+def _fade_in(widget: QWidget, duration: int = 400):
     """Fade in a widget from opacity 0 to 1."""
     anim = QPropertyAnimation(widget, b"windowOpacity")
     anim.setDuration(duration)
@@ -28,21 +29,24 @@ def _fade_in(widget: QWidget, duration: int = 300):
     anim.start()
 
 
-def _slide_in(widget: QWidget, direction: str = "right", duration: int = 400):
-    """Slide a widget into view."""
-    if direction == "right":
-        widget.move(-200, widget.y())
-    elif direction == "left":
-        widget.move(widget.width() + 200, widget.y())
+def _slide_up(widget: QWidget, start_offset: int = 30, duration: int = 500):
+    """Slide a widget up into view."""
+    widget.move(widget.x(), widget.y() + start_offset)
     anim = QPropertyAnimation(widget, b"pos")
     anim.setDuration(duration)
-    anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
-    if direction == "right":
-        anim.setStartValue(widget.pos())
-        anim.setEndValue(0, widget.y())
-    elif direction == "left":
-        anim.setStartValue(widget.pos())
-        anim.setEndValue(0, widget.y())
+    anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+    anim.setStartValue(widget.pos())
+    anim.setEndValue(widget.x(), widget.y() - start_offset)
+    anim.start()
+
+
+def _scale_in(widget: QWidget, duration: int = 300):
+    """Subtle scale-in effect (uses windowOpacity as proxy)."""
+    anim = QPropertyAnimation(widget, b"windowOpacity")
+    anim.setDuration(duration)
+    anim.setStartValue(0.85)
+    anim.setEndValue(1.0)
+    anim.setEasingCurve(QEasingCurve.Type.OutElastic)
     anim.start()
 
 
@@ -68,6 +72,8 @@ class MainWindow(QMainWindow):
         WinUIPalette.apply_to_palette(palette)
         self.setPalette(palette)
         self.setStyleSheet(WINUI_STYLESHEET)
+        # Subtle gradient background on the central widget
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
     def _setup_ui(self):
         # Central widget
@@ -154,14 +160,28 @@ class MainWindow(QMainWindow):
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
         self.status_bar.setStyleSheet("""
-            background-color: #1c1c1c;
-            color: #808080;
-            font-size: 12px;
+            QStatusBar {
+                background-color: #1c1c1c;
+                color: #808080;
+                font-size: 12px;
+                border-top: 1px solid #2a2a2a;
+                padding: 2px 8px;
+            }
+            QStatusBar QLabel {
+                color: #808080;
+                font-size: 12px;
+                padding: 0 8px;
+            }
         """)
+        # Status dots: green (ready), yellow (warning), red (error), blue (active)
+        self._status_dot = QLabel("●")
+        self._status_dot.setStyleSheet("color: #2ecc71; font-size: 10px;")
+        self.status_bar.addPermanentWidget(self._status_dot)
         self.status_bar.showMessage("Подключите чат → выберите голос → Старт")
 
-        # Startup animation
+        # Startup animation: fade + slide
         QTimer.singleShot(100, lambda: _fade_in(self, 400))
+        QTimer.singleShot(200, lambda: _slide_up(central, 30, 500))
 
     def add_chat_message(self, message):
         """Add a message from chat to the queue."""
@@ -169,6 +189,19 @@ class MainWindow(QMainWindow):
         self.status_label.setText(f"Новое сообщение от {message.user}")
 
     def set_status(self, message: str, color: str = ""):
+        """Update status text and dot color."""
         self.status_label.setText(message)
         if color:
             self.status_label.setStyleSheet(f"color: {color};")
+            self._status_dot.setStyleSheet(f"color: {color}; font-size: 10px;")
+        else:
+            self.status_label.setStyleSheet("")
+            # Reset dot color based on message
+            if "Ошибка" in message or "ошибка" in message:
+                self._status_dot.setStyleSheet("color: #d13438; font-size: 10px;")
+            elif "Пауза" in message or "Очередь пуста" in message:
+                self._status_dot.setStyleSheet("color: #bf8f00; font-size: 10px;")
+            elif "Играет" in message:
+                self._status_dot.setStyleSheet("color: #2ecc71; font-size: 10px;")
+            else:
+                self._status_dot.setStyleSheet("color: #2ecc71; font-size: 10px;")

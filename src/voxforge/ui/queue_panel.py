@@ -1,4 +1,4 @@
-"""QueuePanel — message queue UI with card-style items."""
+"""QueuePanel — message queue UI with card-style items and smooth animations."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QLabel, QSlider,
     QWidget as QtWidget,
 )
-from PyQt6.QtCore import Qt, QSize
+from PyQt6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve, QVariant
 from PyQt6.QtGui import QFont
 
 
@@ -24,6 +24,7 @@ class QueueCard(QtWidget):
         self._is_current = is_current
         self.setFixedHeight(44)
         self._setup_ui()
+        self._apply_style()
 
     def _setup_ui(self):
         layout = QHBoxLayout(self)
@@ -37,9 +38,9 @@ class QueueCard(QtWidget):
             "kick": "#53fc18",
         }
         platform_color = colors.get(self._msg.platform, "#808080")
-        
+
         badge = QLabel(self._msg.platform.upper())
-        badge.setStyleSheet(f"""
+        self._badge_style = f"""
             background-color: {platform_color}33;
             border: 1px solid {platform_color}66;
             border-radius: 4px;
@@ -47,7 +48,8 @@ class QueueCard(QtWidget):
             font-size: 11px;
             font-weight: 600;
             color: {platform_color};
-        """)
+        """
+        badge.setStyleSheet(self._badge_style)
         layout.addWidget(badge)
 
         # User badge
@@ -67,6 +69,7 @@ class QueueCard(QtWidget):
         elif self._msg.is_mod:
             status.setText("◆")
             status.setStyleSheet("font-size: 12px; color: #2ecc71;")
+        self._status_icon = status
         layout.addWidget(status)
 
         # Message text
@@ -77,6 +80,34 @@ class QueueCard(QtWidget):
         layout.addWidget(msg_label)
 
         layout.addStretch()
+
+    def _apply_style(self):
+        """Apply current state styling."""
+        if self._is_current:
+            self.setStyleSheet("""
+                background-color: #0078d422;
+                border-left: 3px solid #0078d4;
+            """)
+            if hasattr(self, '_status_icon'):
+                self._status_icon.setText("▶")
+                self._status_icon.setStyleSheet("font-size: 14px; color: #0078d4; animation: pulse 1.5s infinite;")
+        else:
+            self.setStyleSheet("")
+            if hasattr(self, '_status_icon'):
+                self._status_icon.setText("⏳")
+                self._status_icon.setStyleSheet("font-size: 14px;")
+
+    def set_current(self, current: bool):
+        """Toggle current-playing state."""
+        self._is_current = current
+        self._apply_style()
+        # Animate the change
+        anim = QPropertyAnimation(self, b"windowOpacity")
+        anim.setDuration(200)
+        anim.setStartValue(0.7 if current else 1.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        anim.start()
 
 
 # ============================================
@@ -165,6 +196,25 @@ class QueuePanel(QWidget):
         """Add a message to the queue with card widget."""
         self._messages.append(message)
         self._render_queue()
+        # Animate new card
+        QTimer.singleShot(50, lambda idx=len(self._messages)-1: self._animate_card_in(idx))
+
+    def _animate_card_in(self, index):
+        """Fade-in a newly added card."""
+        item = self._queue_list.item(index)
+        if item:
+            widget = self._queue_list.itemWidget(item)
+            if widget and hasattr(widget, 'setWindowOpacity'):
+                widget.setWindowOpacity(0.0)
+                anim = QPropertyAnimation(widget, b"windowOpacity")
+                anim.setDuration(300)
+                anim.setStartValue(0.0)
+                anim.setEndValue(1.0)
+                anim.setEasingCurve(QEasingCurve.Type.OutQuad)
+                anim.start()
+        # Scroll to bottom to show new item
+        self._queue_list.scrollToBottom()
+        self._queue_list.update()
 
     def _render_queue(self):
         """Re-render the entire queue list with cards."""
@@ -191,17 +241,6 @@ class QueuePanel(QWidget):
             item.setSizeHint(QSize(0, 44))
             self._queue_list.addItem(item)
             self._queue_list.setItemWidget(item, card)
-        
-        # Highlight current item
-        if self._current_index < len(self._messages):
-            current_item = self._queue_list.item(self._current_index)
-            if current_item:
-                current_widget = self._queue_list.itemWidget(current_item)
-                if hasattr(current_widget, 'setStyleSheet'):
-                    current_widget.setStyleSheet("""
-                        background-color: #0078d422;
-                        border-left: 3px solid #0078d4;
-                    """)
 
     def _toggle_pause(self):
         self._is_playing = not self._is_playing

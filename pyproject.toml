@@ -38,7 +38,7 @@ dev = [
     "pyinstaller>=6.0",
     "ruff>=0.4.0",
 ]
-obs = ["python-obs-websocket>=1.5.0"]
+obs = ["python-obs-websocket>=1.5.0", "websockets>=12.0"]
 elevenlabs = ["elevenlabs>=1.0.0"]
 azure = ["azure-cognitiveservices-speech>=1.37.0"]
 

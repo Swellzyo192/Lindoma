@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
-    QLineEdit, QComboBox, QSpinBox, QLabel, QPushButton,
+    QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QLabel, QPushButton,
     QWidget as QtWidget,
 )
 from PyQt6.QtCore import Qt, QSize
@@ -22,6 +22,7 @@ class VoiceCard(QtWidget):
         super().__init__(parent)
         self._voice = voice
         self._selected = False
+        self._hovered = False
         self.setFixedHeight(56)
         self._setup_ui()
 
@@ -31,14 +32,9 @@ class VoiceCard(QtWidget):
         layout.setSpacing(10)
 
         # Voice icon / avatar
-        icon_label = QLabel()
-        icon_label.setFixedSize(36, 36)
-        icon_label.setStyleSheet("""
-            background-color: #2a2a2a;
-            border-radius: 18px;
-            border: 1px solid #3a3a3a;
-        """)
-        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._icon_label = QLabel()
+        self._icon_label.setFixedSize(36, 36)
+        self._icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         # Icon color based on engine
         icon_colors = {
@@ -49,18 +45,16 @@ class VoiceCard(QtWidget):
             "elevenlabs": "#f39c12",
         }
         color = icon_colors.get(self._voice.source.value, "#808080")
-        icon_label.setStyleSheet(f"""
-            background-color: {color}33;
-            border: 2px solid {color}66;
-            border-radius: 18px;
-        """)
-        layout.addWidget(icon_label)
+        self._icon_color = color
+        self._update_icon_style()
+        layout.addWidget(self._icon_label)
 
         # Voice info
         info_layout = QVBoxLayout()
         info_layout.setSpacing(2)
 
         name_label = QLabel(self._voice.name)
+        name_label.setObjectName("voice-name")
         name_label.setStyleSheet("""
             font-size: 14px;
             font-weight: 600;
@@ -74,6 +68,7 @@ class VoiceCard(QtWidget):
 
         # Language badge
         lang_badge = QLabel(self._voice.language_name)
+        lang_badge.setObjectName("lang-badge")
         lang_badge.setStyleSheet("""
             background-color: #2a2a2a;
             border: 1px solid #3a3a3a;
@@ -86,6 +81,7 @@ class VoiceCard(QtWidget):
 
         # Engine badge
         source_badge = QLabel(self._voice.source.value.upper())
+        source_badge.setObjectName("engine-badge")
         source_colors = {
             "EDGE": "#0078d4",
             "PIPER": "#2ecc71",
@@ -94,6 +90,7 @@ class VoiceCard(QtWidget):
             "ELEVENLABS": "#f39c12",
         }
         badge_color = source_colors.get(self._voice.source.value.upper(), "#808080")
+        self._badge_color = badge_color
         source_badge.setStyleSheet(f"""
             background-color: {badge_color}22;
             border: 1px solid {badge_color}55;
@@ -107,11 +104,13 @@ class VoiceCard(QtWidget):
 
         # Quality badge
         quality_badge = QLabel(self._voice.quality.value)
+        quality_badge.setObjectName("quality-badge")
         quality_badge.setStyleSheet("background-color: #2a2a2a; border: 1px solid #3a3a3a; border-radius: 4px; padding: 2px 8px; font-size: 11px; color: #808080;")
         meta_layout.addWidget(quality_badge)
 
         # Local/Cloud indicator
         indicator = QLabel("☁" if self._voice.is_cloud else "⬇")
+        indicator.setObjectName("cloud-indicator")
         indicator.setStyleSheet("font-size: 12px; color: #808080;")
         meta_layout.addWidget(indicator)
         meta_layout.addStretch()
@@ -130,19 +129,44 @@ class VoiceCard(QtWidget):
         layout.addWidget(select_icon)
         self._select_icon = select_icon
 
+    def _update_icon_style(self):
+        """Update the icon avatar style."""
+        color = self._icon_color
+        if self._hovered and not self._selected:
+            glow = "4px"
+        else:
+            glow = "2px"
+        self._icon_label.setStyleSheet(f"""
+            background-color: {color}33;
+            border: {glow} solid {color}66;
+            border-radius: 18px;
+        """)
+
     def set_selected(self, selected: bool):
         self._selected = selected
         if selected:
-            self.setStyleSheet("""
-                background-color: #0078d422;
+            self.setStyleSheet(f"""
+                background-color: #0078d418;
                 border-left: 3px solid #0078d4;
             """)
             self._select_icon.setText("◆")
             self._select_icon.setStyleSheet("font-size: 16px; color: #0078d4;")
+            self._update_icon_style()
         else:
             self.setStyleSheet("")
             self._select_icon.setText("◇")
             self._select_icon.setStyleSheet("font-size: 16px; color: #4a4a4a;")
+            self._update_icon_style()
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self._update_icon_style()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self._update_icon_style()
+        super().leaveEvent(event)
 
 
 # ============================================
@@ -215,6 +239,14 @@ class VoicePicker(QWidget):
         self._list_widget.setEditTriggers(QListWidget.EditTrigger.NoEditTriggers)
         self._list_widget.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self._list_widget.itemClicked.connect(self._select_voice)
+        self._list_widget.setStyleSheet("""
+            QListWidget::item:hover {
+                background-color: #2a2a2a;
+            }
+            QListWidget::item:selected {
+                background-color: #0078d433;
+            }
+        """)
         layout.addWidget(self._list_widget, 1)
 
         # Preview controls
@@ -228,11 +260,13 @@ class VoicePicker(QWidget):
         
         speed_label = QLabel("Скорость:")
         speed_label.setStyleSheet("color: #a0a0a0; font-size: 13px;")
-        self.preview_speed = QSpinBox()
+        self.preview_speed = QDoubleSpinBox()
         self.preview_speed.setObjectName("speed-spin")
         self.preview_speed.setRange(0.5, 2.0)
         self.preview_speed.setValue(1.0)
         self.preview_speed.setSuffix("x")
+        self.preview_speed.setDecimals(1)
+        self.preview_speed.setSingleStep(0.1)
         self.preview_speed.setFixedWidth(80)
         
         preview_layout.addWidget(self.preview_btn)

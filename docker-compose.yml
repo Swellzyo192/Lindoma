@@ -1,0 +1,40 @@
+# ============================================
+# VoxForge — docker-compose
+# ============================================
+
+services:
+  voxforge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: voxforge
+    restart: unless-stopped
+    ports:
+      - "${VOXFORGE_PORT:-8080}:8080"
+    environment:
+      - VOXFORGE_PORT=8080
+      - VOXFORGE_HOST=0.0.0.0
+      - VOXFORGE_LOG_LEVEL=${VOXFORGE_LOG_LEVEL:-info}
+      - VOXFORGE_CONFIG_DIR=/etc/voxforge
+      - VOXFORGE_DATA_DIR=/var/lib/voxforge
+    volumes:
+      # Persist voice registry, settings, logs
+      - voxforge-data:/var/lib/voxforge
+      - voxforge-config:/etc/voxforge
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8080/api/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+        reservations:
+          memory: 512M
+
+volumes:
+  voxforge-data:
+  voxforge-config:

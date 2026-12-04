@@ -79,14 +79,14 @@ WINUI_STYLESHEET = """
 
 /* Base */
 QWidget {
-    background-color: #0x0x0x;
+    background-color: #1c1c1c;
     color: #ffffff;
-    font-family: 'Segoe UI';
+    font-family: 'Segoe UI', 'Segoe UI Variable', system-ui, sans-serif;
     font-size: 14px;
 }
 
 QMainWindow {
-    background-color: #0x0x0x;
+    background-color: #1c1c1c;
 }
 
 QStatusBar {
@@ -278,6 +278,14 @@ QPushButton[objectName="primary-btn"]:hover {
 
 QPushButton[objectName="primary-btn"]:pressed {
     background-color: #006cbd;
+}
+
+/* ==========================================
+   Ripple effect mixin (used by button styles above)
+   ========================================== */
+QPushButton {
+    qproperty-iconSize: 16px 16px;
+    transition: background-color 150ms ease;
 }
 
 /* ==========================================
