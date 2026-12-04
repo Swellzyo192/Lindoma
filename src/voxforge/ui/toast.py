@@ -9,9 +9,9 @@ from typing import Optional
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QGraphicsOpacityEffect, QPropertyAnimation, QEasingCurve,
+    QGraphicsOpacityEffect,
 )
-from PyQt6.QtCore import Qt, QPropertyAnimation as QtAnimation, QEasingCurve, QTimer, pyqtProperty
+from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, pyqtProperty
 
 
 # ============================================
@@ -120,7 +120,7 @@ class ToastWidget(QWidget):
 
     def _schedule_animation(self):
         # Fade in
-        self._anim_in = QtAnimation(self, b"windowOpacity")
+        self._anim_in = QPropertyAnimation(self, b"windowOpacity")
         self._anim_in.setDuration(300)
         self._anim_in.setStartValue(0.0)
         self._anim_in.setEndValue(1.0)
@@ -137,7 +137,7 @@ class ToastWidget(QWidget):
         self._fade_out()
 
     def _fade_out(self):
-        self._anim_out = QtAnimation(self, b"windowOpacity")
+        self._anim_out = QPropertyAnimation(self, b"windowOpacity")
         self._anim_out.setDuration(250)
         self._anim_out.setStartValue(1.0)
         self._anim_out.setEndValue(0.0)
