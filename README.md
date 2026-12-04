@@ -12,12 +12,17 @@ Hardware-aware recommendations. OBS-ready.
 ## Features
 
 - **2200+ voices** — edge-tts (1500+), Piper (178), Kokoro (54)
-- **Hardware scanner** — auto-recommends best engine for your system
+- **Multi-instance support** — InstanceManager, TTSInstance, per-voice config, auto-speaker
+- **Docker support** — multi-stage build, docker-compose, healthcheck, non-root user
+- **Hardware-aware recommendations** — auto-recommends best engine for your system
 - **Multi-platform** — Twitch, YouTube, Kick chat listeners
-- **OBS-ready** — works as audio source or via HTTP API
+- **OBS integration** — WebSocket client, trigger engine, scene/media control, browser source
+- **Stream Deck support** — 3 key layouts, action handler, image/label support
 - **Voice library** — search, filter, rate, favorite voices
 - **Profanity filter** — configurable banned words list
 - **Local-first** — Piper/Kokoro work fully offline
+- **HTTP API** — FastAPI server for OBS/Stream Deck/external control
+- **Mobile panel** — Web-based queue control, served at /mobile/panel
 - **Open source** — MIT license, free forever
 
 ## Architecture
@@ -30,17 +35,28 @@ VoxForge/
 ├── pyproject.toml           # Dependencies + build config
 ├── src/voxforge/
 │   ├── core/                # App (CLI, API, config)
+│   │   ├── app.py           # Main application entry
+│   │   ├── cli.py           # CLI interface
+│   │   └── server.py        # FastAPI HTTP API server (OBS/Stream Deck)
+│   ├── obs/                 # OBS WebSocket client + trigger engine
+│   │   ├── __init__.py      # OBSConnection, triggers, browser source
+│   ├── streamdeck/          # Stream Deck integration
+│   │   ├── __init__.py      # StreamDeckManager, layouts, key states
+│   │   └── actions.py       # Action handler (OBS/TTS routing)
 │   ├── ui/                  # PyQt6 GUI (WinUI3 style)
 │   │   ├── main_window.py   # Main window + toast animations
 │   │   ├── voice_picker.py  # Voice picker cards
 │   │   ├── queue_panel.py   # Queue panel
 │   │   ├── toast.py         # Toast notification system
 │   │   ├── theme.py         # WinUI3 color palette + QSS
-│   │   └── __init__.py
+│   │   ├── __init__.py
+│   │   └── static/          # Static web assets
+│   │       └── mobile-panel.html  # Mobile queue control panel
 │   ├── tts/                 # TTS engine adapters
 │   │   ├── edge_engine.py   # Microsoft Edge TTS (cloud)
 │   │   ├── piper_engine.py  # Piper TTS (ONNX, local)
 │   │   ├── kokoro_engine.py # Kokoro-82M TTS (local)
+│   │   ├── instance.py      # Multi-instance manager + TTSInstance
 │   │   └── base.py          # Base TTS engine
 │   ├── voices/              # Voice registry + search/filter
 │   │   ├── model.py         # Voice model + filter dataclass
@@ -48,6 +64,10 @@ VoxForge/
 │   ├── hardware/            # Hardware scanner + engine recommendations
 │   └── chat/                # Chat platform listeners (Twitch, YouTube, Kick)
 ├── tests/
+│   ├── test_core.py         # Core, TTS, voice registry tests
+│   ├── test_streamdeck.py   # Stream Deck manager + layout tests
+│   ├── test_streamdeck_actions.py  # Action handler tests
+│   └── conftest.py          # Test fixtures
 └── docs/
 ```
 
@@ -66,12 +86,16 @@ VoxForge/
 
 | Component | Description |
 |-----------|-------------|
-| `voxforge/tts/` | TTS engine adapters (edge-tts, Piper, Kokoro) |
+| `voxforge/tts/` | TTS engine adapters (edge-tts, Piper, Kokoro) + **multi-instance manager** |
 | `voxforge/voices/` | Voice registry with search/filter/rating |
 | `voxforge/hardware/` | Hardware scanner + engine recommendations |
 | `voxforge/chat/` | Chat platform listeners (Twitch, YouTube, Kick) |
-| `voxforge/ui/` | PyQt6 GUI (voice picker, queue panel) |
-| `voxforge/core/` | Main app entry point |
+| `voxforge/ui/` | PyQt6 GUI (voice picker, queue panel, toasts) |
+| `voxforge/core/` | Main app entry + FastAPI HTTP server |
+| `voxforge/obs/` | OBS WebSocket client, trigger engine, browser source |
+| `voxforge/streamdeck/` | Stream Deck manager + action routing |
+| `Dockerfile` | Multi-stage container build |
+| `docker-compose.yml` | Production deployment config |
 
 ## Installation
 
@@ -175,6 +199,25 @@ curl -X POST http://localhost:8080/api/speak \
   -H "Content-Type: application/json" \
   -d '{"text": "Hello world", "voice": "en-US-AvaMultilingualNeural"}'
 
+# Create a new TTS instance (different voice)
+curl -X POST http://localhost:8080/instances/create \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Streamer Voice 2",
+    "voice_id": "ru-RU-SvetlanaNeural",
+    "source": "edge",
+    "volume": 0.8,
+    "priority": "high"
+  }'
+
+# List all instances
+curl http://localhost:8080/instances
+
+# Speak using a specific instance
+curl -X POST http://localhost:8080/instances/speak \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Привет, мир!", "voice": "ru-RU-SvetlanaNeural", "instance_id": "<id>"}'
+
 # Pause/Resume
 curl -X POST http://localhost:8080/api/queue/pause
 curl -X POST http://localhost:8080/api/queue/resume
@@ -206,20 +249,39 @@ curl -X POST http://localhost:8080/api/queue/clear
 
 ## Roadmap
 
+### ✅ Completed
+
 - [x] Core app structure
 - [x] TTS engine adapters (edge-tts, Piper, Kokoro)
-- [x] Voice registry with search/filter
-- [x] Hardware profiler
+- [x] Voice registry with search/filter/favorites/rating
+- [x] Hardware profiler with performance scoring
 - [x] Chat listeners (Twitch, YouTube, Kick)
-- [x] UI: WinUI3 theme + MainWindow
-- [x] UI: VoiceCard + QueueCard widgets
+- [x] UI: WinUI3 theme + MainWindow + VoiceCard + QueueCard
 - [x] Toast notifications + animations
-- [ ] GUI polish (Qt6 styling)
-- [ ] HTTP API server
-- [ ] OBS plugin (Phase 2)
-- [ ] Stream Deck integration
-- [ ] Mobile panel (web-based)
-- [ ] Docker support
+- [x] HTTP API server (FastAPI, 40+ endpoints)
+- [x] OBS integration (trigger engine, browser source, HTTP API triggers)
+- [x] Stream Deck integration (USB HID + WebSocket, 3 key layouts)
+- [x] Audio pipeline (mixing, ducking, crossfade, volume control)
+- [x] TTS Instance Manager (multi-instance lifecycle, idle/active/shutdown)
+- [x] Multi-instance TTS with per-voice config + auto-speaker
+- [x] Instance API: /instances, /instances/create, /instances/speak
+- [x] Mobile panel (web-based queue control at /mobile/panel)
+- [x] Docker support (multi-stage build, docker-compose, healthcheck)
+- [x] Profanity filter
+- [x] 53+ languages (Piper) + 80+ languages (edge-tts)
+- [x] 827 tests passing (core, instances, API, OBS triggers, Stream Deck, engines, theme, hardware)
+
+### 🚧 In Progress
+
+- [ ] GUI polish (Qt6 styling refinements)
+
+### 📋 Planned
+
+- [ ] OBS plugin (native WebSocket — Phase 2)
+- [ ] Voice model training — Fine-tune Kokoro for streamer voice cloning
+- [ ] Plugin system — Extension API for custom actions/sources
+- [ ] Advanced queue management — Priority levels, sound alerts, cooldown timers
+- [ ] GUI instance panel — In-app UI for managing TTS instances
 
 ## Development
 
