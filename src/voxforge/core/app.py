@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import asyncio
+import os
 from pathlib import Path
 
 from PyQt6.QtWidgets import QApplication
@@ -11,6 +12,7 @@ from PyQt6.QtWidgets import QApplication
 from voxforge.voices.registry import VoiceRegistry
 from voxforge.hardware.scanner import HardwareScanner
 from voxforge.ui.main_window import MainWindow
+from voxforge.core.server import APIServer
 
 
 def main():
@@ -38,16 +40,19 @@ def main():
 
     # Log available voices
     total_voices = len(registry.get_all_voices())
-    edge_voices = len(registry.get_voices_by_source(registry.available_sources[0] if registry.available_sources else None))
-    piper_voices = len(registry.get_voices_by_source(registry.available_sources[1] if len(registry.available_sources) > 1 else None))
-    
     print(f"📚 Available voices: {total_voices} total")
-    print(f"   edge-tts: {len(registry.get_voices_by_source(registry.available_sources[0] if registry.available_sources else None))}")
-    print(f"   Piper: {len(registry.get_voices_by_source(registry.available_sources[1] if len(registry.available_sources) > 1 else None))}")
 
     # Main window
     window = MainWindow(registry)
     window.show()
+
+    # Start HTTP API server (if VOXFORGE_API=1 env set)
+    api_enabled = os.environ.get("VOXFORGE_API", "0").lower() == "1"
+    if api_enabled:
+        api_server = APIServer(registry)
+        api_thread = api_server.run_sync(host="127.0.0.1", port=8080)
+        print(f"🌐 HTTP API started on http://127.0.0.1:8080")
+        print(f"   Endpoints: /api/voices, /api/speak, /api/queue, /api/settings, /api/stats")
 
     sys.exit(app.exec())
 
