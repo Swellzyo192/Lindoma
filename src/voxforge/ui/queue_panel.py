@@ -1,13 +1,87 @@
-"""QueuePanel — message queue UI with pause/skip/clear controls."""
+"""QueuePanel — message queue UI with card-style items."""
 
 from __future__ import annotations
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
-    QPushButton, QLabel, QFrame, QSlider,
+    QPushButton, QLabel, QSlider,
+    QWidget as QtWidget,
 )
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QSize
+from PyQt6.QtGui import QFont
 
+
+# ============================================
+# Queue Item Card
+# ============================================
+
+class QueueCard(QtWidget):
+    """A single queue item card with platform badge and status."""
+
+    def __init__(self, message: object, is_current: bool = False, parent=None):
+        super().__init__(parent)
+        self._msg = message
+        self._is_current = is_current
+        self.setFixedHeight(44)
+        self._setup_ui()
+
+    def _setup_ui(self):
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(10)
+
+        # Platform badge
+        colors = {
+            "twitch": "#6441a5",
+            "youtube": "#ff0000",
+            "kick": "#53fc18",
+        }
+        platform_color = colors.get(self._msg.platform, "#808080")
+        
+        badge = QLabel(self._msg.platform.upper())
+        badge.setStyleSheet(f"""
+            background-color: {platform_color}33;
+            border: 1px solid {platform_color}66;
+            border-radius: 4px;
+            padding: 3px 10px;
+            font-size: 11px;
+            font-weight: 600;
+            color: {platform_color};
+        """)
+        layout.addWidget(badge)
+
+        # User badge
+        user_badge = QLabel(self._msg.user)
+        user_badge.setStyleSheet("font-size: 13px; font-weight: 600; color: #ffffff;")
+        layout.addWidget(user_badge)
+
+        # Status icon
+        status = QLabel("⏳")
+        status.setStyleSheet("font-size: 14px;")
+        if self._msg.is_subscriber:
+            status.setText("★")
+            status.setStyleSheet("font-size: 12px; color: #f39c12;")
+        elif self._msg.is_vip:
+            status.setText("♦")
+            status.setStyleSheet("font-size: 12px; color: #e74c3c;")
+        elif self._msg.is_mod:
+            status.setText("◆")
+            status.setStyleSheet("font-size: 12px; color: #2ecc71;")
+        layout.addWidget(status)
+
+        # Message text
+        msg_label = QLabel(self._msg.message)
+        msg_label.setStyleSheet("font-size: 13px; color: #c0c0c0;")
+        msg_label.setWordWrap(True)
+        msg_label.setMaximumWidth(400)
+        layout.addWidget(msg_label)
+
+        layout.addStretch()
+
+
+# ============================================
+# QueuePanel Widget
+# ============================================
 
 class QueuePanel(QWidget):
     """Message queue display with playback controls."""
@@ -15,7 +89,7 @@ class QueuePanel(QWidget):
     def __init__(self, registry):
         super().__init__()
         self._registry = registry
-        self._messages = []  # [ChatMessage, ...]
+        self._messages: list = []
         self._is_playing = False
         self._current_index = 0
         self._volume = 1.0
@@ -43,6 +117,7 @@ class QueuePanel(QWidget):
         # Queue list
         self._queue_list = QListWidget(self)
         self._queue_list.setObjectName("queue-list")
+        self._queue_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._queue_list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         layout.addWidget(self._queue_list)
 
@@ -87,34 +162,46 @@ class QueuePanel(QWidget):
         layout.addLayout(vol_layout)
 
     def add_message(self, message):
-        """Add a message to the queue."""
+        """Add a message to the queue with card widget."""
         self._messages.append(message)
+        self._render_queue()
+
+    def _render_queue(self):
+        """Re-render the entire queue list with cards."""
+        self._queue_list.clear()
+
+        if not self._messages:
+            empty = QLabel("Очередь пуста")
+            empty.setStyleSheet("""
+                font-size: 13px;
+                color: #808080;
+                padding: 16px;
+                text-align: center;
+            """)
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            item = QListWidgetItem(self._queue_list)
+            item.setSizeHint(QSize(0, 40))
+            self._queue_list.addItem(item)
+            self._queue_list.setItemWidget(item, empty)
+            return
+
+        for i, msg in enumerate(self._messages):
+            card = QueueCard(msg, is_current=(i == self._current_index))
+            item = QListWidgetItem(self._queue_list)
+            item.setSizeHint(QSize(0, 44))
+            self._queue_list.addItem(item)
+            self._queue_list.setItemWidget(item, card)
         
-        item = QListWidgetItem(self._queue_list)
-        badge = ""
-        if message.is_subscriber:
-            badge = "[S] "
-        elif message.is_vip:
-            badge = "[V] "
-        elif message.is_mod:
-            badge = "[M] "
-        
-        display = f"{badge}{message.user}: {message.message[:50]}"
-        if len(message.message) > 50:
-            display += "..."
-        item.setText(display)
-        
-        # Color code by platform
-        colors = {
-            "twitch": "#6441a5",
-            "youtube": "#ff0000",
-            "kick": "#53fc18",
-        }
-        color = colors.get(message.platform, "#888")
-        item.setForeground(QColor(color))
-        
-        self._queue_list.addItem(item)
-        self._update_status()
+        # Highlight current item
+        if self._current_index < len(self._messages):
+            current_item = self._queue_list.item(self._current_index)
+            if current_item:
+                current_widget = self._queue_list.itemWidget(current_item)
+                if hasattr(current_widget, 'setStyleSheet'):
+                    current_widget.setStyleSheet("""
+                        background-color: #0078d422;
+                        border-left: 3px solid #0078d4;
+                    """)
 
     def _toggle_pause(self):
         self._is_playing = not self._is_playing
@@ -122,30 +209,16 @@ class QueuePanel(QWidget):
         self._update_status()
 
     def _skip_message(self):
-        """Skip current message in queue."""
         if self._messages:
             self._messages.pop(0)
             self._current_index = 0
-            self._queue_list.clear()
-            for msg in self._messages:
-                item = QListWidgetItem(self._queue_list)
-                badge = ""
-                if msg.is_subscriber:
-                    badge = "[S] "
-                elif msg.is_vip:
-                    badge = "[V] "
-                elif msg.is_mod:
-                    badge = "[M] "
-                display = f"{badge}{msg.user}: {msg.message[:50]}"
-                if len(msg.message) > 50:
-                    display += "..."
-                item.setText(display)
-                self._queue_list.addItem(item)
+            self._render_queue()
             self._update_status()
 
     def _clear_queue(self):
         self._messages.clear()
-        self._queue_list.clear()
+        self._current_index = 0
+        self._render_queue()
         self._update_status()
 
     def _set_volume(self, value):
