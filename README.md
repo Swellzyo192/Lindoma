@@ -22,6 +22,35 @@ Hardware-aware recommendations. OBS-ready.
 
 ## Architecture
 
+### Project Structure
+
+```
+VoxForge/
+├── main.py                  # Точка входа (тестовая)
+├── pyproject.toml           # Зависимости + build
+├── src/voxforge/
+│   ├── core/                # Приложение
+│   ├── ui/                  # GUI (WinUI3)
+│   │   ├── main_window.py   # Главное окно + анимации
+│   │   ├── voice_picker.py  # Карточки голосов
+│   │   ├── queue_panel.py   # Панель очереди
+│   │   ├── toast.py         # Toast-уведомления
+│   │   ├── theme.py         # Палитра WinUI3
+│   │   └── __init__.py
+│   ├── tts/                 # Движки TTS
+│   │   ├── edge_engine.py   # Edge-tts (облако)
+│   │   ├── piper_engine.py  # Piper (ONNX, локально)
+│   │   ├── kokoro_engine.py # Kokoro-82M (локально)
+│   │   └── base.py          # Базовый класс
+│   ├── voices/              # Реестр голосов
+│   │   ├── model.py         # Voice, VoiceFilter
+│   │   └── registry.py      # VoiceRegistry
+│   ├── hardware/            # Сканер системы
+│   └── chat/                # Чат-листенеры
+├── tests/
+└── docs/
+```
+
 ```
 ┌─────────────────┐
 │  Chat TTS App   │  ← Core (Python/PyQt6 + HTTP API)
@@ -65,6 +94,22 @@ pip install -e ".[dev]"
 
 # Optional: install specific engines
 pip install -e ".[obs,elevenlabs,azure]"
+```
+
+### Build executable (PyInstaller)
+
+```bash
+# One-dir build
+pyinstaller --onedir --windowed \
+    --name=VoxForge \
+    --add-data="src/voxforge/ui:voxforge/ui" \
+    main.py
+
+# One-file build (slower)
+pyinstaller --onefile \
+    --name=VoxForge \
+    --icon=assets/icon.ico \
+    main.py
 ```
 
 ### Run
@@ -166,6 +211,9 @@ curl -X POST http://localhost:8080/api/queue/clear
 - [x] Voice registry with search/filter
 - [x] Hardware profiler
 - [x] Chat listeners (Twitch, YouTube, Kick)
+- [x] UI: WinUI3 theme + MainWindow
+- [x] UI: VoiceCard + QueueCard карточки
+- [x] Toast-уведомления + анимации
 - [ ] GUI polish (Qt6 styling)
 - [ ] HTTP API server
 - [ ] OBS plugin (Phase 2)
