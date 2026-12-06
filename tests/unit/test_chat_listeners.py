@@ -81,25 +81,37 @@ class TestTwitchListener:
         assert l._listener is not None
 
     @pytest.mark.asyncio
-    async def test_connect_sets_state(self):
+    async def test_connect_sets_state(self, monkeypatch):
         from unittest.mock import MagicMock, AsyncMock
         import sys
+        monkeypatch.setenv("VOXFORGE_TWITCH_CLIENT_ID", "test_id")
+        monkeypatch.setenv("VOXFORGE_TWITCH_TOKEN", "test_value")
         mock_client = MagicMock()
         # listen() is a decorator factory: returns a decorator that returns fn
         mock_client.listen = MagicMock(side_effect=lambda name=None: (lambda fn: fn))
-        mock_client.start = AsyncMock()
+        mock_client.login = AsyncMock()
+        mock_client.http.validate_token = AsyncMock(
+            return_value=MagicMock(user_id="reader1")
+        )
+        mock_client.fetch_users = AsyncMock(return_value=[MagicMock(id="bcast1")])
+        mock_client.subscribe_websocket = AsyncMock()
         ftwitchio = type(sys)("twitchio")
         ftwitchio.Client = MagicMock(return_value=mock_client)
+        feventsub = type(sys)("twitchio.eventsub")
+        feventsub.ChatMessageSubscription = MagicMock()
         sys.modules["twitchio"] = ftwitchio
+        sys.modules["twitchio.eventsub"] = feventsub
         try:
             l = TwitchListener()
             await l.connect("testchannel")
             assert l._connected is True
             assert l._channel == "testchannel"
-            ftwitchio.Client.assert_called_once()
-            mock_client.start.assert_called_once()
+            ftwitchio.Client.assert_called_once_with(client_id="test_id")
+            mock_client.login.assert_awaited_once()
+            mock_client.subscribe_websocket.assert_awaited_once()
         finally:
             sys.modules.pop("twitchio", None)
+            sys.modules.pop("twitchio.eventsub", None)
 
     @pytest.mark.asyncio
     async def test_send_message_noop(self):

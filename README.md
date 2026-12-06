@@ -144,6 +144,26 @@ python -m voxforge.core.app
 voxforge
 ```
 
+### Twitch credentials (chat slice)
+
+The Twitch chat listener reads the chat via EventSub websocket (twitchio 3.x).
+Anonymous chat reading is **not** supported by twitchio 3.x — a user access
+token is required:
+
+1. Create an application at <https://dev.twitch.tv/console/apps>.
+2. Copy its **Client ID** → `VOXFORGE_TWITCH_CLIENT_ID`.
+3. Obtain a **user access token** with the `user:read:chat` scope
+   (e.g. via <https://twitchtokengenerator.com> or a manual OAuth flow).
+   The `oauth:` prefix is stripped automatically if present.
+4. Put both values into `.env` (copy `.env.example` → `.env`). Never commit
+   `.env`; real environment variables take precedence over the file.
+
+Run the vertical slice (chat → Piper → audio):
+
+```bash
+python scripts/test_twitch_slice.py --channel <name> [--voice ru_RU-irina-medium] [--max 5]
+```
+
 ## Usage
 
 ### Quick Start
