@@ -314,6 +314,7 @@ class TestSpeakRouting:
             inst.state = InstanceState.IDLE
         yield
 
+    @pytest.mark.network
     def test_speak_creates_new_when_no_idle(self, manager):
         # Mark all as busy
         for inst in manager.instances.values():
@@ -325,6 +326,7 @@ class TestSpeakRouting:
         assert result is not None  # new instance created and spoke
         assert len(manager.instance_ids) == 3
 
+    @pytest.mark.network
     def test_speak_with_instance_id(self, manager):
         inst_ids = list(manager.instances.keys())
         result = asyncio.run(
@@ -340,6 +342,7 @@ class TestSpeakRouting:
         assert result.failed == []
         assert result.mixed_audio == b""
 
+    @pytest.mark.network
     def test_speak_many_single(self, manager):
         result = asyncio.run(
             manager.speak_many([("hello", "en-US-JennyNeural", VoiceSource.EDGE)])
@@ -354,6 +357,7 @@ class TestSpeakRouting:
         )
         assert result == []
 
+    @pytest.mark.network
     def test_process_queue_populates(self, manager):
         for i in range(3):
             route = AudioRoute(

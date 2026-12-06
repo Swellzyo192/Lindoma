@@ -95,3 +95,22 @@ def client(api_server):
     """Create a FastAPI test client for the API server."""
     from fastapi.testclient import TestClient
     return TestClient(api_server.app)
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--run-network",
+        action="store_true",
+        default=False,
+        help="run tests marked 'network' (real HTTP requests)",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip @pytest.mark.network tests unless --run-network is given."""
+    if config.getoption("--run-network"):
+        return
+    skip_network = pytest.mark.skip(reason="network test — run with --run-network")
+    for item in items:
+        if "network" in item.keywords:
+            item.add_marker(skip_network)

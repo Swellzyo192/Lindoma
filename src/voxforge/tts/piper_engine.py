@@ -9,6 +9,7 @@ used by ``piper_tts.download_voices``: ``<cache_dir>/<voice_id>.onnx`` plus
 from __future__ import annotations
 
 import io
+import threading
 import wave
 from pathlib import Path
 
@@ -20,40 +21,42 @@ from voxforge.voices.model import (
 
 # Real Piper voices (rhasspy/piper-voices on HuggingFace, medium/high quality).
 # voice_id is the canonical download name accepted by piper_tts.download_voices.
+# download_size_mb — реальный размер .onnx (HTTP content-length из HF API,
+# замер 2026-12-06; MB = bytes / 1e6, один знак после запятой).
 # Format: (voice_id, name, language, language_name, quality, gender, accent, download_size_mb)
 PIPER_VOICES = [
     # Russian
-    ("ru_RU-irina-medium", "Irina (female)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 60),
-    ("ru_RU-denis-medium", "Denis (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 60),
-    ("ru_RU-dmitri-medium", "Dmitri (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 60),
+    ("ru_RU-irina-medium", "Irina (female)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
+    ("ru_RU-denis-medium", "Denis (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.2),
+    ("ru_RU-dmitri-medium", "Dmitri (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.2),
 
     # English
-    ("en_US-lessac-medium", "Lessac (male)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.MALE, "us", 60),
-    ("en_US-kathleen-medium", "Kathleen (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "us", 60),
-    ("en_GB-alba-medium", "Alba (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "gb", 60),
+    ("en_US-lessac-medium", "Lessac (male)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.MALE, "us", 63.2),
+    ("en_US-kathleen-medium", "Kathleen (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "us", 63.2),
+    ("en_GB-alba-medium", "Alba (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "gb", 63.2),
 
     # German
-    ("de_DE-thorsten-high", "Thorsten (male)", "de", "Deutsch", VoiceQuality.HIGH, VoiceGender.MALE, None, 108),
-    ("de_DE-kerstin-medium", "Kerstin (female)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 60),
-    ("de_DE-thorsten_emotional-medium", "Thorsten emotional (male)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 73),
+    ("de_DE-thorsten-high", "Thorsten (male)", "de", "Deutsch", VoiceQuality.HIGH, VoiceGender.MALE, None, 113.9),
+    ("de_DE-kerstin-medium", "Kerstin (female)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
+    ("de_DE-thorsten_emotional-medium", "Thorsten emotional (male)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 76.7),
 
     # French
-    ("fr_FR-siwis-medium", "Siwis (female)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 60),
-    ("fr_FR-tom-medium", "Tom (male)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 60),
+    ("fr_FR-siwis-medium", "Siwis (female)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
+    ("fr_FR-tom-medium", "Tom (male)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.5),
 
     # Spanish
-    ("es_MX-claude-high", "Claude (male)", "es", "Español", VoiceQuality.HIGH, VoiceGender.MALE, "mx", 60),
+    ("es_MX-claude-high", "Claude (male)", "es", "Español", VoiceQuality.HIGH, VoiceGender.MALE, "mx", 63.1),
 
     # Italian
-    ("it_IT-serena-medium", "Serena (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 60),
-    ("it_IT-paola-medium", "Paola (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 60),
+    ("it_IT-serena-medium", "Serena (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.5),
+    ("it_IT-paola-medium", "Paola (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
 
     # Dutch
-    ("nl_BE-nathalie-medium", "Nathalie (female)", "nl", "Nederlands", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 60),
+    ("nl_BE-nathalie-medium", "Nathalie (female)", "nl", "Nederlands", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
 
     # Portuguese (Brazil)
-    ("pt_BR-cadu-medium", "Cadu (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 60),
-    ("pt_BR-faber-medium", "Faber (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 60),
+    ("pt_BR-cadu-medium", "Cadu (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
+    ("pt_BR-faber-medium", "Faber (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
 ]
 
 
@@ -63,6 +66,7 @@ class PiperEngine(BaseEngine):
     def __init__(self, cache_dir: Path | str | None = None):
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
         self._loaded_voices: dict[str, object] = {}  # voice_id -> PiperVoice
+        self._load_lock = threading.Lock()
 
     @property
     def id(self) -> str:
@@ -146,24 +150,34 @@ class PiperEngine(BaseEngine):
         return model_path
 
     def _load_voice(self, voice_id: str):
-        """Load (and memoize) a PiperVoice for the given voice_id."""
+        """Load (and memoize) a PiperVoice for the given voice_id.
+
+        Thread-safe: the slow ONNX load runs under ``self._load_lock`` with a
+        double-check, so concurrent callers share a single loaded model.
+        """
         voice = self._loaded_voices.get(voice_id)
         if voice is not None:
             return voice
 
-        model_path = self._model_path(voice_id)
-        config_path = self._config_path(voice_id)
-        if not model_path.exists() or not config_path.exists():
-            raise FileNotFoundError(
-                f"Piper model '{voice_id}' not found in {self._cache_dir}. "
-                f"Download it first via PiperEngine.ensure_voice('{voice_id}')."
-            )
+        with self._load_lock:
+            # Double-check: another thread may have loaded it while we waited.
+            voice = self._loaded_voices.get(voice_id)
+            if voice is not None:
+                return voice
 
-        from piper_tts.voice import PiperVoice
+            model_path = self._model_path(voice_id)
+            config_path = self._config_path(voice_id)
+            if not model_path.exists() or not config_path.exists():
+                raise FileNotFoundError(
+                    f"Piper model '{voice_id}' not found in {self._cache_dir}. "
+                    f"Download it first via PiperEngine.ensure_voice('{voice_id}')."
+                )
 
-        voice = PiperVoice.load(model_path, config_path)
-        self._loaded_voices[voice_id] = voice
-        return voice
+            from piper_tts.voice import PiperVoice
+
+            voice = PiperVoice.load(model_path, config_path)
+            self._loaded_voices[voice_id] = voice
+            return voice
 
     # ------------------------------------------------------------------
     # Synthesis
@@ -212,9 +226,10 @@ class PiperEngine(BaseEngine):
         text: str,
         voice_id: str,
         output_path: Path | str,
+        speed: float = 1.0,
     ) -> Path:
         """Generate speech to a WAV file."""
-        audio = self._synthesize_wav(text, voice_id)
+        audio = self._synthesize_wav(text, voice_id, speed)
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(audio)
