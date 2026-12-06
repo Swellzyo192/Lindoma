@@ -52,15 +52,15 @@ REQUIRED_PACKAGES = [
     "psutil>=6.0",
     "pyyaml>=6.0",
     "websockets>=12.0",
-    "obs-websocket-py>=0.3",
+    "obsws-python>=1.0",
 ]
 
 # Optional packages (bundled if --full)
 OPTIONAL_PACKAGES = [
     "piper-tts>=1.2",
     "kokoro-onnx>=0.1",
-    "tmi.py>=1.5",
-    "youtube-chat>=3.0",
+    "twitchio>=3.0",
+    "pytchat>=0.5",
 ]
 
 # Piper CLI binary (Windows)

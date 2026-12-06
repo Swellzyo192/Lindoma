@@ -85,70 +85,41 @@ class TestTwitchListener:
         from unittest.mock import MagicMock, AsyncMock
         import sys
         mock_client = MagicMock()
-        mock_client.command = MagicMock()
-        mock_client.add_listener = MagicMock()
-        mock_client.connect = AsyncMock()
-        mock_identity = MagicMock()
-        mock_cc = MagicMock(return_value=mock_client)
-        # 'import tmi.py' requires both 'tmi' package and 'tmi.py' submodule
-        tmi_pkg = type(sys)("tmi")
-        tmi_pkg.__path__ = []
-        tmi_pkg.__file__ = "<tmi>"
-        ft = type(sys)("tmi.py")
-        ft.Client = mock_cc
-        ft.Identity = mock_identity
-        tmi_pkg.py = ft
-        sys.modules["tmi"] = tmi_pkg
-        sys.modules["tmi.py"] = ft
+        # listen() is a decorator factory: returns a decorator that returns fn
+        mock_client.listen = MagicMock(side_effect=lambda name=None: (lambda fn: fn))
+        mock_client.start = AsyncMock()
+        ftwitchio = type(sys)("twitchio")
+        ftwitchio.Client = MagicMock(return_value=mock_client)
+        sys.modules["twitchio"] = ftwitchio
         try:
             l = TwitchListener()
             await l.connect("testchannel")
             assert l._connected is True
             assert l._channel == "testchannel"
-            mock_cc.assert_called_once()
-            mock_identity.assert_called_once()
+            ftwitchio.Client.assert_called_once()
+            mock_client.start.assert_called_once()
         finally:
-            sys.modules.pop("tmi", None)
-            sys.modules.pop("tmi.py", None)
+            sys.modules.pop("twitchio", None)
 
     @pytest.mark.asyncio
-    async def test_send_message_sends(self):
-        from unittest.mock import MagicMock, AsyncMock
-        import sys
-        mock_client = MagicMock()
-        mock_client.say = AsyncMock()
-        ftmi = type(sys)("tmi")
-        ftmi.Client = MagicMock()
-        ftmi.Identity = MagicMock()
-        sys.modules["tmi"] = ftmi
-        try:
-            l = TwitchListener()
-            l._client = mock_client
-            l._connected = True
-            await l.send_message("hello")
-            mock_client.say.assert_called_once_with("", "hello")
-        finally:
-            sys.modules.pop("tmi", None)
+    async def test_send_message_noop(self):
+        # send is a no-op stub until the message-pump step (twitchio v3
+        # sends via message context, not the client)
+        l = TwitchListener()
+        result = await l.send_message("hello")
+        assert result is None
 
     @pytest.mark.asyncio
     async def test_disconnect_resets(self):
         from unittest.mock import MagicMock, AsyncMock
-        import sys
         mock_client = MagicMock()
-        mock_client.disconnect = AsyncMock()
-        ftmi = type(sys)("tmi")
-        ftmi.Client = MagicMock()
-        ftmi.Identity = MagicMock()
-        sys.modules["tmi"] = ftmi
-        try:
-            l = TwitchListener()
-            l._client = mock_client
-            l._connected = True
-            await l.disconnect()
-            assert l._connected is False
-            mock_client.disconnect.assert_called_once()
-        finally:
-            sys.modules.pop("tmi", None)
+        mock_client.close = AsyncMock()
+        l = TwitchListener()
+        l._client = mock_client
+        l._connected = True
+        await l.disconnect()
+        assert l._connected is False
+        mock_client.close.assert_called_once()
 
 
 class TestYouTubeListener:

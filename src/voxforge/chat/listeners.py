@@ -57,7 +57,7 @@ class BaseChatListener(ABC):
 
 
 class TwitchListener(BaseChatListener):
-    """Twitch chat listener using tmi.py."""
+    """Twitch chat listener using twitchio."""
 
     def __init__(self):
         self._client = None
@@ -66,35 +66,41 @@ class TwitchListener(BaseChatListener):
         self._connected = False
 
     async def connect(self, channel: str, username: str = "voxforge_bot", oauth: str = "xoauth:xxxxxx"):
-        """Connect to Twitch IRC."""
-        import tmi.py
+        """Connect to Twitch IRC via twitchio.
+
+        Minimal integration: normalizes events into ChatMessage.
+        Full badge/mod/sub mapping polish — later step.
+        """
+        import twitchio
 
         self._channel = channel.lower()
-        self._client = tmi.py.Client(
-            username=username,
-            identity=tmi.py.Identity(username=username, password=oauth),
-            channels=[self._channel]
-        )
+        token = oauth if oauth.lower().startswith("oauth:") else f"oauth:{oauth}"
+        self._client = twitchio.Client(token=token, initial_channels=[self._channel])
 
-        @self._client.command("message")
-        async def on_message(ctx):
+        @self._client.listen()
+        async def event_message(message):
+            tags = getattr(message, "tags", None) or {}
+            get = tags.get if hasattr(tags, "get") else (lambda key, default=None: default)
             msg = ChatMessage(
-                user=ctx["tags"]["username"],
-                message=ctx["message"],
+                user=getattr(getattr(message, "author", None), "name", ""),
+                message=getattr(message, "content", ""),
                 timestamp=datetime.utcnow(),
                 platform="twitch",
-                user_color=ctx["tags"].get("color"),
-                is_subscriber=ctx["tags"].get("subscriber", "0") == "1",
-                is_vip=ctx["tags"].get("vip", "0") == "1",
-                is_mod=ctx["tags"].get("mod", "0") == "1",
-                badges=ctx["tags"].get("badges", "").split(","),
+                user_color=get("color"),
+                is_subscriber=get("subscriber", "0") == "1",
+                is_vip=get("vip", "0") == "1",
+                is_mod=get("mod", "0") == "1",
+                badges=[b for b in str(get("badges", "")).split(",") if b],
                 channel=self._channel,
             )
             if self._listener.on_message:
                 self._listener.on_message(msg)
 
-        self._client.add_listener(self._on_connect)
-        await self._client.connect()
+        @self._client.listen()
+        async def event_ready():
+            await self._on_connect(None)
+
+        await self._client.start()
         self._connected = True
 
     async def _on_connect(self, data):
@@ -104,14 +110,15 @@ class TwitchListener(BaseChatListener):
 
     async def disconnect(self):
         if self._client:
-            await self._client.disconnect()
+            await self._client.close()
             self._connected = False
         if self._listener.on_disconnect:
             self._listener.on_disconnect()
 
     async def send_message(self, message: str):
-        if self._client and self._connected:
-            await self._client.say(self._channel, message)
+        # twitchio v3 sends via the message context (ctx.send), not the
+        # client — real send support lands with the message-pump step.
+        pass
 
     def set_event_listener(self, listener: ChatEventListener):
         self._listener = listener
@@ -125,25 +132,17 @@ class YouTubeListener(BaseChatListener):
         self._listener = ChatEventListener()
         self._connected = False
 
-    async def connect(self, channel: str):
-        """Connect to YouTube Live chat."""
-        from youtube_chat import YouTubeChat
-        import asyncio
+    async def connect(self, channel: str, video_id: Optional[str] = None):
+        """Connect to YouTube Live chat via pytchat.
+
+        Minimal stub: pytchat needs the live-stream video id, so ``channel``
+        is kept for API compatibility but ``video_id`` wins. The blocking
+        message pump (pytchat is synchronous) is wired in a later step.
+        """
+        import pytchat
 
         self._channel = channel
-        yt = YouTubeChat(channel)
-        self._chat = yt
-
-        async for comment in yt.get_comments():
-            msg = ChatMessage(
-                user=comment.author,
-                message=comment.text,
-                timestamp=datetime.utcnow(),
-                platform="youtube",
-                channel=self._channel,
-            )
-            if self._listener.on_message:
-                self._listener.on_message(msg)
+        self._chat = pytchat.create(video_id or channel)
 
     async def disconnect(self):
         self._connected = False
