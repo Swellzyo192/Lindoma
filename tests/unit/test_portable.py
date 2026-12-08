@@ -185,6 +185,25 @@ class TestDependencyChecker:
             assert r.name
             assert r.status in (DependencyStatus.OK, DependencyStatus.MISSING)
 
+    def test_init_failure_reported_not_raised(self, tmp_path, monkeypatch):
+        """A package that imports but fails to initialize (e.g. sounddevice
+        without a sound server on headless Linux) must be reported as
+        MISSING, not crash the whole dependency check."""
+        import builtins
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "sounddevice":
+                raise RuntimeError("Error initializing PortAudio (simulated)")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        checker = DependencyChecker(VoxForgePaths(app_root=tmp_path))
+        results = checker.check_python_packages()
+        sd = next(r for r in results if r.name == "sounddevice")
+        assert sd.status == DependencyStatus.MISSING
+        assert "failed to initialize" in sd.message
+
     def test_portable_paths_check(self, tmp_path):
         paths = VoxForgePaths(app_root=tmp_path)
         # All dirs created by VoxForgePaths

@@ -338,6 +338,17 @@ class DependencyChecker:
                     f"Package {pkg_name} not installed",
                     f"pip install {pkg_name}  (or add to vendor/)",
                 ))
+            except Exception as exc:
+                # Installed, but fails to initialize on this host — e.g.
+                # sounddevice/PortAudioError when no sound server exists
+                # (headless Linux CI). Report it instead of crashing the
+                # whole dependency check.
+                results.append(DependencyCheck(
+                    pkg_name, DependencyStatus.MISSING,
+                    f"Package {pkg_name} failed to initialize: {exc}",
+                    f"Fix host prerequisites for {pkg_name} "
+                    "(e.g. install a sound server on headless hosts)",
+                ))
         return results
 
     def check_binary_dependencies(self) -> list[DependencyCheck]:
