@@ -180,6 +180,20 @@ Run the vertical slice (chat → Piper → audio):
 python scripts/test_twitch_slice.py --channel <name> [--voice ru_RU-irina-medium] [--max 5]
 ```
 
+### Edge TTS slice (cloud engine)
+
+`scripts/test_edge_slice.py` exercises the Edge TTS engine end to end: the
+real voice catalog (`edge_tts.list_voices()`, 300+ voices, cached on disk at
+`~/.cache/voxforge/edge_voices.json`), MP3 → 16-bit PCM WAV decoding via
+soundfile, and audio playback with timings. On a network error it falls back
+to Piper with the same phrase.
+
+```bash
+python scripts/test_edge_slice.py [--voice ru-RU-SvetlanaNeural] [--text "..."] [--speed 1.0]
+```
+
+Exit code 2 means synthesis worked but no audio output device was available.
+
 ## Usage
 
 ### Quick Start

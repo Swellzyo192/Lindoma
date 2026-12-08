@@ -88,13 +88,18 @@ class TestEnvLoader:
 
     def test_missing_file_returns_none(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
+        # hermetic: a real .env in the repo root must not leak into this test
+        monkeypatch.setattr("voxforge.core.env._repo_root", lambda: tmp_path)
         assert load_env_file(tmp_path / "nope.env") is None
 
 
 class TestTwitchCredentials:
-    def test_missing_credentials_raise(self, monkeypatch):
+    def test_missing_credentials_raise(self, tmp_path, monkeypatch):
         monkeypatch.delenv("VOXFORGE_TWITCH_CLIENT_ID", raising=False)
         monkeypatch.delenv("VOXFORGE_TWITCH_TOKEN", raising=False)
+        # hermetic: a real .env in the repo root must not leak into this test
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("voxforge.core.env._repo_root", lambda: tmp_path)
         with pytest.raises(RuntimeError, match="VOXFORGE_TWITCH_CLIENT_ID"):
             TwitchListener()._resolve_credentials()
 

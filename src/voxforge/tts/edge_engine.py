@@ -1,17 +1,24 @@
 """
 edge-tts engine adapter — Microsoft Edge TTS voices.
-Primary engine: 1500+ voices, cloud-based, free.
+
+Cloud engine for weak hardware: 300+ real voices from
+``edge_tts.list_voices()``, mapped to the unified :class:`Voice` model
+and cached (memory -> disk -> network). ``Communicate`` streams MP3;
+it is decoded to 16-bit PCM WAV via soundfile so the same volume/play
+path works as for local engines.
 """
 
 from __future__ import annotations
 
 import asyncio
 import io
-import hashlib
+import json
+import wave
 from pathlib import Path
 from typing import Optional
 
 import edge_tts
+import soundfile
 
 from voxforge.tts._base_types import BaseEngine
 from voxforge.voices.model import (
@@ -19,72 +26,16 @@ from voxforge.voices.model import (
 )
 
 
-# Edge TTS voice metadata mapping (language -> list of gender/voice prefixes)
-# This is a curated subset — edge_tts.list_voices() discovers all at runtime
-_VOICE_MAP = {
-    "en": {
-        "male": ["en-US-AndrewMultilingualNeural", "en-US-BrianMultilingualNeural",
-                  "en-GB-RyanMultilingualNeural", "en-AU-WilliamNeural"],
-        "female": ["en-US-AvaMultilingualNeural", "en-US-SaraMultilingualNeural",
-                   "en-GB-SoniaMultilingualNeural", "en-AU-NatashaNeural"],
-    },
-    "ru": {
-        "male": ["ru-RU-DmitryNeural"],
-        "female": ["ru-RU-SvetlanaNeural", "ru-RU-DariyaNeural"],
-    },
-    "de": {
-        "male": ["de-DE-FlorianMultilingualNeural", "de-DE-KasperMultilingualNeural"],
-        "female": ["de-DE-SeraphinaMultilingualNeural", "de-DE-AmalaMultilingualNeural"],
-    },
-    "fr": {
-        "male": ["fr-FR-HenriNeural"],
-        "female": ["fr-FR-VivienneMultilingualNeural", "fr-FR-HenriMultilingualNeural"],
-    },
-    "es": {
-        "male": ["es-ES-AlvaroNeural"],
-        "female": ["es-ES-ElviraNeural", "es-MX-DaliaNeural"],
-    },
-    "ja": {
-        "male": ["ja-JP-KeitaNeural"],
-        "female": ["ja-JP-NanamiNeural"],
-    },
-    "zh": {
-        "male": ["zh-CN-YunyangNeural"],
-        "female": ["zh-CN-XiaoxiaoNeural", "zh-CN-XiaoyiNeural"],
-    },
-    "ko": {
-        "male": ["ko-KR-InJoonNeural"],
-        "female": ["ko-KR-SunHiNeural"],
-    },
-    "pt": {
-        "male": ["pt-BR-AntonioNeural"],
-        "female": ["pt-BR-FranciscaNeural"],
-    },
-    "it": {
-        "male": ["it-IT-DiegoNeural"],
-        "female": ["it-IT-ElsaNeural"],
-    },
-    "nl": {
-        "male": ["nl-NL-MaartenNeural"],
-        "female": ["nl-NL-FennaNeural"],
-    },
-    "pl": {
-        "male": ["pl-PL-MarekNeural"],
-        "female": ["pl-PL-ZofiaNeural"],
-    },
-    "ar": {
-        "male": ["ar-SA-HamedNeural"],
-        "female": ["ar-SA-ZariyahNeural"],
-    },
-    "tr": {
-        "male": ["tr-TR-AhmetNeural"],
-        "female": ["tr-TR-EmelNeural"],
-    },
-}
+# Disk cache for the real Edge TTS voice catalog (offline-friendly).
+_EDGE_CACHE_DIR = Path.home() / ".cache" / "voxforge"
+_EDGE_VOICES_CACHE = _EDGE_CACHE_DIR / "edge_voices.json"
 
 
 class EdgeTTSEngine(BaseEngine):
-    """Adapter for Microsoft Edge TTS (cloud, 1500+ voices)."""
+    """Adapter for Microsoft Edge TTS (cloud, 300+ real voices)."""
+
+    def __init__(self) -> None:
+        self._voice_cache: list[Voice] | None = None
 
     @property
     def id(self) -> str:
@@ -107,90 +58,180 @@ class EdgeTTSEngine(BaseEngine):
         return 10
 
     def list_voices(self) -> list[Voice]:
-        """Discover all available Edge TTS voices at runtime."""
-        voices = []
+        """Return the real Edge TTS voice catalog.
 
-        async def _fetch():
-            all_voices = await edge_tts.list_voices()
-            return all_voices
+        Resolution order: memory -> disk cache -> network
+        (``edge_tts.list_voices()``, 300+ voices). Network errors
+        propagate to the caller; ``VoiceRegistry`` tolerates them.
+        """
+        if self._voice_cache is not None:
+            return list(self._voice_cache)
 
-        # edge_tts.list_voices() returns list of dicts with Name, Locale, Gender
-        import subprocess
+        cached = self._load_disk_cache()
+        if cached is not None:
+            self._voice_cache = cached
+            return list(cached)
+
+        voices = [v for v in (self._map_voice(item) for item in self._fetch_raw_voices()) if v]
+        self._voice_cache = voices
+        self._save_disk_cache(voices)
+        return list(voices)
+
+    def _fetch_raw_voices(self) -> list[dict]:
+        """Single seam for tests: the real ``edge_tts.list_voices()`` call."""
+        return asyncio.run(edge_tts.list_voices())
+
+    @staticmethod
+    def _map_voice(item: dict) -> Optional[Voice]:
+        """Map one ``edge_tts.list_voices()`` dict entry to a unified Voice."""
+        short_name = str(item.get("ShortName") or "").strip()
+        if not short_name:
+            return None
+        locale = str(item.get("Locale") or short_name)
+        lang = locale.split("-")[0].lower()
         try:
-            result = subprocess.run(
-                ["pwsh", "-NoProfile", "-Command",
-                 "import edge_tts; asyncio.run(edge_tts.list_voices())"],
-                capture_output=True, text=True, timeout=15
+            gender: Optional[VoiceGender] = VoiceGender.from_string(str(item.get("Gender") or ""))
+        except ValueError:
+            gender = None
+        name = str(item.get("FriendlyName") or "").strip() or EdgeTTSEngine._format_name(short_name)
+        return Voice(
+            id=short_name,
+            name=name,
+            source=VoiceSource.EDGE,
+            language=lang,
+            language_name=EdgeTTSEngine._get_language_name(lang),
+            quality=VoiceQuality.NEURAL,
+            gender=gender,
+            accent=EdgeTTSEngine._extract_accent(short_name),
+            is_local=False,
+            tags=tuple(EdgeTTSEngine._guess_tags(short_name, lang)),
+        )
+
+    @staticmethod
+    def _load_disk_cache() -> Optional[list[Voice]]:
+        """Load previously cached voices; None when absent or unreadable."""
+        try:
+            data = json.loads(_EDGE_VOICES_CACHE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        entries = data.get("voices") if isinstance(data, dict) else None
+        if not isinstance(entries, list):
+            return None
+        voices: list[Voice] = []
+        for entry in entries:
+            try:
+                gender = VoiceGender.from_string(entry["gender"]) if entry.get("gender") else None
+                voices.append(Voice(
+                    id=str(entry["id"]),
+                    name=str(entry["name"]),
+                    source=VoiceSource.EDGE,
+                    language=str(entry["language"]),
+                    language_name=str(entry.get("language_name") or ""),
+                    quality=VoiceQuality.NEURAL,
+                    gender=gender,
+                    accent=entry.get("accent"),
+                    is_local=False,
+                    tags=tuple(entry.get("tags") or ()),
+                ))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return voices or None
+
+    @staticmethod
+    def _save_disk_cache(voices: list[Voice]) -> None:
+        """Best-effort disk cache write (never raises)."""
+        try:
+            _EDGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "version": 1,
+                "voices": [
+                    {
+                        "id": v.id,
+                        "name": v.name,
+                        "language": v.language,
+                        "language_name": v.language_name,
+                        "gender": v.gender.value if v.gender else None,
+                        "accent": v.accent,
+                        "tags": list(v.tags),
+                    }
+                    for v in voices
+                ],
+            }
+            _EDGE_VOICES_CACHE.write_text(
+                json.dumps(payload, ensure_ascii=False), encoding="utf-8"
             )
-            # Parse output... for now use our curated map
-            voices = self._build_from_map()
-        except Exception:
-            voices = self._build_from_map()
-
-        return voices
-
-    def _build_from_map(self) -> list[Voice]:
-        """Build Voice list from our curated map."""
-        voices = []
-
-        for lang, genders in _VOICE_MAP.items():
-            lang_name = self._get_language_name(lang)
-            for gender, voice_ids in genders.items():
-                gender_enum = VoiceGender.MALE if gender == "male" else VoiceGender.FEMALE
-                for voice_id in voice_ids:
-                    accent = self._extract_accent(voice_id)
-                    voices.append(Voice(
-                        id=voice_id,
-                        name=self._format_name(voice_id),
-                        source=VoiceSource.EDGE,
-                        language=lang,
-                        language_name=lang_name,
-                        quality=VoiceQuality.NEURAL,
-                        gender=gender_enum,
-                        accent=accent,
-                        is_local=False,
-                        tags=self._guess_tags(voice_id, lang),
-                    ))
-
-        return voices
+        except (OSError, TypeError, ValueError):
+            pass
 
     def speak(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
-        """Generate speech via edge-tts and return WAV bytes."""
-        import asyncio
+        """Generate speech via edge-tts and return 16-bit PCM WAV bytes.
 
-        rate = f"+{int((speed - 1.0) * 100)}%"
+        ``edge_tts.Communicate`` streams MP3; it is decoded with soundfile
+        (libsndfile) so downstream volume/play code sees plain PCM WAV.
+        """
+        text = text.strip()
+        if not text:
+            raise ValueError("No text to synthesize")
+        rate = self._format_rate(speed)
+        mp3_bytes = asyncio.run(self._stream_mp3(text, voice_id, rate))
+        return self._mp3_to_wav(mp3_bytes)
 
-        async def _generate():
-            comm = edge_tts.Communicate(text, voice_id, rate=rate)
-            audio_chunks = []
-            async for chunk in comm.stream():
-                if chunk["type"] == "audio":
-                    audio_chunks.append(chunk["data"])
-            return b"".join(audio_chunks)
+    @staticmethod
+    def _format_rate(speed: float) -> str:
+        """edge-tts rate string: 1.0 -> '+0%', 0.5 -> '-50%', 1.25 -> '+25%'."""
+        return f"{int((speed - 1.0) * 100):+d}%"
 
-        return asyncio.run(_generate())
+    @staticmethod
+    async def _stream_mp3(text: str, voice_id: str, rate: str) -> bytes:
+        """Stream the MP3 body for one utterance from the Edge endpoint."""
+        communicate = edge_tts.Communicate(text, voice_id, rate=rate)
+        chunks: list[bytes] = []
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                chunks.append(chunk["data"])
+        mp3 = b"".join(chunks)
+        if not mp3:
+            raise RuntimeError("Edge TTS returned no audio data")
+        return mp3
+
+    @staticmethod
+    def _mp3_to_wav(mp3_bytes: bytes) -> bytes:
+        """Decode MP3 to 16-bit PCM WAV via soundfile (libsndfile >= 1.1)."""
+        try:
+            data, sample_rate = soundfile.read(io.BytesIO(mp3_bytes))
+        except Exception as exc:  # noqa: BLE001 — libsndfile raises various types
+            raise RuntimeError(f"Failed to decode Edge TTS MP3: {exc}") from exc
+        buf = io.BytesIO()
+        soundfile.write(buf, data, sample_rate, format="WAV", subtype="PCM_16")
+        return buf.getvalue()
 
     def generate_file(self, text: str, voice_id: str, output_path: Path) -> Path:
-        """Generate speech to a WAV file."""
-        import asyncio
-
-        async def _generate():
-            comm = edge_tts.Communicate(text, voice_id)
-            await comm.save(output_path)
-            return output_path
-
-        asyncio.run(_generate())
+        """Generate speech to a WAV file (decoded MP3, same bytes as speak())."""
+        wav_bytes = self.speak(text, voice_id)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(wav_bytes)
         return output_path
 
     def preview(self, voice_id: str, sample_text: str) -> VoicePreview:
-        """Generate a 3-second preview clip."""
+        """Generate a preview clip; duration comes from the decoded WAV header."""
         audio = self.speak(sample_text[:50], voice_id, speed=1.0)
         return VoicePreview(
             voice_id=voice_id,
             audio_data=audio,
-            duration_ms=len(audio) * 1000 // 32000,  # rough estimate
+            duration_ms=self._wav_duration_ms(audio),
             engine="edge",
         )
+
+    @staticmethod
+    def _wav_duration_ms(wav_bytes: bytes) -> int:
+        """Exact duration in milliseconds from a PCM WAV header (0 if invalid)."""
+        try:
+            with wave.open(io.BytesIO(wav_bytes)) as wav:
+                frames = wav.getnframes()
+                rate = wav.getframerate()
+        except (EOFError, wave.Error):
+            return 0
+        return int(frames * 1000 / rate) if rate else 0
 
     # --- Helpers ---
 
