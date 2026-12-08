@@ -58,3 +58,9 @@ build/
 .cache/voxforge/
 *.log
 *.db
+
+# Scratch artifacts (workspace experiments, never repo content)
+_write_test*.py
+mw_results*.txt
+_test_output*.txt
+README-new*.md

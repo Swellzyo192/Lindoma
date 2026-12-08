@@ -1,8 +1,32 @@
 """Shared test fixtures for VoxForge."""
+import os
+
 import pytest
 from pathlib import Path
 from voxforge.voices import VoiceRegistry
 from voxforge.core.server import APIServer
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_env(tmp_path_factory, monkeypatch):
+    """Isolate every test from the real .env and shell credentials.
+
+    ``load_env_file()`` searches the cwd and the repository root, so both
+    are neutralised here:
+
+    - the process cwd is switched to an empty directory, and
+      ``voxforge.core.env._repo_root`` points at another empty directory —
+      ``load_env_file()`` can never pick up a developer's real ``.env``;
+    - all ``VOXFORGE_*`` environment variables are cleared for the duration
+      of the test (monkeypatch restores them on teardown).
+    """
+    from voxforge.core import env as env_mod
+
+    empty_root = tmp_path_factory.mktemp("no-env-here")
+    monkeypatch.setattr(env_mod, "_repo_root", lambda: empty_root)
+    monkeypatch.chdir(empty_root)
+    for key in [k for k in os.environ if k.startswith("VOXFORGE_")]:
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture

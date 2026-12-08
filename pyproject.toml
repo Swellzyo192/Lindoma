@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "voxforge"
 version = "0.1.0"
-description = "Multi-engine TTS chat reader for streamers. 2200+ voices, OBS-ready."
+description = "Twitch chat-to-speech via Piper (local) or Edge TTS (cloud)."
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
