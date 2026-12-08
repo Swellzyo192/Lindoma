@@ -148,15 +148,31 @@ voxforge
 
 The Twitch chat listener reads the chat via EventSub websocket (twitchio 3.x).
 Anonymous chat reading is **not** supported by twitchio 3.x — a user access
-token is required:
+token with the `user:read:chat` scope is required.
 
-1. Create an application at <https://dev.twitch.tv/console/apps>.
-2. Copy its **Client ID** → `VOXFORGE_TWITCH_CLIENT_ID`.
-3. Obtain a **user access token** with the `user:read:chat` scope
-   (e.g. via <https://twitchtokengenerator.com> or a manual OAuth flow).
-   The `oauth:` prefix is stripped automatically if present.
-4. Put both values into `.env` (copy `.env.example` → `.env`). Never commit
-   `.env`; real environment variables take precedence over the file.
+**Recommended: automatic setup via Device Code Flow** (`scripts/setup_twitch.py`):
+
+1. Register an application at <https://dev.twitch.tv/console/apps>
+   (name it something like **VoxForge**; the Client ID is not a secret).
+2. Run the setup script:
+
+   ```bash
+   python scripts/setup_twitch.py --client-id <your-client-id>
+   ```
+
+   The script prints an activation URL and a user code — open it in your
+   browser and click «Authorize». It then fetches the token by itself, writes
+   `VOXFORGE_TWITCH_CLIENT_ID` and `VOXFORGE_TWITCH_TOKEN` into `.env` and
+   validates the result. The token is never printed to the screen.
+   Without `--client-id`, the script reads `VOXFORGE_TWITCH_CLIENT_ID` from
+   the environment or asks once interactively. Existing `.env` values are
+   never overwritten without confirmation (`--yes` forces replacement).
+
+**Manual alternative:** obtain a user access token with the `user:read:chat`
+scope (e.g. via <https://twitchtokengenerator.com> or a manual OAuth flow)
+and put both values into `.env` (copy `.env.example` → `.env`). The `oauth:`
+prefix is stripped automatically if present. Never commit `.env`; real
+environment variables take precedence over the file.
 
 Run the vertical slice (chat → Piper → audio):
 

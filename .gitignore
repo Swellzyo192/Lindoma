@@ -44,6 +44,7 @@ build/
 
 # Local config
 *.local
+.env
 *.env
 
 # Cache
