@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QLabel, QPushButton,
     QWidget as QtWidget,
 )
-from PyQt6.QtCore import Qt, QSize
+from PyQt6.QtCore import Qt, QSize, pyqtSignal
 from PyQt6.QtGui import QFont, QColor
 
 
@@ -176,6 +176,8 @@ class VoiceCard(QtWidget):
 class VoicePicker(QWidget):
     """Main voice picker with search, filters, and card list."""
 
+    selectionChanged = pyqtSignal(str)
+
     def __init__(self, registry):
         super().__init__()
         self._registry = registry
@@ -275,6 +277,9 @@ class VoicePicker(QWidget):
         preview_layout.addStretch()
         layout.addLayout(preview_layout)
 
+        # Initial population so the list is not empty on start
+        self._filter_voices()
+
     def _filter_voices(self):
         """Apply current filters and update card list."""
         from voxforge.voices.model import VoiceFilter
@@ -339,24 +344,36 @@ class VoicePicker(QWidget):
         self.selectionChanged.emit(self._current_voice_id)
 
     def _play_preview(self):
-        """Play 3-second preview of selected voice."""
+        """Synthesize a short preview at the selected speed and play it."""
         if not self._current_voice_id:
             return
-        
-        preview = self._registry.get_voice_by_id(self._current_voice_id)
-        if not preview:
+
+        voice = self._registry.get_voice_by_id(self._current_voice_id)
+        if not voice:
             return
 
-        sample = "Привет! Это тестовый предпрослушивание голоса."
-        try:
-            result = self._registry.engines[preview.source.value].preview(
-                self._current_voice_id, sample
-            )
-            import wave
-            import struct
-            print(f"Preview: {result.voice_id}, {len(result.audio_data)} bytes")
-        except Exception as e:
-            print(f"Preview error: {e}")
+        engine = self._registry.engines.get(voice.source.value)
+        if engine is None:
+            engine = self._registry.engines.get(voice.source)
+        if engine is None:
+            return
 
-    # Signal-like attributes for Qt compatibility
-    selectionChanged = lambda self, vid: None  # type: ignore
+        sample = "Привет! Это тестовое прослушивание голоса."
+        speed = self.preview_speed.value()
+        try:
+            audio = engine.speak(sample, self._current_voice_id, speed=speed)
+            self._play_wav(audio)
+        except Exception as exc:
+            print(f"Preview error: {exc}")
+
+    @staticmethod
+    def _play_wav(audio: bytes):
+        """Play WAV bytes through the default output device; blocks until done."""
+        import io
+
+        import soundfile as sf
+        import sounddevice as sd
+
+        data, rate = sf.read(io.BytesIO(audio))
+        sd.play(data, rate)
+        sd.wait()

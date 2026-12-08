@@ -6,7 +6,7 @@ from PyQt6.QtWidgets import (
     QMainWindow, QVBoxLayout, QWidget, QHBoxLayout,
     QLabel, QStatusBar, QSplitter,
 )
-from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, QSequentialAnimationGroup, QParallelAnimationGroup
+from PyQt6.QtCore import Qt, QPoint, QPropertyAnimation, QEasingCurve, QTimer, QSequentialAnimationGroup, QParallelAnimationGroup
 from PyQt6.QtGui import QLinearGradient, QPalette, QColor
 
 
@@ -21,22 +21,28 @@ from voxforge.ui.theme import WinUIPalette, WINUI_STYLESHEET
 
 def _fade_in(widget: QWidget, duration: int = 400):
     """Fade in a widget from opacity 0 to 1."""
-    anim = QPropertyAnimation(widget, b"windowOpacity")
-    anim.setDuration(duration)
-    anim.setStartValue(0.0)
-    anim.setEndValue(1.0)
-    anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
-    anim.start()
+    try:
+        anim = QPropertyAnimation(widget, b"windowOpacity")
+        anim.setDuration(duration)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        anim.start()
+    except RuntimeError:
+        pass  # widget already deleted — the timer fired after teardown
 
 
 def _slide_up(widget: QWidget, start_offset: int = 30, duration: int = 500):
     """Slide a widget up into view."""
-    widget.move(widget.x(), widget.y() + start_offset)
+    try:
+        widget.move(widget.x(), widget.y() + start_offset)
+    except RuntimeError:
+        return  # widget already deleted — the timer fired after teardown
     anim = QPropertyAnimation(widget, b"pos")
     anim.setDuration(duration)
     anim.setEasingCurve(QEasingCurve.Type.OutCubic)
     anim.setStartValue(widget.pos())
-    anim.setEndValue(widget.x(), widget.y() - start_offset)
+    anim.setEndValue(QPoint(widget.x(), widget.y() - start_offset))
     anim.start()
 
 
