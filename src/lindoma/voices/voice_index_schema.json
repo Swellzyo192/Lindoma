@@ -1,0 +1,82 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://lindoma.local/voices/voice_index_schema.json",
+  "title": "Community Voice Index entry",
+  "description": "Schema for a single voice entry in the Lindoma community voice index. The seed file voice_index.json is a JSON array of objects conforming to this schema.",
+  "type": "object",
+  "required": [
+    "voice_id",
+    "engine",
+    "language",
+    "gender",
+    "quality",
+    "sample_rate",
+    "license",
+    "download_size_mb",
+    "tags",
+    "created_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "voice_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Unique voice identifier, e.g. 'ru_RU-irina-medium' (Piper) or 'ru-RU-SvetlanaNeural' (Edge)."
+    },
+    "engine": {
+      "type": "string",
+      "enum": ["piper", "edge", "kokoro"],
+      "description": "TTS engine that produces this voice."
+    },
+    "language": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}$",
+      "description": "ISO 639 language code. Two letters (ISO 639-1) for most voices; three letters (ISO 639-2/3) where no 639-1 code exists, e.g. 'fil' (Filipino) in the Edge catalog."
+    },
+    "gender": {
+      "type": "string",
+      "enum": ["male", "female", "neutral"],
+      "description": "Voice gender."
+    },
+    "quality": {
+      "type": "string",
+      "enum": ["low", "medium", "high"],
+      "description": "Voice quality tier."
+    },
+    "sample_rate": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Output sample rate in Hz."
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "description": "SPDX license identifier. Edge cloud voices use 'MIT-like' per the B1 spec."
+    },
+    "preview_url": {
+      "type": ["string", "null"],
+      "pattern": "^https?://",
+      "description": "Optional URL to a preview clip."
+    },
+    "download_url": {
+      "type": ["string", "null"],
+      "pattern": "^https?://",
+      "description": "Optional URL to the model file (Piper .onnx on HuggingFace)."
+    },
+    "download_size_mb": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Model download size in MB; 0 for cloud voices with no local model file."
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Free-form tags for filtering and discovery."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 creation timestamp."
+    }
+  }
+}
