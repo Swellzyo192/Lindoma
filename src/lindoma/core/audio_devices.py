@@ -33,26 +33,48 @@ class OutputDevice:
     max_output_channels: int = 0
 
 
+def _import_sounddevice():
+    """Import sounddevice, returning ``None`` if the backend is unusable.
+
+    On headless hosts (e.g. CI without a PulseAudio server) merely importing
+    sounddevice runs ``_initialize()`` -> ``Pa_Initialize()`` and raises
+    ``PortAudioError``. Callers that supply their own ``query``/``default_output``
+    never need the module, so a failed import must not be fatal.
+    """
+    try:
+        import sounddevice as sd
+    except Exception:  # ImportError, or PortAudioError on backend-less hosts
+        return None
+    return sd
+
+
 def list_output_devices(query=None, default_output=None) -> list[OutputDevice]:
     """Return output-capable devices; ``is_default`` marks the OS default.
 
     ``query`` defaults to ``sounddevice.query_devices`` and may be replaced
     with a fake returning the same list-of-dicts shape. If sounddevice is
-    missing or the query raises, an empty list is returned — callers then
-    treat the selection as unverifiable and fall back to the default.
+    missing/unusable or the query raises, an empty list is returned — callers
+    then treat the selection as unverifiable and fall back to the default.
+
+    The sounddevice backend is only touched to fill in the *defaults* for
+    ``query`` / ``default_output``; when both are supplied the module is never
+    imported, so headless test runs stay backend-free.
     """
-    try:
-        import sounddevice as sd
-    except ImportError:  # pragma: no cover — sounddevice ships with the app
-        return []
+    if query is None or default_output is None:
+        sd = _import_sounddevice()
+        if sd is not None:
+            if query is None:
+                query = sd.query_devices
+            if default_output is None:
+                try:
+                    default_output = sd.default.device[1]
+                except Exception:  # pragma: no cover — no default output configured
+                    default_output = None
+        elif query is None:
+            return []  # no backend and nothing injected -> nothing to enumerate
 
     if query is None:
-        query = sd.query_devices
-    if default_output is None:
-        try:
-            default_output = sd.default.device[1]
-        except Exception:  # pragma: no cover — no default output configured
-            default_output = None
+        return []
 
     try:
         raw = list(query())
