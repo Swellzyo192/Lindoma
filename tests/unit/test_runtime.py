@@ -17,6 +17,7 @@ import pytest
 
 from lindoma.chat.listeners import ChatMessage
 from lindoma.core import audio_devices
+from lindoma.core.message_filters import FilterSettings
 from lindoma.core.runtime import (
     CURATED_VOICES,
     DEFAULT_VOICE,
@@ -137,6 +138,11 @@ def make_controller(**kwargs) -> tuple[SimpleModeController, list, list]:
         "edge": FakeEngine(),
     }
     listener_kwargs = kwargs.pop("listener_kwargs", {})
+    # Message-hygiene filters are OFF by default in this test helper so the
+    # controller's other behaviours (FIFO, drop-oldest, fallback, reconnect) are
+    # not affected by the per-user cooldown. Filter-specific tests inject their
+    # own FilterSettings explicitly via the ``filter_settings`` kwarg.
+    filter_settings = kwargs.pop("filter_settings", None) or FilterSettings(cooldown_seconds=0.0)
     listener_holder: list[FakeListener] = []
 
     def listener_factory():
@@ -151,6 +157,7 @@ def make_controller(**kwargs) -> tuple[SimpleModeController, list, list]:
         on_status=lambda text, kind: statuses.append((text, kind)),
         join_timeout=5.0,
         reconnect_delay=0.05,
+        filter_settings=filter_settings,
         **kwargs,
     )
     controller._listener_holder = listener_holder  # type: ignore[attr-defined]
@@ -506,6 +513,118 @@ class TestHandler:
         push("третье")  # queue full -> oldest ("первое") dropped
         items = [queue.get_nowait()[1] for _ in range(queue.qsize())]
         assert items == ["второе", "третье"]
+
+
+# --- Handler: message-hygiene filters (ШАГ A2) -------------------------------
+
+
+class _HandlerClock:
+    """Monotonic-style clock the test advances by hand."""
+
+    def __init__(self, start: float = 0.0):
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, dt: float) -> None:
+        self.now += dt
+
+
+def _handler_for(controller, **filter_kwargs):
+    """A controller + a fresh queue + its handler, with injected filter settings."""
+    controller, _, statuses = make_controller(
+        filter_settings=FilterSettings(**filter_kwargs),
+        clock=_HandlerClock(),
+    )
+    queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
+    handler = controller._make_handler(queue)
+    return controller, queue, handler, statuses
+
+
+def _msg(user, text):
+    return ChatMessage(
+        user=user, message=text,
+        timestamp=datetime.now(UTC), platform="twitch",
+    )
+
+
+class TestHandlerFilters:
+    def test_junk_not_queued_and_logged(self):
+        _, queue, handler, statuses = _handler_for(None)
+        handler(_msg("u", "("))
+        assert queue.empty()
+        assert any("отфильтровано" in t and "нет букв/цифр" in t for t, _ in statuses)
+
+    def test_emoji_only_not_queued(self):
+        _, queue, handler, statuses = _handler_for(None)
+        handler(_msg("u", "😂😂"))
+        assert queue.empty()
+        assert any("отфильтровано" in t for t, _ in statuses)
+
+    def test_normal_message_queued(self):
+        _, queue, handler, _ = _handler_for(None)
+        handler(_msg("u", "привет"))
+        assert queue.qsize() == 1
+        user, text = queue.get_nowait()
+        assert user == "u" and text == "привет"
+
+    def test_link_skip_default(self):
+        _, queue, handler, statuses = _handler_for(None)
+        handler(_msg("u", "смотри https://example.com"))
+        assert queue.empty()
+        assert any("отфильтровано" in t and "ссылка" in t for t, _ in statuses)
+
+    def test_link_replace_reaches_queue_censored(self):
+        _, queue, handler, _ = _handler_for(None, link_mode="replace")
+        handler(_msg("u", "смотри https://example.com ок"))
+        user, text = queue.get_nowait()
+        assert text == "смотри ссылка ок"
+
+    def test_cooldown_skips_repeat_and_logs(self):
+        controller, queue, handler, statuses = _handler_for(None, cooldown_seconds=5.0)
+        clock = controller._clock
+        handler(_msg("u", "первое"))
+        assert queue.qsize() == 1
+        queue.get_nowait()
+        clock.advance(2.0)
+        handler(_msg("u", "второе"))
+        assert queue.empty()
+        assert any("отфильтровано" in t and "кулдаун" in t for t, _ in statuses)
+        clock.advance(4.0)
+        handler(_msg("u", "третье"))
+        assert queue.qsize() == 1
+
+    def test_swear_skip_in_controller(self):
+        _, queue, handler, statuses = _handler_for(None, swear_words=["крол"], swear_mode="skip")
+        handler(_msg("u", "это крол тут"))
+        assert queue.empty()
+        assert any("отфильтровано" in t and "мат" in t for t, _ in statuses)
+
+    def test_swear_replace_in_controller(self):
+        _, queue, handler, _ = _handler_for(None, swear_words=["крол"], swear_mode="replace")
+        handler(_msg("u", "это крол тут"))
+        user, text = queue.get_nowait()
+        assert text == "это *** тут"
+
+    def test_empty_swear_list_blocks_nothing_in_controller(self):
+        _, queue, handler, _ = _handler_for(None, swear_words=[])
+        handler(_msg("u", "крол пиздец блять"))
+        assert queue.qsize() == 1
+
+    def test_filter_runs_before_clamp_truncation_kept(self):
+        # clamp до 200 остаётся: длинный текст режется, фильтры его не видят целиком.
+        controller, _, statuses = make_controller(
+            max_text=10,
+            filter_settings=FilterSettings(swear_words=["крол"], swear_mode="skip"),
+            clock=_HandlerClock(),
+        )
+        queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
+        handler = controller._make_handler(queue)
+        # «крол» попадает в первые 10 символов -> отфильтровано.
+        handler(_msg("u", "крол " + "х" * 50))
+        assert queue.empty()
+        assert any("отфильтровано" in t and "мат" in t for t, _ in statuses)
 
 
 # --- Output-device routing (ШАГ A1) -----------------------------------------

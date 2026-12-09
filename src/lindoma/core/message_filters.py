@@ -1,0 +1,195 @@
+"""Chat-message hygiene filters (ШАГ A2).
+
+Filters run in the controller BEFORE a message is enqueued, so junk and spam
+never reach the TTS queue. All settings live in ``~/.config/lindoma/settings.json``
+under the ``filters`` key (merged; other keys are preserved).
+
+Filters, applied in order:
+
+1. **no-alphanumeric** — skip messages with no letters/digits (``(``, emoji-only,
+   punctuation-only).
+2. **links** — skip (default) or replace each URL with the word «ссылка».
+3. **per-user cooldown** — skip repeat messages from the same user that arrive
+   within the cooldown window (default 5 s). The window is measured from the
+   last *accepted* message, so ignored repeats do not push it forward.
+4. **swear** — configurable word list (default empty = nothing blocked);
+   skip or replace each hit with ``***``.
+
+Everything is headless and injectable: :class:`MessageFilter` takes a ``clock``
+callable (default ``time.monotonic``) so tests drive the cooldown with a fake
+clock, and settings can be loaded from / saved to an explicit path.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+SETTINGS_PATH = Path.home() / ".config" / "lindoma" / "settings.json"
+
+DEFAULT_COOLDOWN_SECONDS = 5.0
+LINK_MODE_SKIP = "skip"
+LINK_MODE_REPLACE = "replace"
+LINK_REPLACEMENT = "ссылка"
+SWEAR_MODE_SKIP = "skip"
+SWEAR_MODE_REPLACE = "replace"
+SWEAR_REPLACEMENT = "***"
+
+# A URL: http(s)://... or www....  The run of non-space characters is the link.
+_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+
+
+@dataclass
+class FilterSettings:
+    """Tunable message-hygiene settings (all under ``filters`` in settings.json)."""
+
+    cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
+    link_mode: str = LINK_MODE_SKIP  # "skip" | "replace"
+    swear_words: list[str] = field(default_factory=list)  # default empty
+    swear_mode: str = SWEAR_MODE_SKIP  # "skip" | "replace"
+
+
+@dataclass
+class FilterDecision:
+    """Outcome of running one message through the filters."""
+
+    action: str  # "keep" | "skip"
+    text: str  # text to enqueue (possibly replaced); "" when skipped
+    reason: str  # human-readable why (for the «отфильтровано (причина)» log)
+
+
+# -- settings storage (merge; other keys preserved) -------------------------
+
+
+def _read_settings(path: Path | None = None) -> dict:
+    target = path or SETTINGS_PATH
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_settings(data: dict, path: Path | None = None) -> None:
+    target = path or SETTINGS_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def load_filter_settings(path: Path | None = None) -> FilterSettings:
+    """Read filter settings from settings.json, falling back to defaults.
+
+    Unknown / malformed values fall back to the documented defaults so a bad
+    config never crashes the controller.
+    """
+    raw = _read_settings(path).get("filters", {})
+    if not isinstance(raw, dict):
+        raw = {}
+    settings = FilterSettings()
+
+    try:
+        cd = float(raw.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS))
+        settings.cooldown_seconds = cd if cd >= 0 else DEFAULT_COOLDOWN_SECONDS
+    except (TypeError, ValueError):
+        pass
+
+    lm = str(raw.get("link_mode", LINK_MODE_SKIP)).strip().lower()
+    if lm in (LINK_MODE_SKIP, LINK_MODE_REPLACE):
+        settings.link_mode = lm
+
+    sw = raw.get("swear_words", [])
+    if isinstance(sw, list):
+        settings.swear_words = [str(w) for w in sw if str(w).strip()]
+
+    sm = str(raw.get("swear_mode", SWEAR_MODE_SKIP)).strip().lower()
+    if sm in (SWEAR_MODE_SKIP, SWEAR_MODE_REPLACE):
+        settings.swear_mode = sm
+
+    return settings
+
+
+def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> None:
+    """Persist filter settings under ``filters`` (merged; other keys preserved)."""
+    data = _read_settings(path)
+    data["filters"] = {
+        "cooldown_seconds": settings.cooldown_seconds,
+        "link_mode": settings.link_mode,
+        "swear_words": list(settings.swear_words),
+        "swear_mode": settings.swear_mode,
+    }
+    _write_settings(data, path)
+
+
+# -- the filter --------------------------------------------------------------
+
+
+class MessageFilter:
+    """Stateful per-run message filter (owns the per-user cooldown clock).
+
+    :param settings: explicit settings; when ``None`` they are loaded from
+        ``path`` (or the default settings.json).
+    :param clock: monotonic-style clock callable; defaults to ``time.monotonic``.
+        Tests inject a fake clock to drive the cooldown deterministically.
+    """
+
+    def __init__(
+        self,
+        settings: FilterSettings | None = None,
+        clock: Callable[[], float] | None = None,
+        path: Path | None = None,
+    ):
+        self._settings = settings if settings is not None else load_filter_settings(path)
+        self._clock = clock if clock is not None else time.monotonic
+        self._last_seen: dict[str, float] = {}
+
+    @property
+    def settings(self) -> FilterSettings:
+        return self._settings
+
+    def check(self, user: str, text: str) -> FilterDecision:
+        """Run ``text`` through the filters; return the decision (no state change).
+
+        The cooldown is checked against the last *accepted* message for ``user``;
+        this method does not mutate that state — call :meth:`mark_seen` when the
+        message is actually enqueued.
+        """
+        s = self._settings
+
+        # 1. no letters/digits — junk like "(", emoji-only, punctuation-only.
+        if not any(ch.isalnum() for ch in text):
+            return FilterDecision("skip", "", "нет букв/цифр")
+
+        # 2. links — skip, or replace each URL with «ссылка».
+        if _URL_RE.search(text):
+            if s.link_mode == LINK_MODE_REPLACE:
+                text = _URL_RE.sub(LINK_REPLACEMENT, text)
+            else:
+                return FilterDecision("skip", "", "ссылка")
+
+        # 3. per-user cooldown — ignore repeats inside the window.
+        now = self._clock()
+        last = self._last_seen.get(user)
+        if last is not None and (now - last) < s.cooldown_seconds:
+            return FilterDecision("skip", "", "кулдаун")
+
+        # 4. swear — configurable word list (default empty = nothing blocked).
+        if s.swear_words:
+            for word in s.swear_words:
+                if not word:
+                    continue
+                pattern = re.compile(re.escape(word), re.IGNORECASE)
+                if pattern.search(text):
+                    if s.swear_mode == SWEAR_MODE_REPLACE:
+                        text = pattern.sub(SWEAR_REPLACEMENT, text)
+                    else:
+                        return FilterDecision("skip", "", "мат")
+
+        return FilterDecision("keep", text, "")
+
+    def mark_seen(self, user: str) -> None:
+        """Record that ``user``'s message was accepted now (starts the cooldown)."""
+        self._last_seen[user] = self._clock()

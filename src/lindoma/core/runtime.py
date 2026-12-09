@@ -26,6 +26,7 @@ from typing import Any
 
 from lindoma.chat.listeners import ChatEventListener, clamp_text
 from lindoma.core import audio_devices
+from lindoma.core.message_filters import FilterSettings, MessageFilter
 from lindoma.core.env import load_env_file
 
 DEFAULT_VOICE = "ru_RU-irina-medium"
@@ -147,6 +148,8 @@ class SimpleModeController:
         join_timeout: float = 15.0,
         reconnect_delay: float = 2.0,
         list_devices: Callable[[], Any] | None = None,
+        filter_settings: FilterSettings | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._engines = dict(engines) if engines else {}
         self._fallback_engine: Any = fallback_engine
@@ -159,6 +162,10 @@ class SimpleModeController:
         self._join_timeout = join_timeout
         self._reconnect_delay = reconnect_delay
         self._list_devices = list_devices or audio_devices.list_output_devices
+        self._filter_settings = filter_settings
+        self._clock = clock
+        # Per-run message-hygiene filter (recreated in _run to reset cooldown).
+        self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
 
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -360,6 +367,8 @@ class SimpleModeController:
         self._asyncio_stop = stop
         queue: asyncio.Queue = asyncio.Queue(maxsize=self._queue_size)
         self._queue = queue
+        # Fresh filter per run so the per-user cooldown starts empty.
+        self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
 
         listener = self._listener_factory() if self._listener_factory else _default_listener()
         listener.set_event_listener(
@@ -402,6 +411,14 @@ class SimpleModeController:
             if not text:
                 return
             user = msg.user
+            # Message hygiene (ШАГ A2): filters run BEFORE the queue, so junk
+            # and spam never reach the TTS worker.
+            decision = self._filter.check(user, text)
+            if decision.action == "skip":
+                self._emit(f"отфильтровано ({decision.reason}): {user}: {text}", "info")
+                return
+            self._filter.mark_seen(user)
+            text = decision.text
             # The chat listener fires from its own thread; the queue belongs to
             # the controller's loop, so marshal the put onto that loop.
             loop = self._loop
