@@ -1,6 +1,7 @@
 """Simple-mode window smoke tests (ШАГ 6).
 
-Skipped in CI (PyQt6 is not installed there — see .github/workflows/ci.yml).
+Skipped in CI: PyQt6 is installed there but the runner lacks libEGL.so.1,
+so the import fails; the module-level skip below catches any ImportError.
 Covers: window creates, exactly five widgets present, voice list populated
 with the curated set and the default selected, Старт/Стоп call the
 controller, volume slider forwards to the controller, status bridge updates
@@ -13,17 +14,18 @@ from unittest.mock import MagicMock
 
 import pytest
 
-QtWidgets = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
-
-from PyQt6.QtCore import Qt  # noqa: E402
-from PyQt6.QtWidgets import (  # noqa: E402
-    QApplication,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QPushButton,
-    QSlider,
-)
+try:
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import (
+        QApplication,
+        QLabel,
+        QLineEdit,
+        QListWidget,
+        QPushButton,
+        QSlider,
+    )
+except ImportError as exc:  # pragma: no cover - CI without Qt libs
+    pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
 
 from voxforge.core.runtime import CURATED_VOICES, DEFAULT_VOICE  # noqa: E402
 from voxforge.ui.simple_mode import SimpleModeWindow  # noqa: E402
