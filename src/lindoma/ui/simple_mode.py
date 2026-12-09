@@ -1,8 +1,11 @@
-"""Simple-mode window — "канал -> голос -> громкость -> Старт" (step 6).
+"""Simple-mode window — "канал -> голос -> громкость -> устройство -> Старт".
 
-Five core widgets — channel field, voice list, volume slider, start/stop
-button, status line — plus the step-8 recommendation line and «Калибровать»
-button. All pipeline logic lives in
+Six core widgets — channel field, voice list, volume slider, output-device
+dropdown, start/stop button, status line — plus the step-8 recommendation line
+and «Калибровать» button. The output-device dropdown (step A1) lets a streamer
+route TTS to a specific device (separate headphones or a VB-Cable input) so OBS
+can capture the voice separately from the game; the selection is persisted in
+``~/.config/lindoma/settings.json``. All pipeline logic lives in
 ``lindoma.core.runtime.SimpleModeController``; this window only wires the
 widgets to it and marshals status callbacks onto the Qt thread via a
 QObject signal bridge. The recommendation line shows the engine picked by
@@ -16,6 +19,7 @@ import threading
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -28,6 +32,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from lindoma.core import audio_devices
 from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE, SimpleModeController
 from lindoma.hardware import scanner
 
@@ -51,7 +56,7 @@ class _CalibrateBridge(QObject):
 
 
 class SimpleModeWindow(QMainWindow):
-    """Simple mode: one window, five core widgets + recommendation/calibrate."""
+    """Simple mode: one window, six core widgets + recommendation/calibrate."""
 
     def __init__(self, controller: SimpleModeController | None = None) -> None:
         super().__init__()
@@ -102,18 +107,29 @@ class SimpleModeWindow(QMainWindow):
         self._volume_slider.setToolTip("Громкость воспроизведения")
         self._volume_slider.valueChanged.connect(self._on_volume_changed)
 
-        # 4. Start/stop button
+        # 4. Output device dropdown (step A1 — stream audio routing)
+        self._device_label = QLabel("Устройство вывода")
+        self._device_label.setObjectName("device_label")
+        self._device_combo = QComboBox()
+        self._device_combo.setObjectName("output_device")
+        self._device_combo.setToolTip(
+            "Куда воспроизводить TTS: системное устройство по умолчанию, "
+            "отдельные наушники или VB-Cable для захвата в OBS"
+        )
+        self._populate_devices()
+
+        # 5. Start/stop button
         self._start_button = QPushButton("Старт")
         self._start_button.setObjectName("start_stop")
         self._start_button.setToolTip("Запустить/остановить озвучку чата")
         self._start_button.clicked.connect(self._on_start_stop)
 
-        # 5. Status line
+        # 6. Status line
         self._status_label = QLabel("Готов. Укажите канал и нажмите «Старт».")
         self._status_label.setObjectName("status")
         self._status_label.setWordWrap(True)
 
-        # 6. Recommendation line + calibrate button (step 8)
+        # 7. Recommendation line + calibrate button (step 8)
         self._rec_label = QLabel("")
         self._rec_label.setObjectName("recommendation")
         self._rec_label.setWordWrap(True)
@@ -131,6 +147,8 @@ class SimpleModeWindow(QMainWindow):
         layout.addWidget(self._channel_edit)
         layout.addWidget(self._voice_list)
         layout.addWidget(self._volume_slider)
+        layout.addWidget(self._device_label)
+        layout.addWidget(self._device_combo)
         layout.addWidget(self._start_button)
         layout.addLayout(rec_row)
         layout.addWidget(self._status_label)
@@ -144,6 +162,27 @@ class SimpleModeWindow(QMainWindow):
             if item.data(Qt.ItemDataRole.UserRole) == DEFAULT_VOICE:
                 self._voice_list.setCurrentRow(row)
                 return
+
+    def _populate_devices(self) -> None:
+        """Fill the output-device dropdown and restore the saved selection."""
+        self._device_combo.clear()
+        self._device_combo.addItem(audio_devices.DEFAULT_DEVICE_LABEL, None)
+        try:
+            devices = audio_devices.list_output_devices()
+        except Exception:  # noqa: BLE001 — no audio backend; default only
+            devices = []
+        for device in devices:
+            self._device_combo.addItem(device.name, device.name)
+        saved = audio_devices.load_output_device()
+        if saved:
+            idx = self._device_combo.findData(saved)
+            if idx >= 0:
+                self._device_combo.setCurrentIndex(idx)
+
+    def _selected_device(self) -> str | None:
+        """Return the selected output device name, or None for system default."""
+        data = self._device_combo.currentData()
+        return str(data) if data else None
 
     # -- recommendation / calibration (step 8) -------------------------------
 
@@ -198,21 +237,25 @@ class SimpleModeWindow(QMainWindow):
         if not self._running:
             channel = self._channel_edit.text().strip()
             voice_id = self._selected_voice_id()
+            device = self._selected_device()
             try:
-                self._controller.start(channel, voice_id)
+                self._controller.start(channel, voice_id, device=device)
             except Exception as exc:
                 self._on_status(f"Не удалось запустить: {exc}", "error")
                 return
+            audio_devices.save_output_device(device or "")
             self._running = True
             self._start_button.setText("Стоп")
             self._channel_edit.setEnabled(False)
             self._voice_list.setEnabled(False)
+            self._device_combo.setEnabled(False)
         else:
             self._controller.stop()
             self._running = False
             self._start_button.setText("Старт")
             self._channel_edit.setEnabled(True)
             self._voice_list.setEnabled(True)
+            self._device_combo.setEnabled(True)
 
     def _on_status(self, text: str, kind: str) -> None:
         self._status_label.setText(text)
@@ -224,6 +267,7 @@ class SimpleModeWindow(QMainWindow):
             self._start_button.setText("Старт")
             self._channel_edit.setEnabled(True)
             self._voice_list.setEnabled(True)
+            self._device_combo.setEnabled(True)
 
     # -- lifecycle ------------------------------------------------------------
 

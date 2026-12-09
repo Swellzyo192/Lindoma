@@ -10,6 +10,8 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QSize, pyqtSignal
 from PyQt6.QtGui import QFont, QColor
 
+from lindoma.core import audio_devices
+
 
 # ============================================
 # Voice Card Widget
@@ -363,18 +365,18 @@ class VoicePicker(QWidget):
         speed = self.preview_speed.value()
         try:
             audio = engine.speak(sample, self._current_voice_id, speed=speed)
-            self._play_wav(audio)
+            self._play_wav(audio, device=audio_devices.resolve_playback_device())
         except Exception as exc:
             print(f"Preview error: {exc}")
 
     @staticmethod
-    def _play_wav(audio: bytes):
-        """Play WAV bytes through the default output device; blocks until done."""
+    def _play_wav(audio: bytes, device: str | int | None = None):
+        """Play WAV bytes on ``device`` (None = system default); blocks until done."""
         import io
 
         import soundfile as sf
         import sounddevice as sd
 
         data, rate = sf.read(io.BytesIO(audio))
-        sd.play(data, rate)
+        sd.play(data, rate, device=device)
         sd.wait()

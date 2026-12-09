@@ -23,6 +23,7 @@ try:
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import (
         QApplication,
+        QComboBox,
         QLabel,
         QLineEdit,
         QListWidget,
@@ -32,6 +33,7 @@ try:
 except ImportError as exc:  # pragma: no cover - CI without Qt libs
     pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
 
+from lindoma.core import audio_devices  # noqa: E402
 from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE  # noqa: E402
 from lindoma.hardware import scanner  # noqa: E402
 from lindoma.ui.simple_mode import SimpleModeWindow  # noqa: E402
@@ -43,8 +45,22 @@ def app():
     yield application
 
 
+FAKE_OUTPUT_DEVICES = [
+    audio_devices.OutputDevice(index=0, name="Speakers", is_default=True),
+    audio_devices.OutputDevice(index=1, name="CABLE Input"),
+]
+
+
 @pytest.fixture()
-def window(app):
+def window(app, monkeypatch):
+    """A SimpleModeWindow with a MagicMock controller and fake audio devices."""
+    monkeypatch.setattr(audio_devices, "load_output_device", lambda path=None: "")
+    monkeypatch.setattr(
+        audio_devices, "list_output_devices", lambda *a, **k: list(FAKE_OUTPUT_DEVICES)
+    )
+    monkeypatch.setattr(
+        audio_devices, "save_output_device", lambda name, path=None: None
+    )
     controller = MagicMock()
     controller.running = False
     win = SimpleModeWindow(controller=controller)
@@ -61,6 +77,8 @@ def _widgets(win: SimpleModeWindow):
         "channel": central.findChild(QLineEdit, "channel"),
         "voice_list": central.findChild(QListWidget, "voice_list"),
         "volume": central.findChild(QSlider, "volume"),
+        "output_device": central.findChild(QComboBox, "output_device"),
+        "device_label": central.findChild(QLabel, "device_label"),
         "start_stop": central.findChild(QPushButton, "start_stop"),
         "status": central.findChild(QLabel, "status"),
         "recommendation": central.findChild(QLabel, "recommendation"),
@@ -74,6 +92,7 @@ def _counts(win: SimpleModeWindow):
         len(central.findChildren(QLineEdit)),
         len(central.findChildren(QListWidget)),
         len(central.findChildren(QSlider)),
+        len(central.findChildren(QComboBox)),
         len(central.findChildren(QPushButton)),
         len(central.findChildren(QLabel)),
     )
@@ -106,18 +125,21 @@ class TestSimpleModeWindow:
             "channel",
             "voice_list",
             "volume",
+            "output_device",
+            "device_label",
             "start_stop",
             "status",
             "recommendation",
             "calibrate",
         ):
             assert w[name] is not None, f"виджет {name} отсутствует"
-        edits, lists, sliders, buttons, labels = _counts(window)
+        edits, lists, sliders, combos, buttons, labels = _counts(window)
         assert edits == 1, "ровно одно поле канала"
         assert lists == 1, "ровно один список голосов"
         assert sliders == 1, "ровно один слайдер громкости"
+        assert combos == 1, "ровно один dropdown устройства вывода (ШАГ A1)"
         assert buttons == 2, "кнопка Старт/Стоп + кнопка Калибровать"
-        assert labels == 2, "строка статуса + строка рекомендации"
+        assert labels == 3, "строка статуса + строка рекомендации + подпись устройства"
 
     def test_calibrate_button_label(self, window):
         w = _widgets(window)
@@ -140,8 +162,45 @@ class TestSimpleModeWindow:
         start = _widgets(window)["start_stop"]
         _widgets(window)["channel"].setText("testchan")
         start.click()
-        controller.start.assert_called_once_with("testchan", DEFAULT_VOICE)
+        controller.start.assert_called_once_with("testchan", DEFAULT_VOICE, device=None)
         assert start.text() == "Стоп"
+
+    def test_output_device_dropdown_defaults_to_system_default(self, window):
+        combo = _widgets(window)["output_device"]
+        assert combo.count() >= 2, "System default + минимум одно фейковое устройство"
+        assert combo.itemText(0) == audio_devices.DEFAULT_DEVICE_LABEL
+        assert combo.currentData() is None, "по умолчанию — System default"
+
+    def test_start_passes_selected_device(self, window):
+        controller = window._test_controller
+        combo = _widgets(window)["output_device"]
+        # index 0 = System default, 1 = Speakers, 2 = CABLE Input (fake list)
+        combo.setCurrentIndex(2)
+        assert combo.currentData() == "CABLE Input"
+        _widgets(window)["channel"].setText("testchan")
+        _widgets(window)["start_stop"].click()
+        controller.start.assert_called_once_with(
+            "testchan", DEFAULT_VOICE, device="CABLE Input"
+        )
+
+    def test_device_selection_persisted_on_start(self, window, monkeypatch):
+        saved: list[str] = []
+        monkeypatch.setattr(
+            audio_devices, "save_output_device", lambda name, path=None: saved.append(name)
+        )
+        combo = _widgets(window)["output_device"]
+        combo.setCurrentIndex(2)  # CABLE Input
+        _widgets(window)["channel"].setText("testchan")
+        _widgets(window)["start_stop"].click()
+        assert saved == ["CABLE Input"], "выбор устройства сохранён при старте"
+
+    def test_device_combo_disabled_while_running(self, window):
+        combo = _widgets(window)["output_device"]
+        _widgets(window)["channel"].setText("testchan")
+        _widgets(window)["start_stop"].click()
+        assert combo.isEnabled() is False, "dropdown блокируется во время воспроизведения"
+        _widgets(window)["start_stop"].click()
+        assert combo.isEnabled() is True, "dropdown разблокируется после стопа"
 
     def test_stop_button_calls_controller_stop(self, window):
         controller = window._test_controller

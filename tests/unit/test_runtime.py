@@ -9,18 +9,21 @@ errors, handler clamping/drop-oldest, curated voice list contract.
 from __future__ import annotations
 
 import asyncio
+import sys
 import time
 from datetime import UTC, datetime
 
 import pytest
 
 from lindoma.chat.listeners import ChatMessage
+from lindoma.core import audio_devices
 from lindoma.core.runtime import (
     CURATED_VOICES,
     DEFAULT_VOICE,
     FALLBACK_VOICE,
     QUEUE_SIZE,
     SimpleModeController,
+    play_wav,
     resolve_engine_name,
     synthesize_with_fallback,
 )
@@ -503,3 +506,124 @@ class TestHandler:
         push("третье")  # queue full -> oldest ("первое") dropped
         items = [queue.get_nowait()[1] for _ in range(queue.qsize())]
         assert items == ["второе", "третье"]
+
+
+# --- Output-device routing (ШАГ A1) -----------------------------------------
+
+
+def _device_controller(played, statuses=None, devices=None, **kwargs):
+    """Controller with a 3-arg recording player and injectable device list."""
+    holder: list[FakeListener] = []
+
+    def listener_factory():
+        listener = FakeListener()
+        holder.append(listener)
+        return listener
+
+    def player(wav, volume, device):
+        played.append((wav.decode(), volume, device))
+
+    controller = SimpleModeController(
+        engines=kwargs.pop("engines", None) or {"piper": FakeEngine(), "edge": FakeEngine()},
+        listener_factory=listener_factory,
+        player=player,
+        list_devices=(devices if devices is not None else lambda: []),
+        on_status=(lambda text, kind: statuses.append((text, kind))) if statuses is not None else None,
+        join_timeout=5.0,
+        reconnect_delay=0.05,
+        **kwargs,
+    )
+    controller._listener_holder = holder  # type: ignore[attr-defined]
+    return controller
+
+
+class TestOutputDeviceRouting:
+    _DEVICES = [
+        audio_devices.OutputDevice(index=0, name="Speakers", is_default=True),
+        audio_devices.OutputDevice(index=1, name="CABLE Input"),
+    ]
+
+    def test_worker_forwards_device_to_player(self):
+        played: list = []
+        controller = _device_controller(played, devices=lambda: list(self._DEVICES))
+        controller.start("chan", DEFAULT_VOICE, device="CABLE Input")
+        listener = wait_listener(controller)
+        listener.push("user", "привет")
+        assert wait_for(lambda: len(played) >= 1, timeout=8.0), "ничего не воспроизведено"
+        controller.stop()
+        # The worker resolves the device name to its concrete index so
+        # sounddevice.play is unambiguous across host APIs (step A1).
+        assert played[0][2] == 1, "воркер передал device (индекс) в play"
+
+    def test_worker_forwards_none_for_system_default(self):
+        played: list = []
+        controller = _device_controller(played, devices=lambda: list(self._DEVICES))
+        controller.start("chan", DEFAULT_VOICE)  # no device -> system default
+        listener = wait_listener(controller)
+        listener.push("user", "привет")
+        assert wait_for(lambda: len(played) >= 1, timeout=8.0)
+        controller.stop()
+        assert played[0][2] is None, "System default -> device=None"
+
+    def test_missing_device_falls_back_to_default_with_warning(self):
+        played: list = []
+        statuses: list = []
+        controller = _device_controller(
+            played, statuses=statuses, devices=lambda: list(self._DEVICES)
+        )
+        controller.start("chan", DEFAULT_VOICE, device="Gone Device")
+        listener = wait_listener(controller)
+        listener.push("user", "привет")
+        assert wait_for(lambda: len(played) >= 1, timeout=8.0)
+        controller.stop()
+        assert played[0][2] is None, "исчезнувшее устройство -> fallback на default"
+        assert any("пропало" in text for text, _ in statuses), "предупреждение в статусе"
+
+    def test_unverifiable_device_kept_as_is(self):
+        # No enumerated devices -> selection cannot be verified, keep it.
+        played: list = []
+        controller = _device_controller(played, devices=lambda: [])
+        controller.start("chan", DEFAULT_VOICE, device="CABLE Input")
+        listener = wait_listener(controller)
+        listener.push("user", "привет")
+        assert wait_for(lambda: len(played) >= 1, timeout=8.0)
+        controller.stop()
+        assert played[0][2] == "CABLE Input", "без списка устройств выбор сохраняется"
+
+
+class TestPlayWavDevice:
+    """play_wav forwards ``device`` to sounddevice.play (mocked sounddevice)."""
+
+    def test_play_wav_passes_device_to_sd_play(self, monkeypatch):
+        import numpy as np
+        import types
+
+        played: list = []
+        fake_sd = types.ModuleType("sounddevice")
+        fake_sd.play = lambda data, rate, device=None: played.append((rate, device))
+        fake_sd.wait = lambda: None
+        fake_sf = types.ModuleType("soundfile")
+        fake_sf.read = lambda buf, dtype=None: (np.zeros(4, dtype="float32"), 22050)
+
+        monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
+        monkeypatch.setitem(sys.modules, "soundfile", fake_sf)
+
+        play_wav(b"RIFF....WAVE", volume=0.5, device="CABLE Input")
+        assert played == [(22050, "CABLE Input")], "device передан в sd.play"
+
+    def test_play_wav_default_device_is_none(self, monkeypatch):
+        import numpy as np
+        import types
+
+        played: list = []
+        fake_sd = types.ModuleType("sounddevice")
+        fake_sd.play = lambda data, rate, device=None: played.append((rate, device))
+        fake_sd.wait = lambda: None
+        fake_sf = types.ModuleType("soundfile")
+        fake_sf.read = lambda buf, dtype=None: (np.zeros(4, dtype="float32"), 22050)
+
+        monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
+        monkeypatch.setitem(sys.modules, "soundfile", fake_sf)
+
+        play_wav(b"RIFF....WAVE")  # no device -> None
+        assert played == [(22050, None)], "без device -> None"

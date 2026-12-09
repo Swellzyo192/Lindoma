@@ -165,6 +165,49 @@ pip install -e ".[dev]"
 ruff check src/
 ```
 
+## Stream audio routing
+
+Lindoma can send its TTS output to a **specific output device** instead of the
+system default, so a streamer can capture the voice in OBS separately from the
+game audio. Pick the device in the simple-mode **Output device** dropdown
+(the first entry, *System default*, keeps the OS default). The selection is
+saved to `~/.config/lindoma/settings.json` and re-applied at startup; if the
+saved device disappears, Lindoma falls back to the default and warns in the
+status line. The same device is used for voice-preview playback.
+
+Two ways to get the voice into OBS without mixing it with the game:
+
+### Option 1 — OBS Application Audio Capture (Windows, OBS 28+)
+
+No extra hardware or virtual cable needed.
+
+1. In Lindoma, choose the physical output you want the voice on (e.g. your
+   headphones) in the **Output device** dropdown.
+2. In OBS, add a source → **Application Audio Capture (BETA)**.
+3. In the source properties, set **Window** to the Lindoma window (or leave it
+   on *Capture only that window's audio* / select the Lindoma process).
+4. OBS now captures Lindoma's audio stream directly, separate from Desktop
+   Audio (the game). Keep the game on Desktop Audio and Lindoma on this source.
+
+### Option 2 — VB-Cable (virtual cable)
+
+Route the voice into a virtual cable that OBS reads as a microphone/aux input.
+
+1. Install [VB-Cable](https://vb-audio.com/Cable/) (adds *CABLE Input* and
+   *CABLE Output* devices).
+2. In Lindoma, set **Output device** to **CABLE Input** — the voice is played
+   into the virtual cable.
+3. In OBS, add a source → **Audio Input Capture** and choose **CABLE Output**.
+4. **Monitoring so you still hear it yourself:** in OBS, open
+   *Advanced Audio Properties*, find the *CABLE Output* source, and set
+   **Audio Monitoring** to *Monitor and Output* (or *Monitor Only*). Then in
+   OBS *Settings → Audio → Advanced → Monitoring Device*, pick your real
+   headphones. Without this you'd hear the voice only in the stream, not on
+   your own machine.
+
+Either way, the game audio stays on the default/desktop path and the TTS voice
+is a separate OBS source you can mix, duck, or mute independently.
+
 ## License
 
 MIT License — see [LICENSE](LICENSE) for details.

@@ -16,6 +16,7 @@ chat listener.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import io
 import threading
 import time
@@ -24,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from lindoma.chat.listeners import ChatEventListener, clamp_text
+from lindoma.core import audio_devices
 from lindoma.core.env import load_env_file
 
 DEFAULT_VOICE = "ru_RU-irina-medium"
@@ -78,8 +80,14 @@ def resolve_engine_name(voice_id: str) -> str:
     return "piper"
 
 
-def play_wav(wav_bytes: bytes, volume: float = 1.0) -> None:
-    """Decode WAV bytes and play them on the default output device (blocking)."""
+def play_wav(
+    wav_bytes: bytes, volume: float = 1.0, device: str | int | None = None
+) -> None:
+    """Decode WAV bytes and play them on ``device`` (blocking).
+
+    ``device`` is passed straight to :func:`sounddevice.play` — a device
+    name/index, or ``None`` for the system default output (step A1).
+    """
     import sounddevice as sd
     import soundfile as sf
 
@@ -88,7 +96,7 @@ def play_wav(wav_bytes: bytes, volume: float = 1.0) -> None:
         data = data.mean(axis=1)
     if volume != 1.0:
         data = data * volume
-    sd.play(data, sample_rate)
+    sd.play(data, sample_rate, device=device)
     sd.wait()
 
 
@@ -131,13 +139,14 @@ class SimpleModeController:
         engines: dict[str, Any] | None = None,
         fallback_engine: Any = None,
         listener_factory: Callable[[], Any] | None = None,
-        player: Callable[[bytes, float], None] | None = None,
+        player: Callable[..., None] | None = None,
         on_status: Callable[[str, str], None] | None = None,
         max_messages: int = 0,
         max_text: int = MAX_TEXT,
         queue_size: int = QUEUE_SIZE,
         join_timeout: float = 15.0,
         reconnect_delay: float = 2.0,
+        list_devices: Callable[[], Any] | None = None,
     ) -> None:
         self._engines = dict(engines) if engines else {}
         self._fallback_engine: Any = fallback_engine
@@ -149,6 +158,7 @@ class SimpleModeController:
         self._queue_size = queue_size
         self._join_timeout = join_timeout
         self._reconnect_delay = reconnect_delay
+        self._list_devices = list_devices or audio_devices.list_output_devices
 
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -159,6 +169,7 @@ class SimpleModeController:
         self._voice_id = DEFAULT_VOICE
         self._fallback_active = False
         self._volume = 1.0
+        self._device: str | int | None = None
         self._played = 0
         self._error: BaseException | None = None
 
@@ -181,8 +192,26 @@ class SimpleModeController:
         """Set playback volume, clamped to 0.0..1.0."""
         self._volume = max(0.0, min(1.0, float(volume)))
 
-    def start(self, channel: str, voice_id: str = DEFAULT_VOICE) -> None:
-        """Start the pipeline in a background thread. Raises on bad input."""
+    def set_device(self, device: str | int | None) -> None:
+        """Set the output device for subsequent playback (None = system default).
+
+        Accepts a device name or a concrete device index; ``start()`` resolves a
+        name to an index against the enumerated outputs before playback.
+        """
+        if device is None:
+            self._device = None
+        elif isinstance(device, int):
+            self._device = device
+        else:
+            self._device = device.strip() or None
+
+    def start(self, channel: str, voice_id: str = DEFAULT_VOICE, device: str | None = None) -> None:
+        """Start the pipeline in a background thread. Raises on bad input.
+
+        ``device`` is the output device name (or None for the system default);
+        it is resolved against the enumerated outputs and forwarded to every
+        :func:`sounddevice.play` call (step A1).
+        """
         channel = (channel or "").lstrip("#").strip()
         if not channel:
             raise ValueError("Channel is empty")
@@ -196,6 +225,7 @@ class SimpleModeController:
         self._played = 0
         self._voice_id = voice_id
         self._engine_name = resolve_engine_name(voice_id)
+        self._device = self._resolve_output_device(device)
 
         if not self._engines:
             self._engines = {"piper": _default_engine("piper")}
@@ -244,6 +274,56 @@ class SimpleModeController:
             callback(text, kind)
         except Exception:
             pass
+
+    def _resolve_output_device(self, device: str | None) -> str | int | None:
+        """Validate the selected output device; fall back to default if it vanished.
+
+        A non-empty device name that is no longer among the enumerated outputs
+        triggers a status warning and a fallback to the system default (``None``).
+        When the device is found it is resolved to a concrete device index, so
+        :func:`sounddevice.play` stays unambiguous even though the same physical
+        device is enumerated under several host APIs. If enumeration is
+        unavailable (no sounddevice / no devices), the selection is kept as-is
+        and any playback error surfaces through the worker.
+        """
+        name = (device or "").strip() or None
+        if name is None:
+            return None
+        try:
+            devices = self._list_devices()
+        except Exception:
+            devices = []
+        if not devices:
+            return name  # cannot verify — keep the selection
+        available = [d.name for d in devices]
+        resolved, found = audio_devices.resolve_device(name, available)
+        if not found:
+            self._emit(f"Устройство «{name}» пропало — воспроизвожу на default", "error")
+            return None
+        index = audio_devices.resolve_device_index(name, devices)
+        return index if index is not None else resolved
+
+    def _play_current(self, wav: bytes) -> None:
+        """Invoke the injected player, forwarding the selected output device.
+
+        Players that accept a third ``device`` argument (the default
+        :func:`play_wav`) receive it; legacy two-argument players are called
+        without it so existing injections keep working.
+        """
+        player = self._player
+        try:
+            params = list(inspect.signature(player).parameters.values())
+        except (TypeError, ValueError):
+            params = []
+        wants_device = len(params) >= 3 or any(
+            p.kind is inspect.Parameter.VAR_POSITIONAL
+            or p.kind is inspect.Parameter.VAR_KEYWORD
+            for p in params
+        )
+        if wants_device:
+            player(wav, self._volume, self._device)
+        else:
+            player(wav, self._volume)
 
     def _request_stop(self) -> None:
         stop = self._asyncio_stop
@@ -366,7 +446,7 @@ class SimpleModeController:
                 break
             self._emit(f"Синтез {time.perf_counter() - t0:.1f}s ({len(wav)} байт)", "info")
             try:
-                await asyncio.to_thread(self._player, wav, self._volume)
+                await asyncio.to_thread(self._play_current, wav)
             except Exception as exc:
                 self._error = exc
                 self._emit(f"Воспроизведение не удалось: {exc}", "error")
