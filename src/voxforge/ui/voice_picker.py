@@ -189,12 +189,13 @@ class VoicePicker(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        # Search bar
-        search = QLineEdit(self)
-        search.setObjectName("search-input")
-        search.setPlaceholderText("Поиск голосов...")
-        search.textChanged.connect(self._filter_voices)
-        layout.addWidget(search)
+        # Search bar — kept as an explicit reference so _filter_voices()
+        # never has to walk the child tree with findChild().
+        self._search_edit = QLineEdit(self)
+        self._search_edit.setObjectName("search-input")
+        self._search_edit.setPlaceholderText("Поиск голосов...")
+        self._search_edit.textChanged.connect(self._filter_voices)
+        layout.addWidget(self._search_edit)
 
         # Filters row
         filter_layout = QHBoxLayout()
@@ -287,7 +288,7 @@ class VoicePicker(QWidget):
         lang = self.lang_combo.currentText()
         source = self.source_combo.currentText()
         sort = self.sort_combo.currentText()
-        search = self.findChild(QLineEdit).text() if self.findChild(QLineEdit) else ""
+        search = self._search_edit.text()
 
         filter_ = VoiceFilter(
             language=lang if lang != "Все" else None,
