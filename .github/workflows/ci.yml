@@ -54,5 +54,21 @@ jobs:
           python -c "import PyQt6.QtCore, PyQt6.QtGui, PyQt6.QtWidgets; print('PyQt6 headless import OK (offscreen)')"
 
       # Qt tests run for real here — no --ignore, no libEGL skips.
+      # -rs prints the reason for every skip so nothing hides silently.
       - name: Run full test suite (incl. Qt, offscreen)
-        run: pytest tests/ -q
+        run: pytest tests/ -q -rs
+
+      # Explicit per-test proof for the log: the Qt suite with -v shows
+      # every Qt test by name as PASSED (the aggregate line above cannot
+      # distinguish Qt tests from the rest).
+      - name: Qt suite verbose (per-test proof)
+        run: |
+          pytest -v --tb=short \
+            tests/unit/test_app.py \
+            tests/unit/test_cli.py \
+            tests/unit/test_main_window.py \
+            tests/unit/test_queue_panel.py \
+            tests/unit/test_theme.py \
+            tests/unit/test_toast.py \
+            tests/unit/test_voice_picker.py \
+            tests/unit/test_simple_mode_window.py
