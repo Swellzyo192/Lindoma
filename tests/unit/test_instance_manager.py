@@ -4,7 +4,7 @@ import pytest
 import asyncio
 
 # Use pytest so circular imports resolve correctly
-from voxforge.tts.instance import (
+from lindoma.tts.instance import (
     TTSInstance,
     InstanceManager,
     InstanceConfig,
@@ -15,7 +15,7 @@ from voxforge.tts.instance import (
     _apply_volume,
     _mix_pcm_streams,
 )
-from voxforge.voices.model import VoiceSource
+from lindoma.voices.model import VoiceSource
 
 
 # ============================================

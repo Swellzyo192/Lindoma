@@ -3,7 +3,7 @@ requires = ["setuptools>=68.0", "wheel", "setuptools-scm"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "voxforge"
+name = "lindoma"
 version = "0.1.0"
 description = "Twitch chat-to-speech via Piper (local) or Edge TTS (cloud)."
 readme = "README.md"
@@ -43,10 +43,10 @@ elevenlabs = ["elevenlabs>=1.0.0"]
 azure = ["azure-cognitiveservices-speech>=1.37.0"]
 
 [project.scripts]
-voxforge = "voxforge.core.app:main"
+lindoma = "lindoma.core.app:main"
 
 [project.urls]
-Repository = "https://github.com/Swellzyo192/VoxForge"
+Repository = "https://github.com/Swellzyo192/Lindoma"
 
 [tool.ruff]
 target-version = "py311"
@@ -65,4 +65,4 @@ markers = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-voxforge = ["ui/*.qss", "assets/*"]
+lindoma = ["ui/*.qss", "assets/*"]

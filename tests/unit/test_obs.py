@@ -1,8 +1,8 @@
-"""Tests for voxforge.obs module."""
+"""Tests for lindoma.obs module."""
 import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock
-from voxforge.obs import (
+from lindoma.obs import (
     BROWSER_SOURCE_HTML,
     OBS_DEFAULT_PORT,
 )
@@ -17,7 +17,7 @@ class TestBrowserSourceHTML:
         assert "</html>" in BROWSER_SOURCE_HTML
 
     def test_html_contains_title(self):
-        assert "<title>VoxForge Queue</title>" in BROWSER_SOURCE_HTML
+        assert "<title>Lindoma Queue</title>" in BROWSER_SOURCE_HTML
 
     def test_html_contains_queue_styles(self):
         assert ".current" in BROWSER_SOURCE_HTML

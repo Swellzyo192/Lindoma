@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch, call as mock_call
 
 import pytest
 
-from voxforge.obs import (
+from lindoma.obs import (
     OBSEvent,
     TriggerAction,
     OBSAction,
@@ -769,7 +769,7 @@ class TestExecuteActions:
         )
         action = OBSAction(TriggerAction.SPEAK, {"text": "hello", "voice": "test", "volume": 0.8})
 
-        with patch("voxforge.obs.logging.Logger.info") as mock_info:
+        with patch("lindoma.obs.logging.Logger.info") as mock_info:
             await engine._execute_action(trigger, action)
             mock_info.assert_called()
 
@@ -785,7 +785,7 @@ class TestExecuteActions:
         )
         action = OBSAction(TriggerAction.SPEAK_TEXT, {"text": "Welcome to {scene_name}", "voice": "test"})
 
-        with patch("voxforge.obs.logging.Logger.info") as mock_info:
+        with patch("lindoma.obs.logging.Logger.info") as mock_info:
             await engine._execute_action(trigger, action)
             # Should have been called with expanded text
             mock_info.assert_called()
@@ -804,7 +804,7 @@ class TestExecuteActions:
         )
         action = OBSAction(TriggerAction.SWITCH_SCENE, {"scene": "Game"})
 
-        with patch("voxforge.obs.logging.Logger.info"):
+        with patch("lindoma.obs.logging.Logger.info"):
             await engine._execute_action(trigger, action)
         obs.switch_scene.assert_called_once_with("Game")
 
@@ -820,7 +820,7 @@ class TestExecuteActions:
         )
         action = OBSAction(TriggerAction.TOGGLE_MEDIA, {"media_name": "Music"})
 
-        with patch("voxforge.obs.logging.Logger.info"):
+        with patch("lindoma.obs.logging.Logger.info"):
             await engine._execute_action(trigger, action)
         obs.toggle_media_mute.assert_called_once_with("Music")
 
@@ -838,8 +838,8 @@ class TestExecuteActions:
             "scene": "Flash", "revert_scene": "Base", "flash_duration": 0.0
         })
 
-        with patch("voxforge.obs.logging.Logger.info"), \
-             patch("voxforge.obs.asyncio.sleep", new=AsyncMock()):
+        with patch("lindoma.obs.logging.Logger.info"), \
+             patch("lindoma.obs.asyncio.sleep", new=AsyncMock()):
             await engine._execute_action(trigger, action)
         assert obs.switch_scene.call_count == 2
 
@@ -854,7 +854,7 @@ class TestExecuteActions:
         )
         action = OBSAction(TriggerAction.CLEAR_QUEUE, {})
 
-        with patch("voxforge.obs.logging.Logger.info"):
+        with patch("lindoma.obs.logging.Logger.info"):
             await engine._execute_action(trigger, action)
         obs.switch_scene.assert_not_called()
 
@@ -869,7 +869,7 @@ class TestExecuteActions:
         )
         action = OBSAction(TriggerAction.PAUSE_QUEUE, {})
 
-        with patch("voxforge.obs.logging.Logger.info"):
+        with patch("lindoma.obs.logging.Logger.info"):
             await engine._execute_action(trigger, action)
 
     @pytest.mark.asyncio
@@ -883,7 +883,7 @@ class TestExecuteActions:
         )
         action = OBSAction(TriggerAction.RESUME_QUEUE, {})
 
-        with patch("voxforge.obs.logging.Logger.info"):
+        with patch("lindoma.obs.logging.Logger.info"):
             await engine._execute_action(trigger, action)
 
     @pytest.mark.asyncio
@@ -898,7 +898,7 @@ class TestExecuteActions:
         action = OBSAction(TriggerAction.SPEAK_TEXT, {})
 
         # No handler registered, action invalid (no text/voice) — should not crash
-        with patch("voxforge.obs.logging.Logger.info"):
+        with patch("lindoma.obs.logging.Logger.info"):
             await engine._execute_action(trigger, action)
 
 

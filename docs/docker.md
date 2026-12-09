@@ -1,4 +1,4 @@
-# VoxForge — Docker Deployment
+# Lindoma — Docker Deployment
 
 ## Quick Start
 
@@ -17,22 +17,22 @@ curl http://localhost:8080/api/health
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `VOXFORGE_PORT` | `8080` | API port |
-| `VOXFORGE_HOST` | `0.0.0.0` | Bind address |
-| `VOXFORGE_LOG_LEVEL` | `info` | Log level (debug/info/warning/error) |
+| `LINDOMA_PORT` | `8080` | API port |
+| `LINDOMA_HOST` | `0.0.0.0` | Bind address |
+| `LINDOMA_LOG_LEVEL` | `info` | Log level (debug/info/warning/error) |
 
 ## Volumes
 
 | Volume | Purpose |
 |--------|---------|
-| `voxforge-data` | Voice registry, ratings, cache |
-| `voxforge-config` | Settings, log files |
+| `lindoma-data` | Voice registry, ratings, cache |
+| `lindoma-config` | Settings, log files |
 
 ## Commands
 
 ```bash
 # View logs
-docker compose logs -f voxforge
+docker compose logs -f lindoma
 
 # Stop
 docker compose down
@@ -55,6 +55,6 @@ docker compose down -v
 ## Building Manually
 
 ```bash
-docker build -t voxforge:latest .
-docker run -p 8080:8080 voxforge:latest
+docker build -t lindoma:latest .
+docker run -p 8080:8080 lindoma:latest
 ```

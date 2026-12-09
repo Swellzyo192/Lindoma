@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QLineEdit
 if not QApplication.instance():
     _qapp = QApplication(sys.argv)
 
-from voxforge.voices.model import Voice, VoiceSource, VoiceQuality, VoiceGender
+from lindoma.voices.model import Voice, VoiceSource, VoiceQuality, VoiceGender
 
 
 def _voice(**kw):
@@ -36,62 +36,62 @@ def _voice(**kw):
 
 class TestVoiceCardCreation:
     def test_card_creation(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice(id="v1", language="ru", language_name="Русский"))
         assert isinstance(card, QtWidget)
         assert card.height() == 56
 
     def test_card_has_icon_label(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice())
         assert hasattr(card, "_icon_label")
 
     def test_card_has_select_icon(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice())
         assert hasattr(card, "_select_icon")
 
     def test_card_icon_color_edge(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice())
         assert card._icon_color == "#0078d4"
 
     def test_card_icon_color_piper(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice(source=VoiceSource.PIPER))
         assert card._icon_color == "#2ecc71"
 
     def test_card_icon_color_kokoro(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice(source=VoiceSource.KOKORO))
         assert card._icon_color == "#e74c3c"
 
     def test_card_badge_color(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice())
         assert card._badge_color == "#0078d4"
 
     def test_card_not_selected_default(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice())
         assert card._selected is False
 
     def test_card_default_not_selected(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice())
         assert card._select_icon.text() == "\u25c7"
 
 
 class TestVoiceCardSelection:
     def test_set_selected_true(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice())
         card.set_selected(True)
         assert card._selected is True
         assert card._select_icon.text() == "\u25c6"
 
     def test_set_selected_false(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice())
         card.set_selected(True)
         card.set_selected(False)
@@ -99,7 +99,7 @@ class TestVoiceCardSelection:
         assert card._select_icon.text() == "\u25c7"
 
     def test_selected_changes_icon_color(self):
-        from voxforge.ui.voice_picker import VoiceCard
+        from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice())
         card.set_selected(True)
         assert "0078d4" in card._select_icon.styleSheet()
@@ -123,45 +123,45 @@ def mock_registry():
 
 class TestVoicePickerInit:
     def test_picker_creation(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         assert VoicePicker(mock_registry) is not None
 
     def test_picker_has_search_input(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         assert picker.findChild(QLineEdit, "search-input") is not None
 
     def test_search_placeholder_text(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         search = picker.findChild(QLineEdit, "search-input")
         assert "Поиск" in search.placeholderText()
 
     def test_picker_has_lang_combo(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         assert hasattr(VoicePicker(mock_registry), "lang_combo")
 
     def test_picker_has_source_combo(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         assert hasattr(VoicePicker(mock_registry), "source_combo")
 
     def test_lang_combo_has_all_option(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         assert picker.lang_combo.itemText(0) == "Все"
 
     def test_lang_combo_has_languages(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         assert picker.lang_combo.count() >= 2
 
     def test_source_combo_has_all(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         assert picker.source_combo.itemText(0) == "Все"
 
     def test_sort_combo_options(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         texts = [picker.sort_combo.itemText(i) for i in range(picker.sort_combo.count())]
         assert "Популярность" in texts
@@ -169,19 +169,19 @@ class TestVoicePickerInit:
         assert "Имя" in texts
 
     def test_picker_has_list_widget(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         assert hasattr(VoicePicker(mock_registry), "_list_widget")
 
     def test_picker_has_preview_btn(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         assert hasattr(VoicePicker(mock_registry), "preview_btn")
 
     def test_picker_has_speed_spin(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         assert hasattr(VoicePicker(mock_registry), "preview_speed")
 
     def test_speed_spin_range(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         assert picker.preview_speed.minimum() == 0.5
         assert picker.preview_speed.maximum() == 2.0
@@ -190,19 +190,19 @@ class TestVoicePickerInit:
 
 class TestVoicePickerFiltering:
     def test_filter_voices_calls_registry_filter(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         picker._filter_voices()
         mock_registry.filter_voices.assert_called()
 
     def test_filter_populates_list(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         picker._filter_voices()
         assert picker._list_widget.count() >= 1
 
     def test_empty_filter_shows_nothing(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         mock_registry.filter_voices.return_value = []
         picker = VoicePicker(mock_registry)
         picker._filter_voices()
@@ -211,7 +211,7 @@ class TestVoicePickerFiltering:
 
 class TestVoicePickerSelection:
     def test_select_voice_sets_current(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         picker._current_voice_id = None
         emitted = []
@@ -221,7 +221,7 @@ class TestVoicePickerSelection:
         assert picker._current_voice_id == "vid"
 
     def test_select_voice_emits_signal(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         emitted = []
         picker.selectionChanged = type('Sig', (), {'emit': lambda s, v: emitted.append(v)})()
@@ -231,5 +231,5 @@ class TestVoicePickerSelection:
         assert emitted[0] == "vid-123"
 
     def test_current_voice_id_starts_none(self, mock_registry):
-        from voxforge.ui.voice_picker import VoicePicker
+        from lindoma.ui.voice_picker import VoicePicker
         assert VoicePicker(mock_registry)._current_voice_id is None

@@ -1,4 +1,4 @@
-"""Tests for voxforge/ui/app.py"""
+"""Tests for lindoma/ui/app.py"""
 
 import json
 from pathlib import Path
@@ -12,14 +12,14 @@ class TestDownloadWorker:
     """Test DownloadWorker thread."""
 
     def test_worker_init(self):
-        from voxforge.ui.app import DownloadWorker
+        from lindoma.ui.app import DownloadWorker
         worker = DownloadWorker("http://example.com/file.bin", Path("/tmp/dest.bin"))
         assert worker.url == "http://example.com/file.bin"
         assert worker.dest == Path("/tmp/dest.bin")
 
     def test_worker_cancel_flag(self):
         """Test that cancel method sets the flag."""
-        from voxforge.ui.app import DownloadWorker
+        from lindoma.ui.app import DownloadWorker
         worker = DownloadWorker("http://example.com/file.bin", Path("/tmp/dest.bin"))
         assert worker._cancelled is False
         worker.cancel()
@@ -30,10 +30,10 @@ class TestModelManagerDialog:
     """Test ModelManagerDialog."""
 
     def test_dialog_class_exists(self):
-        from voxforge.ui.app import ModelManagerDialog
-        from voxforge.portable import VoxForgePaths
+        from lindoma.ui.app import ModelManagerDialog
+        from lindoma.portable import LindomaPaths
 
-        paths = VoxForgePaths()
+        paths = LindomaPaths()
         assert paths.models_dir.exists()
         # Dialog creation requires QApplication; just verify the class
         assert hasattr(ModelManagerDialog, "_load_models")
@@ -42,17 +42,17 @@ class TestModelManagerDialog:
         assert hasattr(ModelManagerDialog, "_on_finished")
 
 
-class TestVoxForgeApp:
-    """Test VoxForgeApp entry point."""
+class TestLindomaApp:
+    """Test LindomaApp entry point."""
 
     def test_app_import(self):
-        from voxforge.ui.app import VoxForgeApp
-        assert VoxForgeApp is not None
+        from lindoma.ui.app import LindomaApp
+        assert LindomaApp is not None
 
     def test_app_has_setup(self):
-        from voxforge.ui.app import VoxForgeApp
-        assert hasattr(VoxForgeApp, "_setup")
-        assert hasattr(VoxForgeApp, "_show_critical_error")
+        from lindoma.ui.app import LindomaApp
+        assert hasattr(LindomaApp, "_setup")
+        assert hasattr(LindomaApp, "_show_critical_error")
 
 
 class TestAppIntegration:
@@ -60,20 +60,20 @@ class TestAppIntegration:
 
     def test_portable_paths_with_app(self):
         """Test that paths work correctly in app context."""
-        from voxforge.portable import VoxForgePaths
-        from voxforge.ui.app import VoxForgeApp
+        from lindoma.portable import LindomaPaths
+        from lindoma.ui.app import LindomaApp
 
-        paths = VoxForgePaths()
+        paths = LindomaPaths()
         assert paths.models_dir.exists()
         assert paths.cache_dir.exists()
         assert paths.config_dir.exists()
 
     def test_model_manager_dialog_has_core_models_method(self):
         """Test that dialog class can load models."""
-        from voxforge.ui.app import ModelManagerDialog
-        from voxforge.portable import VoxForgePaths, CORE_MODELS, register_core_models, ModelManager
+        from lindoma.ui.app import ModelManagerDialog
+        from lindoma.portable import LindomaPaths, CORE_MODELS, register_core_models, ModelManager
 
-        paths = VoxForgePaths()
+        paths = LindomaPaths()
         manager = ModelManager(paths)
         register_core_models(manager)
         models = manager.list_models()
@@ -81,10 +81,10 @@ class TestAppIntegration:
 
     def test_dialog_model_installation_status(self):
         """Test that installed models are marked correctly."""
-        from voxforge.ui.app import ModelManagerDialog
-        from voxforge.portable import VoxForgePaths, ModelManager, register_core_models
+        from lindoma.ui.app import ModelManagerDialog
+        from lindoma.portable import LindomaPaths, ModelManager, register_core_models
 
-        paths = VoxForgePaths()
+        paths = LindomaPaths()
         manager = ModelManager(paths)
         register_core_models(manager)
 

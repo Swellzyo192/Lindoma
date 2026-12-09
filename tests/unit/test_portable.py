@@ -1,12 +1,12 @@
-"""Tests for voxforge.portable module."""
+"""Tests for lindoma.portable module."""
 import pytest
 import json
 import tempfile
 from pathlib import Path
 
-from voxforge.portable import (
-    VoxForgePaths,
-    VoxForgeSettings,
+from lindoma.portable import (
+    LindomaPaths,
+    LindomaSettings,
     ModelInfo,
     ModelType,
     ModelManager,
@@ -17,39 +17,39 @@ from voxforge.portable import (
 )
 
 
-# ─── VoxForgePaths ─────────────────────────────────────────────
+# ─── LindomaPaths ─────────────────────────────────────────────
 
 
-class TestVoxForgePaths:
+class TestLindomaPaths:
     def test_creates_all_dirs(self, tmp_path):
-        root = tmp_path / "VoxForge-Portable"
-        paths = VoxForgePaths(app_root=root)
+        root = tmp_path / "Lindoma-Portable"
+        paths = LindomaPaths(app_root=root)
         for d in ("vendor", "bin", "models", "cache", "config", "logs"):
             assert (root / d).is_dir()
 
     def test_config_file_path(self, tmp_path):
-        paths = VoxForgePaths(app_root=tmp_path / "Vf")
+        paths = LindomaPaths(app_root=tmp_path / "Vf")
         assert "settings.json" in paths.config_file.name
 
     def test_models_manifest_path(self, tmp_path):
-        paths = VoxForgePaths(app_root=tmp_path / "Vf")
+        paths = LindomaPaths(app_root=tmp_path / "Vf")
         assert "manifest.json" in paths.models_manifest.name
 
     def test_portable_detection(self, tmp_path):
-        paths = VoxForgePaths(app_root=tmp_path / "VoxForge-Portable")
+        paths = LindomaPaths(app_root=tmp_path / "Lindoma-Portable")
         assert paths.portable is True
 
     def test_non_portable_detection(self, tmp_path):
-        paths = VoxForgePaths(app_root=tmp_path / "usr" / "local" / "VoxForge")
+        paths = LindomaPaths(app_root=tmp_path / "usr" / "local" / "Lindoma")
         assert paths.portable is False
 
 
-# ─── VoxForgeSettings ──────────────────────────────────────────
+# ─── LindomaSettings ──────────────────────────────────────────
 
 
-class TestVoxForgeSettings:
+class TestLindomaSettings:
     def test_defaults(self):
-        s = VoxForgeSettings()
+        s = LindomaSettings()
         assert s.edge_tts_enabled is True
         assert s.piper_enabled is True
         assert s.kokoro_enabled is True
@@ -60,13 +60,13 @@ class TestVoxForgeSettings:
         assert s.obs_port == 4455
 
     def test_custom_values(self):
-        s = VoxForgeSettings(
+        s = LindomaSettings(
             obs_enabled=True,
             obs_host="192.168.1.100",
             obs_port=9999,
             obs_password="secret",
             obs_scene="Stream",
-            obs_browser_source="VoxForge Live",
+            obs_browser_source="Lindoma Live",
         )
         assert s.obs_enabled is True
         assert s.obs_host == "192.168.1.100"
@@ -75,7 +75,7 @@ class TestVoxForgeSettings:
         assert s.obs_scene == "Stream"
 
     def test_save_load_roundtrip(self, tmp_path):
-        original = VoxForgeSettings(
+        original = LindomaSettings(
             obs_enabled=True,
             obs_host="10.0.0.5",
             obs_port=8888,
@@ -84,7 +84,7 @@ class TestVoxForgeSettings:
         )
         path = tmp_path / "settings.json"
         original.save(path)
-        loaded = VoxForgeSettings.load(path)
+        loaded = LindomaSettings.load(path)
         assert loaded.obs_enabled == original.obs_enabled
         assert loaded.obs_host == original.obs_host
         assert loaded.obs_port == original.obs_port
@@ -93,11 +93,11 @@ class TestVoxForgeSettings:
 
     def test_load_missing_file_returns_defaults(self, tmp_path):
         path = tmp_path / "nonexistent.json"
-        s = VoxForgeSettings.load(path)
+        s = LindomaSettings.load(path)
         assert s.edge_tts_enabled is True
 
     def test_save_creates_parent_dirs(self, tmp_path):
-        s = VoxForgeSettings()
+        s = LindomaSettings()
         deep_path = tmp_path / "a" / "b" / "c" / "settings.json"
         s.save(deep_path)
         assert deep_path.exists()
@@ -109,7 +109,7 @@ class TestVoxForgeSettings:
 class TestModelManager:
     def setup_method(self):
         self.tmpdir = Path(tempfile.mkdtemp())
-        self.paths = VoxForgePaths(app_root=self.tmpdir)
+        self.paths = LindomaPaths(app_root=self.tmpdir)
         self.manager = ModelManager(self.paths)
 
     def test_register_and_get_model(self):
@@ -172,13 +172,13 @@ class TestModelManager:
 
 class TestDependencyChecker:
     def test_check_all_returns_results(self, tmp_path):
-        paths = VoxForgePaths(app_root=tmp_path)
+        paths = LindomaPaths(app_root=tmp_path)
         checker = DependencyChecker(paths)
         results = checker.check_all()
         assert len(results) > 0
 
     def test_all_results_have_name_and_status(self, tmp_path):
-        paths = VoxForgePaths(app_root=tmp_path)
+        paths = LindomaPaths(app_root=tmp_path)
         checker = DependencyChecker(paths)
         results = checker.check_all()
         for r in results:
@@ -198,15 +198,15 @@ class TestDependencyChecker:
             return real_import(name, *args, **kwargs)
 
         monkeypatch.setattr(builtins, "__import__", fake_import)
-        checker = DependencyChecker(VoxForgePaths(app_root=tmp_path))
+        checker = DependencyChecker(LindomaPaths(app_root=tmp_path))
         results = checker.check_python_packages()
         sd = next(r for r in results if r.name == "sounddevice")
         assert sd.status == DependencyStatus.MISSING
         assert "failed to initialize" in sd.message
 
     def test_portable_paths_check(self, tmp_path):
-        paths = VoxForgePaths(app_root=tmp_path)
-        # All dirs created by VoxForgePaths
+        paths = LindomaPaths(app_root=tmp_path)
+        # All dirs created by LindomaPaths
         checker = DependencyChecker(paths)
         results = checker.check_portable_paths()
         for r in results:
@@ -219,8 +219,8 @@ class TestDependencyChecker:
         (root / "vendor").mkdir()
         (root / "bin").mkdir()
         # cache/config/logs not created yet
-        paths = VoxForgePaths(app_root=root)
-        # VoxForgePaths auto-creates all dirs, checker should see them all OK
+        paths = LindomaPaths(app_root=root)
+        # LindomaPaths auto-creates all dirs, checker should see them all OK
         checker = DependencyChecker(paths)
         results = checker.check_portable_paths()
         for r in results:
@@ -256,7 +256,7 @@ class TestPortableIntegration:
 
     def test_full_workflow(self, tmp_path):
         """Register models -> save manifest -> load manifest."""
-        paths = VoxForgePaths(app_root=tmp_path / "Vf")
+        paths = LindomaPaths(app_root=tmp_path / "Vf")
         manager = ModelManager(paths)
 
         # Register core models
@@ -265,9 +265,9 @@ class TestPortableIntegration:
         assert len(models) == len(CORE_MODELS)
 
         # Save settings
-        settings = VoxForgeSettings(obs_enabled=True)
+        settings = LindomaSettings(obs_enabled=True)
         settings.save(paths.config_file)
 
         # Load settings
-        loaded = VoxForgeSettings.load(paths.config_file)
+        loaded = LindomaSettings.load(paths.config_file)
         assert loaded.obs_enabled is True

@@ -3,7 +3,7 @@
 import sys
 import pytest
 from unittest.mock import patch, MagicMock
-from voxforge.hardware.scanner import (
+from lindoma.hardware.scanner import (
     HardwareProfile,
     SystemInfo,
     HardwareScanner,

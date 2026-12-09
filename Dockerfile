@@ -1,5 +1,5 @@
 # ============================================
-# VoxForge — Docker multi-stage build
+# Lindoma — Docker multi-stage build
 # ============================================
 
 # ── Stage 1: Build ──────────────────────────
@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml ./
-COPY src/ voxforge/
+COPY src/ lindoma/
 
 # Install deps (cached layer)
 RUN pip install --no-cache-dir --prefix=/install -e .
@@ -33,31 +33,31 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /install /usr/local
 
 # Create non-root user
-RUN useradd -m -s /bin/bash voxforge
+RUN useradd -m -s /bin/bash lindoma
 
 # Config dir
-RUN mkdir -p /etc/voxforge /var/lib/voxforge
-RUN chown -R voxforge:voxforge /etc/voxforge /var/lib/voxforge
+RUN mkdir -p /etc/lindoma /var/lib/lindoma
+RUN chown -R lindoma:lindoma /etc/lindoma /var/lib/lindoma
 
-WORKDIR /home/voxforge
+WORKDIR /home/lindoma
 
 # Default env
-ENV VOXFORGE_PORT=8080 \
-    VOXFORGE_HOST=0.0.0.0 \
-    VOXFORGE_LOG_LEVEL=info \
-    VOXFORGE_CONFIG_DIR=/etc/voxforge \
-    VOXFORGE_DATA_DIR=/var/lib/voxforge \
+ENV LINDOMA_PORT=8080 \
+    LINDOMA_HOST=0.0.0.0 \
+    LINDOMA_LOG_LEVEL=info \
+    LINDOMA_CONFIG_DIR=/etc/lindoma \
+    LINDOMA_DATA_DIR=/var/lib/lindoma \
     PYTHONUNBUFFERED=1
 
 # Healthcheck
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
-    CMD python -c "import httpx; httpx.get('http://localhost:${VOXFORGE_PORT}/api/health')" || exit 1
+    CMD python -c "import httpx; httpx.get('http://localhost:${LINDOMA_PORT}/api/health')" || exit 1
 
 # Switch to non-root
-USER voxforge
+USER lindoma
 
 # Expose API
-EXPOSE ${VOXFORGE_PORT}
+EXPOSE ${LINDOMA_PORT}
 
 # Run the server
-CMD ["python", "-m", "voxforge.core.server"]
+CMD ["python", "-m", "lindoma.core.server"]

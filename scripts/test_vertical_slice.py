@@ -23,9 +23,9 @@ from pathlib import Path
 # Позволять запускать скрипт из checkout без установки пакета.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from voxforge.tts.piper_engine import PiperEngine  # noqa: E402
+from lindoma.tts.piper_engine import PiperEngine  # noqa: E402
 
-TEST_TEXT = "Привет, это тест вертикального среза VoxForge"
+TEST_TEXT = "Привет, это тест вертикального среза Lindoma"
 
 
 def pick_voice(engine: PiperEngine) -> str:
@@ -68,7 +68,7 @@ def main() -> int:
             f"{wav.getnchannels()} кан., {wav.getsampwidth() * 8} бит"
         )
 
-    out_path = Path(tempfile.gettempdir()) / "voxforge_vertical_slice.wav"
+    out_path = Path(tempfile.gettempdir()) / "lindoma_vertical_slice.wav"
     out_path.write_bytes(wav_bytes)
     print(f"Файл сохранён: {out_path}")
 

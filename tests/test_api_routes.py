@@ -1,7 +1,7 @@
 """Comprehensive tests for APIServer HTTP routes (Block 2)."""
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from voxforge.tts import InstanceState
+from lindoma.tts import InstanceState
 
 
 # ============================================================

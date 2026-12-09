@@ -1,4 +1,4 @@
-"""Tests for the VoxForge Plugin System."""
+"""Tests for the Lindoma Plugin System."""
 
 from __future__ import annotations
 
@@ -9,14 +9,14 @@ import pytest
 from pathlib import Path
 import json
 
-from voxforge.plugins.base import (
+from lindoma.plugins.base import (
     Plugin,
     PluginConfig,
     PluginState,
     PluginStatus,
     PluginMetadata,
 )
-from voxforge.plugins.hooks import (
+from lindoma.plugins.hooks import (
     Hook,
     HookType,
     HookResult,
@@ -26,8 +26,8 @@ from voxforge.plugins.hooks import (
     call_hooks,
     call_hooks_async,
 )
-from voxforge.plugins.loader import PluginLoader
-from voxforge.plugins.registry import PluginRegistry
+from lindoma.plugins.loader import PluginLoader
+from lindoma.plugins.registry import PluginRegistry
 
 
 # ==================== PluginMetadata ====================
@@ -206,7 +206,7 @@ class TestHookCallback:
 class TestHookRegistry:
     def setup_method(self):
         # Clear global registry
-        from voxforge.plugins import hooks
+        from lindoma.plugins import hooks
         hooks._hook_registry.clear()
 
     def test_register_and_call(self):
@@ -291,7 +291,7 @@ class TestPluginLoader:
                 "version": "2.0.0",
                 "description": "A test plugin",
                 "author": "Test Author",
-                "entry_point": "voxforge.plugins.test",
+                "entry_point": "lindoma.plugins.test",
             }
             (plugin_dir / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
             loader = PluginLoader(search_dirs=[tmpdir])
@@ -504,7 +504,7 @@ class TestPluginIntegration:
             registry.register_hook("hu", HookType.PRE_SPEAK, lambda ctx: None)
             registry.disable("hu")
             # Hook should be removed; check only for hu's hooks
-            from voxforge.plugins import hooks
+            from lindoma.plugins import hooks
             hooks_results = hooks.call_hooks(
                 HookType.PRE_SPEAK,
                 HookContext(hook_type=HookType.PRE_SPEAK),

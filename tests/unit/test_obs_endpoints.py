@@ -3,8 +3,8 @@ import pytest
 import json
 from fastapi.testclient import TestClient
 
-from voxforge.core.server import APIServer
-from voxforge.voices.registry import VoiceRegistry
+from lindoma.core.server import APIServer
+from lindoma.voices.registry import VoiceRegistry
 from pathlib import Path
 
 

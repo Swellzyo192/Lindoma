@@ -32,9 +32,9 @@ try:
 except ImportError as exc:  # pragma: no cover - CI without Qt libs
     pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
 
-from voxforge.core.runtime import CURATED_VOICES, DEFAULT_VOICE  # noqa: E402
-from voxforge.hardware import scanner  # noqa: E402
-from voxforge.ui.simple_mode import SimpleModeWindow  # noqa: E402
+from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE  # noqa: E402
+from lindoma.hardware import scanner  # noqa: E402
+from lindoma.ui.simple_mode import SimpleModeWindow  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -97,7 +97,7 @@ class _FakeCal:
 
 class TestSimpleModeWindow:
     def test_window_creates(self, window):
-        assert window.windowTitle() == "VoxForge — простой режим"
+        assert window.windowTitle() == "Lindoma — простой режим"
         assert window.isVisible() is False  # shown by the caller, not by __init__
 
     def test_widget_set_step8(self, window):

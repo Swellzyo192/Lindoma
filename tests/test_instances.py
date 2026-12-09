@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 # Load instance.py directly to avoid circular import via tts/__init__.py
 import importlib.util
 _spec = importlib.util.spec_from_file_location(
-    "voxforge.tts.instance",
-    str(Path(__file__).parent.parent / "src" / "voxforge" / "tts" / "instance.py"),
+    "lindoma.tts.instance",
+    str(Path(__file__).parent.parent / "src" / "lindoma" / "tts" / "instance.py"),
 )
 _instance_mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_instance_mod)
@@ -23,7 +23,7 @@ TTSInstance = _instance_mod.TTSInstance
 InstanceManager = _instance_mod.InstanceManager
 
 # voices/model.py has no circular deps — safe import
-from voxforge.voices.model import VoiceSource
+from lindoma.voices.model import VoiceSource
 
 
 # ========== InstancePriority ==========

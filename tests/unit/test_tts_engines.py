@@ -7,8 +7,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import pytest
 from unittest.mock import patch, MagicMock
-from voxforge.tts.base import BaseEngine, TTSEngine
-from voxforge.voices.model import (
+from lindoma.tts.base import BaseEngine, TTSEngine
+from lindoma.voices.model import (
     Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
 )
 
@@ -18,17 +18,17 @@ class TestTTSEngineProtocol:
     """TTSEngine protocol should match all three engines."""
 
     def test_protocol_matches_edge(self):
-        from voxforge.tts.edge_engine import EdgeTTSEngine
+        from lindoma.tts.edge_engine import EdgeTTSEngine
         engine = EdgeTTSEngine()
         assert isinstance(engine, TTSEngine)
 
     def test_protocol_matches_kokoro(self):
-        from voxforge.tts.kokoro_engine import KokoroEngine
+        from lindoma.tts.kokoro_engine import KokoroEngine
         engine = KokoroEngine()
         assert isinstance(engine, TTSEngine)
 
     def test_protocol_matches_piper(self):
-        from voxforge.tts.piper_engine import PiperEngine
+        from lindoma.tts.piper_engine import PiperEngine
         engine = PiperEngine()
         assert isinstance(engine, TTSEngine)
 
@@ -37,27 +37,27 @@ class TestTTSEngineProtocol:
 class TestBaseEngineDefaults:
     def test_cloud_engine_default_cpu_impact(self):
         """Cloud engines default to 'none' CPU impact."""
-        from voxforge.tts.edge_engine import EdgeTTSEngine
+        from lindoma.tts.edge_engine import EdgeTTSEngine
         engine = EdgeTTSEngine()
         assert engine.cpu_impact == "none"
 
     def test_cloud_engine_default_ram_impact(self):
         """Cloud engines default to 10 MB RAM impact."""
-        from voxforge.tts.edge_engine import EdgeTTSEngine
+        from lindoma.tts.edge_engine import EdgeTTSEngine
         engine = EdgeTTSEngine()
         assert engine.ram_impact_mb == 10
 
     def test_local_engine_default_cpu_impact(self):
         """Local engines default to 'medium' CPU impact via base."""
-        from voxforge.tts.kokoro_engine import KokoroEngine
+        from lindoma.tts.kokoro_engine import KokoroEngine
         engine = KokoroEngine()
         assert engine.cpu_impact == "medium"
 
     def test_local_engine_default_ram_impact(self):
         """Base default is 100 MB RAM (both Piper and Kokoro override)."""
         # Piper overrides to 200, Kokoro to 800 — base default is 100
-        from voxforge.tts.piper_engine import PiperEngine
-        from voxforge.tts.kokoro_engine import KokoroEngine
+        from lindoma.tts.piper_engine import PiperEngine
+        from lindoma.tts.kokoro_engine import KokoroEngine
         assert PiperEngine().ram_impact_mb == 200
         assert KokoroEngine().ram_impact_mb == 800
 
@@ -68,7 +68,7 @@ class TestEdgeTTSEngine:
 
     @pytest.fixture
     def edge_mod(self):
-        import voxforge.tts.edge_engine as mod
+        import lindoma.tts.edge_engine as mod
         return mod
 
     @pytest.fixture
@@ -172,11 +172,11 @@ class TestEdgeTTSEngine:
         (2.0, "+100%"),
     ])
     def test_format_rate(self, speed, expected):
-        from voxforge.tts.edge_engine import EdgeTTSEngine
+        from lindoma.tts.edge_engine import EdgeTTSEngine
         assert EdgeTTSEngine._format_rate(speed) == expected
 
     def test_mp3_to_wav_rejects_garbage(self):
-        from voxforge.tts.edge_engine import EdgeTTSEngine
+        from lindoma.tts.edge_engine import EdgeTTSEngine
         with pytest.raises(RuntimeError, match="decode"):
             EdgeTTSEngine._mp3_to_wav(b"not-an-mp3")
 
@@ -184,7 +184,7 @@ class TestEdgeTTSEngine:
         import io
         import wave
         import numpy as np
-        from voxforge.tts.edge_engine import EdgeTTSEngine
+        from lindoma.tts.edge_engine import EdgeTTSEngine
         monkeypatch.setattr(
             "soundfile.read",
             lambda source: (np.zeros(24000, dtype=np.float32), 24000),
@@ -233,7 +233,7 @@ class TestEdgeTTSEngine:
         ("de-DE-FlorianMultilingualNeural", ["Florian", "de-DE"]),
     ])
     def test_format_name(self, voice_id, expected_parts):
-        from voxforge.tts.edge_engine import EdgeTTSEngine
+        from lindoma.tts.edge_engine import EdgeTTSEngine
         name = EdgeTTSEngine._format_name(voice_id)
         assert expected_parts[0] in name
         assert expected_parts[1] in name
@@ -245,7 +245,7 @@ class TestEdgeTTSEngine:
         ("invalid", None),
     ])
     def test_extract_accent(self, voice_id, expected_accent):
-        from voxforge.tts.edge_engine import EdgeTTSEngine
+        from lindoma.tts.edge_engine import EdgeTTSEngine
         assert EdgeTTSEngine._extract_accent(voice_id) == expected_accent
 
     @pytest.mark.parametrize("lang,expected_name", [
@@ -256,7 +256,7 @@ class TestEdgeTTSEngine:
         ("es", "Español"),
     ])
     def test_get_language_name(self, lang, expected_name):
-        from voxforge.tts.edge_engine import EdgeTTSEngine
+        from lindoma.tts.edge_engine import EdgeTTSEngine
         assert EdgeTTSEngine._get_language_name(lang) == expected_name
 
     @pytest.mark.parametrize("voice_id,lang,expected_tags", [
@@ -265,7 +265,7 @@ class TestEdgeTTSEngine:
         ("ru-RU-SvetlanaNeural", "ru", []),
     ])
     def test_guess_tags(self, voice_id, lang, expected_tags):
-        from voxforge.tts.edge_engine import EdgeTTSEngine
+        from lindoma.tts.edge_engine import EdgeTTSEngine
         assert EdgeTTSEngine._guess_tags(voice_id, lang) == expected_tags
 
 
@@ -275,7 +275,7 @@ class TestKokoroEngine:
 
     @pytest.fixture
     def engine(self):
-        from voxforge.tts.kokoro_engine import KokoroEngine
+        from lindoma.tts.kokoro_engine import KokoroEngine
         return KokoroEngine()
 
     def test_engine_id(self, engine):
@@ -294,7 +294,7 @@ class TestKokoroEngine:
         assert engine.ram_impact_mb == 800
 
     def test_list_voices_count(self, engine):
-        from voxforge.tts.kokoro_engine import KOKORO_VOICES
+        from lindoma.tts.kokoro_engine import KOKORO_VOICES
         voices = engine.list_voices()
         assert len(voices) == len(KOKORO_VOICES)
 
@@ -327,25 +327,25 @@ class TestKokoroEngine:
         assert v.tags == expected_tags
 
     def test_custom_cache_dir(self):
-        from voxforge.tts.kokoro_engine import KokoroEngine
-        cache = Path("/tmp/voxforge_test_kokoro")
+        from lindoma.tts.kokoro_engine import KokoroEngine
+        cache = Path("/tmp/lindoma_test_kokoro")
         engine = KokoroEngine(cache_dir=cache)
         assert engine._cache_dir == cache
 
     @patch.object(Path, "exists")
     def test_is_model_downloaded_true(self, mock_exists):
-        from voxforge.tts.kokoro_engine import KokoroEngine
+        from lindoma.tts.kokoro_engine import KokoroEngine
         mock_exists.return_value = True
-        engine = KokoroEngine(cache_dir="/tmp/voxforge_test")
+        engine = KokoroEngine(cache_dir="/tmp/lindoma_test")
         with patch.object(Path, "exists", mock_exists):
             # Override both model and voices path checks
             pass
 
     @patch("pathlib.Path.exists")
     def test_is_model_downloaded_false(self, mock_exists):
-        from voxforge.tts.kokoro_engine import KokoroEngine
+        from lindoma.tts.kokoro_engine import KokoroEngine
         mock_exists.return_value = False
-        engine = KokoroEngine(cache_dir="/tmp/voxforge_test")
+        engine = KokoroEngine(cache_dir="/tmp/lindoma_test")
         assert engine._is_model_downloaded("af") is False
 
 
@@ -355,7 +355,7 @@ class TestPiperEngine:
 
     @pytest.fixture
     def engine(self):
-        from voxforge.tts.piper_engine import PiperEngine
+        from lindoma.tts.piper_engine import PiperEngine
         return PiperEngine()
 
     def test_engine_id(self, engine):
@@ -374,7 +374,7 @@ class TestPiperEngine:
         assert engine.ram_impact_mb == 200
 
     def test_list_voices_count(self, engine):
-        from voxforge.tts.piper_engine import PIPER_VOICES
+        from lindoma.tts.piper_engine import PIPER_VOICES
         voices = engine.list_voices()
         assert len(voices) == len(PIPER_VOICES)
 
@@ -402,14 +402,14 @@ class TestPiperEngine:
 
     @patch("pathlib.Path.exists")
     def test_is_model_downloaded_false(self, mock_exists):
-        from voxforge.tts.piper_engine import PiperEngine
+        from lindoma.tts.piper_engine import PiperEngine
         mock_exists.return_value = False
-        engine = PiperEngine(cache_dir="/tmp/voxforge_test")
+        engine = PiperEngine(cache_dir="/tmp/lindoma_test")
         assert engine._is_model_downloaded("en_US-lessac_male") is False
 
     def test_custom_cache_dir(self):
-        from voxforge.tts.piper_engine import PiperEngine
-        cache = Path("/tmp/voxforge_test_piper")
+        from lindoma.tts.piper_engine import PiperEngine
+        cache = Path("/tmp/lindoma_test_piper")
         engine = PiperEngine(cache_dir=cache)
         assert engine._cache_dir == cache
 

@@ -53,9 +53,9 @@ build/
 .pytest_cache/
 .ruff_cache/
 
-# VoxForge specific
-.config/voxforge/
-.cache/voxforge/
+# Lindoma specific
+.config/lindoma/
+.cache/lindoma/
 *.log
 *.db
 

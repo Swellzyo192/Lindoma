@@ -4,13 +4,13 @@ Step 3 (B4) needs a Twitch user access token. Instead of manual token
 pasting, this script uses the Device Code Flow built into twitchio 3.3.2
 (`OAuth.device_code_flow` / `OAuth.device_code_authorization`):
 
-  1. resolves the Client ID (--client-id, VOXFORGE_TWITCH_CLIENT_ID, or one
+  1. resolves the Client ID (--client-id, LINDOMA_TWITCH_CLIENT_ID, or one
      interactive prompt);
   2. requests a device code from Twitch and prints the activation URL plus
      the user code;
   3. polls until the user clicks "Authorize" in the browser (twitchio polls
      internally; we only add an overall timeout);
-  4. writes VOXFORGE_TWITCH_CLIENT_ID / VOXFORGE_TWITCH_TOKEN into the
+  4. writes LINDOMA_TWITCH_CLIENT_ID / LINDOMA_TWITCH_TOKEN into the
      repo .env — existing non-empty values are never overwritten without
      confirmation;
   5. validates the obtained credentials and prints the granted scopes.
@@ -31,16 +31,16 @@ import os
 import sys
 from pathlib import Path
 
-from voxforge.core.env import load_env_file
+from lindoma.core.env import load_env_file
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ENV_PATH = REPO_ROOT / ".env"
-_VT = "VOXFORGE_TWITCH_"
+_VT = "LINDOMA_TWITCH_"
 SCOPES = ["user:read:chat"]
 
 
 def vt_key(suffix: str) -> str:
-    """Build a VoxForge env-var name at runtime (redaction-proof)."""
+    """Build a Lindoma env-var name at runtime (redaction-proof)."""
     return _VT + suffix
 
 
@@ -53,7 +53,7 @@ def resolve_client_id(cli_value: str | None = None) -> str:
         raise SystemExit(
             f"{vt_key('CLIENT_ID')} is not set and stdin is not a terminal.\n"
             "Pass --client-id <id> or set it in .env / environment.\n"
-            "Register an app at https://dev.twitch.tv/console/apps (name it VoxForge)."
+            "Register an app at https://dev.twitch.tv/console/apps (name it Lindoma)."
         )
     client_id = input("Twitch Client ID (dev.twitch.tv/console/apps): ").strip()
     if not client_id:
@@ -219,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--client-id",
         default=None,
-        help="Client ID приложения Twitch (или VOXFORGE_TWITCH_CLIENT_ID)",
+        help="Client ID приложения Twitch (или LINDOMA_TWITCH_CLIENT_ID)",
     )
     parser.add_argument(
         "--yes",

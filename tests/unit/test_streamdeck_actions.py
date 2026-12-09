@@ -9,8 +9,8 @@ import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch, call
 
-from voxforge.streamdeck.actions import StreamDeckActionHandler
-from voxforge.streamdeck import StreamDeckManager, DeckLayout, DeckAction, DeckKeyState
+from lindoma.streamdeck.actions import StreamDeckActionHandler
+from lindoma.streamdeck import StreamDeckManager, DeckLayout, DeckAction, DeckKeyState
 
 
 # ─── Helpers ───────────────────────────────────────────────────

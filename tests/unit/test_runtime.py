@@ -14,8 +14,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from voxforge.chat.listeners import ChatMessage
-from voxforge.core.runtime import (
+from lindoma.chat.listeners import ChatMessage
+from lindoma.core.runtime import (
     CURATED_VOICES,
     DEFAULT_VOICE,
     FALLBACK_VOICE,

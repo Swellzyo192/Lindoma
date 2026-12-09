@@ -6,10 +6,10 @@ from pathlib import Path
 from datetime import datetime, timezone
 from importlib import util as importlib_util
 
-_p = Path(__file__).parent.parent.parent / "src" / "voxforge" / "chat" / "listeners.py"
-_s = importlib_util.spec_from_file_location("voxforge.chat.listeners", str(_p))
+_p = Path(__file__).parent.parent.parent / "src" / "lindoma" / "chat" / "listeners.py"
+_s = importlib_util.spec_from_file_location("lindoma.chat.listeners", str(_p))
 _m = importlib_util.module_from_spec(_s)
-sys.modules["voxforge.chat.listeners"] = _m
+sys.modules["lindoma.chat.listeners"] = _m
 _s.loader.exec_module(_m)
 
 ChatMessage = _m.ChatMessage
@@ -84,8 +84,8 @@ class TestTwitchListener:
     async def test_connect_sets_state(self, monkeypatch):
         from unittest.mock import MagicMock, AsyncMock
         import sys
-        monkeypatch.setenv("VOXFORGE_TWITCH_CLIENT_ID", "test_id")
-        monkeypatch.setenv("VOXFORGE_TWITCH_TOKEN", "test_value")
+        monkeypatch.setenv("LINDOMA_TWITCH_CLIENT_ID", "test_id")
+        monkeypatch.setenv("LINDOMA_TWITCH_TOKEN", "test_value")
         mock_client = MagicMock()
         # listen() is a decorator factory: returns a decorator that returns fn
         mock_client.listen = MagicMock(side_effect=lambda name=None: (lambda fn: fn))

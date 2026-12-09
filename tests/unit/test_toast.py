@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import pytest
 Qt = pytest.importorskip("PyQt6.QtCore", reason="PyQt6 not installed")
-import voxforge.ui.toast  # noqa: E402
+import lindoma.ui.toast  # noqa: E402
 from unittest.mock import patch, MagicMock, PropertyMock
 
 
@@ -23,15 +23,15 @@ class TestToastType:
         ("SYSTEM", ("system", "#8e44ad", "◆")),
     ])
     def test_values(self, member, value):
-        from voxforge.ui.toast import ToastType
+        from lindoma.ui.toast import ToastType
         assert getattr(ToastType, member).value == value
 
     def test_length(self):
-        from voxforge.ui.toast import ToastType
+        from lindoma.ui.toast import ToastType
         assert len(ToastType) == 5
 
     def test_iteration(self):
-        from voxforge.ui.toast import ToastType
+        from lindoma.ui.toast import ToastType
         members = list(ToastType)
         assert len(members) == 5
         names = [m.name for m in members]
@@ -54,9 +54,9 @@ class TestToastWidget:
     def test_fixed_width(self, mock_widget):
         import sys
         for key in list(sys.modules.keys()):
-            if key.startswith("voxforge.ui.toast"):
+            if key.startswith("lindoma.ui.toast"):
                 del sys.modules[key]
-        from voxforge.ui.toast import ToastWidget
+        from lindoma.ui.toast import ToastWidget
         parent = self._make_parent_mock()
         widget = ToastWidget("Title", "Message", duration=1000, parent=parent)
         widget.width.return_value = 380
@@ -66,10 +66,10 @@ class TestToastWidget:
     def test_window_flags(self, mock_widget):
         import sys
         for key in list(sys.modules.keys()):
-            if key.startswith("voxforge.ui.toast"):
+            if key.startswith("lindoma.ui.toast"):
                 del sys.modules[key]
-        from voxforge.ui.toast import ToastWidget
-        from voxforge.ui.toast import Qt
+        from lindoma.ui.toast import ToastWidget
+        from lindoma.ui.toast import Qt
         parent = self._make_parent_mock()
         widget = ToastWidget("Title", "Message", duration=1000, parent=parent)
         flags = widget.windowFlags()
@@ -80,10 +80,10 @@ class TestToastWidget:
     def test_attribute_flags(self, mock_widget):
         import sys
         for key in list(sys.modules.keys()):
-            if key.startswith("voxforge.ui.toast"):
+            if key.startswith("lindoma.ui.toast"):
                 del sys.modules[key]
-        from voxforge.ui.toast import Qt
-        from voxforge.ui.toast import ToastWidget
+        from lindoma.ui.toast import Qt
+        from lindoma.ui.toast import ToastWidget
         parent = self._make_parent_mock()
         widget = ToastWidget("Title", "Message", duration=1000, parent=parent)
         from PyQt6.QtCore import Qt as CoreQt
@@ -95,9 +95,9 @@ class TestToastWidget:
     def test_initial_opacity(self, mock_widget):
         import sys
         for key in list(sys.modules.keys()):
-            if key.startswith("voxforge.ui.toast"):
+            if key.startswith("lindoma.ui.toast"):
                 del sys.modules[key]
-        from voxforge.ui.toast import ToastWidget
+        from lindoma.ui.toast import ToastWidget
         parent = self._make_parent_mock()
         widget = ToastWidget("Title", "Message", duration=1000, parent=parent)
         widget.windowOpacity.return_value = 0.0
@@ -108,9 +108,9 @@ class TestToastWidget:
     def test_title_setter_getter(self, mock_widget):
         import sys
         for key in list(sys.modules.keys()):
-            if key.startswith("voxforge.ui.toast"):
+            if key.startswith("lindoma.ui.toast"):
                 del sys.modules[key]
-        from voxforge.ui.toast import ToastWidget
+        from lindoma.ui.toast import ToastWidget
         parent = self._make_parent_mock()
         widget = ToastWidget("Title", "Message", duration=1000, parent=parent)
         widget.title = "New Title"
@@ -123,17 +123,17 @@ class TestToastManager:
 
     @pytest.fixture
     def manager(self):
-        from voxforge.ui.toast import ToastManager
+        from lindoma.ui.toast import ToastManager
         return ToastManager()
 
     def test_initial_state(self, manager):
-        from voxforge.ui.toast import ToastWidget
+        from lindoma.ui.toast import ToastWidget
         assert manager.active_count == 0
         assert len(manager._toasts) == 0
 
-    @patch("voxforge.ui.toast.ToastWidget")
+    @patch("lindoma.ui.toast.ToastWidget")
     def test_show_adds_toast(self, mock_widget_class, manager):
-        from voxforge.ui.toast import ToastWidget
+        from lindoma.ui.toast import ToastWidget
         mock_widget = MagicMock()
         mock_widget_class.return_value = mock_widget
 
@@ -147,9 +147,9 @@ class TestToastManager:
         assert mock_widget in manager._toasts
         assert manager._y_offset == 76  # 64 + 12
 
-    @patch("voxforge.ui.toast.ToastWidget")
+    @patch("lindoma.ui.toast.ToastWidget")
     def test_show_returns_widget(self, mock_widget_class, manager):
-        from voxforge.ui.toast import ToastWidget
+        from lindoma.ui.toast import ToastWidget
         mock_widget = MagicMock()
         mock_widget_class.return_value = mock_widget
 
@@ -160,9 +160,9 @@ class TestToastManager:
         result = manager.show("Title", "Message", parent=parent)
         result.show.assert_called_once()
 
-    @patch("voxforge.ui.toast.ToastWidget")
+    @patch("lindoma.ui.toast.ToastWidget")
     def test_show_positions_on_screen(self, mock_widget_class, manager):
-        from voxforge.ui.toast import ToastWidget
+        from lindoma.ui.toast import ToastWidget
         mock_widget = MagicMock()
         mock_widget_class.return_value = mock_widget
 
@@ -184,9 +184,9 @@ class TestToastManager:
         assert first_call[0][0] == screen_right - 400
         assert first_call[0][1] == 20  # start_y
 
-    @patch("voxforge.ui.toast.ToastWidget")
+    @patch("lindoma.ui.toast.ToastWidget")
     def test_active_count(self, mock_widget_class, manager):
-        from voxforge.ui.toast import ToastWidget
+        from lindoma.ui.toast import ToastWidget
         mock_widget1 = MagicMock()
         mock_widget1.isVisible.return_value = True
         mock_widget2 = MagicMock()
@@ -213,7 +213,7 @@ class TestToastManager:
         assert manager._y_offset == 0  # reset
 
     def test_restack_resets_offset(self, manager):
-        from voxforge.ui.toast import ToastWidget
+        from lindoma.ui.toast import ToastWidget
         manager._y_offset = 152  # simulate 2 toasts
 
         mock_t1 = MagicMock()
@@ -235,15 +235,15 @@ class TestToastManager:
 
 
 # ─── Convenience functions ────────────────────────────────────────
-import voxforge.ui.toast  # ensure module loaded for patch resolution
+import lindoma.ui.toast  # ensure module loaded for patch resolution
 
 
 class TestConvenienceFunctions:
     """Test the module-level convenience functions."""
 
-    @patch("voxforge.ui.toast._manager")
+    @patch("lindoma.ui.toast._manager")
     def test_show_success_uses_correct_type(self, mock_mgr):
-        from voxforge.ui.toast import show_success, ToastType
+        from lindoma.ui.toast import show_success, ToastType
 
         show_success("Title", "Message")
 
@@ -251,20 +251,20 @@ class TestConvenienceFunctions:
         call_args = mock_mgr.show.call_args[0]
         assert call_args[2] == ToastType.SUCCESS
 
-    @patch("voxforge.ui.toast.show_toast")
+    @patch("lindoma.ui.toast.show_toast")
     def test_show_info(self, mock_show):
-        from voxforge.ui.toast import show_info
+        from lindoma.ui.toast import show_info
         show_info("Title", "Message")
         mock_show.assert_called_once()
 
-    @patch("voxforge.ui.toast.show_toast")
+    @patch("lindoma.ui.toast.show_toast")
     def test_show_warning(self, mock_show):
-        from voxforge.ui.toast import show_warning
+        from lindoma.ui.toast import show_warning
         show_warning("Title", "Message")
         mock_show.assert_called_once()
 
-    @patch("voxforge.ui.toast.show_toast")
+    @patch("lindoma.ui.toast.show_toast")
     def test_show_error(self, mock_show):
-        from voxforge.ui.toast import show_error
+        from lindoma.ui.toast import show_error
         show_error("Title", "Message")
         mock_show.assert_called_once()

@@ -1,4 +1,4 @@
-"""Tests for voxforge/ui/main_window.py"""
+"""Tests for lindoma/ui/main_window.py"""
 
 import sys
 import pytest
@@ -30,15 +30,15 @@ def mock_registry():
 def main_window(mock_app, mock_registry):
     """Return a fully constructed MainWindow with real QWidget sub mocks."""
     from PyQt6.QtWidgets import QWidget
-    with patch("voxforge.ui.main_window.VoicePicker") as MockVP, \
-         patch("voxforge.ui.main_window.QueuePanel") as MockQP, \
-         patch("voxforge.ui.main_window._fade_in"), \
-         patch("voxforge.ui.main_window._slide_up"):
+    with patch("lindoma.ui.main_window.VoicePicker") as MockVP, \
+         patch("lindoma.ui.main_window.QueuePanel") as MockQP, \
+         patch("lindoma.ui.main_window._fade_in"), \
+         patch("lindoma.ui.main_window._slide_up"):
         vp = QWidget()
         qp = QWidget()
         MockVP.return_value = vp
         MockQP.return_value = qp
-        from voxforge.ui.main_window import MainWindow
+        from lindoma.ui.main_window import MainWindow
         window = MainWindow(mock_registry)
         window.voice_picker = vp
         window.queue_panel = qp
@@ -52,7 +52,7 @@ def main_window(mock_app, mock_registry):
 class TestAnimationHelpers:
 
     def test_fade_in_signature(self):
-        from voxforge.ui.main_window import _fade_in
+        from lindoma.ui.main_window import _fade_in
         import inspect
         sig = inspect.signature(_fade_in)
         params = list(sig.parameters.keys())
@@ -60,7 +60,7 @@ class TestAnimationHelpers:
         assert "duration" in params
 
     def test_slide_up_signature(self):
-        from voxforge.ui.main_window import _slide_up
+        from lindoma.ui.main_window import _slide_up
         import inspect
         sig = inspect.signature(_slide_up)
         params = list(sig.parameters.keys())
@@ -69,7 +69,7 @@ class TestAnimationHelpers:
         assert "duration" in params
 
     def test_scale_in_signature(self):
-        from voxforge.ui.main_window import _scale_in
+        from lindoma.ui.main_window import _scale_in
         import inspect
         sig = inspect.signature(_scale_in)
         params = list(sig.parameters.keys())
@@ -77,8 +77,8 @@ class TestAnimationHelpers:
         assert "duration" in params
 
     def test_fade_in_calls_qproperty_animation(self, main_window):
-        from voxforge.ui.main_window import _fade_in
-        with patch("voxforge.ui.main_window.QPropertyAnimation") as MockAnim:
+        from lindoma.ui.main_window import _fade_in
+        with patch("lindoma.ui.main_window.QPropertyAnimation") as MockAnim:
             anim_inst = MagicMock()
             MockAnim.return_value = anim_inst
             _fade_in(main_window, duration=500)
@@ -88,14 +88,14 @@ class TestAnimationHelpers:
             anim_inst.setEndValue.assert_called_once_with(1.0)
 
     def test_slide_up_moves_widget(self, mock_app):
-        from voxforge.ui.main_window import _slide_up
+        from lindoma.ui.main_window import _slide_up
         from PyQt6.QtWidgets import QApplication
         from PyQt6.QtCore import QEasingCurve
 
         from PyQt6.QtWidgets import QWidget as _QWidget
         w = mock_app.activeWindow() or QApplication.activePopupWidget() or _QWidget()
 
-        with patch("voxforge.ui.main_window.QPropertyAnimation") as MockAnim:
+        with patch("lindoma.ui.main_window.QPropertyAnimation") as MockAnim:
             anim_inst = MagicMock()
             MockAnim.return_value = anim_inst
             _slide_up(w, start_offset=40, duration=600)
@@ -113,11 +113,11 @@ class TestAnimationHelpers:
 class TestMainWindowInit:
 
     def test_main_window_class_exists(self):
-        from voxforge.ui.main_window import MainWindow
+        from lindoma.ui.main_window import MainWindow
         assert MainWindow is not None
 
     def test_window_title(self, main_window):
-        assert main_window.windowTitle() == "VoxForge — Multi-Engine Chat TTS"
+        assert main_window.windowTitle() == "Lindoma — Multi-Engine Chat TTS"
 
     def test_default_resize(self, main_window):
         assert main_window.width() == 960

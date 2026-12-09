@@ -1,4 +1,4 @@
-"""VoxForge — Multi-Engine Chat TTS Application Entry Point."""
+"""Lindoma — Multi-Engine Chat TTS Application Entry Point."""
 
 import sys
 from PyQt6.QtWidgets import QApplication
@@ -18,8 +18,8 @@ def main():
     app.setStyle("Fusion")
 
     # Test registry with mock data
-    from voxforge.voices.model import Voice, VoiceSource, VoiceQuality
-    from voxforge.voices.registry import VoiceRegistry
+    from lindoma.voices.model import Voice, VoiceSource, VoiceQuality
+    from lindoma.voices.registry import VoiceRegistry
 
     class MockEngine:
         preview = lambda self, vid, text: type('R', (), {'voice_id': vid, 'audio_data': b''})()
@@ -87,7 +87,7 @@ def main():
     registry = TestRegistry()
 
     # Main window
-    from voxforge.ui.main_window import MainWindow
+    from lindoma.ui.main_window import MainWindow
     window = MainWindow(registry)
     window.show()
 

@@ -14,69 +14,69 @@ Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 class TestMain:
     """Tests for cli.main()."""
 
-    @patch("voxforge.cli.argparse.ArgumentParser.parse_args")
+    @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_version_flag_exits(self, mock_parse):
         """--version prints version and returns 0."""
         mock_parse.return_value = MagicMock(
             portable=None, check_deps=False, gui=False,
             host="127.0.0.1", port=8080, version=True,
         )
-        from voxforge.cli import main
+        from lindoma.cli import main
         result = main()
         assert result == 0
 
-    @patch("voxforge.cli.argparse.ArgumentParser.parse_args")
+    @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_defaults(self, mock_parse):
         """Default args: no portable, no check-deps, no gui, version=False."""
         mock_parse.return_value = MagicMock(
             portable=None, check_deps=False, gui=False,
             host="127.0.0.1", port=8080, version=False,
         )
-        with patch("voxforge.cli.launch_server") as mock_server:
-            from voxforge.cli import main
+        with patch("lindoma.cli.launch_server") as mock_server:
+            from lindoma.cli import main
             main()
             mock_server.assert_called_once()
 
-    @patch("voxforge.cli.argparse.ArgumentParser.parse_args")
+    @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_check_deps_delegates(self, mock_parse):
         mock_parse.return_value = MagicMock(
             portable=None, check_deps=True, gui=False,
             host="127.0.0.1", port=8080, version=False,
         )
-        with patch("voxforge.cli.DependencyChecker") as mock_checker_cls:
+        with patch("lindoma.cli.DependencyChecker") as mock_checker_cls:
             mock_checker = MagicMock()
             mock_checker_cls.return_value = mock_checker
             mock_result_ok = MagicMock(status=MagicMock(value="ok"))
             mock_result_missing = MagicMock(status=MagicMock(value="missing"), install_command="pip install x")
             mock_checker.check_all.return_value = [mock_result_ok, mock_result_missing]
-            from voxforge.cli import main
+            from lindoma.cli import main
             result = main()
             assert result == 1  # has missing
             mock_checker.check_all.assert_called_once()
 
-    @patch("voxforge.cli.argparse.ArgumentParser.parse_args")
+    @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_check_deps_all_ok(self, mock_parse):
         mock_parse.return_value = MagicMock(
             portable=None, check_deps=True, gui=False,
             host="127.0.0.1", port=8080, version=False,
         )
-        with patch("voxforge.cli.DependencyChecker") as mock_checker_cls:
+        with patch("lindoma.cli.DependencyChecker") as mock_checker_cls:
             mock_checker = MagicMock()
             mock_checker_cls.return_value = mock_checker
             mock_result = MagicMock(status=MagicMock(value="ok"))
             mock_checker.check_all.return_value = [mock_result, mock_result]
-            from voxforge.cli import main
+            from lindoma.cli import main
             result = main()
             assert result == 0  # all ok
 
-    @patch("voxforge.cli.argparse.ArgumentParser.parse_args")
+    @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_gui_flag(self, mock_parse):
         mock_parse.return_value = MagicMock(
             portable=None, check_deps=False, gui=True,
             host="127.0.0.1", port=8080, version=False,
         )
-        with patch("voxforge.cli.launch_gui") as mock_gui:
-            from voxforge.cli import main
+        with patch("lindoma.cli.launch_gui") as mock_gui:
+            from lindoma.cli import main
             main()
             # paths should be passed
             assert mock_gui.call_args is not None
@@ -85,11 +85,11 @@ class TestMain:
 class TestLaunchFunctions:
     """Tests for launch_gui and launch_server helpers."""
 
-    @patch("voxforge.ui.app.VoxForgeApp")
+    @patch("lindoma.ui.app.LindomaApp")
     @patch("PyQt6.QtWidgets.QApplication")
-    @patch("voxforge.cli.sys.exit")
+    @patch("lindoma.cli.sys.exit")
     def test_launch_gui(self, mock_exit, mock_qapp, mock_app_cls):
-        from voxforge.cli import launch_gui
+        from lindoma.cli import launch_gui
         paths = MagicMock()
         mock_app_cls.return_value = MagicMock()
         launch_gui(paths)
@@ -98,9 +98,9 @@ class TestLaunchFunctions:
         mock_app_cls.return_value.show.assert_called_once()
         mock_qapp.return_value.exec.assert_called_once()
 
-    @patch("voxforge.portable.PortableAPIServer")
+    @patch("lindoma.portable.PortableAPIServer")
     def test_launch_server(self, mock_server_cls):
-        from voxforge.cli import launch_server
+        from lindoma.cli import launch_server
         paths = MagicMock()
         server = MagicMock()
         mock_server_cls.return_value = server
@@ -111,7 +111,7 @@ class TestLaunchFunctions:
 class TestPortabilityDetection:
     """Tests for portable mode detection logic in main()."""
 
-    @patch("voxforge.cli.argparse.ArgumentParser.parse_args")
+    @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_portable_auto_detects_vendor(self, mock_parse, tmp_path):
         mock_parse.return_value = MagicMock(
             portable="auto", check_deps=False, gui=False,
@@ -122,7 +122,7 @@ class TestPortabilityDetection:
         vendor_dir.mkdir()
         app_root = tmp_path
 
-        with patch("voxforge.cli.Path") as mock_Path_cls:
+        with patch("lindoma.cli.Path") as mock_Path_cls:
             # Fake __file__ path
             fake_cli_py = MagicMock(spec=Path)
             fake_cli_py.resolve.return_value = fake_cli_py
@@ -138,9 +138,9 @@ class TestPortabilityDetection:
 
             mock_Path_cls.return_value = fake_cli_py
 
-            with patch("voxforge.cli.VoxForgePaths") as mock_paths:
-                with patch("voxforge.cli.launch_server"):
-                    from voxforge.cli import main
+            with patch("lindoma.cli.LindomaPaths") as mock_paths:
+                with patch("lindoma.cli.launch_server"):
+                    from lindoma.cli import main
                     main()
                     mock_paths.assert_called_once_with(app_root=tmp_path)
 
@@ -153,29 +153,29 @@ class TestLaunchGuiImportError:
         import importlib
         import io
 
-        # Remove cached voxforge modules so re-import triggers fresh PyQt6 lookup
-        saved_app = _sys.modules.pop("voxforge.ui.app", None)
-        saved_main = _sys.modules.pop("voxforge.cli.main", None)
-        saved_launch_gui = _sys.modules.pop("voxforge.cli.launch_gui", None)
-        saved_portable = _sys.modules.pop("voxforge.portable", None)
+        # Remove cached lindoma modules so re-import triggers fresh PyQt6 lookup
+        saved_app = _sys.modules.pop("lindoma.ui.app", None)
+        saved_main = _sys.modules.pop("lindoma.cli.main", None)
+        saved_launch_gui = _sys.modules.pop("lindoma.cli.launch_gui", None)
+        saved_portable = _sys.modules.pop("lindoma.portable", None)
         # Also remove submodules that might be cached
         for key in list(_sys.modules.keys()):
-            if key.startswith("voxforge.ui."):
+            if key.startswith("lindoma.ui."):
                 _sys.modules.pop(key, None)
 
         captured = io.StringIO()
 
         # patch.dict with None blocks the import of PyQt6.QtWidgets
         with patch.dict(_sys.modules, {"PyQt6.QtWidgets": None}):
-            with patch("voxforge.cli.sys.stderr", new_callable=lambda: MagicMock(write=lambda msg: captured.write(msg))):
-                import voxforge.cli
-                importlib.reload(voxforge.cli)
-                launch_gui = voxforge.cli.launch_gui
+            with patch("lindoma.cli.sys.stderr", new_callable=lambda: MagicMock(write=lambda msg: captured.write(msg))):
+                import lindoma.cli
+                importlib.reload(lindoma.cli)
+                launch_gui = lindoma.cli.launch_gui
                 launch_gui(MagicMock())
 
-        if saved_app: _sys.modules["voxforge.ui.app"] = saved_app
-        if saved_main: _sys.modules["voxforge.cli.main"] = saved_main
-        if saved_launch_gui: _sys.modules["voxforge.cli.launch_gui"] = saved_launch_gui
-        if saved_portable: _sys.modules["voxforge.portable"] = saved_portable
+        if saved_app: _sys.modules["lindoma.ui.app"] = saved_app
+        if saved_main: _sys.modules["lindoma.cli.main"] = saved_main
+        if saved_launch_gui: _sys.modules["lindoma.cli.launch_gui"] = saved_launch_gui
+        if saved_portable: _sys.modules["lindoma.portable"] = saved_portable
 
         assert "PyQt6 not found" in captured.getvalue()

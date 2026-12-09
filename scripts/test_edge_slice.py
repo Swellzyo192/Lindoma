@@ -2,7 +2,7 @@
 ШАГ 4 — edge-tts slice: real voice catalog -> MP3 -> WAV -> sound.
 
 Reworked in ШАГ 6: shares play_wav / NETWORK_ERRORS / synthesize_with_fallback
-with voxforge.core.runtime, so the fallback logic lives in ONE place.
+with lindoma.core.runtime, so the fallback logic lives in ONE place.
 
 Run from the repo root:
 
@@ -30,16 +30,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from voxforge.core.runtime import (  # noqa: E402
+from lindoma.core.runtime import (  # noqa: E402
     NETWORK_ERRORS,
     play_wav,
     synthesize_with_fallback,
 )
-from voxforge.tts.edge_engine import EdgeTTSEngine  # noqa: E402
-from voxforge.tts.piper_engine import PiperEngine  # noqa: E402
+from lindoma.tts.edge_engine import EdgeTTSEngine  # noqa: E402
+from lindoma.tts.piper_engine import PiperEngine  # noqa: E402
 
 DEFAULT_VOICE = "ru-RU-SvetlanaNeural"
-TEST_TEXT = "Привет! Это тест движка Edge TTS в VoxForge"
+TEST_TEXT = "Привет! Это тест движка Edge TTS в Lindoma"
 
 
 def log(tag: str, text: str) -> None:
@@ -108,7 +108,7 @@ def main() -> int:
     log(tag, f"synth: {t2 - t1:.2f}s ({len(wav)} bytes WAV)")
     log("edge", f"wav: {describe_wav(wav)}")
 
-    out = Path(tempfile.gettempdir()) / "voxforge_edge_slice.wav"
+    out = Path(tempfile.gettempdir()) / "lindoma_edge_slice.wav"
     out.write_bytes(wav)
 
     t3 = time.perf_counter()

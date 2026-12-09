@@ -1,4 +1,4 @@
-"""Basic tests for VoxForge core components."""
+"""Basic tests for Lindoma core components."""
 
 import sys
 from pathlib import Path
@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 def test_voice_model():
     """Test Voice dataclass creation."""
-    from voxforge.voices.model import (
+    from lindoma.voices.model import (
         Voice, VoiceSource, VoiceQuality, VoiceGender, VoiceFilter
     )
     
@@ -31,7 +31,7 @@ def test_voice_model():
 
 def test_voice_filter():
     """Test VoiceFilter dataclass."""
-    from voxforge.voices.model import VoiceFilter
+    from lindoma.voices.model import VoiceFilter
     
     f = VoiceFilter(language="ru", source="edge", sort="popularity")
     assert f.language == "ru"
@@ -40,7 +40,7 @@ def test_voice_filter():
 
 def test_hardware_scanner():
     """Test HardwareScanner basics."""
-    from voxforge.hardware.scanner import HardwareScanner, HardwareProfile
+    from lindoma.hardware.scanner import HardwareScanner, HardwareProfile
     
     scanner = HardwareScanner()
     
@@ -54,7 +54,7 @@ def test_hardware_scanner():
 
 def test_piper_engine():
     """Test Piper engine basic structure."""
-    from voxforge.tts.piper_engine import PiperEngine, PIPER_VOICES
+    from lindoma.tts.piper_engine import PiperEngine, PIPER_VOICES
     
     engine = PiperEngine()
     
@@ -72,7 +72,7 @@ def test_piper_engine():
 
 def test_edge_engine():
     """Test Edge engine basic structure."""
-    from voxforge.tts.edge_engine import EdgeTTSEngine
+    from lindoma.tts.edge_engine import EdgeTTSEngine
     
     engine = EdgeTTSEngine()
     
@@ -84,7 +84,7 @@ def test_edge_engine():
 
 def test_kokoro_engine():
     """Test Kokoro engine basic structure."""
-    from voxforge.tts.kokoro_engine import KokoroEngine, KOKORO_VOICES
+    from lindoma.tts.kokoro_engine import KokoroEngine, KOKORO_VOICES
     
     engine = KokoroEngine()
     
@@ -96,8 +96,8 @@ def test_kokoro_engine():
 
 def test_voice_registry():
     """Test VoiceRegistry basic operations."""
-    from voxforge.voices.registry import VoiceRegistry
-    from voxforge.voices.model import VoiceFilter
+    from lindoma.voices.registry import VoiceRegistry
+    from lindoma.voices.model import VoiceFilter
     
     registry = VoiceRegistry()
     
@@ -117,7 +117,7 @@ def test_voice_registry():
 def test_mobile_panel():
     """Test Mobile Panel HTML is served correctly."""
     from pathlib import Path
-    panel_path = Path(__file__).parent.parent / "src" / "voxforge" / "ui" / "static" / "mobile-panel.html"
+    panel_path = Path(__file__).parent.parent / "src" / "lindoma" / "ui" / "static" / "mobile-panel.html"
     
     # File must exist
     assert panel_path.exists(), f"Mobile panel not found at {panel_path}"
@@ -148,7 +148,7 @@ def test_mobile_panel():
 def test_server_mobile_route():
     """Test that APIServer has /mobile/panel route registered."""
     import inspect
-    from voxforge.core.server import APIServer
+    from lindoma.core.server import APIServer
     
     # Check that _setup_routes exists
     assert hasattr(APIServer, '_setup_routes')

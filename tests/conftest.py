@@ -1,10 +1,10 @@
-"""Shared test fixtures for VoxForge."""
+"""Shared test fixtures for Lindoma."""
 import os
 
 import pytest
 from pathlib import Path
-from voxforge.voices import VoiceRegistry
-from voxforge.core.server import APIServer
+from lindoma.voices import VoiceRegistry
+from lindoma.core.server import APIServer
 
 
 @pytest.fixture(autouse=True)
@@ -15,24 +15,24 @@ def _hermetic_env(tmp_path_factory, monkeypatch):
     are neutralised here:
 
     - the process cwd is switched to an empty directory, and
-      ``voxforge.core.env._repo_root`` points at another empty directory —
+      ``lindoma.core.env._repo_root`` points at another empty directory —
       ``load_env_file()`` can never pick up a developer's real ``.env``;
-    - all ``VOXFORGE_*`` environment variables are cleared for the duration
+    - all ``LINDOMA_*`` environment variables are cleared for the duration
       of the test (monkeypatch restores them on teardown).
     """
-    from voxforge.core import env as env_mod
+    from lindoma.core import env as env_mod
 
     empty_root = tmp_path_factory.mktemp("no-env-here")
     monkeypatch.setattr(env_mod, "_repo_root", lambda: empty_root)
     monkeypatch.chdir(empty_root)
-    for key in [k for k in os.environ if k.startswith("VOXFORGE_")]:
+    for key in [k for k in os.environ if k.startswith("LINDOMA_")]:
         monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture
 def test_cache(tmp_path) -> Path:
     """Create a temporary cache directory for VoiceRegistry."""
-    return tmp_path / "voxforge" / "cache"
+    return tmp_path / "lindoma" / "cache"
 
 
 @pytest.fixture

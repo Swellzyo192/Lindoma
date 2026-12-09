@@ -1,13 +1,13 @@
-# VoxForge — Portable Distribution
+# Lindoma — Portable Distribution
 
-Портативная версия VoxForge: работает из любой папки, **без установки Python**, **без pip install**, **без скачивания моделей вручную**.
+Портативная версия Lindoma: работает из любой папки, **без установки Python**, **без pip install**, **без скачивания моделей вручную**.
 
 ## 📦 Структура
 
 ```
-VoxForge-Portable/
-├── VoxForge.exe          ← PyInstaller exe (если собран)
-├── voxforge.bat          ← Лаунчер (работает без PyInstaller)
+Lindoma-Portable/
+├── Lindoma.exe          ← PyInstaller exe (если собран)
+├── lindoma.bat          ← Лаунчер (работает без PyInstaller)
 ├── vendor/               ← Все pip-пакеты (wheels)
 ├── bin/                  ← piper.exe, kokoro.exe (CLI бинарники)
 ├── models/               ← TTS модели (kokoro-v1.0.onnx, voices-v1.0.bin)
@@ -20,14 +20,14 @@ VoxForge-Portable/
 
 ## 🚀 Быстрый старт
 
-### Вариант 1: voxforge.bat (без PyInstaller)
-1. Распакуйте `VoxForge-Portable/` в любую папку
-2. Запустите `voxforge.bat`
+### Вариант 1: lindoma.bat (без PyInstaller)
+1. Распакуйте `Lindoma-Portable/` в любую папку
+2. Запустите `lindoma.bat`
 3. Приложение запустится на `http://127.0.0.1:8080`
 
-### Вариант 2: VoxForge.exe (PyInstaller)
-1. Распакуйте `VoxForge-Portable/` в любую папку
-2. Запустите `VoxForge.exe`
+### Вариант 2: Lindoma.exe (PyInstaller)
+1. Распакуйте `Lindoma-Portable/` в любую папку
+2. Запустите `Lindoma.exe`
 3. Откроется GUI или сервер (в зависимости от настроек)
 
 ## 📋 Что включено
@@ -70,19 +70,19 @@ VoxForge-Portable/
 
 ```bash
 # Проверить зависимости
-python -m voxforge.cli --check-deps
+python -m lindoma.cli --check-deps
 
 # Запустить в портативном режиме
-python -m voxforge.cli --portable
+python -m lindoma.cli --portable
 
 # Запустить GUI
-python -m voxforge.cli --portable --gui
+python -m lindoma.cli --portable --gui
 
 # Запустить только сервер
-python -m voxforge.cli --portable --host 0.0.0.0 --port 9000
+python -m lindoma.cli --portable --host 0.0.0.0 --port 9000
 
 # Версия
-python -m voxforge.cli --version
+python -m lindoma.cli --version
 ```
 
 ## 🛠 Сборка портативной версии

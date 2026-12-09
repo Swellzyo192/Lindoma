@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Build a portable VoxForge distribution.
+"""Build a portable Lindoma distribution.
 
 Creates a self-contained folder that:
 - Bundles Python (embeddable)
 - Bundles all pip packages (vendor/)
 - Bundles piper/kokoro CLI binaries (bin/)
 - Ships a manifest.json of downloadable models
-- Creates VoxForge.exe (PyInstaller) or voxforge.bat (no-build)
+- Creates Lindoma.exe (PyInstaller) or lindoma.bat (no-build)
 
 Usage:
     python build_portable.py              # full build (PyInstaller)
@@ -30,7 +30,7 @@ from pathlib import Path
 # ─── Configuration ─────────────────────────────────────────────
 
 ROOT = Path(__file__).resolve().parent
-BUILD_DIR = ROOT / "dist" / "VoxForge-Portable"
+BUILD_DIR = ROOT / "dist" / "Lindoma-Portable"
 VENDOR_DIR = BUILD_DIR / "vendor"
 BIN_DIR = BUILD_DIR / "bin"
 MODELS_DIR = BUILD_DIR / "models"
@@ -230,10 +230,10 @@ def download_models():
 
 
 def bundle_source_code():
-    """Copy VoxForge source into portable build."""
+    """Copy Lindoma source into portable build."""
     print("\nBundling source code...")
-    src = ROOT / "src" / "voxforge"
-    dst = BUILD_DIR / "src" / "voxforge"
+    src = ROOT / "src" / "lindoma"
+    dst = BUILD_DIR / "src" / "lindoma"
     if src.exists():
         shutil.rmtree(dst, ignore_errors=True)
         shutil.copytree(src, dst)
@@ -250,15 +250,15 @@ def bundle_source_code():
 
 def create_settings():
     """Create default settings.json."""
-    from voxforge.portable import VoxForgeSettings
-    settings = VoxForgeSettings()
+    from lindoma.portable import LindomaSettings
+    settings = LindomaSettings()
     settings.save(CONFIG_DIR / "settings.json")
     print("Settings saved to config/settings.json")
 
 
 def create_manifest():
     """Create models manifest.json."""
-    from voxforge.portable import ModelManager, ModelType, ModelInfo, register_core_models
+    from lindoma.portable import ModelManager, ModelType, ModelInfo, register_core_models
     paths = type('Paths', (), {
         'models_dir': MODELS_DIR,
         'models_manifest': MODELS_DIR / "manifest.json",
@@ -273,24 +273,24 @@ def create_manifest():
 
 
 def create_launcher():
-    """Create voxforge.bat launcher in the portable root."""
-    launcher = BUILD_DIR / "voxforge.bat"
-    launcher.write_text("@echo off\r\nrem VoxForge Portable Launcher\r\nset APP_DIR=%~dp0\r\nset PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages\r\nset PATH=%APP_DIR%bin;%PATH%\r\n\r\necho ================================\r\necho   VoxForge Portable Launcher\r\necho ================================\r\necho.\r\n\r\nrem Try to find Python\r\nif exist \"%APP_DIR%python\\python.exe\" (\r\n    set PYTHON=%APP_DIR%python\\python.exe\r\n) else if exist \"%APP_DIR%python314\\python.exe\" (\r\n    set PYTHON=%APP_DIR%python314\\python.exe\r\n) else (\r\n    set PYTHON=python\r\n)\r\n\r\nrem Run the app\r\n%PYTHON% -m voxforge.cli --portable \"%APP_DIR%\" %*\r\n\r\npause\r\n", encoding="utf-8")
+    """Create lindoma.bat launcher in the portable root."""
+    launcher = BUILD_DIR / "lindoma.bat"
+    launcher.write_text("@echo off\r\nrem Lindoma Portable Launcher\r\nset APP_DIR=%~dp0\r\nset PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages\r\nset PATH=%APP_DIR%bin;%PATH%\r\n\r\necho ================================\r\necho   Lindoma Portable Launcher\r\necho ================================\r\necho.\r\n\r\nrem Try to find Python\r\nif exist \"%APP_DIR%python\\python.exe\" (\r\n    set PYTHON=%APP_DIR%python\\python.exe\r\n) else if exist \"%APP_DIR%python314\\python.exe\" (\r\n    set PYTHON=%APP_DIR%python314\\python.exe\r\n) else (\r\n    set PYTHON=python\r\n)\r\n\r\nrem Run the app\r\n%PYTHON% -m lindoma.cli --portable \"%APP_DIR%\" %*\r\n\r\npause\r\n", encoding="utf-8")
     print(f"Launcher created: {launcher}")
 
 
 def create_pyinstaller_exe():
-    """Create VoxForge.exe using PyInstaller."""
-    print("\nBuilding VoxForge.exe with PyInstaller...")
-    exe_spec = BUILD_DIR / "voxforge.spec"
+    """Create Lindoma.exe using PyInstaller."""
+    print("\nBuilding Lindoma.exe with PyInstaller...")
+    exe_spec = BUILD_DIR / "lindoma.spec"
     spec_content = f'''
 a = Analysis(
-    ["src/voxforge/cli.py"],
+    ["src/lindoma/cli.py"],
     pathex=[],
     binaries=[],
     datas=[
-        ("src/voxforge/ui/resources", "voxforge/ui/resources"),
-        ("src/voxforge/obs/templates", "voxforge/obs/templates"),
+        ("src/lindoma/ui/resources", "lindoma/ui/resources"),
+        ("src/lindoma/obs/templates", "lindoma/obs/templates"),
     ],
     hiddenimports=[
         "PyQt6",
@@ -307,7 +307,7 @@ a = Analysis(
     ],
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="VoxForge", console=False, target_arch=None, codesign_id=None)
+exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="Lindoma", console=False, target_arch=None, codesign_id=None)
 '''
     exe_spec.write_text(spec_content)
     print("Spec created at", exe_spec)
@@ -318,7 +318,7 @@ def print_summary():
     """Print build summary."""
     total = size_mb(BUILD_DIR)
     print("\n" + "=" * 60)
-    print(f"  VoxForge Portable build complete!")
+    print(f"  Lindoma Portable build complete!")
     print(f"  Location: {BUILD_DIR}")
     print(f"  Total size: {total:.1f} MB")
     print(f"  Directories:")
@@ -326,7 +326,7 @@ def print_summary():
         sub = BUILD_DIR / d
         if sub.exists():
             print(f"    {d}/  ({size_mb(sub):.1f} MB)")
-    print(f"\n  To run: double-click {BUILD_DIR / 'voxforge.bat'}")
+    print(f"\n  To run: double-click {BUILD_DIR / 'lindoma.bat'}")
     print(f"  Or: explorer {BUILD_DIR}")
     print("=" * 60)
 
@@ -335,7 +335,7 @@ def print_summary():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build VoxForge Portable")
+    parser = argparse.ArgumentParser(description="Build Lindoma Portable")
     parser.add_argument("--clean", action="store_true", help="Clean build dir first")
     parser.add_argument("--no-exe", action="store_true", help="Skip PyInstaller build")
     parser.add_argument("--core-only", action="store_true", help="Only core packages (skip optional)")

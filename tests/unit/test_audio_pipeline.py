@@ -7,22 +7,22 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from voxforge.tts.audio_mixer import AudioMixer, DuckMode, MixSlot
-from voxforge.tts.audio_pipeline import (
+from lindoma.tts.audio_mixer import AudioMixer, DuckMode, MixSlot
+from lindoma.tts.audio_pipeline import (
     AudioPipeline,
     PipelineState,
     PipelineEvent,
     PipelineStatus,
 )
-from voxforge.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
-from voxforge.tts.instance import InstanceManager
-from voxforge.tts.types import (
+from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
+from lindoma.tts.instance import InstanceManager
+from lindoma.tts.types import (
     InstancePriority,
     InstanceState,
     AudioRoute,
     AudioMixResult,
 )
-from voxforge.voices.model import VoiceSource as VS
+from lindoma.voices.model import VoiceSource as VS
 
 
 # ==================== _apply_volume ====================

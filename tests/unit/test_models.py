@@ -1,6 +1,6 @@
-"""Tests for voxforge/voices/model.py."""
+"""Tests for lindoma/voices/model.py."""
 import pytest
-from voxforge.voices.model import (
+from lindoma.voices.model import (
     Voice,
     VoiceFilter,
     VoiceSource,

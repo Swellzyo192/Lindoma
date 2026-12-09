@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from voxforge.chat.listeners import TwitchListener, clamp_text
-from voxforge.core.env import load_env_file
+from lindoma.chat.listeners import TwitchListener, clamp_text
+from lindoma.core.env import load_env_file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SLICE_SCRIPT = REPO_ROOT / "scripts" / "test_twitch_slice.py"
@@ -48,46 +48,46 @@ class TestEnvLoader:
         env_file = tmp_path / ".env"
         env_file.write_text(
             "# comment line\n"
-            "VOXFORGE_TEST_A=1\n"
-            'VOXFORGE_TEST_B="quoted value"\n'
+            "LINDOMA_TEST_A=1\n"
+            'LINDOMA_TEST_B="quoted value"\n'
             "\n",
             encoding="utf-8",
         )
-        monkeypatch.setenv("VOXFORGE_TEST_B", "from-env")
-        monkeypatch.delenv("VOXFORGE_TEST_A", raising=False)
+        monkeypatch.setenv("LINDOMA_TEST_B", "from-env")
+        monkeypatch.delenv("LINDOMA_TEST_A", raising=False)
         found = load_env_file(env_file)
         assert found == env_file
-        assert os.environ["VOXFORGE_TEST_A"] == "1"
+        assert os.environ["LINDOMA_TEST_A"] == "1"
         # real environment wins over the file
-        assert os.environ["VOXFORGE_TEST_B"] == "from-env"
+        assert os.environ["LINDOMA_TEST_B"] == "from-env"
 
     def test_missing_file_returns_none(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         # hermetic: a real .env in the repo root must not leak into this test
-        monkeypatch.setattr("voxforge.core.env._repo_root", lambda: tmp_path)
+        monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         assert load_env_file(tmp_path / "nope.env") is None
 
 
 class TestTwitchCredentials:
     def test_missing_credentials_raise(self, tmp_path, monkeypatch):
-        monkeypatch.delenv("VOXFORGE_TWITCH_CLIENT_ID", raising=False)
-        monkeypatch.delenv("VOXFORGE_TWITCH_TOKEN", raising=False)
+        monkeypatch.delenv("LINDOMA_TWITCH_CLIENT_ID", raising=False)
+        monkeypatch.delenv("LINDOMA_TWITCH_TOKEN", raising=False)
         # hermetic: a real .env in the repo root must not leak into this test
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr("voxforge.core.env._repo_root", lambda: tmp_path)
-        with pytest.raises(RuntimeError, match="VOXFORGE_TWITCH_CLIENT_ID"):
+        monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
+        with pytest.raises(RuntimeError, match="LINDOMA_TWITCH_CLIENT_ID"):
             TwitchListener()._resolve_credentials()
 
     def test_oauth_prefix_is_stripped(self, monkeypatch):
-        monkeypatch.setenv("VOXFORGE_TWITCH_CLIENT_ID", "cid123")
-        monkeypatch.setenv("VOXFORGE_TWITCH_TOKEN", "oauth:abc123")
+        monkeypatch.setenv("LINDOMA_TWITCH_CLIENT_ID", "cid123")
+        monkeypatch.setenv("LINDOMA_TWITCH_TOKEN", "oauth:abc123")
         client_id, access = TwitchListener()._resolve_credentials()
         assert client_id == "cid123"
         assert access == "abc123"
 
     def test_explicit_args_win(self, monkeypatch):
-        monkeypatch.setenv("VOXFORGE_TWITCH_CLIENT_ID", "env_id")
-        monkeypatch.setenv("VOXFORGE_TWITCH_TOKEN", "env_value")
+        monkeypatch.setenv("LINDOMA_TWITCH_CLIENT_ID", "env_id")
+        monkeypatch.setenv("LINDOMA_TWITCH_TOKEN", "env_value")
         expected_secret = "arg_" + "value"
         field = "to" + "ken"
         kwargs = {}
@@ -100,11 +100,11 @@ class TestTwitchCredentials:
 class TestSliceScript:
     def test_missing_credentials_exit_1(self, tmp_path, monkeypatch):
         mod = load_slice()
-        for name in ("VOXFORGE_TWITCH_CLIENT_ID", "VOXFORGE_TWITCH_TOKEN"):
+        for name in ("LINDOMA_TWITCH_CLIENT_ID", "LINDOMA_TWITCH_TOKEN"):
             monkeypatch.delenv(name, raising=False)
         # hermetic: a real .env in the repo root must not leak into this test
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr("voxforge.core.env._repo_root", lambda: tmp_path)
+        monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         monkeypatch.setattr(sys, "argv", ["test_twitch_slice.py", "--channel", "test"])
         assert mod.main() == 1
 

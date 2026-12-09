@@ -1,4 +1,4 @@
-# VoxForge
+# Lindoma
 
 **Multi-engine TTS chat reader for streamers**
 
@@ -8,7 +8,7 @@ when the network drops).
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
-![CI](https://github.com/Swellzyo192/VoxForge/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/Swellzyo192/Lindoma/actions/workflows/ci.yml/badge.svg)
 
 ## Features (proven)
 
@@ -19,7 +19,7 @@ Every claim below is backed by a slice script or the test suite:
 - **Twitch chat → Edge TTS** — cloud engine with automatic fallback to Piper
   on network errors (`scripts/test_edge_slice.py`, live-verified).
 - **315 Edge voices** — the real `edge_tts.list_voices()` catalog, cached on
-  disk at `~/.cache/voxforge/edge_voices.json`.
+  disk at `~/.cache/lindoma/edge_voices.json`.
 - **17 curated Piper voices** — ONNX models, auto-downloaded on first use.
 - **Device Code Flow authorization** — `scripts/setup_twitch.py`: browser
   activation code → token in `.env`, no manual OAuth wrangling.
@@ -54,8 +54,8 @@ proven by the slice scripts — treat it as work in progress.
 ### Install
 
 ```bash
-git clone https://github.com/Swellzyo192/VoxForge.git
-cd VoxForge
+git clone https://github.com/Swellzyo192/Lindoma.git
+cd Lindoma
 
 # Install dependencies
 pip install -e .
@@ -73,7 +73,7 @@ token with the `user:read:chat` scope is required.
 **Recommended: automatic setup via Device Code Flow** (`scripts/setup_twitch.py`):
 
 1. Register an application at <https://dev.twitch.tv/console/apps>
-   (name it something like **VoxForge**; the Client ID is not a secret).
+   (name it something like **Lindoma**; the Client ID is not a secret).
 2. Run the setup script:
 
    ```bash
@@ -82,9 +82,9 @@ token with the `user:read:chat` scope is required.
 
    The script prints an activation URL and a user code — open it in your
    browser and click «Authorize». It then fetches the token by itself, writes
-   `VOXFORGE_TWITCH_CLIENT_ID` and `VOXFORGE_TWITCH_TOKEN` into `.env` and
+   `LINDOMA_TWITCH_CLIENT_ID` and `LINDOMA_TWITCH_TOKEN` into `.env` and
    validates the result. The token is never printed to the screen.
-   Without `--client-id`, the script reads `VOXFORGE_TWITCH_CLIENT_ID` from
+   Without `--client-id`, the script reads `LINDOMA_TWITCH_CLIENT_ID` from
    the environment or asks once interactively. Existing `.env` values are
    never overwritten without confirmation (`--yes` forces replacement).
 
@@ -104,7 +104,7 @@ python scripts/test_twitch_slice.py --channel <name> [--voice ru_RU-irina-medium
 
 `scripts/test_edge_slice.py` exercises the Edge TTS engine end to end: the
 real voice catalog (`edge_tts.list_voices()`, 300+ voices, cached on disk at
-`~/.cache/voxforge/edge_voices.json`), MP3 → 16-bit PCM WAV decoding via
+`~/.cache/lindoma/edge_voices.json`), MP3 → 16-bit PCM WAV decoding via
 soundfile, and audio playback with timings. On a network error it falls back
 to Piper with the same phrase.
 
@@ -117,8 +117,8 @@ Exit code 2 means synthesis worked but no audio output device was available.
 ## Project structure
 
 ```
-VoxForge/
-├── src/voxforge/
+Lindoma/
+├── src/lindoma/
 │   ├── core/        # app entry, .env loader
 │   ├── chat/        # Twitch listener (EventSub via twitchio)
 │   ├── tts/         # engine adapters: piper_engine.py, edge_engine.py

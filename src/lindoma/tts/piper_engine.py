@@ -1,0 +1,248 @@
+"""Piper TTS engine adapter — local ONNX inference via the ``piper-tts`` library.
+
+Voices are real entries from ``rhasspy/piper-voices`` on HuggingFace and are
+downloaded on demand into the cache directory. Model files follow the layout
+used by ``piper_tts.download_voices``: ``<cache_dir>/<voice_id>.onnx`` plus
+``<cache_dir>/<voice_id>.onnx.json``.
+"""
+
+from __future__ import annotations
+
+import io
+import threading
+import wave
+from pathlib import Path
+
+from lindoma.tts._base_types import BaseEngine
+from lindoma.voices.model import (
+    Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
+)
+
+
+# Real Piper voices (rhasspy/piper-voices on HuggingFace, medium/high quality).
+# voice_id is the canonical download name accepted by piper_tts.download_voices.
+# download_size_mb — реальный размер .onnx (HTTP content-length из HF API,
+# замер 2026-12-06; MB = bytes / 1e6, один знак после запятой).
+# Format: (voice_id, name, language, language_name, quality, gender, accent, download_size_mb)
+PIPER_VOICES = [
+    # Russian
+    ("ru_RU-irina-medium", "Irina (female)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
+    ("ru_RU-denis-medium", "Denis (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.2),
+    ("ru_RU-dmitri-medium", "Dmitri (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.2),
+
+    # English
+    ("en_US-lessac-medium", "Lessac (male)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.MALE, "us", 63.2),
+    ("en_US-kathleen-medium", "Kathleen (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "us", 63.2),
+    ("en_GB-alba-medium", "Alba (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "gb", 63.2),
+
+    # German
+    ("de_DE-thorsten-high", "Thorsten (male)", "de", "Deutsch", VoiceQuality.HIGH, VoiceGender.MALE, None, 113.9),
+    ("de_DE-kerstin-medium", "Kerstin (female)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
+    ("de_DE-thorsten_emotional-medium", "Thorsten emotional (male)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 76.7),
+
+    # French
+    ("fr_FR-siwis-medium", "Siwis (female)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
+    ("fr_FR-tom-medium", "Tom (male)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.5),
+
+    # Spanish
+    ("es_MX-claude-high", "Claude (male)", "es", "Español", VoiceQuality.HIGH, VoiceGender.MALE, "mx", 63.1),
+
+    # Italian
+    ("it_IT-serena-medium", "Serena (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.5),
+    ("it_IT-paola-medium", "Paola (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
+
+    # Dutch
+    ("nl_BE-nathalie-medium", "Nathalie (female)", "nl", "Nederlands", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
+
+    # Portuguese (Brazil)
+    ("pt_BR-cadu-medium", "Cadu (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
+    ("pt_BR-faber-medium", "Faber (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
+]
+
+
+class PiperEngine(BaseEngine):
+    """Adapter for Piper TTS (local ONNX inference)."""
+
+    def __init__(self, cache_dir: Path | str | None = None):
+        self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
+        self._loaded_voices: dict[str, object] = {}  # voice_id -> PiperVoice
+        self._load_lock = threading.Lock()
+
+    @property
+    def id(self) -> str:
+        return "piper"
+
+    @property
+    def name(self) -> str:
+        return "Piper (local)"
+
+    @property
+    def is_cloud(self) -> bool:
+        return False
+
+    @property
+    def cpu_impact(self) -> str:
+        return "low"
+
+    @property
+    def ram_impact_mb(self) -> int:
+        return 200
+
+    def _default_cache(self) -> Path:
+        """Default Piper cache dir."""
+        cache = Path.home() / ".cache" / "lindoma" / "piper"
+        cache.mkdir(parents=True, exist_ok=True)
+        return cache
+
+    def list_voices(self) -> list[Voice]:
+        """List all known Piper voices."""
+        voices = []
+        for (vid, name, lang, lang_name, quality, gender, accent, size) in PIPER_VOICES:
+            # Check if model is downloaded
+            is_local = self._is_model_downloaded(vid)
+            voices.append(Voice(
+                id=vid,
+                name=name,
+                source=VoiceSource.PIPER,
+                language=lang,
+                language_name=lang_name,
+                quality=quality,
+                gender=gender,
+                accent=accent,
+                is_local=is_local,
+                download_size_mb=size if not is_local else 0,
+                tags=[quality.value, gender.value],
+            ))
+        return voices
+
+    # ------------------------------------------------------------------
+    # Model cache / download
+    # ------------------------------------------------------------------
+
+    def _model_path(self, voice_id: str) -> Path:
+        return self._cache_dir / f"{voice_id}.onnx"
+
+    def _config_path(self, voice_id: str) -> Path:
+        return self._cache_dir / f"{voice_id}.onnx.json"
+
+    def _is_model_downloaded(self, voice_id: str) -> bool:
+        """Check if Piper model files exist."""
+        model_path = self._model_path(voice_id)
+        config_path = self._config_path(voice_id)
+        return model_path.exists() and config_path.exists()
+
+    def ensure_voice(self, voice_id: str) -> Path:
+        """Download the voice model into the cache if missing; return model path.
+
+        Uses ``piper_tts.download_voices.download_voice`` (HuggingFace
+        ``rhasspy/piper-voices``). Files land as ``<voice_id>.onnx`` and
+        ``<voice_id>.onnx.json`` inside ``self._cache_dir``.
+        """
+        model_path = self._model_path(voice_id)
+        if model_path.exists() and self._config_path(voice_id).exists():
+            return model_path
+
+        from piper_tts.download_voices import download_voice
+
+        self._cache_dir.mkdir(parents=True, exist_ok=True)
+        download_voice(voice_id, self._cache_dir)
+        self._loaded_voices.pop(voice_id, None)
+        return model_path
+
+    def _load_voice(self, voice_id: str):
+        """Load (and memoize) a PiperVoice for the given voice_id.
+
+        Thread-safe: the slow ONNX load runs under ``self._load_lock`` with a
+        double-check, so concurrent callers share a single loaded model.
+        """
+        voice = self._loaded_voices.get(voice_id)
+        if voice is not None:
+            return voice
+
+        with self._load_lock:
+            # Double-check: another thread may have loaded it while we waited.
+            voice = self._loaded_voices.get(voice_id)
+            if voice is not None:
+                return voice
+
+            model_path = self._model_path(voice_id)
+            config_path = self._config_path(voice_id)
+            if not model_path.exists() or not config_path.exists():
+                raise FileNotFoundError(
+                    f"Piper model '{voice_id}' not found in {self._cache_dir}. "
+                    f"Download it first via PiperEngine.ensure_voice('{voice_id}')."
+                )
+
+            from piper_tts.voice import PiperVoice
+
+            voice = PiperVoice.load(model_path, config_path)
+            self._loaded_voices[voice_id] = voice
+            return voice
+
+    # ------------------------------------------------------------------
+    # Synthesis
+    # ------------------------------------------------------------------
+
+    def _synthesize_wav(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
+        """Run local inference and wrap the PCM output in a WAV container."""
+        if speed <= 0:
+            raise ValueError(f"speed must be positive, got {speed}")
+
+        from piper_tts.config import SynthesisConfig
+
+        voice = self._load_voice(voice_id)
+        # Piper's length_scale is the inverse of speech speed:
+        # speed=2.0 -> length_scale=0.5 (twice as fast).
+        syn_config = (
+            SynthesisConfig(length_scale=1.0 / speed) if speed != 1.0 else None
+        )
+
+        pcm = bytearray()
+        sample_rate = sample_width = channels = None
+        for chunk in voice.synthesize(text, syn_config):
+            if sample_rate is None:
+                sample_rate = chunk.sample_rate
+                sample_width = chunk.sample_width
+                channels = chunk.sample_channels
+            pcm.extend(chunk.audio_int16_bytes)
+
+        if sample_rate is None:  # empty input — still return a valid empty WAV
+            sample_rate, sample_width, channels = 22050, 2, 1
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wav:
+            wav.setnchannels(channels)
+            wav.setsampwidth(sample_width)
+            wav.setframerate(sample_rate)
+            wav.writeframes(bytes(pcm))
+        return buf.getvalue()
+
+    def speak(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
+        """Generate speech and return WAV bytes (16-bit PCM)."""
+        return self._synthesize_wav(text, voice_id, speed)
+
+    def generate_file(
+        self,
+        text: str,
+        voice_id: str,
+        output_path: Path | str,
+        speed: float = 1.0,
+    ) -> Path:
+        """Generate speech to a WAV file."""
+        audio = self._synthesize_wav(text, voice_id, speed)
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(audio)
+        return output_path
+
+    def preview(self, voice_id: str, sample_text: str) -> VoicePreview:
+        """Generate a short preview."""
+        audio = self.speak(sample_text[:30], voice_id)
+        with wave.open(io.BytesIO(audio)) as wav:
+            duration_ms = int(wav.getnframes() * 1000 / wav.getframerate())
+        return VoicePreview(
+            voice_id=voice_id,
+            audio_data=audio,
+            duration_ms=duration_ms,
+            engine="piper",
+        )

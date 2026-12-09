@@ -14,8 +14,8 @@ import wave
 
 import pytest
 
-from voxforge.hardware import scanner
-from voxforge.hardware.scanner import (
+from lindoma.hardware import scanner
+from lindoma.hardware.scanner import (
     Calibration,
     EngineMeasurement,
     HardwareProfile,

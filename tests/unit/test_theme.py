@@ -3,7 +3,7 @@
 import pytest
 Qt = pytest.importorskip("PyQt6.QtCore", reason="PyQt6 not installed")
 from PyQt6.QtGui import QPalette, QColor
-from voxforge.ui.theme import WinUIPalette, WINUI_STYLESHEET
+from lindoma.ui.theme import WinUIPalette, WINUI_STYLESHEET
 
 
 class TestWinUIPaletteColors:

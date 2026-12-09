@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<!-- Lindoma Mobile Panel — remote queue control -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Lindoma Mobile</title>
+<style>
+  :root {
+    --bg: #1a1a2e;
+    --surface: #16213e;
+    --surface2: #0f3460;
+    --accent: #e94560;
+    --accent2: #533483;
+    --text: #eee;
+    --muted: #8892b0;
+    --success: #2ecc71;
+    --border-radius: 12px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 16px;
+    padding-bottom: 100px;
+  }
+  h1 {
+    font-size: 22px;
+    font-weight: 700;
+    margin-bottom: 4px;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .subtitle { font-size: 12px; color: var(--muted); margin-bottom: 20px; }
+  .card {
+    background: var(--surface);
+    border-radius: var(--border-radius);
+    padding: 16px;
+    margin-bottom: 16px;
+    border: 1px solid rgba(255,255,255,0.05);
+  }
+  .card-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 12px;
+  }
+  /* Speak form */
+  .speak-input {
+    width: 100%;
+    background: var(--surface2);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px;
+    padding: 12px;
+    color: var(--text);
+    font-size: 15px;
+    resize: none;
+    min-height: 80px;
+    margin-bottom: 10px;
+  }
+  .speak-input:focus { outline: none; border-color: var(--accent); }
+  select.speak-input { min-height: auto; cursor: pointer; }
+  select option { background: var(--surface); }
+  .row { display: flex; gap: 10px; margin-bottom: 10px; }
+  .row > * { flex: 1; }
+  label {
+    font-size: 12px;
+    color: var(--muted);
+    display: block;
+    margin-bottom: 4px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 12px 20px;
+    border: none;
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.15s, transform 0.1s;
+    width: 100%;
+  }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: white;
+  }
+  .btn-secondary {
+    background: var(--surface2);
+    color: var(--text);
+  }
+  .btn-sm { padding: 8px 12px; font-size: 13px; }
+  .btn-row { display: flex; gap: 8px; }
+  .btn-row .btn { flex: 1; }
+  /* Queue list */
+  .queue-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+    font-size: 13px;
+  }
+  .queue-item:last-child { border-bottom: none; }
+  .queue-item.current { color: var(--accent); font-weight: 600; }
+  .queue-item .q-voice { color: var(--muted); font-size: 11px; }
+  .queue-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 20px 0; }
+  /* Status bar */
+  .status-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 16px;
+    padding: 10px 14px;
+    background: var(--surface);
+    border-radius: 8px;
+  }
+  .status-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--muted);
+  }
+  .status-dot.connected { background: var(--success); box-shadow: 0 0 6px var(--success); }
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(100px);
+    background: var(--surface2);
+    color: var(--text);
+    padding: 12px 24px;
+    border-radius: 8px;
+    font-size: 14px;
+    opacity: 0;
+    transition: all 0.3s ease;
+    z-index: 100;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+  /* Language filter */
+  .lang-tabs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+  }
+  .lang-tab {
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    background: var(--surface2);
+    color: var(--muted);
+    border: none;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s;
+  }
+  .lang-tab.active {
+    background: var(--accent);
+    color: white;
+  }
+  /* Voice list in dropdown */
+  .voice-group-label {
+    font-size: 11px;
+    color: var(--accent);
+    padding: 4px 8px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  /* Settings */
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+  }
+  .setting-row:last-child { border-bottom: none; }
+  .setting-row label { margin: 0; font-size: 13px; color: var(--text); }
+  input[type="range"] {
+    -webkit-appearance: none;
+    width: 100px;
+    height: 6px;
+    background: var(--surface2);
+    border-radius: 3px;
+    outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 18px; height: 18px;
+    background: var(--accent);
+    border-radius: 50%;
+    cursor: pointer;
+  }
+  .volume-value { font-size: 12px; color: var(--muted); min-width: 36px; text-align: right; }
+  /* Tab navigation */
+  .tab-nav {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 16px;
+    background: var(--surface);
+    padding: 4px;
+    border-radius: 10px;
+  }
+  .tab-btn {
+    flex: 1;
+    padding: 10px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .tab-btn.active {
+    background: var(--accent);
+    color: white;
+  }
+  .tab-content { display: none; }
+  .tab-content.active { display: block; }
+  /* Spinner */
+  .spinner {
+    display: inline-block;
+    width: 14px; height: 14px;
+    border: 2px solid rgba(255,255,255,0.2);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  /* Connection config */
+  .conn-row { display: flex; gap: 10px; }
+  .conn-row input { flex: 1; }
+  input[type="text"], input[type="number"] {
+    background: var(--surface2);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px;
+    padding: 10px;
+    color: var(--text);
+    font-size: 14px;
+  }
+  input:focus { outline: none; border-color: var(--accent); }
+</style>
+</head>
+<body>
+
+<h1>Lindoma</h1>
+<p class="subtitle">Mobile Queue Control</p>
+
+<div class="status-bar" id="statusBar">
+  <span class="status-dot" id="statusDot"></span>
+  <span id="statusText">Connecting...</span>
+</div>
+
+<!-- Tab nav -->
+<div class="tab-nav">
+  <button class="tab-btn active" data-tab="speak">🎤 Speak</button>
+  <button class="tab-btn" data-tab="queue">📋 Queue</button>
+  <button class="tab-btn" data-tab="settings">⚙️ Settings</button>
+</div>
+
+<!-- SPEAK TAB -->
+<div class="tab-content active" id="tab-speak">
+  <div class="card">
+    <div class="card-title">Send to Queue</div>
+    <textarea class="speak-input" id="speakText" placeholder="Type message here..."></textarea>
+    <label>Language</label>
+    <div class="lang-tabs" id="langTabs"></div>
+    <label>Voice</label>
+    <select class="speak-input" id="voiceSelect" size="5">
+      <option value="">— loading voices —</option>
+    </select>
+    <label>Volume <span id="volDisplay">100%</span></label>
+    <input type="range" id="volumeSlider" min="0" max="100" value="100" style="width:100%">
+    <div style="margin-top: 12px;">
+      <button class="btn btn-primary" id="speakBtn">🎙️ Queue Message</button>
+    </div>
+  </div>
+</div>
+
+<!-- QUEUE TAB -->
+<div class="tab-content" id="tab-queue">
+  <div class="card">
+    <div class="card-title">Queue Status</div>
+    <div id="currentSpeaking" class="queue-empty">Nothing speaking</div>
+  </div>
+  <div class="card">
+    <div class="card-title">
+      Queue (<span id="queueCount">0</span>)
+    </div>
+    <div id="queueList">
+      <div class="queue-empty">Queue is empty</div>
+    </div>
+    <div class="btn-row" style="margin-top: 12px;">
+      <button class="btn btn-secondary btn-sm" onclick="doAction('pause')">⏸ Pause</button>
+      <button class="btn btn-secondary btn-sm" onclick="doAction('resume')">▶ Resume</button>
+      <button class="btn btn-secondary btn-sm" onclick="doAction('skip')">⏭ Skip</button>
+      <button class="btn btn-secondary btn-sm" onclick="doAction('clear')" style="color: var(--accent);">🗑 Clear</button>
+    </div>
+  </div>
+</div>
+
+<!-- SETTINGS TAB -->
+<div class="tab-content" id="tab-settings">
+  <div class="card">
+    <div class="card-title">Connection</div>
+    <label>API Host</label>
+    <input type="text" id="apiHost" placeholder="127.0.0.1">
+    <label style="margin-top: 10px;">API Port</label>
+    <div class="conn-row">
+      <input type="number" id="apiPort" placeholder="8080" min="1" max="65535">
+      <button class="btn btn-secondary btn-sm" style="width: auto; padding: 10px 16px;" onclick="saveConnection()">Save</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-title">Server Info</div>
+    <div id="serverInfo" class="queue-empty">Click "Save" to fetch info</div>
+  </div>
+  <div class="card">
+    <div class="card-title">About</div>
+    <div style="font-size: 13px; color: var(--muted); line-height: 1.6;">
+      Lindoma Mobile Panel v0.1<br>
+      Controls your local TTS queue via HTTP API.<br>
+      <a href="#" id="healthLink" style="color: var(--accent);">Check health</a>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+(function() {
+  // State
+  let apiHost = '127.0.0.1';
+  let apiPort = '8080';
+  let allVoices = [];
+  let queueInterval = null;
+
+  // DOM refs
+  const $ = id => document.getElementById(id);
+  const speakText = $('speakText');
+  const voiceSelect = $('voiceSelect');
+  const volumeSlider = $('volumeSlider');
+  const volDisplay = $('volDisplay');
+  const speakBtn = $('speakBtn');
+  const queueList = $('queueList');
+  const queueCount = $('queueCount');
+  const currentSpeaking = $('currentSpeaking');
+  const statusDot = $('statusDot');
+  const statusText = $('statusText');
+
+  // Init connection from saved config
+  const saved = localStorage.getItem('lindoma-conn');
+  if (saved) {
+    const c = JSON.parse(saved);
+    apiHost = c.host || apiHost;
+    apiPort = c.port || apiPort;
+  }
+  $('apiHost').value = apiHost;
+  $('apiPort').value = apiPort;
+
+  // Tab switching
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+      btn.classList.add('active');
+      $('tab-' + btn.dataset.tab).classList.add('active');
+    });
+  });
+
+  // Volume slider
+  volumeSlider.addEventListener('input', () => {
+    volDisplay.textContent = volumeSlider.value + '%';
+  });
+
+  // Language tabs
+  const LANGS = ['all', 'en', 'ru', 'de', 'fr', 'es', 'ja', 'zh', 'ko'];
+  const langTabsEl = $('langTabs');
+  LANGS.forEach(lang => {
+    const tab = document.createElement('button');
+    tab.className = 'lang-tab' + (lang === 'all' ? ' active' : '');
+    tab.textContent = lang.toUpperCase();
+    tab.dataset.lang = lang;
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.lang-tab').forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+      loadVoices(lang);
+    });
+    langTabsEl.appendChild(tab);
+  });
+
+  // Fetch voices
+  async function loadVoices(lang = 'all') {
+    try {
+      const url = lang === 'all'
+        ? `http://${apiHost}:${apiPort}/api/voices`
+        : `http://${apiHost}:${apiPort}/api/voices/${lang}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Failed to fetch voices');
+      allVoices = await res.json();
+      voiceSelect.innerHTML = '';
+      if (allVoices.length === 0) {
+        voiceSelect.innerHTML = '<option value="">No voices found</option>';
+        return;
+      }
+      // Group by source
+      const groups = {};
+      allVoices.forEach(v => {
+        const g = (v.source || 'other').toUpperCase();
+        if (!groups[g]) groups[g] = [];
+        groups[g].push(v);
+      });
+      Object.entries(groups).forEach(([group, voices]) => {
+        const optgroup = document.createElement('optgroup');
+        optgroup.label = group;
+        voices.forEach(v => {
+          const opt = document.createElement('option');
+          opt.value = v.id;
+          opt.textContent = v.name + ' [' + (v.language || '?') + ']';
+          if (v.is_favorite) opt.textContent = '★ ' + opt.textContent;
+          optgroup.appendChild(opt);
+        });
+        voiceSelect.appendChild(optgroup);
+      });
+    } catch(e) {
+      voiceSelect.innerHTML = '<option value="">Error loading voices</option>';
+    }
+  }
+
+  // Fetch queue
+  async function fetchQueue() {
+    try {
+      const [queueRes, currentRes] = await Promise.all([
+        fetch(`http://${apiHost}:${apiPort}/api/queue`),
+        fetch(`http://${apiHost}:${apiPort}/api/queue/current`)
+      ]);
+      const queue = await queueRes.json();
+      const current = await currentRes.json();
+
+      queueCount.textContent = queue.length;
+      statusDot.classList.add('connected');
+      statusText.textContent = 'Connected — queue: ' + queue.length;
+
+      // Current
+      if (current && current.text) {
+        currentSpeaking.className = 'queue-item current';
+        currentSpeaking.innerHTML = `
+          <span>🔊</span>
+          <div>
+            <div>${esc(current.text)}</div>
+            <div class="q-voice">${esc(current.voice)}</div>
+          </div>
+        `;
+      } else {
+        currentSpeaking.className = 'queue-empty';
+        currentSpeaking.textContent = 'Nothing speaking';
+      }
+
+      // Queue
+      if (queue.length === 0) {
+        queueList.innerHTML = '<div class="queue-empty">Queue is empty</div>';
+      } else {
+        queueList.innerHTML = queue.map((item, i) => `
+          <div class="queue-item">
+            <span>${i + 1}.</span>
+            <div>
+              <div>${esc(item.text)}</div>
+              <div class="q-voice">${esc(item.voice)} · ${esc(item.priority)}</div>
+            </div>
+          </div>
+        `).join('');
+      }
+    } catch(e) {
+      statusDot.classList.remove('connected');
+      statusText.textContent = 'Disconnected — ' + e.message;
+    }
+  }
+
+  // Speak
+  speakBtn.addEventListener('click', async () => {
+    const voice = voiceSelect.value;
+    if (!voice) { showToast('Select a voice first'); return; }
+    const text = speakText.value.trim();
+    if (!text) { showToast('Enter some text'); return; }
+    speakBtn.innerHTML = '<span class="spinner"></span> Queueing...';
+    speakBtn.disabled = true;
+    try {
+      const res = await fetch(`http://${apiHost}:${apiPort}/api/speak`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: text,
+          voice: voice,
+          volume: volumeSlider.value / 100
+        })
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      showToast('Queued: ' + data.message);
+      speakText.value = '';
+      fetchQueue();
+    } catch(e) {
+      showToast('Error: ' + e.message);
+    }
+    speakBtn.innerHTML = '🎙️ Queue Message';
+    speakBtn.disabled = false;
+  });
+
+  // Queue actions
+  window.doAction = async function(action) {
+    try {
+      const res = await fetch(`http://${apiHost}:${apiPort}/api/queue/${action}`, { method: 'POST' });
+      if (!res.ok) throw new Error(await res.text());
+      showToast('Queue ' + action + 'ed');
+      fetchQueue();
+    } catch(e) {
+      showToast('Error: ' + e.message);
+    }
+  };
+
+  // Connection save
+  window.saveConnection = async function() {
+    apiHost = $('apiHost').value.trim() || '127.0.0.1';
+    apiPort = $('apiPort').value.trim() || '8080';
+    localStorage.setItem('lindoma-conn', JSON.stringify({ host: apiHost, port: apiPort }));
+    $('healthLink').href = 'http://' + apiHost + ':' + apiPort + '/api/health';
+    await fetchQueue();
+    loadVoices('all');
+    showToast('Connected to ' + apiHost + ':' + apiPort);
+  };
+
+  // Health check
+  $('healthLink').addEventListener('click', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await fetch(`http://${apiHost}:${apiPort}/api/health`);
+      const data = await res.json();
+      $('serverInfo').innerHTML = `
+        <div style="color: var(--success); margin-bottom: 8px;">● ${data.status}</div>
+        <div style="font-size: 12px; color: var(--muted);">
+          Version: ${data.version}<br>
+          Queue size: ${data.queue_size}
+        </div>
+      `;
+    } catch(e) {
+      $('serverInfo').innerHTML = '<div style="color: var(--accent);">Server unreachable</div>';
+    }
+  });
+
+  // Toast
+  function showToast(msg) {
+    const toast = $('toast');
+    toast.textContent = msg;
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 3000);
+  }
+
+  // Esc HTML
+  function esc(s) {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
+  }
+
+  // Auto-fetch queue every 2s
+  fetchQueue();
+  queueInterval = setInterval(fetchQueue, 2000);
+
+  // Load voices
+  loadVoices('all');
+})();
+</script>
+</body>
+</html>

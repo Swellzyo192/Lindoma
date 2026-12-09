@@ -1,0 +1,440 @@
+"""Simple-mode runtime — the chat -> FIFO -> synth -> play pipeline.
+
+Extracted from ``scripts/test_twitch_slice.py`` (step 3) so the GUI simple
+mode and the slice scripts share ONE copy of the logic:
+
+    chat message -> clamp -> FIFO queue -> sequential worker
+    (voice loaded once via ensure_voice, then synth -> play, strictly one
+    message at a time) + auto-reconnect on permanent websocket close.
+
+``SimpleModeController`` is headless (no Qt): status arrives through an
+``on_status(text, kind)`` callback, so the GUI can marshal it onto the Qt
+thread while unit tests drive the controller with fake engines and a fake
+chat listener.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from lindoma.chat.listeners import ChatEventListener, clamp_text
+from lindoma.core.env import load_env_file
+
+DEFAULT_VOICE = "ru_RU-irina-medium"
+FALLBACK_VOICE = "ru_RU-irina-medium"
+MAX_TEXT = 200
+QUEUE_SIZE = 100
+
+# Network errors that trigger the Piper fallback (same set as the edge slice).
+try:
+    import aiohttp
+
+    NETWORK_ERRORS: tuple[type[BaseException], ...] = (OSError, aiohttp.ClientError)
+except ImportError:  # pragma: no cover — aiohttp ships with edge-tts
+    NETWORK_ERRORS = (OSError,)
+try:
+    from edge_tts.exceptions import EdgeTTSException
+
+    NETWORK_ERRORS = NETWORK_ERRORS + (EdgeTTSException,)
+except ImportError:  # pragma: no cover
+    pass
+
+
+@dataclass(frozen=True)
+class VoiceOption:
+    """A curated voice offered by the simple-mode GUI."""
+
+    id: str
+    label: str
+    engine: str  # "piper" | "edge"
+    is_default: bool = False
+
+
+# Curated list for the simple mode (5-10 voices, step 6). Piper first —
+# it is the default engine; edge voices are cloud and fall back to Piper
+# on network errors.
+CURATED_VOICES: tuple[VoiceOption, ...] = (
+    VoiceOption("ru_RU-irina-medium", "Ирина (Piper, RU, локально)", "piper", True),
+    VoiceOption("ru_RU-denis-medium", "Денис (Piper, RU, локально)", "piper"),
+    VoiceOption("en_US-lessac-medium", "Lessac (Piper, EN, локально)", "piper"),
+    VoiceOption("ru-RU-SvetlanaNeural", "Светлана (Edge, RU, облако)", "edge"),
+    VoiceOption("ru-RU-DmitryNeural", "Дмитрий (Edge, RU, облако)", "edge"),
+    VoiceOption("en-US-AriaNeural", "Aria (Edge, EN, облако)", "edge"),
+    VoiceOption("en-US-GuyNeural", "Guy (Edge, EN, облако)", "edge"),
+)
+
+
+def resolve_engine_name(voice_id: str) -> str:
+    """Map a voice id to its engine; unknown voices default to Piper."""
+    for option in CURATED_VOICES:
+        if option.id == voice_id:
+            return option.engine
+    return "piper"
+
+
+def play_wav(wav_bytes: bytes, volume: float = 1.0) -> None:
+    """Decode WAV bytes and play them on the default output device (blocking)."""
+    import sounddevice as sd
+    import soundfile as sf
+
+    data, sample_rate = sf.read(io.BytesIO(wav_bytes), dtype="float32")
+    if data.ndim > 1:
+        data = data.mean(axis=1)
+    if volume != 1.0:
+        data = data * volume
+    sd.play(data, sample_rate)
+    sd.wait()
+
+
+def synthesize_with_fallback(
+    engine: Any,
+    fallback_engine: Any,
+    text: str,
+    voice_id: str,
+    fallback_voice: str = FALLBACK_VOICE,
+    **speak_kwargs: Any,
+) -> tuple[bytes, bool]:
+    """Synthesize ``text`` with ``engine``; on a network error fall back once.
+
+    Returns ``(wav_bytes, used_fallback)``. Raises whatever the fallback
+    raises if the fallback itself fails, or re-raises the original error
+    when no fallback is configured.
+    """
+    try:
+        return engine.speak(text, voice_id, **speak_kwargs), False
+    except NETWORK_ERRORS:
+        if fallback_engine is None or fallback_engine is engine:
+            raise
+        if hasattr(fallback_engine, "ensure_voice"):
+            fallback_engine.ensure_voice(fallback_voice)
+        return fallback_engine.speak(text, fallback_voice, **speak_kwargs), True
+
+
+class SimpleModeController:
+    """Drives the simple mode: one chat channel -> one voice -> audio out.
+
+    Thread model: ``start()`` spawns a daemon thread running its own asyncio
+    loop; ``stop()`` is safe from any thread (it schedules the stop on the
+    loop and joins the thread). Status is pushed to ``on_status(text, kind)``
+    where kind is one of ``info`` / ``error`` / ``playing`` / ``stopped``.
+    """
+
+    def __init__(
+        self,
+        *,
+        engines: dict[str, Any] | None = None,
+        fallback_engine: Any = None,
+        listener_factory: Callable[[], Any] | None = None,
+        player: Callable[[bytes, float], None] | None = None,
+        on_status: Callable[[str, str], None] | None = None,
+        max_messages: int = 0,
+        max_text: int = MAX_TEXT,
+        queue_size: int = QUEUE_SIZE,
+        join_timeout: float = 15.0,
+        reconnect_delay: float = 2.0,
+    ) -> None:
+        self._engines = dict(engines) if engines else {}
+        self._fallback_engine: Any = fallback_engine
+        self._listener_factory = listener_factory
+        self._player = player or play_wav
+        self.on_status = on_status
+        self._max_messages = max_messages
+        self._max_text = max_text
+        self._queue_size = queue_size
+        self._join_timeout = join_timeout
+        self._reconnect_delay = reconnect_delay
+
+        self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread_stop = threading.Event()
+        self._asyncio_stop: asyncio.Event | None = None
+        self._queue: asyncio.Queue | None = None
+        self._engine_name = "piper"
+        self._voice_id = DEFAULT_VOICE
+        self._fallback_active = False
+        self._volume = 1.0
+        self._played = 0
+        self._error: BaseException | None = None
+
+    # -- public API ---------------------------------------------------------
+
+    @property
+    def running(self) -> bool:
+        thread = self._thread
+        return thread is not None and thread.is_alive()
+
+    @property
+    def played(self) -> int:
+        return self._played
+
+    @property
+    def error(self) -> BaseException | None:
+        return self._error
+
+    def set_volume(self, volume: float) -> None:
+        """Set playback volume, clamped to 0.0..1.0."""
+        self._volume = max(0.0, min(1.0, float(volume)))
+
+    def start(self, channel: str, voice_id: str = DEFAULT_VOICE) -> None:
+        """Start the pipeline in a background thread. Raises on bad input."""
+        channel = (channel or "").lstrip("#").strip()
+        if not channel:
+            raise ValueError("Channel is empty")
+        if self.running:
+            raise RuntimeError("Simple mode is already running")
+
+        load_env_file()
+        self._thread_stop.clear()
+        self._error = None
+        self._fallback_active = False
+        self._played = 0
+        self._voice_id = voice_id
+        self._engine_name = resolve_engine_name(voice_id)
+
+        if not self._engines:
+            self._engines = {"piper": _default_engine("piper")}
+        self._engines.setdefault("piper", _default_engine("piper"))
+        if self._engine_name == "edge":
+            self._engines.setdefault("edge", _default_engine("edge"))
+        if self._fallback_engine is None:
+            self._fallback_engine = self._engines["piper"]
+
+        self._emit(f"Запуск: #{channel}, голос {voice_id}", "info")
+        self._thread = threading.Thread(
+            target=self._thread_main,
+            args=(channel, voice_id),
+            name="lindoma-simple-mode",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self, timeout: float | None = None) -> None:
+        """Stop the pipeline and join its thread. Safe to call any time."""
+        self._thread_stop.set()
+        loop = self._loop
+        if loop is not None:
+            try:
+                loop.call_soon_threadsafe(self._request_stop)
+            except RuntimeError:
+                pass  # loop already closed — the thread is finishing anyway
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout if timeout is not None else self._join_timeout)
+
+    def wait(self, timeout: float | None = None) -> BaseException | None:
+        """Join the run thread; returns the fatal error, if any."""
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)
+        return self._error
+
+    # -- internals ----------------------------------------------------------
+
+    def _emit(self, text: str, kind: str) -> None:
+        callback = self.on_status
+        if callback is None:
+            return
+        try:
+            callback(text, kind)
+        except Exception:
+            pass
+
+    def _request_stop(self) -> None:
+        stop = self._asyncio_stop
+        if stop is not None and not stop.is_set():
+            stop.set()
+        queue = self._queue
+        if queue is not None:
+            try:
+                queue.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
+
+    def _thread_main(self, channel: str, voice_id: str) -> None:
+        loop = asyncio.new_event_loop()
+        self._loop = loop
+        try:
+            asyncio.set_event_loop(loop)
+            loop.run_until_complete(self._run(channel, voice_id))
+        except BaseException as exc:  # noqa: BLE001 — surfaced via .error
+            self._error = exc
+            self._emit(f"Ошибка: {exc}", "error")
+        finally:
+            self._loop = None
+            try:
+                loop.run_until_complete(loop.shutdown_asyncgens())
+            finally:
+                asyncio.set_event_loop(None)
+                loop.close()
+
+    async def _run(self, channel: str, voice_id: str) -> None:
+        if self._thread_stop.is_set():
+            return
+        stop = asyncio.Event()
+        self._asyncio_stop = stop
+        queue: asyncio.Queue = asyncio.Queue(maxsize=self._queue_size)
+        self._queue = queue
+
+        listener = self._listener_factory() if self._listener_factory else _default_listener()
+        listener.set_event_listener(
+            ChatEventListener(on_message=self._make_handler(queue))
+        )
+
+        worker_task = asyncio.create_task(self._worker(queue, voice_id, stop))
+        supervise_task = asyncio.create_task(self._supervise(listener, channel, stop))
+        try:
+            done, _pending = await asyncio.wait(
+                {worker_task, supervise_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                exc = task.exception()
+                if exc is not None:
+                    raise exc
+        finally:
+            self._request_stop()
+            for task in (worker_task, supervise_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(worker_task, supervise_task, return_exceptions=True)
+            try:
+                await listener.disconnect()
+            except Exception:
+                pass
+            self._emit("Остановлено", "stopped")
+
+    def _make_handler(self, queue: asyncio.Queue) -> Callable:
+        def put(user: str, text: str) -> None:
+            if queue.full():
+                try:
+                    queue.get_nowait()  # drop oldest
+                except asyncio.QueueEmpty:
+                    pass
+            queue.put_nowait((user, text))
+
+        def handler(msg) -> None:
+            text = clamp_text(msg.message, self._max_text)
+            if not text:
+                return
+            user = msg.user
+            # The chat listener fires from its own thread; the queue belongs to
+            # the controller's loop, so marshal the put onto that loop.
+            loop = self._loop
+            if loop is not None and loop.is_running():
+                try:
+                    loop.call_soon_threadsafe(put, user, text)
+                    return
+                except RuntimeError:
+                    pass
+            put(user, text)
+
+        return handler
+
+    async def _worker(
+        self, queue: asyncio.Queue, voice_id: str, stop: asyncio.Event
+    ) -> int:
+        engine = self._engines[self._engine_name]
+        played = 0
+        if hasattr(engine, "ensure_voice"):
+            self._emit(f"Загрузка голоса {voice_id}…", "info")
+            t0 = time.perf_counter()
+            await asyncio.to_thread(engine.ensure_voice, voice_id)
+            self._emit(f"Голос готов: {voice_id} ({time.perf_counter() - t0:.1f}s)", "info")
+        else:
+            self._emit(f"Голос {voice_id} (Edge TTS, облачный)", "info")
+
+        while not stop.is_set():
+            if self._max_messages and played >= self._max_messages:
+                break
+            item = await queue.get()
+            if item is None:
+                break
+            user, text = item
+            self._emit(f"{user}: {text}", "info")
+            t0 = time.perf_counter()
+            try:
+                wav = await asyncio.to_thread(self._synthesize, text, voice_id)
+            except Exception as exc:
+                self._error = exc
+                self._emit(f"Синтез не удался: {exc}", "error")
+                self._request_stop()
+                break
+            self._emit(f"Синтез {time.perf_counter() - t0:.1f}s ({len(wav)} байт)", "info")
+            try:
+                await asyncio.to_thread(self._player, wav, self._volume)
+            except Exception as exc:
+                self._error = exc
+                self._emit(f"Воспроизведение не удалось: {exc}", "error")
+                self._request_stop()
+                break
+            played += 1
+            self._emit(f"▶ {user}: {text}", "playing")
+
+        self._played = played
+        if self._max_messages and played >= self._max_messages:
+            self._emit(f"Готово: озвучено {played} сообщений", "info")
+            self._request_stop()
+        return played
+
+    def _synthesize(self, text: str, voice_id: str) -> bytes:
+        if self._fallback_active:
+            return self._fallback_engine.speak(text, FALLBACK_VOICE)
+        wav, fell_back = synthesize_with_fallback(
+            self._engines[self._engine_name], self._fallback_engine, text, voice_id
+        )
+        if fell_back:
+            self._fallback_active = True
+            self._emit("Сеть недоступна — переключаюсь на Piper (fallback)", "error")
+        return wav
+
+    async def _supervise(self, listener: Any, channel: str, stop: asyncio.Event) -> None:
+        attempt = 0
+        while not stop.is_set():
+            self._emit(f"Подключение к #{channel}…", "info")
+            try:
+                await listener.connect(channel)
+            except RuntimeError:
+                raise  # credentials / bad channel — fatal
+            except Exception as exc:
+                attempt += 1
+                delay = min(self._reconnect_delay * 2 ** (attempt - 1), 30.0)
+                self._emit(f"Не удалось подключиться: {exc} — повтор через {delay}с", "error")
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=delay)
+                except TimeoutError:
+                    continue
+                break
+            self._emit(f"Подключено: #{channel}", "info")
+            attempt = 0
+            disconnected = asyncio.ensure_future(listener.wait_disconnected())
+            stopped = asyncio.ensure_future(stop.wait())
+            await asyncio.wait(
+                {disconnected, stopped}, return_when=asyncio.FIRST_COMPLETED
+            )
+            disconnected.cancel()
+            stopped.cancel()
+            if stop.is_set():
+                break
+            self._emit("Соединение потеряно — переподключаюсь…", "error")
+            await asyncio.sleep(self._reconnect_delay)
+
+
+def _default_engine(name: str) -> Any:
+    if name == "edge":
+        from lindoma.tts.edge_engine import EdgeTTSEngine
+
+        return EdgeTTSEngine()
+    from lindoma.tts.piper_engine import PiperEngine
+
+    return PiperEngine()
+
+
+def _default_listener() -> Any:
+    from lindoma.chat.listeners import TwitchListener
+
+    return TwitchListener()

@@ -1,12 +1,12 @@
 """Twitch -> audio vertical slice (step 3, reworked in step 6).
 
-The pipeline now lives in ``voxforge.core.runtime.SimpleModeController``
+The pipeline now lives in ``lindoma.core.runtime.SimpleModeController``
 (chat -> FIFO -> sequential synth->play worker + auto-reconnect); this
 script is a thin CLI around it, so there is exactly ONE copy of the logic.
 
 Credentials are read from .env / environment, NEVER hardcoded (see README):
-    VOXFORGE_TWITCH_CLIENT_ID — Twitch application Client ID
-    VOXFORGE_TWITCH_TOKEN     — user access token, scope user:read:chat
+    LINDOMA_TWITCH_CLIENT_ID — Twitch application Client ID
+    LINDOMA_TWITCH_TOKEN     — user access token, scope user:read:chat
 
 Usage:
     python scripts/test_twitch_slice.py --channel <name> [--voice ID] [--max N]
@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from voxforge.core.runtime import DEFAULT_VOICE, SimpleModeController  # noqa: E402
+from lindoma.core.runtime import DEFAULT_VOICE, SimpleModeController  # noqa: E402
 
 
 def log(tag: str, text: str) -> None:
@@ -46,7 +46,7 @@ def main() -> int:
         return 1
 
     # Fail fast on missing credentials (loads .env) before probing audio.
-    from voxforge.chat.listeners import TwitchListener
+    from lindoma.chat.listeners import TwitchListener
 
     try:
         TwitchListener()._resolve_credentials()

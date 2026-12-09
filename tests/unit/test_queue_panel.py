@@ -1,4 +1,4 @@
-"""Tests for voxforge/ui/queue_panel.py"""
+"""Tests for lindoma/ui/queue_panel.py"""
 
 import sys
 import pytest
@@ -37,8 +37,8 @@ def mock_registry():
 @pytest.fixture
 def mock_queue_panel(mock_app, mock_registry):
     """Return a QueuePanel with real QWidget sub-components."""
-    from voxforge.ui.queue_panel import QueuePanel
-    with patch("voxforge.ui.queue_panel.QTimer"):
+    from lindoma.ui.queue_panel import QueuePanel
+    with patch("lindoma.ui.queue_panel.QTimer"):
         panel = QueuePanel(mock_registry)
     return panel
 
@@ -50,43 +50,43 @@ def mock_queue_panel(mock_app, mock_registry):
 class TestQueueCard:
 
     def test_card_creation(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         msg = FakeMessage()
         card = QueueCard(msg)
         assert card is not None
         assert card.height() == 44
 
     def test_card_platform_badge_twitch(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         msg = FakeMessage(platform="twitch")
         card = QueueCard(msg)
         # Badge text should be platform.upper()
         assert card.width() > 0
 
     def test_card_fixed_height(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         card = QueueCard(FakeMessage())
         assert card.height() == 44
 
     def test_card_default_is_not_current(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         card = QueueCard(FakeMessage(), is_current=False)
         assert card._is_current is False
 
     def test_card_mark_current(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         card = QueueCard(FakeMessage(), is_current=False)
         card.set_current(True)
         assert card._is_current is True
 
     def test_card_unset_current(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         card = QueueCard(FakeMessage(), is_current=True)
         card.set_current(False)
         assert card._is_current is False
 
     def test_subscriber_status_icon(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         msg = FakeMessage(is_subscriber=True)
         card = QueueCard(msg)
         # Subscriber shows ★ with gold color
@@ -96,25 +96,25 @@ class TestQueueCard:
         assert card.width() > 0
 
     def test_vip_status_icon(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         msg = FakeMessage(is_vip=True)
         card = QueueCard(msg)
         assert card is not None
 
     def test_mod_status_icon(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         msg = FakeMessage(is_mod=True)
         card = QueueCard(msg)
         assert card is not None
 
     def test_card_unknown_platform(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         msg = FakeMessage(platform="unknown_platform")
         card = QueueCard(msg)
         assert card is not None  # Should not crash
 
     def test_card_youtube_badge_color(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         msg = FakeMessage(platform="youtube")
         card = QueueCard(msg)
         # Find QLabel widgets with red color in stylesheet
@@ -123,7 +123,7 @@ class TestQueueCard:
         assert card is not None
 
     def test_card_kick_badge_color(self, mock_app):
-        from voxforge.ui.queue_panel import QueueCard
+        from lindoma.ui.queue_panel import QueueCard
         msg = FakeMessage(platform="kick")
         card = QueueCard(msg)
         assert card is not None
@@ -136,7 +136,7 @@ class TestQueueCard:
 class TestQueuePanelInit:
 
     def test_panel_class_exists(self):
-        from voxforge.ui.queue_panel import QueuePanel
+        from lindoma.ui.queue_panel import QueuePanel
         assert QueuePanel is not None
 
     def test_panel_creation(self, mock_queue_panel):

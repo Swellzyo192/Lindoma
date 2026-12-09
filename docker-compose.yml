@@ -1,27 +1,27 @@
 # ============================================
-# VoxForge — docker-compose
+# Lindoma — docker-compose
 # ============================================
 
 services:
-  voxforge:
+  lindoma:
     build:
       context: .
       dockerfile: Dockerfile
       target: runtime
-    container_name: voxforge
+    container_name: lindoma
     restart: unless-stopped
     ports:
-      - "${VOXFORGE_PORT:-8080}:8080"
+      - "${LINDOMA_PORT:-8080}:8080"
     environment:
-      - VOXFORGE_PORT=8080
-      - VOXFORGE_HOST=0.0.0.0
-      - VOXFORGE_LOG_LEVEL=${VOXFORGE_LOG_LEVEL:-info}
-      - VOXFORGE_CONFIG_DIR=/etc/voxforge
-      - VOXFORGE_DATA_DIR=/var/lib/voxforge
+      - LINDOMA_PORT=8080
+      - LINDOMA_HOST=0.0.0.0
+      - LINDOMA_LOG_LEVEL=${LINDOMA_LOG_LEVEL:-info}
+      - LINDOMA_CONFIG_DIR=/etc/lindoma
+      - LINDOMA_DATA_DIR=/var/lib/lindoma
     volumes:
       # Persist voice registry, settings, logs
-      - voxforge-data:/var/lib/voxforge
-      - voxforge-config:/etc/voxforge
+      - lindoma-data:/var/lib/lindoma
+      - lindoma-config:/etc/lindoma
     healthcheck:
       test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8080/api/health')"]
       interval: 30s
@@ -36,5 +36,5 @@ services:
           memory: 512M
 
 volumes:
-  voxforge-data:
-  voxforge-config:
+  lindoma-data:
+  lindoma-config:
