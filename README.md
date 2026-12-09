@@ -208,6 +208,30 @@ Route the voice into a virtual cable that OBS reads as a microphone/aux input.
 Either way, the game audio stays on the default/desktop path and the TTS voice
 is a separate OBS source you can mix, duck, or mute independently.
 
+## Preview Generation
+
+The voice catalog can be paired with short audio samples so you can hear a
+voice before downloading its model. `scripts/generate_previews.py` reads the
+community index (`src/lindoma/voices/voice_index.json`), synthesises a ~3-5
+second sample per voice and writes it to `previews/<voice_id>.wav` as
+16 kHz / 16-bit / mono WAV.
+
+- **piper** voices download their local ONNX model on first use (cached under
+  `~/.cache/lindoma/piper`) and are synthesised locally.
+- **edge** voices stream through `edge_tts.Communicate()` (no local model).
+
+Existing previews are skipped unless you pass `--force`. A failing voice (missing
+model, network drop, decode error) is logged and never aborts the run.
+
+```bash
+python scripts/generate_previews.py  # для всех голосов
+python scripts/generate_previews.py --voice en_US-lessac-medium  # для одного
+python scripts/generate_previews.py --force  # перегенерировать все
+```
+
+Generated `*.wav` files are ignored by git (see `previews/.gitignore`) — they are
+large and regenerated on demand.
+
 ## License
 
 MIT License — see [LICENSE](LICENSE) for details.

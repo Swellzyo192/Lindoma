@@ -1,0 +1,4 @@
+# Generated voice previews are too large for GitHub — ignore the audio,
+# but keep this .gitignore tracked.
+*.wav
+!.gitignore
