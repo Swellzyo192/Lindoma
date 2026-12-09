@@ -1,6 +1,9 @@
 """
 ШАГ 4 — edge-tts slice: real voice catalog -> MP3 -> WAV -> sound.
 
+Reworked in ШАГ 6: shares play_wav / NETWORK_ERRORS / synthesize_with_fallback
+with voxforge.core.runtime, so the fallback logic lives in ONE place.
+
 Run from the repo root:
 
     python scripts/test_edge_slice.py [--voice ru-RU-SvetlanaNeural]
@@ -27,40 +30,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from voxforge.core.runtime import (  # noqa: E402
+    NETWORK_ERRORS,
+    play_wav,
+    synthesize_with_fallback,
+)
 from voxforge.tts.edge_engine import EdgeTTSEngine  # noqa: E402
+from voxforge.tts.piper_engine import PiperEngine  # noqa: E402
 
 DEFAULT_VOICE = "ru-RU-SvetlanaNeural"
 TEST_TEXT = "Привет! Это тест движка Edge TTS в VoxForge"
 
-# Network-ish errors that should trigger the Piper fallback.
-try:
-    import aiohttp
-
-    _NETWORK_ERRORS: tuple[type[BaseException], ...] = (OSError, aiohttp.ClientError)
-except ImportError:  # aiohttp is an edge-tts dependency; be defensive
-    _NETWORK_ERRORS = (OSError,)
-try:
-    from edge_tts.exceptions import EdgeTTSException
-
-    _NETWORK_ERRORS = _NETWORK_ERRORS + (EdgeTTSException,)
-except ImportError:  # pragma: no cover
-    pass
-
 
 def log(tag: str, text: str) -> None:
     print(f"[{tag}] {text}", flush=True)
-
-
-def play_wav(wav_bytes: bytes) -> None:
-    """Decode WAV bytes and play them on the default output device (blocking)."""
-    import sounddevice as sd
-    import soundfile as sf
-
-    data, sample_rate = sf.read(io.BytesIO(wav_bytes), dtype="float32")
-    if data.ndim > 1:
-        data = data.mean(axis=1)
-    sd.play(data, sample_rate)
-    sd.wait()
 
 
 def describe_wav(wav_bytes: bytes) -> str:
@@ -72,69 +55,16 @@ def describe_wav(wav_bytes: bytes) -> str:
         )
 
 
-def run_edge(args: argparse.Namespace) -> int:
-    engine = EdgeTTSEngine()
-    log("edge", f"engine={engine.id} name={engine.name} cloud={engine.is_cloud}")
-
-    t0 = time.perf_counter()
-    voices = engine.list_voices()
-    log("edge", f"voices: {len(voices)} in {time.perf_counter() - t0:.2f}s")
-
-    voice_id = args.voice
-    if not voice_id:
-        ru = [v for v in voices if v.language == "ru"]
-        if not ru:
-            raise SystemExit("No Russian voices in the Edge TTS catalog")
-        voice_id = ru[0].id
-    log("edge", f"voice: {voice_id} speed={args.speed}")
-
-    t1 = time.perf_counter()
-    wav = engine.speak(args.text, voice_id, speed=args.speed)
-    t2 = time.perf_counter()
-    log("edge", f"synth: {t2 - t1:.2f}s ({len(wav)} bytes WAV)")
-    log("edge", f"wav: {describe_wav(wav)}")
-
-    out = Path(tempfile.gettempdir()) / "voxforge_edge_slice.wav"
-    out.write_bytes(wav)
-
-    t3 = time.perf_counter()
-    try:
-        play_wav(wav)
-    except Exception as exc:  # noqa: BLE001 — no audio device, etc.
-        log("audio", f"playback unavailable: {exc} (file: {out})")
-        return 2
-    log("audio", f"play: {time.perf_counter() - t3:.2f}s")
-    log("done", "edge slice OK")
-    return 0
-
-
-def run_piper_fallback(args: argparse.Namespace) -> int:
-    """Minimal Piper fallback for network errors."""
-    from voxforge.tts.piper_engine import PiperEngine
-
+def pick_piper_fallback_voice() -> str:
+    """Pick the Piper voice the fallback would use (Russian, local if possible)."""
     engine = PiperEngine()
     voices = engine.list_voices()
     ru = [v for v in voices if v.language == "ru"]
     pool = ru or voices
     local = [v for v in pool if v.is_local]
     voice = (local or pool)[0]
-    log("piper", f"voice: {voice.id} (local={voice.is_local})")
-
-    t0 = time.perf_counter()
-    engine.ensure_voice(voice.id)
-    log("piper", f"model ready in {time.perf_counter() - t0:.2f}s")
-
-    t1 = time.perf_counter()
-    wav = engine.speak(args.text, voice.id, speed=args.speed)
-    log("piper", f"synth: {time.perf_counter() - t1:.2f}s ({len(wav)} bytes WAV)")
-
-    try:
-        play_wav(wav)
-    except Exception as exc:  # noqa: BLE001
-        log("audio", f"playback unavailable: {exc}")
-        return 2
-    log("done", "piper fallback OK")
-    return 0
+    log("piper", f"fallback voice: {voice.id} (local={voice.is_local})")
+    return voice.id
 
 
 def main() -> int:
@@ -147,12 +77,49 @@ def main() -> int:
     parser.add_argument("--speed", type=float, default=1.0, help="speech speed (1.0 = normal)")
     args = parser.parse_args()
 
+    edge = EdgeTTSEngine()
+    log("edge", f"engine={edge.id} name={edge.name} cloud={edge.is_cloud}")
+
+    t0 = time.perf_counter()
+    voices = edge.list_voices()
+    log("edge", f"voices: {len(voices)} in {time.perf_counter() - t0:.2f}s")
+
+    voice_id = args.voice
+    if not voice_id:
+        ru = [v for v in voices if v.language == "ru"]
+        if not ru:
+            raise SystemExit("No Russian voices in the Edge TTS catalog")
+        voice_id = ru[0].id
+    log("edge", f"voice: {voice_id} speed={args.speed}")
+
+    fallback_voice = pick_piper_fallback_voice()
+
+    t1 = time.perf_counter()
     try:
-        return run_edge(args)
-    except _NETWORK_ERRORS as exc:
+        wav, fell_back = synthesize_with_fallback(
+            edge, PiperEngine(), args.text, voice_id, fallback_voice, speed=args.speed
+        )
+    except NETWORK_ERRORS as exc:
         log("edge", f"network error: {type(exc).__name__}: {exc}")
-        log("edge", "falling back to Piper...")
-        return run_piper_fallback(args)
+        log("edge", "fallback failed too")
+        raise
+    t2 = time.perf_counter()
+    tag = "piper" if fell_back else "edge"
+    log(tag, f"synth: {t2 - t1:.2f}s ({len(wav)} bytes WAV)")
+    log("edge", f"wav: {describe_wav(wav)}")
+
+    out = Path(tempfile.gettempdir()) / "voxforge_edge_slice.wav"
+    out.write_bytes(wav)
+
+    t3 = time.perf_counter()
+    try:
+        play_wav(wav)
+    except Exception as exc:  # noqa: BLE001 — no audio device, etc.
+        log("audio", f"playback unavailable: {exc} (file: {out})")
+        return 2
+    log("audio", f"play: {time.perf_counter() - t3:.2f}s")
+    log("done", "piper fallback OK" if fell_back else "edge slice OK")
+    return 0
 
 
 if __name__ == "__main__":

@@ -1,0 +1,505 @@
+"""SimpleModeController headless tests (ШАГ 6).
+
+Fake engines, fake listener, recording player — no Qt, no network, no audio.
+Covers: start/stop, FIFO order, volume passthrough, Piper fallback on network
+error, sticky fallback, max_messages auto-stop, reconnect, fatal connect
+errors, handler clamping/drop-oldest, curated voice list contract.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import UTC, datetime
+
+import pytest
+
+from voxforge.chat.listeners import ChatMessage
+from voxforge.core.runtime import (
+    CURATED_VOICES,
+    DEFAULT_VOICE,
+    FALLBACK_VOICE,
+    QUEUE_SIZE,
+    SimpleModeController,
+    resolve_engine_name,
+    synthesize_with_fallback,
+)
+
+EDGE_VOICE = "ru-RU-SvetlanaNeural"
+
+
+# --- Fakes ------------------------------------------------------------------
+
+
+class FakeEngine:
+    """Records speak/ensure_voice calls; optionally fails or delays."""
+
+    def __init__(self, fail_with: BaseException | None = None, delay: float = 0.0):
+        self.fail_with = fail_with
+        self.delay = delay
+        self.speak_calls: list[tuple[str, str]] = []
+        self.ensure_calls: list[str] = []
+
+    def ensure_voice(self, voice_id: str) -> None:
+        self.ensure_calls.append(voice_id)
+
+    def speak(self, text: str, voice_id: str, **kwargs) -> bytes:
+        if self.delay:
+            time.sleep(self.delay)
+        if self.fail_with is not None:
+            raise self.fail_with
+        self.speak_calls.append((text, voice_id))
+        return f"RIFF{voice_id}:{text}".encode()
+
+
+class FakeListener:
+    """Minimal chat listener stand-in with the controller's exact contract."""
+
+    def __init__(self, connect_fails: int = 0, fatal: BaseException | None = None):
+        self.connect_fails = connect_fails
+        self.fatal = fatal
+        self.connect_attempts = 0
+        self.channels: list[str] = []
+        self.disconnect_calls = 0
+        self._listener = None
+        self._loop = None
+        self._disconnected = asyncio.Event()
+
+    def set_event_listener(self, listener) -> None:
+        self._listener = listener
+
+    async def connect(self, channel: str) -> None:
+        self.connect_attempts += 1
+        if self.fatal is not None:
+            raise self.fatal
+        if self.connect_attempts <= self.connect_fails:
+            raise ConnectionError("fake connect failure")
+        self.channels.append(channel)
+        self._disconnected = asyncio.Event()
+        self._loop = asyncio.get_running_loop()
+
+    async def disconnect(self) -> None:
+        self.disconnect_calls += 1
+
+    async def wait_disconnected(self) -> None:
+        await self._disconnected.wait()
+
+    def push(self, user: str, text: str) -> None:
+        assert self._listener is not None, "controller never set an event listener"
+        self._listener.on_message(
+            ChatMessage(
+                user=user,
+                message=text,
+                timestamp=datetime.now(UTC),
+                platform="twitch",
+            )
+        )
+
+    def drop(self) -> None:
+        # Mirror production: the real listener sets the event from inside the
+        # controller's loop, so marshal the set onto that loop here too.
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(self._disconnected.set)
+        else:
+            self._disconnected.set()
+
+
+def wait_for(predicate, timeout: float = 5.0, interval: float = 0.01) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(interval)
+    return False
+
+
+def wait_listener(controller) -> FakeListener:
+    """Wait until the controller thread created the fake listener, return it."""
+    assert wait_for(lambda: len(controller._listener_holder) >= 1)
+    return controller._listener_holder[0]
+
+
+def make_controller(**kwargs) -> tuple[SimpleModeController, list, list]:
+    """Controller with fake engines/listener and a recording player.
+
+    Returns ``(controller, played, statuses)`` where ``played`` collects
+    ``(wav, _, volume)`` tuples and ``statuses`` collects ``(text, kind)``
+    pairs. The fake listener is reachable via ``controller._listener_holder``.
+    """
+    played: list[tuple[str, str, float]] = []
+    statuses: list[tuple[str, str]] = []
+    engines = kwargs.pop("engines", None) or {
+        "piper": FakeEngine(),
+        "edge": FakeEngine(),
+    }
+    listener_kwargs = kwargs.pop("listener_kwargs", {})
+    listener_holder: list[FakeListener] = []
+
+    def listener_factory():
+        listener = FakeListener(**listener_kwargs)
+        listener_holder.append(listener)
+        return listener
+
+    controller = SimpleModeController(
+        engines=engines,
+        listener_factory=listener_factory,
+        player=lambda wav, volume: played.append((wav.decode(), "", volume)),
+        on_status=lambda text, kind: statuses.append((text, kind)),
+        join_timeout=5.0,
+        reconnect_delay=0.05,
+        **kwargs,
+    )
+    controller._listener_holder = listener_holder  # type: ignore[attr-defined]
+    return controller, played, statuses
+
+
+# --- Curated voice list contract (п.2) --------------------------------------
+
+
+class TestCuratedVoices:
+    def test_between_five_and_ten(self):
+        assert 5 <= len(CURATED_VOICES) <= 10
+
+    def test_ids_unique(self):
+        ids = [option.id for option in CURATED_VOICES]
+        assert len(ids) == len(set(ids))
+
+    def test_default_voice_present_and_first(self):
+        assert CURATED_VOICES[0].id == DEFAULT_VOICE
+        assert any(option.id == DEFAULT_VOICE for option in CURATED_VOICES)
+
+    def test_edge_voices_included(self):
+        assert any(option.engine == "edge" for option in CURATED_VOICES)
+
+    def test_piper_voices_included(self):
+        assert any(option.engine == "piper" for option in CURATED_VOICES)
+
+    def test_resolve_engine_name(self):
+        assert resolve_engine_name(EDGE_VOICE) == "edge"
+        assert resolve_engine_name(DEFAULT_VOICE) == "piper"
+        assert resolve_engine_name("some-unknown-voice") == "piper"
+
+
+# --- synthesize_with_fallback (модульная функция) ----------------------------
+
+
+class TestSynthesizeWithFallback:
+    def test_success_no_fallback(self):
+        engine = FakeEngine()
+        fallback = FakeEngine()
+        wav, fell_back = synthesize_with_fallback(engine, fallback, "привет", "v1")
+        assert fell_back is False
+        assert engine.speak_calls == [("привет", "v1")]
+        assert fallback.speak_calls == []
+        assert wav
+
+    def test_network_error_uses_fallback_once(self):
+        engine = FakeEngine(fail_with=OSError("net down"))
+        fallback = FakeEngine()
+        wav, fell_back = synthesize_with_fallback(
+            engine, fallback, "привет", "v1", FALLBACK_VOICE
+        )
+        assert fell_back is True
+        assert fallback.speak_calls == [("привет", FALLBACK_VOICE)]
+        assert fallback.ensure_calls == [FALLBACK_VOICE]
+        assert wav
+
+    def test_speak_kwargs_forwarded(self):
+        engine = FakeEngine(fail_with=OSError("net down"))
+        fallback = FakeEngine()
+        synthesize_with_fallback(engine, fallback, "т", "v1", speed=1.25)
+        # FakeEngine.speak accepts **kwargs and ignores them; the call must not raise.
+        assert fallback.speak_calls == [("т", FALLBACK_VOICE)]
+
+    def test_no_fallback_reraises(self):
+        engine = FakeEngine(fail_with=OSError("net down"))
+        with pytest.raises(OSError):
+            synthesize_with_fallback(engine, None, "привет", "v1")
+
+    def test_same_engine_reraises(self):
+        engine = FakeEngine(fail_with=OSError("net down"))
+        with pytest.raises(OSError):
+            synthesize_with_fallback(engine, engine, "привет", "v1")
+
+
+# --- Controller: start/stop, FIFO, volume ------------------------------------
+
+
+class TestControllerLifecycle:
+    def test_start_stop_clean(self):
+        controller, played, statuses = make_controller()
+        controller.start("olezha611", DEFAULT_VOICE)
+        assert controller.running is True
+        assert wait_for(lambda: len(controller._listener_holder) >= 1)
+        listener = wait_listener(controller)
+        assert wait_for(lambda: listener.connect_attempts >= 1)
+        assert listener.channels == ["olezha611"]
+
+        listener.push("viewer1", "первое")
+        listener.push("viewer2", "второе")
+        assert wait_for(lambda: len(played) >= 2)
+        controller.stop()
+
+        assert controller.running is False
+        assert controller.error is None
+        assert controller.played == 2
+        assert listener.disconnect_calls >= 1
+        kinds = [kind for _, kind in statuses]
+        texts = [text for text, _ in statuses]
+        assert "stopped" in kinds
+        assert any("Остановлено" in t for t in texts)
+        # п.3: ensure_voice status around the load
+        assert any("Загрузка голоса" in t for t in texts)
+        assert any("Голос готов" in t for t in texts)
+
+    def test_fifo_order_preserved(self):
+        controller, played, _ = make_controller()
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        for i in range(3):
+            listener.push(f"user{i}", f"сообщение {i}")
+        assert wait_for(lambda: len(played) >= 3)
+        controller.stop()
+        texts = [wav for wav, _, _ in played]
+        assert texts[0].endswith("сообщение 0")
+        assert texts[1].endswith("сообщение 1")
+        assert texts[2].endswith("сообщение 2")
+
+    def test_voice_loaded_exactly_once(self):
+        controller, played, _ = make_controller()
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        piper = controller._engines["piper"]
+        for i in range(3):
+            listener.push(f"user{i}", f"текст {i}")
+        assert wait_for(lambda: len(played) >= 3)
+        controller.stop()
+        assert piper.ensure_calls == [DEFAULT_VOICE]  # loaded once, not per message
+
+    def test_no_overlapping_playback(self):
+        busy: list[int] = []
+        overlap: list[bool] = []
+        done: list[int] = []
+        holder: list = []
+
+        def factory():
+            listener = FakeListener()
+            holder.append(listener)
+            return listener
+
+        def slow_player(wav, volume):
+            if busy:
+                overlap.append(True)
+            busy.append(1)
+            time.sleep(0.02)
+            busy.pop()
+            done.append(1)
+
+        controller = SimpleModeController(
+            engines={"piper": FakeEngine(), "edge": FakeEngine()},
+            listener_factory=factory,
+            player=slow_player,
+            join_timeout=5.0,
+            reconnect_delay=0.05,
+        )
+        controller.start("chan", DEFAULT_VOICE)
+        assert wait_for(lambda: len(holder) >= 1)
+        listener = holder[0]
+        for i in range(3):
+            listener.push(f"user{i}", f"текст {i}")
+        assert wait_for(lambda: len(done) >= 3, timeout=8.0)
+        controller.stop()
+        assert not overlap  # one message at a time, never two simultaneously
+
+    def test_volume_reaches_player(self):
+        controller, played, _ = make_controller()
+        controller.set_volume(0.5)
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u", "громкость")
+        assert wait_for(lambda: len(played) >= 1)
+        controller.stop()
+        assert played[0][2] == pytest.approx(0.5)
+
+    def test_volume_clamped(self):
+        controller, _, _ = make_controller()
+        controller.set_volume(5.0)
+        assert controller._volume == 1.0
+        controller.set_volume(-1.0)
+        assert controller._volume == 0.0
+
+    def test_start_validation(self):
+        controller, _, _ = make_controller()
+        with pytest.raises(ValueError):
+            controller.start("", DEFAULT_VOICE)
+        controller.start("chan", DEFAULT_VOICE)
+        with pytest.raises(RuntimeError):
+            controller.start("chan2", DEFAULT_VOICE)
+        controller.stop()
+
+    def test_stop_before_start_is_safe(self):
+        controller, _, _ = make_controller()
+        controller.stop()  # must not raise
+        assert controller.running is False
+
+    def test_max_messages_auto_stop(self):
+        controller, played, statuses = make_controller(max_messages=2)
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        for i in range(4):
+            listener.push(f"u{i}", f"текст {i}")
+        assert wait_for(lambda: controller.running is False, timeout=8.0)
+        assert controller.played == 2
+        assert len(played) == 2
+        assert any("Готово: озвучено 2" in t for t, _ in statuses)
+
+
+# --- Controller: fallback (п.2: Piper при сетевой ошибке) --------------------
+
+
+class TestControllerFallback:
+    def _make(self):
+        piper = FakeEngine()
+        edge = FakeEngine(fail_with=OSError("net down"))
+        controller, played, statuses = make_controller(
+            engines={"piper": piper, "edge": edge}, fallback_engine=piper
+        )
+        return controller, played, statuses, piper, edge
+
+    def test_network_error_falls_back_to_piper(self):
+        controller, played, statuses, piper, edge = self._make()
+        controller.start("chan", EDGE_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u", "привет")
+        assert wait_for(lambda: len(played) >= 1)
+        controller.stop()
+        assert controller.error is None
+        assert piper.speak_calls == [("привет", FALLBACK_VOICE)]
+        assert edge.speak_calls == []
+        assert any("fallback" in t for t, _ in statuses)
+
+    def test_fallback_is_sticky(self):
+        controller, played, statuses, piper, edge = self._make()
+        controller.start("chan", EDGE_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u", "первое")
+        assert wait_for(lambda: len(played) >= 1)
+        listener.push("u", "второе")
+        assert wait_for(lambda: len(played) >= 2)
+        controller.stop()
+        # Edge is never retried once the fallback kicked in.
+        assert edge.speak_calls == []
+        assert len(piper.speak_calls) == 2
+        assert all(voice == FALLBACK_VOICE for _, voice in piper.speak_calls)
+
+
+# --- Controller: reconnect / fatal errors -------------------------------------
+
+
+class TestControllerReconnect:
+    def test_reconnects_after_disconnect(self):
+        controller, _, statuses = make_controller(listener_kwargs={"connect_fails": 0})
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        assert wait_for(lambda: listener.connect_attempts >= 1)
+        listener.drop()
+        assert wait_for(lambda: listener.connect_attempts >= 2, timeout=8.0)
+        controller.stop()
+        assert any("переподключаюсь" in t for t, _ in statuses)
+
+    def test_connect_failure_retries(self):
+        controller, _, statuses = make_controller(listener_kwargs={"connect_fails": 1})
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        assert wait_for(lambda: listener.connect_attempts >= 2, timeout=8.0)
+        assert listener.channels == ["chan"]
+        controller.stop()
+        assert any("повтор через" in t for t, _ in statuses)
+
+    def test_fatal_connect_error_stops_controller(self):
+        controller, _, statuses = make_controller(
+            listener_kwargs={"fatal": RuntimeError("credentials missing")}
+        )
+        controller.start("chan", DEFAULT_VOICE)
+        assert wait_for(lambda: controller.running is False, timeout=8.0)
+        assert isinstance(controller.error, RuntimeError)
+        assert any("Ошибка" in t for t, _ in statuses)
+
+    def test_player_failure_stops_controller(self):
+        statuses: list = []
+        holder: list = []
+
+        def factory():
+            listener = FakeListener()
+            holder.append(listener)
+            return listener
+
+        def bad_player(wav, volume):
+            raise RuntimeError("no audio device")
+
+        controller = SimpleModeController(
+            engines={"piper": FakeEngine()},
+            listener_factory=factory,
+            player=bad_player,
+            on_status=lambda text, kind: statuses.append((text, kind)),
+            join_timeout=5.0,
+            reconnect_delay=0.05,
+        )
+        controller.start("chan", DEFAULT_VOICE)
+        assert wait_for(lambda: len(holder) >= 1)
+        holder[0].push("u", "тест")
+        assert wait_for(lambda: controller.running is False, timeout=8.0)
+        assert isinstance(controller.error, RuntimeError)
+        assert any("Воспроизведение не удалось" in t for t, _ in statuses)
+
+
+# --- Handler: clamp + drop-oldest (семантика слайса) --------------------------
+
+
+class TestHandler:
+    def test_clamps_text(self):
+        controller, _, _ = make_controller(max_text=10)
+        queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
+        handler = controller._make_handler(queue)
+        long_text = "а" * 50
+        handler(
+            ChatMessage(
+                user="u", message=long_text,
+                timestamp=datetime.now(UTC), platform="twitch",
+            )
+        )
+        user, text = queue.get_nowait()
+        assert text == "а" * 10
+        assert user == "u"
+
+    def test_blank_text_dropped(self):
+        controller, _, _ = make_controller()
+        queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
+        handler = controller._make_handler(queue)
+        handler(
+            ChatMessage(
+                user="u", message="   ",
+                timestamp=datetime.now(UTC), platform="twitch",
+            )
+        )
+        assert queue.empty()
+
+    def test_drop_oldest_when_full(self):
+        controller, _, _ = make_controller(queue_size=2)
+        queue: asyncio.Queue = asyncio.Queue(maxsize=2)
+        handler = controller._make_handler(queue)
+
+        def push(text):
+            handler(
+                ChatMessage(
+                    user="u", message=text,
+                    timestamp=datetime.now(UTC), platform="twitch",
+                )
+            )
+
+        push("первое")
+        push("второе")
+        push("третье")  # queue full -> oldest ("первое") dropped
+        items = [queue.get_nowait()[1] for _ in range(queue.qsize())]
+        assert items == ["второе", "третье"]

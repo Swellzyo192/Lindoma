@@ -1,21 +1,20 @@
-"""Step-3 slice tests: env loader, credentials, clamp, queue, worker order.
+"""Step-3 slice tests: env loader, credentials, clamp, slice-script CLI.
 
 All tests run offline against fakes — no Twitch network, no audio device.
+The chat-handler/worker semantics moved to ``tests/unit/test_runtime.py``
+in step 6, when the slice became a thin CLI around SimpleModeController.
 """
 
 from __future__ import annotations
 
-import argparse
-import asyncio
 import importlib.util
 import os
-import time
-from datetime import datetime
+import sys
 from pathlib import Path
 
 import pytest
 
-from voxforge.chat.listeners import ChatMessage, TwitchListener, clamp_text
+from voxforge.chat.listeners import TwitchListener, clamp_text
 from voxforge.core.env import load_env_file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -28,30 +27,6 @@ def load_slice():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def make_message(text: str, user: str = "viewer") -> ChatMessage:
-    return ChatMessage(
-        user=user,
-        message=text,
-        timestamp=datetime(2026, 12, 6),
-        platform="twitch",
-    )
-
-
-class FakeEngine:
-    def __init__(self):
-        self.ensure_calls = 0
-        self.voice_id = None
-        self.spoken = []
-
-    def ensure_voice(self, voice_id):
-        self.ensure_calls += 1
-        self.voice_id = voice_id
-
-    def speak(self, text, voice_id):
-        self.spoken.append(text)
-        return b"RIFF-fake-wav-bytes"
 
 
 class TestClampText:
@@ -122,114 +97,18 @@ class TestTwitchCredentials:
         assert (client_id, access) == ("arg_id", expected_secret)
 
 
-class TestChatHandler:
-    def test_clamps_and_enqueues(self):
-        mod = load_slice()
-
-        async def scenario():
-            loop_queue = asyncio.Queue(maxsize=2)
-            handler = mod.make_chat_handler(loop_queue)
-            handler(make_message("y" * 500, user="alice"))
-            return await asyncio.wait_for(loop_queue.get(), timeout=1)
-
-        user, text = asyncio.run(scenario())
-        assert user == "alice"
-        assert len(text) == 200
-
-    def test_drops_oldest_on_overflow(self):
-        mod = load_slice()
-        loop_queue = asyncio.Queue(maxsize=2)
-        handler = mod.make_chat_handler(loop_queue)
-        handler(make_message("first"))
-        handler(make_message("second"))
-        handler(make_message("third"))  # overflow -> drops "first"
-        assert loop_queue.qsize() == 2
-        _, text = loop_queue.get_nowait()
-        assert text == "second"
-
-    def test_empty_text_ignored(self):
-        mod = load_slice()
-        loop_queue = asyncio.Queue()
-        handler = mod.make_chat_handler(loop_queue)
-        handler(make_message("   \n  "))
-        assert loop_queue.empty()
-
-
-class TestWorker:
-    def test_sequential_fifo_single_ensure(self, monkeypatch):
-        mod = load_slice()
-        played = []
-
-        def fake_play(wav):
-            played.append(wav)
-            time.sleep(0.005)
-
-        monkeypatch.setattr(mod, "play_wav", fake_play)
-        engine = FakeEngine()
-
-        async def scenario():
-            loop_queue = asyncio.Queue()
-            stop = asyncio.Event()
-            task = asyncio.create_task(mod.worker(engine, loop_queue, "voice-x", 3, stop))
-            for i in range(3):
-                await loop_queue.put((f"user{i}", f"message {i}"))
-            await loop_queue.put(None)  # sentinel
-            return await task
-
-        result = asyncio.run(scenario())
-        assert result == 3
-        assert engine.ensure_calls == 1  # voice loaded exactly once
-        assert engine.spoken == ["message 0", "message 1", "message 2"]  # strict FIFO
-        assert played == [b"RIFF-fake-wav-bytes"] * 3
-
-    def test_no_overlapping_playback(self, monkeypatch):
-        mod = load_slice()
-        busy = []
-        overlap = []
-
-        def fake_play(wav):
-            if busy:
-                overlap.append(True)
-            busy.append(1)
-            time.sleep(0.02)
-            busy.pop()
-
-        monkeypatch.setattr(mod, "play_wav", fake_play)
-
-        async def scenario():
-            loop_queue = asyncio.Queue()
-            engine = FakeEngine()
-            stop = asyncio.Event()
-            task = asyncio.create_task(mod.worker(engine, loop_queue, "v", 3, stop))
-            for i in range(3):
-                await loop_queue.put((f"u{i}", f"m{i}"))
-            return await task
-
-        asyncio.run(scenario())
-        assert not overlap  # one message at a time, never two simultaneously
-
-    def test_max_messages_stop(self, monkeypatch):
-        mod = load_slice()
-        monkeypatch.setattr(mod, "play_wav", lambda wav: None)
-
-        async def scenario():
-            loop_queue = asyncio.Queue()
-            engine = FakeEngine()
-            stop = asyncio.Event()
-            task = asyncio.create_task(mod.worker(engine, loop_queue, "v", 2, stop))
-            for i in range(5):
-                await loop_queue.put((f"u{i}", f"m{i}"))
-            return await task
-
-        result = asyncio.run(scenario())
-        assert result == 2  # stops at max; remaining messages untouched
-
-
 class TestSliceScript:
-    def test_missing_credentials_exit_1(self, monkeypatch):
+    def test_missing_credentials_exit_1(self, tmp_path, monkeypatch):
         mod = load_slice()
-        for name in mod.REQUIRED_ENV:
+        for name in ("VOXFORGE_TWITCH_CLIENT_ID", "VOXFORGE_TWITCH_TOKEN"):
             monkeypatch.delenv(name, raising=False)
-        monkeypatch.setattr(mod, "load_env_file", lambda *a, **k: None)
-        args = argparse.Namespace(channel="test", voice="v", max=0)
-        assert asyncio.run(mod.run(args)) == 1
+        # hermetic: a real .env in the repo root must not leak into this test
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("voxforge.core.env._repo_root", lambda: tmp_path)
+        monkeypatch.setattr(sys, "argv", ["test_twitch_slice.py", "--channel", "test"])
+        assert mod.main() == 1
+
+    def test_empty_channel_exit_1(self, monkeypatch):
+        mod = load_slice()
+        monkeypatch.setattr(sys, "argv", ["test_twitch_slice.py", "--channel", "  "])
+        assert mod.main() == 1
