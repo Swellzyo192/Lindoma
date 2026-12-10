@@ -1,6 +1,7 @@
 """Comprehensive tests for APIServer HTTP routes (Block 2)."""
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+from lindoma import __version__
 from lindoma.tts import InstanceState
 
 
@@ -18,7 +19,7 @@ class TestHealthEndpoint:
         data = response.json()
         assert data["status"] == "ok"
         assert "version" in data
-        assert data["version"] == "0.1.0"
+        assert data["version"] == __version__
         assert "queue_size" in data
 
 

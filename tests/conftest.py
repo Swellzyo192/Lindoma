@@ -1,8 +1,16 @@
 """Shared test fixtures for Lindoma."""
 import os
+import sys
 
 import pytest
 from pathlib import Path
+
+# The portable build leaves dist/Lindoma-Portable/src first on a global
+# PYTHONPATH; without this, the imports below would resolve to that build copy
+# instead of the source tree under test. Pin the repo src ahead of it so the
+# suite always exercises the source, not a build artifact.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
 from lindoma.voices import VoiceRegistry
 from lindoma.core.server import APIServer
 

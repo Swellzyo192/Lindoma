@@ -22,6 +22,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from lindoma import __version__
 from lindoma.obs import (
     OBSConnection, OBSEvent, OBSTriggerEngine,
     OBSTrigger, OBSAction, TriggerAction, create_default_triggers,
@@ -135,7 +136,7 @@ class APIServer:
 
         self.app = FastAPI(
             title="Lindoma API",
-            version="0.1.0",
+            version=__version__,
             description="HTTP API for TTS chat reader — OBS/Stream Deck ready.",
         )
         self._setup_routes()
@@ -182,7 +183,7 @@ class APIServer:
     def _setup_routes(self):
         @self.app.get("/api/health")
         async def health():
-            return {"status": "ok", "version": "0.1.0", "queue_size": len(self._queue)}
+            return {"status": "ok", "version": __version__, "queue_size": len(self._queue)}
 
         @self.app.get("/api/voices", response_model=list[VoiceResponse])
         async def list_voices():

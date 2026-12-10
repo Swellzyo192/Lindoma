@@ -107,6 +107,25 @@ class TestLaunchFunctions:
         launch_server(paths, "0.0.0.0", 9090)
         server.start.assert_called_once_with("0.0.0.0", 9090)
 
+    def test_portable_server_start_passes_no_cache_dir(self, tmp_path):
+        """Regression: PortableAPIServer.start must not pass cache_dir to APIServer.
+
+        APIServer.__init__ has no cache_dir parameter; VoiceRegistry already
+        receives the cache dir. Passing cache_dir=... raised TypeError and broke
+        the portable server launch (found during the v0.2.0 launch check).
+        """
+        from lindoma.portable import PortableAPIServer, LindomaPaths
+        paths = LindomaPaths(tmp_path)
+        with patch("lindoma.core.server.APIServer") as mock_api, \
+             patch("lindoma.voices.registry.VoiceRegistry"), \
+             patch("uvicorn.Config"), \
+             patch("uvicorn.Server") as mock_srv:
+            PortableAPIServer(paths).start("127.0.0.1", 8123)
+        mock_api.assert_called_once()
+        _args, kwargs = mock_api.call_args
+        assert "cache_dir" not in kwargs, "APIServer must not receive cache_dir"
+        mock_srv.return_value.run.assert_called_once()
+
 
 class TestPortabilityDetection:
     """Tests for portable mode detection logic in main()."""

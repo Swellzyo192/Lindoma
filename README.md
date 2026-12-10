@@ -2,9 +2,9 @@
 
 **Multi-engine TTS chat reader for streamers**
 
-Reads Twitch chat and speaks the messages — locally with Piper (fully
-offline) or in the cloud with Edge TTS (315 voices, automatic Piper fallback
-when the network drops).
+Reads Twitch or YouTube live chat and speaks the messages — locally with
+Piper or Kokoro (fully offline) or in the cloud with Edge TTS (315 voices,
+automatic Piper fallback when the network drops).
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
@@ -24,21 +24,26 @@ Every claim below is backed by a slice script or the test suite:
   (`scripts/test_vertical_slice.py`, live-verified).
 - **Twitch chat → Edge TTS** — cloud engine with automatic fallback to Piper
   on network errors (`scripts/test_edge_slice.py`, live-verified).
+- **YouTube live chat → TTS** — `pytchat` live-chat reader (daemon pump
+  thread), covered by the listener unit tests and verified against a real
+  live stream.
 - **315 Edge voices** — the real `edge_tts.list_voices()` catalog, cached on
   disk at `~/.cache/lindoma/edge_voices.json`.
 - **17 curated Piper voices** — ONNX models, auto-downloaded on first use.
+- **54 Kokoro voices** — local `kokoro-onnx` engine, in the voice catalog and
+  selectable in simple mode.
+- **386-voice catalog** — 315 Edge + 54 Kokoro + 17 Piper; the catalog's
+  **Selected** button syncs the simple-mode voice dropdown.
 - **Device Code Flow authorization** — `scripts/setup_twitch.py`: browser
   activation code → token in `.env`, no manual OAuth wrangling.
 
 ## Not ready yet
 
-- Kokoro engine — experimental; it shells out to an external CLI and is
-  excluded from the voice catalog and simple mode
 - OBS triggers — the code is real, but only tested against a mocked OBS
   connection; no live OBS run has proven it
 - Stream Deck integration — the code is real, but not proven on hardware
 - HTTP API `/obs/*` and Stream Deck endpoints — stubbed in tests, not proven live
-- YouTube / Kick chat listeners
+- Kick chat listener — not implemented; Twitch and YouTube are live
 - Plugin system
 
 The simple-mode GUI and hardware calibration are wired in and covered by the
@@ -51,6 +56,7 @@ docstring — treat it as work in progress.
 | Engine   | Type                 | Voices             | Offline |
 |----------|----------------------|--------------------|---------|
 | Piper    | local (ONNX)         | 17 curated voices  | yes     |
+| Kokoro   | local (ONNX)         | 54 voices          | yes     |
 | Edge TTS | cloud (Microsoft)    | 315 (live catalog) | no      |
 
 ## Installation
@@ -128,8 +134,8 @@ Exit code 2 means synthesis worked but no audio output device was available.
 Lindoma/
 ├── src/lindoma/
 │   ├── core/        # app entry, .env loader
-│   ├── chat/        # Twitch listener (EventSub via twitchio)
-│   ├── tts/         # engine adapters: piper_engine.py, edge_engine.py
+│   ├── chat/        # listeners: Twitch (EventSub) + YouTube (pytchat)
+│   ├── tts/         # engine adapters: piper_engine.py, edge_engine.py, kokoro_engine.py
 │   ├── voices/      # voice model + registry
 │   ├── ui/          # PyQt6 GUI — simple mode wired, covered by tests
 │   ├── obs/         # experimental OBS adapter (not proven)
@@ -151,7 +157,7 @@ QT_QPA_PLATFORM=offscreen pytest tests/ -q -rs
 The full suite passes in CI, including the PyQt6 tests, which run headless via
 `QT_QPA_PLATFORM=offscreen` (CI installs the headless Qt system libraries and
 verifies the PyQt6 import before the suite runs). As of this commit:
-**1135 passed, 4 skipped** — the 4 skips are network tests, run explicitly with
+**1161 passed, 4 skipped** — the 4 skips are network tests, run explicitly with
 `--run-network`. CI runs the same command plus a verbose per-test Qt proof
 (`.github/workflows/ci.yml`).
 
@@ -244,4 +250,6 @@ MIT License — see [LICENSE](LICENSE) for details.
 
 - [edge-tts](https://github.com/rany2/edge-tts) — Microsoft Edge TTS
 - [piper](https://github.com/Rhasspy/piper) — fast local TTS
+- [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) — local Kokoro TTS
 - [twitchio](https://github.com/TwitchIO/TwitchIO) — Twitch bot framework
+- [pytchat](https://github.com/taizan-hokuto/pytchat) — YouTube live-chat reader

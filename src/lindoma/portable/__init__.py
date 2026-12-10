@@ -414,7 +414,7 @@ class PortableAPIServer:
 
         # Create API server with portable paths
         registry = VoiceRegistry(self.paths.cache_dir)
-        api_server = APIServer(registry, cache_dir=self.paths.cache_dir)
+        api_server = APIServer(registry)
 
         config = uvicorn.Config(
             api_server.app,
