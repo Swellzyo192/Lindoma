@@ -270,3 +270,113 @@ class TestStep10AudioRouting:
         opened = _fake_sounddevice(monkeypatch, fail_devices=("Gone",))
         play_wav(b"RIFF....WAVE", device="Gone")
         assert [device for device, _ in opened] == [None]
+
+
+# ── Pseudo-device filter (Sound Mapper) ────────────────────────────────────
+
+
+class TestPseudoDeviceFilter:
+    def test_russian_sound_mapper_filtered_out(self):
+        mapper = {
+            "index": 4,
+            "name": "Переназначение звуковых устр. - Output",
+            "max_output_channels": 2,
+        }
+        devices = audio_devices.list_output_devices(
+            query=_fake_query([
+                mapper,
+                {"index": 5, "name": "SteelSeries Sonar - Gaming", "max_output_channels": 8},
+            ]),
+            default_output=5,
+        )
+        names = [d.name for d in devices]
+        assert "Переназначение звуковых устр. - Output" not in names
+        assert "SteelSeries Sonar - Gaming" in names
+
+    def test_english_sound_mapper_filtered_out(self):
+        devices = audio_devices.list_output_devices(
+            query=_fake_query([
+                {"index": 0, "name": "Sound Mapper", "max_output_channels": 2},
+                {"index": 1, "name": "Speakers", "max_output_channels": 2},
+            ]),
+            default_output=1,
+        )
+        assert [d.name for d in devices] == ["Speakers"]
+
+
+# ── Dedup by physical name, WASAPI preferred ───────────────────────────────
+
+
+class TestDedupByPhysicalName:
+    HOSTAPIS = {0: "MME", 1: "Windows DirectSound", 2: "Windows WASAPI"}
+
+    def test_same_name_under_two_hostapis_collapses_to_wasapi(self):
+        devices = audio_devices.list_output_devices(
+            query=_fake_query([
+                {"index": 17, "name": "M27Q", "max_output_channels": 2, "hostapi": 1},
+                {"index": 25, "name": "M27Q", "max_output_channels": 2, "hostapi": 2},
+            ]),
+            default_output=99,
+            hostapi_names=self.HOSTAPIS,
+        )
+        assert len(devices) == 1
+        assert devices[0].index == 25
+        assert devices[0].hostapi == "Windows WASAPI"
+
+    def test_dedup_preserves_default_flag_across_hostapis(self):
+        devices = audio_devices.list_output_devices(
+            query=_fake_query([
+                {"index": 5, "name": "Sonar", "max_output_channels": 8, "hostapi": 0},
+                {"index": 30, "name": "Sonar", "max_output_channels": 8, "hostapi": 2},
+            ]),
+            default_output=5,
+            hostapi_names=self.HOSTAPIS,
+        )
+        assert len(devices) == 1
+        assert devices[0].hostapi == "Windows WASAPI"
+        assert devices[0].is_default is True
+
+    def test_hostapi_resolved_from_injected_table(self):
+        devices = audio_devices.list_output_devices(
+            query=_fake_query([
+                {"index": 7, "name": "M27Q", "max_output_channels": 2, "hostapi": 0},
+            ]),
+            default_output=99,
+            hostapi_names=self.HOSTAPIS,
+        )
+        assert devices[0].hostapi == "MME"
+
+    def test_hostapi_empty_without_table(self):
+        devices = audio_devices.list_output_devices(
+            query=_fake_query([
+                {"index": 7, "name": "M27Q", "max_output_channels": 2, "hostapi": 0},
+            ]),
+            default_output=99,
+        )
+        assert devices[0].hostapi == ""
+
+
+# ── resolve_device_index prefers the WASAPI endpoint ───────────────────────
+
+
+class TestResolveWasapiPreference:
+    def test_resolve_prefers_wasapi_over_directsound(self):
+        devices = [
+            audio_devices.OutputDevice(index=19, name="M27Q", hostapi="Windows DirectSound"),
+            audio_devices.OutputDevice(index=25, name="M27Q", hostapi="Windows WASAPI"),
+        ]
+        assert audio_devices.resolve_device_index("M27Q", devices) == 25
+
+    def test_resolve_prefers_wasapi_over_mme(self):
+        devices = [
+            audio_devices.OutputDevice(index=7, name="M27Q", hostapi="MME"),
+            audio_devices.OutputDevice(index=25, name="M27Q", hostapi="Windows WASAPI"),
+        ]
+        assert audio_devices.resolve_device_index("M27Q", devices) == 25
+
+    def test_resolve_single_match_returns_its_index(self):
+        devices = [
+            audio_devices.OutputDevice(index=25, name="M27Q", hostapi="Windows WASAPI"),
+            audio_devices.OutputDevice(index=26, name="Realtek", hostapi="Windows WASAPI"),
+        ]
+        assert audio_devices.resolve_device_index("M27Q", devices) == 25

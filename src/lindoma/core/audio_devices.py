@@ -25,12 +25,21 @@ SETTINGS_PATH = Path.home() / ".config" / "lindoma" / "settings.json"
 
 @dataclass(frozen=True)
 class OutputDevice:
-    """One output-capable audio device."""
+    """One output-capable audio device.
+
+    ``hostapi`` is the human-readable host-API name (``Windows WASAPI``,
+    ``MME``, ``Windows DirectSound``, ``Windows WDM-KS``). It is empty when the
+    enumeration could not resolve it (e.g. an injected fake query without a
+    host-API table). The same physical device is enumerated once per host API
+    under a different ``index``; WASAPI is the preferred endpoint (see
+    :func:`_hostapi_rank`).
+    """
 
     index: int
     name: str
     is_default: bool = False
     max_output_channels: int = 0
+    hostapi: str = ""
 
 
 def _import_sounddevice():
@@ -48,7 +57,85 @@ def _import_sounddevice():
     return sd
 
 
-def list_output_devices(query=None, default_output=None) -> list[OutputDevice]:
+#: Name fragments that mark a Windows pseudo-device rather than real hardware.
+#: The localized Sound Mapper shows up as «Переназначение звуковых устр. -
+#: Output» (full or abbreviated); the English build uses "Sound Mapper".
+#: These mirror the whole OS but are not physical endpoints, so they are
+#: hidden from the device dropdown.
+_PSEUDO_DEVICE_PATTERNS = (
+    "sound mapper",
+    "переназначение звуковых устр",
+    "sound remap",
+)
+
+
+def _is_pseudo_device(name: str) -> bool:
+    """True for Sound Mapper / remap pseudo-devices that are not real hardware."""
+    lowered = (name or "").lower()
+    return any(pattern in lowered for pattern in _PSEUDO_DEVICE_PATTERNS)
+
+
+def _hostapi_rank(hostapi: str) -> int:
+    """Rank a host-API name so the preferred endpoint wins dedup/resolve.
+
+    WASAPI is the modern Windows audio endpoint and is preferred; WDM-KS and
+    DirectSound follow; legacy MME last. Unknown/other APIs (ALSA, PulseAudio)
+    rank below every known Windows API so they never override a real endpoint.
+    """
+    lowered = (hostapi or "").lower()
+    if "wasapi" in lowered:
+        return 3
+    if "wdm-ks" in lowered or "wdmks" in lowered:
+        return 2
+    if "directsound" in lowered:
+        return 1
+    if "mme" in lowered:
+        return 0
+    return -1
+
+
+def _dedup_by_name(devices: list[OutputDevice]) -> list[OutputDevice]:
+    """Collapse one physical device enumerated under several host APIs.
+
+    The same device appears once per host API (MME, DirectSound, WASAPI,
+    WDM-KS) under a different index. Keep a single entry per physical name,
+    preferring the WASAPI endpoint, and preserve the order of first
+    appearance. The ``is_default`` flag is carried over: if any host-API
+    entry of the device matched the OS default index, the kept entry stays
+    marked default.
+    """
+    best: dict[str, OutputDevice] = {}
+    was_default: dict[str, bool] = {}
+    order: list[str] = []
+    for device in devices:
+        if device.name not in best:
+            order.append(device.name)
+            best[device.name] = device
+            was_default[device.name] = device.is_default
+        else:
+            was_default[device.name] = was_default[device.name] or device.is_default
+            if _hostapi_rank(device.hostapi) > _hostapi_rank(best[device.name].hostapi):
+                best[device.name] = device
+    result: list[OutputDevice] = []
+    for name in order:
+        device = best[name]
+        if was_default[name] and not device.is_default:
+            device = OutputDevice(
+                index=device.index,
+                name=device.name,
+                is_default=True,
+                max_output_channels=device.max_output_channels,
+                hostapi=device.hostapi,
+            )
+        result.append(device)
+    return result
+
+
+def list_output_devices(
+    query=None,
+    default_output=None,
+    hostapi_names: dict[int, str] | None = None,
+) -> list[OutputDevice]:
     """Return output-capable devices; ``is_default`` marks the OS default.
 
     ``query`` defaults to ``sounddevice.query_devices`` and may be replaced
@@ -57,8 +144,16 @@ def list_output_devices(query=None, default_output=None) -> list[OutputDevice]:
     then treat the selection as unverifiable and fall back to the default.
 
     The sounddevice backend is only touched to fill in the *defaults* for
-    ``query`` / ``default_output``; when both are supplied the module is never
-    imported, so headless test runs stay backend-free.
+    ``query`` / ``default_output`` and to resolve the host-API table; when
+    both ``query`` and ``default_output`` are supplied the module is never
+    imported, so headless test runs stay backend-free. ``hostapi_names`` maps
+    a host-API index to its name and can be injected the same way; otherwise
+    it is read from ``sounddevice.query_hostapis()``.
+
+    Pseudo-devices (the Windows Sound Mapper / «Переназначение звуковых
+    устр.») are dropped, and one physical device enumerated under several
+    host APIs is collapsed to a single entry preferring the WASAPI endpoint
+    (see :func:`_dedup_by_name`).
     """
     if query is None or default_output is None:
         sd = _import_sounddevice()
@@ -70,8 +165,16 @@ def list_output_devices(query=None, default_output=None) -> list[OutputDevice]:
                     default_output = sd.default.device[1]
                 except Exception:  # pragma: no cover — no default output configured
                     default_output = None
+            if hostapi_names is None:
+                try:
+                    hostapi_names = {i: h["name"] for i, h in enumerate(sd.query_hostapis())}
+                except Exception:  # pragma: no cover — host-API table unavailable
+                    hostapi_names = {}
         elif query is None:
             return []  # no backend and nothing injected -> nothing to enumerate
+
+    if hostapi_names is None:
+        hostapi_names = {}
 
     if query is None:
         return []
@@ -96,15 +199,22 @@ def list_output_devices(query=None, default_output=None) -> list[OutputDevice]:
         except (TypeError, ValueError):
             index = pos
         name = str(entry.get("name", "") or f"Device {index}")
+        if _is_pseudo_device(name):
+            continue  # Sound Mapper / remap pseudo-device, not real hardware
+        hostapi_index = entry.get("hostapi")
+        hostapi = ""
+        if isinstance(hostapi_index, int):
+            hostapi = hostapi_names.get(hostapi_index, "")
         devices.append(
             OutputDevice(
                 index=index,
                 name=name,
                 is_default=(default_output is not None and index == default_output),
                 max_output_channels=max_out,
+                hostapi=hostapi,
             )
         )
-    return devices
+    return _dedup_by_name(devices)
 
 
 def _read_settings(path: Path | None = None) -> dict:
@@ -152,21 +262,26 @@ def resolve_device(saved: str, available: list[str]) -> tuple[str | None, bool]:
 
 
 def resolve_device_index(name: str, devices: list[OutputDevice]) -> int | None:
-    """Return the concrete device index for ``name`` (first match), else None.
+    """Return the concrete device index for ``name``, else None.
 
     The same physical device can appear under several host APIs (MME,
     DirectSound, WASAPI, WDM-KS), so a bare name is ambiguous for
     :func:`sounddevice.play` — it raises "Multiple output devices found".
     Resolving the name to a single index makes playback deterministic.
-    Returns ``None`` when no enumerated device matches the name.
+    When more than one entry shares the name, the WASAPI endpoint is
+    preferred (see :func:`_hostapi_rank`); with no host-API information the
+    first match wins, preserving the historical behaviour. Returns ``None``
+    when no enumerated device matches the name.
     """
     name = (name or "").strip()
     if not name:
         return None
-    for device in devices:
-        if device.name == name:
-            return device.index
-    return None
+    matches = [device for device in devices if device.name == name]
+    if not matches:
+        return None
+    if len(matches) == 1:
+        return matches[0].index
+    return max(matches, key=lambda device: _hostapi_rank(device.hostapi)).index
 
 
 def resolve_playback_device() -> str | int | None:
