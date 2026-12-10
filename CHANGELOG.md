@@ -4,6 +4,49 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-10
+
+Extended-mode slice 1: the simple-mode queue is now real, and every voice
+carries its own volume and speed. No new platforms, no hotkeys, no
+sound-alerts, no OBS-live, no plugin system — those are the next slices.
+
+### Added
+
+- **Real message queue** (`core/runtime.py`) — `SimpleModeController` keeps a
+  live pending queue (`PendingMessage` + `_pending`) that the worker drains in
+  order. `pause()` / `resume()` hold the worker **between** messages: the
+  message just dequeued finishes playing, the next one does not start until
+  resume. `skip()` drops the next queued message without interrupting the one
+  already playing. `clear()` drains both the pending list and the asyncio
+  queue. Drop-oldest on overflow keeps the two structures in sync. None of
+  these are no-ops — proven by headless tests with a blocking player.
+- **Per-voice volume and speed** (`core/voice_settings.py`) — each voice id can
+  carry its own `volume` (0.0–1.0) and `speed` (0.5–2.0), persisted under the
+  `voice_settings` key in `~/.config/lindoma/settings.json`. `speed` is passed
+  to the engine at synthesis time (only when it differs from the default), and
+  the voice volume is multiplied with the master volume at playback. Simple
+  mode gained per-voice volume/speed sliders that save on change and reload
+  when a different voice is selected.
+- **Queue panel bound to the controller** (`ui/queue_panel.py`) —
+  `QueuePanel.set_controller(controller)` wires the panel to the live
+  controller: a 500 ms timer syncs the pending list and the paused state, and
+  the pause/resume/skip/clear buttons call the controller. `MainWindow` binds
+  the simple-mode controller to the queue panel when it opens.
+
+### Changed
+
+- **CLI `--version`** now prints `0.3.0` (it reads the package `__version__`).
+- **Test suite** grew by 47 tests — queue 10, queue_panel 12, voice_settings
+  21, simple_mode 3, voice_catalog 1 — for **1209 passed, 4 skipped**.
+
+### Not ready yet
+
+- **Hotkeys, sound-alerts, OBS-live, plugin system, new platforms** — not in
+  this slice; they are the next extended-mode slices.
+- **Kick chat listener** — not implemented; Twitch and YouTube are live.
+- **OBS / Stream Deck / HTTP API `/obs`** — unchanged, still experimental and
+  exercised against stubs in tests.
+
 ## [0.2.1] - 2026-12-10
 
 Portable release: the portable zip now ships its own interpreter, so it runs on

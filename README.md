@@ -34,6 +34,12 @@ Every claim below is backed by a slice script or the test suite:
   selectable in simple mode.
 - **386-voice catalog** — 315 Edge + 54 Kokoro + 17 Piper; the catalog's
   **Selected** button syncs the simple-mode voice dropdown.
+- **Real queue with pause/resume/skip/clear** — the simple-mode queue is live:
+  pause holds the worker between messages, skip drops the next message without
+  interrupting playback, clear drains the queue. Covered by headless tests.
+- **Per-voice volume and speed** — each voice carries its own volume (0–100%)
+  and speed (0.5–2.0×), saved to `settings.json` and applied at synthesis and
+  playback.
 - **Device Code Flow authorization** — `scripts/setup_twitch.py`: browser
   activation code → token in `.env`, no manual OAuth wrangling.
 
@@ -45,6 +51,8 @@ Every claim below is backed by a slice script or the test suite:
 - HTTP API `/obs/*` and Stream Deck endpoints — stubbed in tests, not proven live
 - Kick chat listener — not implemented; Twitch and YouTube are live
 - Plugin system
+- Hotkeys, sound-alerts, OBS-live — the next extended-mode slices, not
+  implemented yet
 
 The simple-mode GUI and hardware calibration are wired in and covered by the
 test suite. The remaining experimental code (OBS/Stream Deck adapters, the
@@ -157,7 +165,7 @@ QT_QPA_PLATFORM=offscreen pytest tests/ -q -rs
 The full suite passes in CI, including the PyQt6 tests, which run headless via
 `QT_QPA_PLATFORM=offscreen` (CI installs the headless Qt system libraries and
 verifies the PyQt6 import before the suite runs). As of this commit:
-**1161 passed, 4 skipped** — the 4 skips are network tests, run explicitly with
+**1209 passed, 4 skipped** — the 4 skips are network tests, run explicitly with
 `--run-network`. CI runs the same command plus a verbose per-test Qt proof
 (`.github/workflows/ci.yml`).
 
