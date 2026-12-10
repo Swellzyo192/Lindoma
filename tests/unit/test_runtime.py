@@ -711,16 +711,31 @@ class TestOutputDeviceRouting:
 
 
 class TestPlayWavDevice:
-    """play_wav forwards ``device`` to sounddevice.play (mocked sounddevice)."""
+    """play_wav forwards ``device`` to sounddevice.OutputStream (mocked)."""
 
-    def test_play_wav_passes_device_to_sd_play(self, monkeypatch):
+    def test_play_wav_passes_device_to_output_stream(self, monkeypatch):
         import numpy as np
         import types
 
-        played: list = []
+        opened: list = []
+
+        class _Stream:
+            def __init__(self, samplerate, channels, device):
+                self.device = device
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def write(self, data):
+                opened.append((self.device, data))
+
         fake_sd = types.ModuleType("sounddevice")
-        fake_sd.play = lambda data, rate, device=None: played.append((rate, device))
-        fake_sd.wait = lambda: None
+        fake_sd.OutputStream = lambda samplerate, channels, device: _Stream(
+            samplerate, channels, device
+        )
         fake_sf = types.ModuleType("soundfile")
         fake_sf.read = lambda buf, dtype=None: (np.zeros(4, dtype="float32"), 22050)
 
@@ -728,16 +743,32 @@ class TestPlayWavDevice:
         monkeypatch.setitem(sys.modules, "soundfile", fake_sf)
 
         play_wav(b"RIFF....WAVE", volume=0.5, device="CABLE Input")
-        assert played == [(22050, "CABLE Input")], "device передан в sd.play"
+        assert len(opened) == 1
+        assert opened[0][0] == "CABLE Input", "device передан в OutputStream"
 
     def test_play_wav_default_device_is_none(self, monkeypatch):
         import numpy as np
         import types
 
-        played: list = []
+        opened: list = []
+
+        class _Stream:
+            def __init__(self, samplerate, channels, device):
+                self.device = device
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def write(self, data):
+                opened.append((self.device, data))
+
         fake_sd = types.ModuleType("sounddevice")
-        fake_sd.play = lambda data, rate, device=None: played.append((rate, device))
-        fake_sd.wait = lambda: None
+        fake_sd.OutputStream = lambda samplerate, channels, device: _Stream(
+            samplerate, channels, device
+        )
         fake_sf = types.ModuleType("soundfile")
         fake_sf.read = lambda buf, dtype=None: (np.zeros(4, dtype="float32"), 22050)
 
@@ -745,4 +776,5 @@ class TestPlayWavDevice:
         monkeypatch.setitem(sys.modules, "soundfile", fake_sf)
 
         play_wav(b"RIFF....WAVE")  # no device -> None
-        assert played == [(22050, None)], "без device -> None"
+        assert len(opened) == 1
+        assert opened[0][0] is None, "без device -> None"

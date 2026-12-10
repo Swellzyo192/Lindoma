@@ -9,11 +9,13 @@ fallback when a saved device disappears.
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
 from lindoma.core import audio_devices
 from lindoma.core.audio_devices import OutputDevice
+from lindoma.core.runtime import play_wav
 
 
 # --- Fake query devices ------------------------------------------------------
@@ -189,3 +191,82 @@ class TestResolvePlaybackDevice:
     def test_returns_none_when_nothing_saved(self, monkeypatch):
         monkeypatch.setattr(audio_devices, "load_output_device", lambda path=None: "")
         assert audio_devices.resolve_playback_device() is None
+
+
+# --- Fake sounddevice for play_wav tests ------------------------------------
+
+
+def _fake_sounddevice(monkeypatch, fail_devices=()):
+    """Install a fake sounddevice whose OutputStream records the device used.
+
+    ``fail_devices`` holds names/indexes that raise on enter, simulating an
+    unavailable device. Returns the list that receives ``(device, data)`` for
+    every successful write, so tests can assert which device was played on.
+    """
+    import types
+
+    import numpy as np
+
+    opened: list = []
+
+    class _Stream:
+        def __init__(self, samplerate, channels, device):
+            self.samplerate = samplerate
+            self.channels = channels
+            self.device = device
+
+        def __enter__(self):
+            if self.device in fail_devices:
+                raise RuntimeError(f"device unavailable: {self.device!r}")
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def write(self, data):
+            opened.append((self.device, data))
+
+    fake_sd = types.ModuleType("sounddevice")
+    fake_sd.OutputStream = lambda samplerate, channels, device: _Stream(
+        samplerate, channels, device
+    )
+    fake_sf = types.ModuleType("soundfile")
+    fake_sf.read = lambda buf, dtype=None: (np.zeros(4, dtype="float32"), 22050)
+    monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
+    monkeypatch.setitem(sys.modules, "soundfile", fake_sf)
+    return opened
+
+
+# --- ШАГ 10: the four spec-named audio-routing tests ------------------------
+
+
+class TestStep10AudioRouting:
+    """The four tests required by ШАГ 10 (TTS routing to OBS)."""
+
+    def test_list_output_devices(self):
+        # list_output_devices returns the output-capable devices from the query.
+        devices = audio_devices.list_output_devices(
+            query=_fake_query(RAW_MIXED), default_output=0
+        )
+        assert [d.name for d in devices] == ["Speakers", "CABLE Input"]
+        assert all(d.max_output_channels > 0 for d in devices)
+
+    def test_save_load_device_setting(self, tmp_path):
+        # The selection round-trips through settings.json and survives a re-read.
+        path = tmp_path / "settings.json"
+        audio_devices.save_output_device("CABLE Input", path=path)
+        assert audio_devices.load_output_device(path=path) == "CABLE Input"
+        assert audio_devices.load_output_device(path=path) == "CABLE Input"
+
+    def test_play_wav_with_device(self, monkeypatch):
+        # play_wav plays on the requested device via sounddevice.OutputStream.
+        opened = _fake_sounddevice(monkeypatch)
+        play_wav(b"RIFF....WAVE", volume=0.5, device="CABLE Input")
+        assert len(opened) == 1
+        assert opened[0][0] == "CABLE Input"
+
+    def test_fallback_to_default(self, monkeypatch):
+        # When the device is unavailable, play_wav falls back to the default.
+        opened = _fake_sounddevice(monkeypatch, fail_devices=("Gone",))
+        play_wav(b"RIFF....WAVE", device="Gone")
+        assert [device for device, _ in opened] == [None]

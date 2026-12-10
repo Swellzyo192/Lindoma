@@ -82,12 +82,18 @@ def resolve_engine_name(voice_id: str) -> str:
 
 
 def play_wav(
-    wav_bytes: bytes, volume: float = 1.0, device: str | int | None = None
+    wav_bytes: bytes,
+    volume: float = 1.0,
+    device: str | int | None = None,
+    device_index: int | None = None,
 ) -> None:
-    """Decode WAV bytes and play them on ``device`` (blocking).
+    """Decode WAV bytes and play them on ``device``/``device_index`` (blocking).
 
-    ``device`` is passed straight to :func:`sounddevice.play` — a device
-    name/index, or ``None`` for the system default output (step A1).
+    Playback goes through :class:`sounddevice.OutputStream` so the target is
+    explicit (ШАГ 10). ``device_index`` (a concrete output index) takes
+    precedence over ``device`` (a name); both default to ``None`` = system
+    default. If the chosen device is unavailable the call falls back to the
+    system default instead of failing (the step A1 fallback, now in the player).
     """
     import sounddevice as sd
     import soundfile as sf
@@ -97,8 +103,27 @@ def play_wav(
         data = data.mean(axis=1)
     if volume != 1.0:
         data = data * volume
-    sd.play(data, sample_rate, device=device)
-    sd.wait()
+    target = device_index if device_index is not None else device
+    _write_to_device(sd, data, sample_rate, target)
+
+
+def _write_to_device(
+    sd: Any, data: Any, sample_rate: int, target: str | int | None
+) -> None:
+    """Write ``data`` to an OutputStream on ``target``; fall back to default.
+
+    ``target`` is a device index/name or ``None`` (system default). When a
+    concrete device is requested but unavailable, playback retries on the
+    system default so a vanished device never silences the stream silently.
+    """
+    try:
+        with sd.OutputStream(samplerate=sample_rate, channels=1, device=target) as stream:
+            stream.write(data)
+    except Exception:
+        if target is None:
+            raise
+        with sd.OutputStream(samplerate=sample_rate, channels=1, device=None) as stream:
+            stream.write(data)
 
 
 def synthesize_with_fallback(
