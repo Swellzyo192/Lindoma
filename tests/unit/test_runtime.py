@@ -167,6 +167,35 @@ def make_controller(**kwargs) -> tuple[SimpleModeController, list, list]:
 # --- Curated voice list contract (п.2) --------------------------------------
 
 
+class TestBuildListener:
+    """build_listener picks the chat listener for the requested platform."""
+
+    def test_twitch_platform_builds_twitch_listener(self):
+        from lindoma.chat.listeners import TwitchListener
+        from lindoma.core.runtime import build_listener
+
+        assert isinstance(build_listener("twitch"), TwitchListener)
+
+    def test_youtube_platform_builds_youtube_listener(self):
+        from lindoma.chat.listeners import YouTubeListener
+        from lindoma.core.runtime import build_listener
+
+        assert isinstance(build_listener("youtube"), YouTubeListener)
+
+    def test_unknown_platform_falls_back_to_twitch(self):
+        from lindoma.chat.listeners import TwitchListener
+        from lindoma.core.runtime import build_listener
+
+        assert isinstance(build_listener("kick"), TwitchListener)
+
+    def test_controller_default_listener_follows_platform(self):
+        from lindoma.chat.listeners import YouTubeListener
+        from lindoma.core.runtime import _default_listener
+
+        assert isinstance(_default_listener("youtube"), YouTubeListener)
+        assert isinstance(_default_listener("twitch"), type(_default_listener("twitch")))
+
+
 class TestCuratedVoices:
     def test_between_five_and_ten(self):
         assert 5 <= len(CURATED_VOICES) <= 10

@@ -75,6 +75,8 @@ def _widgets(win: SimpleModeWindow):
     assert central is not None
     return {
         "channel": central.findChild(QLineEdit, "channel"),
+        "video_id": central.findChild(QLineEdit, "video_id"),
+        "platform": central.findChild(QComboBox, "platform"),
         "voice_list": central.findChild(QListWidget, "voice_list"),
         "volume": central.findChild(QSlider, "volume"),
         "output_device": central.findChild(QComboBox, "output_device"),
@@ -123,6 +125,8 @@ class TestSimpleModeWindow:
         w = _widgets(window)
         for name in (
             "channel",
+            "video_id",
+            "platform",
             "voice_list",
             "volume",
             "output_device",
@@ -134,10 +138,10 @@ class TestSimpleModeWindow:
         ):
             assert w[name] is not None, f"виджет {name} отсутствует"
         edits, lists, sliders, combos, buttons, labels = _counts(window)
-        assert edits == 1, "ровно одно поле канала"
+        assert edits == 2, "поле канала + поле video_id"
         assert lists == 1, "ровно один список голосов"
         assert sliders == 1, "ровно один слайдер громкости"
-        assert combos == 1, "ровно один dropdown устройства вывода (ШАГ A1)"
+        assert combos == 2, "dropdown устройства вывода (ШАГ A1) + переключатель платформы"
         assert buttons == 2, "кнопка Старт/Стоп + кнопка Калибровать"
         assert labels == 3, "строка статуса + строка рекомендации + подпись устройства"
 
@@ -164,6 +168,22 @@ class TestSimpleModeWindow:
         start.click()
         controller.start.assert_called_once_with("testchan", DEFAULT_VOICE, device=None)
         assert start.text() == "Стоп"
+
+    def test_platform_switch_enables_video_id_field(self, window):
+        w = _widgets(window)
+        assert w["video_id"].isEnabled() is False  # Twitch по умолчанию
+        w["platform"].setCurrentIndex(1)  # YouTube
+        QApplication.processEvents()
+        assert w["video_id"].isEnabled() is True
+        assert w["channel"].isEnabled() is False
+
+    def test_start_youtube_passes_video_id(self, window):
+        controller = window._test_controller
+        w = _widgets(window)
+        w["platform"].setCurrentIndex(1)  # YouTube
+        w["video_id"].setText("jfKfPfyJRdk")
+        w["start_stop"].click()
+        controller.start.assert_called_once_with("jfKfPfyJRdk", DEFAULT_VOICE, device=None)
 
     def test_output_device_dropdown_defaults_to_system_default(self, window):
         combo = _widgets(window)["output_device"]

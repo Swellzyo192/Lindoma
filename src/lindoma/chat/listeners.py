@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Optional, Callable
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 @dataclass
@@ -212,30 +213,135 @@ class TwitchListener(BaseChatListener):
 
 
 class YouTubeListener(BaseChatListener):
-    """YouTube Live chat listener."""
+    """YouTube Live chat listener on top of ``pytchat``.
+
+    ``pytchat`` is a synchronous polling client: :func:`pytchat.create`
+    returns a :class:`pytchat.core.LiveChat` whose :meth:`get` performs a
+    blocking HTTP poll and returns the *new* :class:`Chat` items since the
+    last call (it also extracts the video id from a full URL). This listener
+    therefore runs a daemon pump thread that calls ``get()`` in a loop and
+    normalises every item into a :class:`ChatMessage` (``platform="youtube"``),
+    dispatching it to the registered :class:`ChatEventListener` — the same
+    contract :class:`TwitchListener` fulfils from its twitchio websocket.
+
+    The controller calls :meth:`connect` / :meth:`disconnect` /
+    :meth:`wait_disconnected` from its own asyncio loop (a worker thread), so
+    ``pytchat.create`` is built with ``interruptable=False`` (its default
+    ``signal.signal(SIGINT)`` only works on the main thread) and the disconnect
+    event is marshalled back onto the controller loop with
+    ``call_soon_threadsafe`` (mirroring :class:`TwitchListener`).
+    """
 
     def __init__(self):
         self._channel = ""
         self._listener = ChatEventListener()
         self._connected = False
+        self._chat = None
+        self._thread: Optional[threading.Thread] = None
+        self._stop = threading.Event()
+        self._disconnected: Optional[asyncio.Event] = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+
+    @property
+    def connected(self) -> bool:
+        return self._connected
 
     async def connect(self, channel: str, video_id: Optional[str] = None):
-        """Connect to YouTube Live chat via pytchat.
-
-        Minimal stub: pytchat needs the live-stream video id, so ``channel``
-        is kept for API compatibility but ``video_id`` wins. The blocking
-        message pump (pytchat is synchronous) is wired in a later step.
-        """
+        """Start polling the live chat of ``video_id`` (or ``channel`` URL)."""
         import pytchat
 
-        self._channel = channel
-        self._chat = pytchat.create(video_id or channel)
+        target = (video_id or channel or "").strip()
+        self._channel = target
+        self._disconnected = asyncio.Event()
+        self._loop = asyncio.get_running_loop()
+        self._stop.clear()
+        # interruptable=False: pytchat's default installs a SIGINT handler,
+        # which raises outside the main thread — and the controller connects
+        # from its worker thread.
+        self._chat = pytchat.create(target, interruptable=False)
+        self._connected = True
+        self._thread = threading.Thread(
+            target=self._pump, name="lindoma-youtube-chat", daemon=True
+        )
+        self._thread.start()
+        if self._listener.on_connect:
+            self._listener.on_connect()
+
+    def _pump(self) -> None:
+        """Poll ``pytchat`` for new messages until stopped or the chat dies."""
+        while not self._stop.is_set():
+            chat = self._chat
+            if chat is None or not chat.is_alive():
+                break
+            try:
+                chatdata = chat.get()
+            except Exception:
+                break
+            # pytchat.get() returns a Chatdata wrapper whose .items holds the
+            # new Chat objects; fall back to the object itself for list-like
+            # fakes / None.
+            items = getattr(chatdata, "items", chatdata) or []
+            for item in items:
+                self._dispatch(item)
+            self._stop.wait(0.5)
+        self._connected = False
+        self._set_disconnected()
+
+    def _dispatch(self, item) -> None:
+        text = (getattr(item, "message", "") or "").strip()
+        if not text:
+            return
+        author = getattr(item, "author", None)
+        user = (getattr(author, "name", "") or "").strip() or "?"
+        msg = ChatMessage(
+            user=user,
+            message=text,
+            timestamp=datetime.now(timezone.utc),
+            platform="youtube",
+            channel=self._channel,
+        )
+        if self._listener.on_message:
+            self._listener.on_message(msg)
+
+    def _set_disconnected(self) -> None:
+        ev = self._disconnected
+        if ev is None:
+            return
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            try:
+                loop.call_soon_threadsafe(ev.set)
+                return
+            except RuntimeError:
+                pass
+        ev.set()
+
+    async def wait_disconnected(self):
+        """Block until the chat poll ends (stream over or disconnect())."""
+        if self._disconnected is None:
+            self._disconnected = asyncio.Event()
+        await self._disconnected.wait()
 
     async def disconnect(self):
+        self._stop.set()
         self._connected = False
+        chat = self._chat
+        if chat is not None:
+            try:
+                chat.terminate()
+            except Exception:
+                pass
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            await asyncio.to_thread(thread.join, 3.0)
+        self._set_disconnected()
+        if self._listener.on_disconnect:
+            self._listener.on_disconnect()
 
     async def send_message(self, message: str):
-        pass  # YouTube requires different auth
+        # YouTube live-chat writing needs an OAuth-scoped API client; reading
+        # is the only direction this step implements.
+        pass
 
     def set_event_listener(self, listener: ChatEventListener):
         self._listener = listener

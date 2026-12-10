@@ -233,6 +233,7 @@ class SimpleModeController:
         list_devices: Callable[[], Any] | None = None,
         filter_settings: FilterSettings | None = None,
         clock: Callable[[], float] | None = None,
+        platform: str = "twitch",
     ) -> None:
         self._engines = dict(engines) if engines else {}
         self._fallback_engine: Any = fallback_engine
@@ -247,6 +248,7 @@ class SimpleModeController:
         self._list_devices = list_devices or audio_devices.list_output_devices
         self._filter_settings = filter_settings
         self._clock = clock
+        self._platform = (platform or "twitch").lower()
         # Per-run message-hygiene filter (recreated in _run to reset cooldown).
         self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
 
@@ -510,7 +512,11 @@ class SimpleModeController:
         # Fresh filter per run so the per-user cooldown starts empty.
         self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
 
-        listener = self._listener_factory() if self._listener_factory else _default_listener()
+        listener = (
+            self._listener_factory()
+            if self._listener_factory
+            else _default_listener(self._platform)
+        )
         listener.set_event_listener(
             ChatEventListener(on_message=self._make_handler(queue))
         )
@@ -675,7 +681,19 @@ def _default_engine(name: str) -> Any:
     return PiperEngine()
 
 
-def _default_listener() -> Any:
+def build_listener(platform: str) -> Any:
+    """Build the chat listener for ``platform`` (``"twitch"`` | ``"youtube"``).
+
+    Unknown platforms fall back to Twitch, matching the historical default.
+    """
+    if (platform or "").lower() == "youtube":
+        from lindoma.chat.listeners import YouTubeListener
+
+        return YouTubeListener()
     from lindoma.chat.listeners import TwitchListener
 
     return TwitchListener()
+
+
+def _default_listener(platform: str = "twitch") -> Any:
+    return build_listener(platform)

@@ -72,7 +72,8 @@ class SimpleModeWindow(QMainWindow):
         self._bridge_cal.finished.connect(self._on_calibrate_done)
         if controller is None:
             controller = SimpleModeController(
-                on_status=lambda text, kind: self._bridge.status.emit(text, kind)
+                on_status=lambda text, kind: self._bridge.status.emit(text, kind),
+                listener_factory=self._make_listener,
             )
         self._controller = controller
         self._setup_ui()
@@ -94,6 +95,20 @@ class SimpleModeWindow(QMainWindow):
         self._channel_edit.setPlaceholderText("Канал Twitch (например, olezha611)")
         self._channel_edit.setText("olezha611")
         self._channel_edit.setToolTip("Канал, из которого читать чат")
+
+        # 1b. Platform switch + YouTube video id/URL field
+        self._platform_combo = QComboBox()
+        self._platform_combo.setObjectName("platform")
+        self._platform_combo.addItem("Twitch", "twitch")
+        self._platform_combo.addItem("YouTube", "youtube")
+        self._platform_combo.setToolTip("Платформа чата")
+
+        self._video_id_edit = QLineEdit()
+        self._video_id_edit.setObjectName("video_id")
+        self._video_id_edit.setPlaceholderText("Ссылка или ID YouTube-стрима")
+        self._video_id_edit.setToolTip("Ссылка на YouTube-стрим или его video id")
+        self._video_id_edit.setEnabled(False)
+        self._platform_combo.currentIndexChanged.connect(self._on_platform_changed)
 
         # 2. Voice list (dynamic: all Edge + installed Piper; curated fallback)
         self._voice_list = QListWidget()
@@ -146,6 +161,11 @@ class SimpleModeWindow(QMainWindow):
         rec_row.addWidget(self._calibrate_button, 0)
 
         layout.addWidget(self._channel_edit)
+        plat_row = QHBoxLayout()
+        plat_row.setSpacing(8)
+        plat_row.addWidget(self._platform_combo)
+        plat_row.addWidget(self._video_id_edit, 1)
+        layout.addLayout(plat_row)
         layout.addWidget(self._voice_list)
         layout.addWidget(self._volume_slider)
         layout.addWidget(self._device_label)
@@ -273,13 +293,27 @@ class SimpleModeWindow(QMainWindow):
     def _on_volume_changed(self, value: int) -> None:
         self._controller.set_volume(value / 100.0)
 
+    def _make_listener(self):
+        """Build the chat listener for the currently selected platform."""
+        from lindoma.core.runtime import build_listener
+
+        return build_listener(self._platform_combo.currentData())
+
+    def _on_platform_changed(self, index: int) -> None:
+        is_youtube = self._platform_combo.currentData() == "youtube"
+        self._channel_edit.setEnabled(not is_youtube)
+        self._video_id_edit.setEnabled(is_youtube)
+
     def _on_start_stop(self) -> None:
         if not self._running:
-            channel = self._channel_edit.text().strip()
+            if self._platform_combo.currentData() == "youtube":
+                target = self._video_id_edit.text().strip()
+            else:
+                target = self._channel_edit.text().strip()
             voice_id = self._selected_voice_id()
             device = self._selected_device()
             try:
-                self._controller.start(channel, voice_id, device=device)
+                self._controller.start(target, voice_id, device=device)
             except Exception as exc:
                 self._on_status(f"Не удалось запустить: {exc}", "error")
                 return
@@ -287,13 +321,16 @@ class SimpleModeWindow(QMainWindow):
             self._running = True
             self._start_button.setText("Стоп")
             self._channel_edit.setEnabled(False)
+            self._video_id_edit.setEnabled(False)
+            self._platform_combo.setEnabled(False)
             self._voice_list.setEnabled(False)
             self._device_combo.setEnabled(False)
         else:
             self._controller.stop()
             self._running = False
             self._start_button.setText("Старт")
-            self._channel_edit.setEnabled(True)
+            self._platform_combo.setEnabled(True)
+            self._on_platform_changed(self._platform_combo.currentIndex())
             self._voice_list.setEnabled(True)
             self._device_combo.setEnabled(True)
 
@@ -305,7 +342,8 @@ class SimpleModeWindow(QMainWindow):
             # The controller finished or failed on its own — reset the button.
             self._running = False
             self._start_button.setText("Старт")
-            self._channel_edit.setEnabled(True)
+            self._platform_combo.setEnabled(True)
+            self._on_platform_changed(self._platform_combo.currentIndex())
             self._voice_list.setEnabled(True)
             self._device_combo.setEnabled(True)
 
