@@ -47,8 +47,8 @@ VOICES_URL = (
 )
 MODEL_FILENAME = "kokoro-v1.0.onnx"
 VOICES_FILENAME = "voices-v1.0.bin"
-MODEL_BYTES = 331_918_908
-VOICES_BYTES = 9_085_435
+MODEL_BYTES = 325_532_387
+VOICES_BYTES = 28_214_398
 LICENSE = "Apache-2.0"
 
 # Kokoro-82M output sample rate (kokoro_onnx.SAMPLE_RATE).
@@ -70,7 +70,7 @@ KOKORO_VOICE_IDS: tuple[str, ...] = (
 _KOKORO_LANG: dict[str, tuple[str, Optional[str]]] = {
     "a": ("en", "us"),
     "b": ("en", "gb"),
-    "e": ("en", "in"),
+    "e": ("es", None),
     "f": ("fr", None),
     "h": ("hi", None),
     "i": ("it", None),
@@ -81,7 +81,7 @@ _KOKORO_LANG: dict[str, tuple[str, Optional[str]]] = {
 
 # Voice id prefix -> espeak language code passed to Kokoro.create(lang=...).
 _KOKORO_ESPEAK_LANG: dict[str, str] = {
-    "a": "en-us", "b": "en-gb", "e": "en-us", "f": "fr-fr", "h": "hi",
+    "a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi",
     "i": "it", "j": "ja", "p": "pt-br", "z": "zh",
 }
 

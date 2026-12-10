@@ -155,8 +155,13 @@ class TestFilterVoices:
 
     def test_filter_by_language_en(self):
         result = filter_voices(language="en")
-        assert len(result) == 81
+        assert len(result) == 78
         assert all(v.language == "en" for v in result)
+
+    def test_filter_by_language_es(self):
+        result = filter_voices(language="es")
+        assert len(result) == 49
+        assert all(v.language == "es" for v in result)
 
     def test_filter_by_quality_high(self):
         result = filter_voices(quality="high")

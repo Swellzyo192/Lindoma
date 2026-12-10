@@ -7840,7 +7840,7 @@
   {
     "voice_id": "ef_dora",
     "engine": "kokoro",
-    "language": "en",
+    "language": "es",
     "gender": "female",
     "quality": "high",
     "sample_rate": 24000,
@@ -7851,7 +7851,7 @@
     "tags": [
       "kokoro",
       "local",
-      "en",
+      "es",
       "high",
       "female"
     ],
@@ -7860,7 +7860,7 @@
   {
     "voice_id": "em_alex",
     "engine": "kokoro",
-    "language": "en",
+    "language": "es",
     "gender": "male",
     "quality": "high",
     "sample_rate": 24000,
@@ -7871,7 +7871,7 @@
     "tags": [
       "kokoro",
       "local",
-      "en",
+      "es",
       "high",
       "male"
     ],
@@ -7880,7 +7880,7 @@
   {
     "voice_id": "em_santa",
     "engine": "kokoro",
-    "language": "en",
+    "language": "es",
     "gender": "male",
     "quality": "high",
     "sample_rate": 24000,
@@ -7891,7 +7891,7 @@
     "tags": [
       "kokoro",
       "local",
-      "en",
+      "es",
       "high",
       "male"
     ],
