@@ -1,4 +1,10 @@
-"""HTTP API server for OBS/Stream Deck integration."""
+"""HTTP API server for OBS/Stream Deck integration.
+
+Status: the core /api/* endpoints (voices, speak, queue, settings, stats) are
+real and covered by tests. The /obs/* endpoints and the Stream Deck wiring are
+EXPERIMENTAL / not proven — those are exercised in tests only against stubbed
+OBS and deck connections, so treat them as work in progress.
+"""
 
 from __future__ import annotations
 

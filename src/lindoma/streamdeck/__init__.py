@@ -8,6 +8,10 @@ Protocol: Elgato Stream Deck SDK v2.2
   - Device discovery: UDP multicast (port 5250) or local WS server
   - WebSocket: ws://127.0.0.1:5250 (auto-discovered)
   - Messages: JSON with "event", "context", "payload"
+
+Status: EXPERIMENTAL / not proven on hardware. The manager and action handler
+are real, but the test suite only constructs them without a physical deck — no
+live Stream Deck run has proven them yet.
 """
 
 from __future__ import annotations

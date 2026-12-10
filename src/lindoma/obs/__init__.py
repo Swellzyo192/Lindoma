@@ -4,6 +4,11 @@ Provides:
 - OBS Browser Source HTML page (queue/status UI)
 - OBS WebSocket client for hotkey/scene control
 - /obs/* endpoints on the HTTP API
+
+Status: EXPERIMENTAL / not proven end-to-end. The code is real (OBS WebSocket
+v5 client, browser source, trigger engine), but the test suite only exercises
+it against a mocked OBS connection — no live OBS run has proven it yet. Treat
+the /obs/* endpoints and the trigger engine as work in progress.
 """
 
 from __future__ import annotations
