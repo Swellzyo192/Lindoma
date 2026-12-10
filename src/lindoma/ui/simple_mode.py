@@ -193,6 +193,16 @@ class SimpleModeWindow(QMainWindow):
         finishes installing a voice, so the dropdown picks it up."""
         self._populate_voices()
 
+    def select_voice(self, voice_id: str) -> None:
+        """Select a voice in the dropdown by id — the catalog's Selected button
+        calls this through MainWindow. Only the current selection changes; the
+        dropdown structure is left untouched."""
+        for row in range(self._voice_list.count()):
+            item = self._voice_list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == voice_id:
+                self._voice_list.setCurrentRow(row)
+                return
+
     def _populate_devices(self) -> None:
         """Fill the output-device dropdown and restore the saved selection."""
         self._device_combo.clear()

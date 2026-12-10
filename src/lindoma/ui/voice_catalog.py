@@ -61,6 +61,7 @@ class _CatalogSignals(QObject):
     """Module-level signal bus so an open simple-mode window can react."""
 
     voice_installed = pyqtSignal(str)  # voice_id
+    voice_selected = pyqtSignal(str)  # voice_id — picked via a card's Selected button
 
 
 catalog_signals = _CatalogSignals()
@@ -204,6 +205,7 @@ class VoiceCatalogCard(QFrame):
     """A single voice card: name, flags, preview, download/cloud, installed."""
 
     voice_installed = pyqtSignal(str)  # voice_id — a Piper model finished downloading
+    voice_selected = pyqtSignal(str)  # voice_id — the Selected button was clicked
 
     def __init__(
         self,
@@ -321,6 +323,12 @@ class VoiceCatalogCard(QFrame):
         self._download_btn.clicked.connect(self._on_download)
         actions.addWidget(self._download_btn)
 
+        self._select_btn = QPushButton("Selected")
+        self._select_btn.setObjectName("voice_card_select")
+        self._select_btn.setToolTip("Выбрать этот голос в простом режиме")
+        self._select_btn.clicked.connect(self._on_select)
+        actions.addWidget(self._select_btn)
+
         self._cloud_badge = QLabel("Cloud ☁️")
         self._cloud_badge.setObjectName("voice_card_cloud")
         self._cloud_badge.setStyleSheet(
@@ -336,6 +344,8 @@ class VoiceCatalogCard(QFrame):
             self._cloud_badge.show()
         else:
             self._cloud_badge.hide()
+        # Edge voices are always selectable; Piper voices once installed.
+        self._select_btn.setVisible(self._voice.engine == "edge" or self._voice.is_local)
 
     def _badge(self, text: str, color: Optional[str] = None) -> QLabel:
         label = QLabel(text)
@@ -421,6 +431,7 @@ class VoiceCatalogCard(QFrame):
         self._installed_label.setText("✅")
         self._download_btn.hide()
         self._progress.hide()
+        self._select_btn.show()
         self._status_label.setText("установлен")
         if self._on_installed is not None:
             self._on_installed(self._voice.id)
@@ -431,6 +442,10 @@ class VoiceCatalogCard(QFrame):
         self._progress.hide()
         self._status_label.setText(f"ошибка: {message}")
 
+    def _on_select(self) -> None:
+        """The user picked this voice — announce it so the dropdown follows."""
+        self.voice_selected.emit(self._voice.id)
+
 
 # ============================================
 # Window
@@ -440,6 +455,7 @@ class VoiceCatalogWindow(QMainWindow):
     """Filterable grid of every voice in the index."""
 
     voice_installed = pyqtSignal(str)  # voice_id — a Piper model finished downloading
+    voice_selected = pyqtSignal(str)  # voice_id — the Selected button was clicked
 
     def __init__(
         self,
@@ -601,6 +617,7 @@ class VoiceCatalogWindow(QMainWindow):
                 previews_dir=self._previews_dir,
             )
             card.voice_installed.connect(self._on_voice_installed)
+            card.voice_selected.connect(self._on_voice_selected)
             row, col = divmod(index, GRID_COLUMNS)
             self._grid.addWidget(card, row, col)
             self._cards.append(card)
@@ -613,6 +630,11 @@ class VoiceCatalogWindow(QMainWindow):
                 entry.is_local = True
         catalog_signals.voice_installed.emit(voice_id)
         self.voice_installed.emit(voice_id)
+
+    def _on_voice_selected(self, voice_id: str) -> None:
+        """A card's Selected button was clicked — re-emit for the main window."""
+        catalog_signals.voice_selected.emit(voice_id)
+        self.voice_selected.emit(voice_id)
 
     # -- test helpers ------------------------------------------------------
 

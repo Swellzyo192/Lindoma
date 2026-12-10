@@ -240,6 +240,8 @@ class MainWindow(QMainWindow):
             self._catalog_window = VoiceCatalogWindow(parent=self)
             # A catalog download installs a voice — refresh the simple-mode dropdown.
             self._catalog_window.voice_installed.connect(self._on_catalog_voice_installed)
+            # A catalog selection picks a voice — select it in the simple-mode dropdown.
+            self._catalog_window.voice_selected.connect(self._on_catalog_voice_selected)
         self._catalog_window.show()
         self._catalog_window.raise_()
         self._catalog_window.activateWindow()
@@ -257,6 +259,12 @@ class MainWindow(QMainWindow):
         dropdown so the new voice shows up there."""
         if self._simple_window is not None:
             self._simple_window.refresh_voices()
+
+    def _on_catalog_voice_selected(self, voice_id: str):
+        """A voice was picked in the catalog — select it in the simple-mode
+        dropdown so the catalog and simple mode stay in sync."""
+        if self._simple_window is not None:
+            self._simple_window.select_voice(voice_id)
 
     def set_status(self, message: str, color: str = ""):
         """Update status text and dot color."""

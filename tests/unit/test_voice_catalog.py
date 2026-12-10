@@ -220,6 +220,32 @@ class TestVoiceCatalogCard:
         assert card._download_btn.isEnabled()
         assert "ошибка" in card._status_label.text()
 
+    def test_edge_card_has_visible_selected_button(self, qapp):
+        card = VoiceCatalogCard(_cv("ru-RU-SvetlanaNeural", engine="edge"))
+        assert not card._select_btn.isHidden()
+        assert card._select_btn.text() == "Selected"
+
+    def test_installed_piper_card_has_visible_selected_button(self, qapp):
+        card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper", is_local=True))
+        assert not card._select_btn.isHidden()
+
+    def test_not_installed_piper_card_hides_selected_button(self, qapp):
+        card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper", is_local=False))
+        assert card._select_btn.isHidden()
+
+    def test_select_button_emits_voice_selected(self, qapp):
+        card = VoiceCatalogCard(_cv("ru-RU-SvetlanaNeural", engine="edge"))
+        received = []
+        card.voice_selected.connect(received.append)
+        card._on_select()
+        assert received == ["ru-RU-SvetlanaNeural"]
+
+    def test_on_downloaded_shows_selected_button(self, qapp):
+        card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper", is_local=False))
+        assert card._select_btn.isHidden()
+        card._on_downloaded()
+        assert not card._select_btn.isHidden()
+
 
 # ============================================
 # VoiceCatalogWindow — filtering
@@ -318,6 +344,28 @@ class TestInstalledSignal:
             assert entry.is_local is True
         finally:
             catalog_signals.voice_installed.disconnect(received.append)
+
+
+class TestSelectedSignal:
+    def test_on_voice_selected_emits_window_and_module_signals(self, window):
+        win_received = []
+        mod_received = []
+        window.voice_selected.connect(win_received.append)
+        catalog_signals.voice_selected.connect(mod_received.append)
+        try:
+            window._on_voice_selected("e-ru-fem")
+            assert win_received == ["e-ru-fem"]
+            assert mod_received == ["e-ru-fem"]
+        finally:
+            window.voice_selected.disconnect(win_received.append)
+            catalog_signals.voice_selected.disconnect(mod_received.append)
+
+    def test_card_select_re_emits_through_window(self, window):
+        received = []
+        window.voice_selected.connect(received.append)
+        card = next(c for c in window.cards() if c.voice.engine == "edge")
+        card._on_select()
+        assert received == [card.voice.id]
 
 
 # ============================================
@@ -466,3 +514,76 @@ class TestCatalogSimpleModeIntegration:
         """Installing a voice before opening simple mode must not raise."""
         main_window._simple_window = None
         main_window._on_catalog_voice_installed("ru_RU-irina-medium")  # no raise
+
+    def test_select_voice_chooses_matching_row(self, main_window):
+        from lindoma.core.runtime import VoiceOption
+        from lindoma.ui.simple_mode import SimpleModeWindow
+        from PyQt6.QtCore import Qt
+
+        edge = VoiceOption("ru-RU-SvetlanaNeural", "Светлана (Edge, RU, облако)", "edge")
+        piper = VoiceOption("ru_RU-irina-medium", "Ирина (Piper, RU, локально)", "piper")
+        controller = MagicMock()
+        controller.running = False
+        controller.list_voices.return_value = [edge, piper]
+        simple = SimpleModeWindow(controller=controller)
+        try:
+            simple.select_voice("ru_RU-irina-medium")
+            current = simple._voice_list.currentItem()
+            assert current is not None
+            assert current.data(Qt.ItemDataRole.UserRole) == "ru_RU-irina-medium"
+        finally:
+            simple.close()
+
+    def test_select_voice_unknown_id_is_noop(self, main_window):
+        from lindoma.core.runtime import VoiceOption
+        from lindoma.ui.simple_mode import SimpleModeWindow
+
+        edge = VoiceOption("ru-RU-SvetlanaNeural", "Светлана (Edge, RU, облако)", "edge")
+        controller = MagicMock()
+        controller.running = False
+        controller.list_voices.return_value = [edge]
+        simple = SimpleModeWindow(controller=controller)
+        try:
+            before = simple._voice_list.currentRow()
+            simple.select_voice("does-not-exist")
+            assert simple._voice_list.currentRow() == before
+        finally:
+            simple.close()
+
+    def test_catalog_select_updates_simple_dropdown(self, main_window, monkeypatch):
+        """End-to-end: catalog Selected button → MainWindow → simple dropdown selection."""
+        from lindoma.core.runtime import VoiceOption
+        from lindoma.ui import main_window as mw
+        from lindoma.ui.simple_mode import SimpleModeWindow
+        from PyQt6.QtCore import Qt
+
+        tiny = [
+            _cv("ru-RU-SvetlanaNeural", engine="edge"),
+            _cv("ru_RU-irina-medium", engine="piper", is_local=True),
+        ]
+        monkeypatch.setattr(
+            mw, "VoiceCatalogWindow",
+            lambda parent=None: VoiceCatalogWindow(
+                entries=list(tiny), parent=parent,
+                piper_engine=_FakeEngine(), edge_engine=_FakeEngine(),
+                player=lambda audio: None,
+            ),
+        )
+
+        edge = VoiceOption("ru-RU-SvetlanaNeural", "Светлана (Edge, RU, облако)", "edge")
+        piper = VoiceOption("ru_RU-irina-medium", "Ирина (Piper, RU, локально)", "piper")
+        controller = MagicMock()
+        controller.running = False
+        controller.list_voices.return_value = [edge, piper]
+        simple = SimpleModeWindow(controller=controller)
+        main_window._simple_window = simple
+        try:
+            main_window._open_voice_catalog()
+            catalog = main_window._catalog_window
+            assert catalog is not None
+            card = next(c for c in catalog.cards() if c.voice.id == "ru-RU-SvetlanaNeural")
+            card._on_select()
+            current = simple._voice_list.currentItem()
+            assert current.data(Qt.ItemDataRole.UserRole) == "ru-RU-SvetlanaNeural"
+        finally:
+            simple.close()
