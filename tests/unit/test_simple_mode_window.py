@@ -35,6 +35,7 @@ except ImportError as exc:  # pragma: no cover - CI without Qt libs
 
 from lindoma.core import audio_devices  # noqa: E402
 from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE  # noqa: E402
+from lindoma.core.voice_settings import VoiceTuning  # noqa: E402
 from lindoma.hardware import scanner  # noqa: E402
 from lindoma.ui.simple_mode import SimpleModeWindow  # noqa: E402
 
@@ -79,6 +80,8 @@ def _widgets(win: SimpleModeWindow):
         "platform": central.findChild(QComboBox, "platform"),
         "voice_list": central.findChild(QListWidget, "voice_list"),
         "volume": central.findChild(QSlider, "volume"),
+        "voice_volume": central.findChild(QSlider, "voice_volume"),
+        "voice_speed": central.findChild(QSlider, "voice_speed"),
         "output_device": central.findChild(QComboBox, "output_device"),
         "device_label": central.findChild(QLabel, "device_label"),
         "start_stop": central.findChild(QPushButton, "start_stop"),
@@ -129,6 +132,8 @@ class TestSimpleModeWindow:
             "platform",
             "voice_list",
             "volume",
+            "voice_volume",
+            "voice_speed",
             "output_device",
             "device_label",
             "start_stop",
@@ -140,10 +145,10 @@ class TestSimpleModeWindow:
         edits, lists, sliders, combos, buttons, labels = _counts(window)
         assert edits == 2, "поле канала + поле video_id"
         assert lists == 1, "ровно один список голосов"
-        assert sliders == 1, "ровно один слайдер громкости"
+        assert sliders == 3, "мастер-громкость + per-voice громкость + per-voice скорость"
         assert combos == 2, "dropdown устройства вывода (ШАГ A1) + переключатель платформы"
         assert buttons == 2, "кнопка Старт/Стоп + кнопка Калибровать"
-        assert labels == 3, "строка статуса + строка рекомендации + подпись устройства"
+        assert labels == 4, "статус + рекомендация + подпись устройства + подпись «Голос:»"
 
     def test_calibrate_button_label(self, window):
         w = _widgets(window)
@@ -296,3 +301,30 @@ class TestSimpleModeWindow:
         controller.stop.reset_mock()
         window.close()
         controller.stop.assert_called_once_with()
+
+    # -- per-voice tuning (срез 1) --
+
+    def test_voice_tuning_sliders_have_expected_ranges(self, window):
+        w = _widgets(window)
+        assert w["voice_volume"].minimum() == 0
+        assert w["voice_volume"].maximum() == 100
+        assert w["voice_speed"].minimum() == 50
+        assert w["voice_speed"].maximum() == 200
+
+    def test_voice_sliders_forward_to_controller(self, window):
+        controller = window._test_controller
+        w = _widgets(window)
+        # Speed first, then volume: the final set_voice_tuning call must carry
+        # both slider values for the currently selected voice.
+        w["voice_speed"].setValue(150)  # speed = 1.5
+        w["voice_volume"].setValue(70)  # volume = 0.7
+        controller.set_voice_tuning.assert_called_with(DEFAULT_VOICE, 0.7, 1.5)
+
+    def test_voice_selection_loads_tuning_into_sliders(self, window):
+        controller = window._test_controller
+        controller.voice_tuning.return_value = VoiceTuning(volume=0.4, speed=1.5)
+        w = _widgets(window)
+        w["voice_list"].setCurrentRow(1)
+        QApplication.processEvents()
+        assert w["voice_volume"].value() == 40
+        assert w["voice_speed"].value() == 150

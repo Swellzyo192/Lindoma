@@ -462,6 +462,16 @@ class TestMainWindowSimpleMode:
         assert main_window._simple_window is not None
         main_window._simple_window.close()
 
+    def test_open_simple_mode_binds_controller_to_queue_panel(self, main_window, monkeypatch):
+        """Срез 1: opening simple mode wires its controller into the queue panel."""
+        from lindoma.ui import simple_mode as sm
+        monkeypatch.setattr(sm, "SimpleModeController", lambda *a, **k: MagicMock())
+        recorder = MagicMock()
+        main_window.queue_panel = recorder
+        main_window._open_simple_mode()
+        recorder.set_controller.assert_called_once_with(main_window._simple_window.controller)
+        main_window._simple_window.close()
+
     def test_open_voice_catalog_creates_window(self, main_window, monkeypatch):
         # Keep the grid tiny and hermetic instead of building the full index.
         from lindoma.ui import main_window as mw

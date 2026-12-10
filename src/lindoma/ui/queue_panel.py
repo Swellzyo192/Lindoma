@@ -117,14 +117,21 @@ class QueueCard(QtWidget):
 class QueuePanel(QWidget):
     """Message queue display with playback controls."""
 
-    def __init__(self, registry):
+    def __init__(self, registry, controller=None):
         super().__init__()
         self._registry = registry
         self._messages: list = []
         self._is_playing = False
         self._current_index = 0
         self._volume = 1.0
+        # SimpleModeController (срез 1): когда привязан, pause/resume/skip
+        # действуют на реального воркера, а список зеркалит его очередь.
+        self._controller = controller
+        self._controller_timer = None
+        self._controller_sig = None
         self._setup_ui()
+        if controller is not None:
+            self._start_controller_sync()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -242,12 +249,63 @@ class QueuePanel(QWidget):
             self._queue_list.addItem(item)
             self._queue_list.setItemWidget(item, card)
 
+    # -- Controller binding (срез 1) ----------------------------------------
+
+    def set_controller(self, controller):
+        """Привязать SimpleModeController: кнопки действуют на воркер,
+        список отображает его очередь ожидающих сообщений."""
+        self._controller = controller
+        self._controller_sig = None
+        self._start_controller_sync()
+        self._sync_from_controller()
+
+    def _start_controller_sync(self):
+        if self._controller_timer is None:
+            self._controller_timer = QTimer(self)
+            self._controller_timer.setInterval(500)
+            self._controller_timer.timeout.connect(self._sync_from_controller)
+        if not self._controller_timer.isActive():
+            self._controller_timer.start()
+
+    def _sync_from_controller(self):
+        """Отразить очередь и состояние паузы контроллера в списке."""
+        if self._controller is None:
+            return
+        pending = list(self._controller.pending_messages)
+        paused = bool(self._controller.paused)
+        sig = ([(m.user, m.message) for m in pending], paused)
+        if sig == self._controller_sig:
+            return
+        self._controller_sig = sig
+        self._messages = pending
+        self._current_index = 0
+        self._is_playing = paused
+        self.pause_btn.setText("▶ Играть" if paused else "⏸ Пауза")
+        self._render_queue()
+        self._update_status()
+
     def _toggle_pause(self):
+        if self._controller is not None:
+            if self._controller.paused:
+                self._controller.resume()
+                self._is_playing = False
+                self.pause_btn.setText("⏸ Пауза")
+            else:
+                self._controller.pause()
+                self._is_playing = True
+                self.pause_btn.setText("▶ Играть")
+            self._update_status()
+            return
         self._is_playing = not self._is_playing
         self.pause_btn.setText("▶ Играть" if self._is_playing else "⏸ Пауза")
         self._update_status()
 
     def _skip_message(self):
+        if self._controller is not None:
+            # Skip отбрасывает следующее в очереди воркера, не трогая текущее.
+            self._controller.skip()
+            self._sync_from_controller()
+            return
         if self._messages:
             self._messages.pop(0)
             self._current_index = 0
@@ -255,6 +313,8 @@ class QueuePanel(QWidget):
             self._update_status()
 
     def _clear_queue(self):
+        if self._controller is not None:
+            self._controller.clear()
         self._messages.clear()
         self._current_index = 0
         self._render_queue()

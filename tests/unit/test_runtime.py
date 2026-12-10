@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 import time
 from datetime import UTC, datetime
 
@@ -28,6 +29,7 @@ from lindoma.core.runtime import (
     resolve_engine_name,
     synthesize_with_fallback,
 )
+from lindoma.core.voice_settings import VoiceTuning
 
 EDGE_VOICE = "ru-RU-SvetlanaNeural"
 
@@ -42,6 +44,7 @@ class FakeEngine:
         self.fail_with = fail_with
         self.delay = delay
         self.speak_calls: list[tuple[str, str]] = []
+        self.speak_kwargs: list[dict] = []
         self.ensure_calls: list[str] = []
 
     def ensure_voice(self, voice_id: str) -> None:
@@ -53,6 +56,7 @@ class FakeEngine:
         if self.fail_with is not None:
             raise self.fail_with
         self.speak_calls.append((text, voice_id))
+        self.speak_kwargs.append(kwargs)
         return f"RIFF{voice_id}:{text}".encode()
 
 
@@ -807,3 +811,238 @@ class TestPlayWavDevice:
         play_wav(b"RIFF....WAVE")  # no device -> None
         assert len(opened) == 1
         assert opened[0][0] is None, "без device -> None"
+
+
+# --- срез 1: реальная очередь — pause/resume/skip/clear + видимость ----------
+
+
+class _BlockingPlayer:
+    """Records each wav, then blocks until released.
+
+    Pinning the worker mid-playback makes the queue/pause/skip behaviour
+    deterministic: while the player blocks, the worker cannot dequeue the
+    next message, so the test controls exactly when it does.
+    """
+
+    def __init__(self):
+        self.played: list[str] = []
+        self._release = threading.Event()
+
+    def __call__(self, wav, volume):
+        # FakeEngine returns b"RIFF{voice_id}:{text}" — store just the text.
+        self.played.append(wav.decode().split(":", 1)[-1])
+        self._release.wait(timeout=5.0)
+
+    def release(self):
+        self._release.set()
+
+    def wait_entered(self, count: int = 1, timeout: float = 5.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if len(self.played) >= count:
+                return True
+            time.sleep(0.01)
+        return False
+
+
+def make_blocking_controller():
+    """Controller with a blocking player, statuses list and listener holder."""
+    player = _BlockingPlayer()
+    statuses: list[tuple[str, str]] = []
+    listener_holder: list[FakeListener] = []
+
+    def listener_factory():
+        listener = FakeListener()
+        listener_holder.append(listener)
+        return listener
+
+    controller = SimpleModeController(
+        engines={"piper": FakeEngine(), "edge": FakeEngine()},
+        listener_factory=listener_factory,
+        player=player,
+        on_status=lambda text, kind: statuses.append((text, kind)),
+        join_timeout=5.0,
+        reconnect_delay=0.05,
+        filter_settings=FilterSettings(cooldown_seconds=0.0),
+    )
+    controller._listener_holder = listener_holder  # type: ignore[attr-defined]
+    return controller, player, statuses
+
+
+def _pending_texts(controller) -> list[str]:
+    return [m.message for m in controller.pending_messages]
+
+
+class TestQueuePauseResumeSkip:
+    """pause/resume/skip/clear drive the worker BETWEEN messages (не no-op)."""
+
+    def test_pause_holds_worker_between_messages(self):
+        controller, player, _ = make_blocking_controller()
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u1", "одно")
+        assert player.wait_entered(1), "воркер не дошёл до плеера"
+        controller.pause()
+        assert controller.paused is True
+        listener.push("u2", "два")
+        listener.push("u3", "три")
+        assert wait_for(lambda: "два" in _pending_texts(controller))
+        assert wait_for(lambda: "три" in _pending_texts(controller))
+        player.release()  # «одно» доигрывает; воркер берёт «два» и встаёт на паузу
+        assert wait_for(lambda: "одно" not in _pending_texts(controller))
+        time.sleep(0.3)
+        assert player.played == ["одно"], "пауза не удержала воркер между сообщениями"
+        controller.resume()
+        assert controller.paused is False
+        assert wait_for(lambda: len(player.played) >= 3, timeout=8.0)
+        controller.stop()
+        assert player.played == ["одно", "два", "три"]
+
+    def test_pause_before_messages_holds_first(self):
+        controller, player, _ = make_blocking_controller()
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        controller.pause()
+        listener.push("u1", "одно")
+        listener.push("u2", "два")
+        assert wait_for(lambda: len(controller.pending_messages) == 2)
+        time.sleep(0.3)
+        assert player.played == [], "пауза должна была удержать первое сообщение"
+        controller.resume()
+        assert wait_for(lambda: len(player.played) >= 2, timeout=8.0)
+        controller.stop()
+        assert player.played == ["одно", "два"]
+
+    def test_skip_drops_next_queued_message(self):
+        controller, player, statuses = make_blocking_controller()
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u1", "одно")
+        assert player.wait_entered(1)
+        listener.push("u2", "два")
+        assert wait_for(lambda: "два" in _pending_texts(controller))
+        controller.skip()
+        player.release()  # «одно» доигрывает; «два» снимается со очереди(skip)
+        assert wait_for(lambda: any("пропущено" in t for t, _ in statuses), timeout=8.0)
+        time.sleep(0.3)
+        controller.stop()
+        assert player.played == ["одно"], "skip не должен трогать текущее воспроизведение"
+        assert "два" not in _pending_texts(controller)
+
+    def test_skip_with_empty_queue_consumes_first_arrival(self):
+        controller, player, statuses = make_blocking_controller()
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        controller.skip()  # нажато при пустой очереди
+        listener.push("u1", "одно")
+        assert wait_for(lambda: any("пропущено" in t for t, _ in statuses), timeout=8.0)
+        time.sleep(0.3)
+        controller.stop()
+        assert player.played == [], "skip при пустой очереди съедает первое же сообщение"
+
+    def test_clear_drops_queued_messages(self):
+        controller, player, _ = make_blocking_controller()
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u1", "одно")
+        assert player.wait_entered(1)
+        listener.push("u2", "два")
+        listener.push("u3", "три")
+        assert wait_for(lambda: "два" in _pending_texts(controller))
+        assert wait_for(lambda: "три" in _pending_texts(controller))
+        controller.clear()
+        assert wait_for(lambda: len(controller.pending_messages) == 0)
+        player.release()  # «одно» доигрывает; «два»/«три» уже сброшены
+        time.sleep(0.3)
+        controller.stop()
+        assert player.played == ["одно"], "clear должен оставить только текущее сообщение"
+
+    def test_pending_messages_snapshot_and_order(self):
+        controller, player, _ = make_blocking_controller()
+        assert controller.paused is False
+        assert controller.pending_messages == []
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        controller.pause()
+        listener.push("u1", "одно")
+        listener.push("u2", "два")
+        assert wait_for(lambda: len(controller.pending_messages) == 2)
+        snap = controller.pending_messages
+        assert [(m.user, m.message, m.platform) for m in snap] == [
+            ("u1", "одно", "twitch"),
+            ("u2", "два", "twitch"),
+        ]
+        snap.clear()  # снимок — копия; контроллер не должен измениться
+        assert len(controller.pending_messages) == 2
+        controller.resume()
+        assert wait_for(lambda: len(player.played) >= 2, timeout=8.0)
+        controller.stop()
+
+
+# --- срез 1: per-voice громкость/скорость -------------------------------------
+
+
+class TestPerVoiceSettings:
+    """Громкость и скорость на голос: персист в settings.json + применение."""
+
+    def test_tuning_roundtrip_through_controller(self, tmp_path, monkeypatch):
+        from lindoma.core import voice_settings
+
+        monkeypatch.setattr(voice_settings, "SETTINGS_PATH", tmp_path / "settings.json")
+        controller, _, _ = make_controller()
+        tuning = controller.set_voice_tuning("voice-a", 0.7, 1.3)
+        assert tuning.volume == pytest.approx(0.7)
+        assert tuning.speed == pytest.approx(1.3)
+        loaded = controller.voice_tuning("voice-a")
+        assert loaded.volume == pytest.approx(0.7)
+        assert loaded.speed == pytest.approx(1.3)
+        # Другой голос — дефолты, чужая настройка не «протекла».
+        assert controller.voice_tuning("voice-b") == VoiceTuning()
+
+    def test_per_voice_volume_reaches_player(self, tmp_path, monkeypatch):
+        from lindoma.core import voice_settings
+
+        monkeypatch.setattr(voice_settings, "SETTINGS_PATH", tmp_path / "settings.json")
+        controller, played, _ = make_controller()
+        controller.set_voice_tuning(DEFAULT_VOICE, 0.5, 1.0)
+        controller.set_volume(1.0)
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u", "тише")
+        assert wait_for(lambda: len(played) >= 1)
+        controller.stop()
+        # Мастер-громкость 1.0 × per-voice 0.5 = 0.5 доходит до плеера.
+        assert played[0][2] == pytest.approx(0.5)
+
+    def test_per_voice_speed_reaches_engine(self, tmp_path, monkeypatch):
+        from lindoma.core import voice_settings
+
+        monkeypatch.setattr(voice_settings, "SETTINGS_PATH", tmp_path / "settings.json")
+        piper = FakeEngine()
+        controller, played, _ = make_controller(
+            engines={"piper": piper, "edge": FakeEngine()}
+        )
+        controller.set_voice_tuning(DEFAULT_VOICE, 1.0, 1.5)
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u", "быстрее")
+        assert wait_for(lambda: len(played) >= 1)
+        controller.stop()
+        assert piper.speak_kwargs, "движок не вызывался"
+        assert piper.speak_kwargs[0].get("speed") == pytest.approx(1.5)
+
+    def test_speed_omitted_when_tuning_is_default(self, tmp_path, monkeypatch):
+        from lindoma.core import voice_settings
+
+        monkeypatch.setattr(voice_settings, "SETTINGS_PATH", tmp_path / "settings.json")
+        piper = FakeEngine()
+        controller, played, _ = make_controller(
+            engines={"piper": piper, "edge": FakeEngine()}
+        )
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u", "обычно")
+        assert wait_for(lambda: len(played) >= 1)
+        controller.stop()
+        assert piper.speak_kwargs
+        assert "speed" not in piper.speak_kwargs[0], "дефолтная скорость не передаётся"

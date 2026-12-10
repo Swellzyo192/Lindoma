@@ -78,6 +78,11 @@ class SimpleModeWindow(QMainWindow):
         self._controller = controller
         self._setup_ui()
 
+    @property
+    def controller(self) -> SimpleModeController:
+        """The controller driving playback (срез 1: очередь привязывается к нему)."""
+        return self._controller
+
     # -- UI -----------------------------------------------------------------
 
     def _setup_ui(self) -> None:
@@ -113,6 +118,32 @@ class SimpleModeWindow(QMainWindow):
         # 2. Voice list (dynamic: all Edge + installed Piper; curated fallback)
         self._voice_list = QListWidget()
         self._voice_list.setObjectName("voice_list")
+
+        # 2b. Per-voice tuning (срез 1): volume/speed for the selected voice,
+        # persisted in settings.json, applied at synth/playback.
+        self._loading_tuning = False
+        self._voice_volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self._voice_volume_slider.setObjectName("voice_volume")
+        self._voice_volume_slider.setRange(0, 100)
+        self._voice_volume_slider.setValue(100)
+        self._voice_volume_slider.setToolTip("Громкость выбранного голоса (0–100%)")
+        self._voice_volume_slider.valueChanged.connect(self._on_voice_volume_changed)
+
+        self._voice_speed_slider = QSlider(Qt.Orientation.Horizontal)
+        self._voice_speed_slider.setObjectName("voice_speed")
+        self._voice_speed_slider.setRange(50, 200)
+        self._voice_speed_slider.setValue(100)
+        self._voice_speed_slider.setToolTip("Скорость речи выбранного голоса (50–200%)")
+        self._voice_speed_slider.valueChanged.connect(self._on_voice_speed_changed)
+
+        voice_tuning_row = QHBoxLayout()
+        voice_tuning_row.setSpacing(8)
+        voice_tuning_row.addWidget(QLabel("Голос:"))
+        voice_tuning_row.addWidget(self._voice_volume_slider, 1)
+        voice_tuning_row.addWidget(self._voice_speed_slider, 1)
+
+        # Selection drives which voice the tuning sliders edit.
+        self._voice_list.currentRowChanged.connect(self._on_voice_selection_changed)
         self._populate_voices()
 
         # 3. Volume slider
@@ -167,6 +198,7 @@ class SimpleModeWindow(QMainWindow):
         plat_row.addWidget(self._video_id_edit, 1)
         layout.addLayout(plat_row)
         layout.addWidget(self._voice_list)
+        layout.addLayout(voice_tuning_row)
         layout.addWidget(self._volume_slider)
         layout.addWidget(self._device_label)
         layout.addWidget(self._device_combo)
@@ -292,6 +324,40 @@ class SimpleModeWindow(QMainWindow):
 
     def _on_volume_changed(self, value: int) -> None:
         self._controller.set_volume(value / 100.0)
+
+    # -- per-voice tuning (срез 1) -------------------------------------------
+
+    def _on_voice_selection_changed(self, _row: int) -> None:
+        """Load the saved per-voice tuning for the newly selected voice."""
+        self._load_voice_tuning(self._selected_voice_id())
+
+    def _load_voice_tuning(self, voice_id: str) -> None:
+        try:
+            tuning = self._controller.voice_tuning(voice_id)
+            volume = int(round(float(tuning.volume) * 100))
+            speed = int(round(float(tuning.speed) * 100))
+        except Exception:  # noqa: BLE001 — test doubles lack the method
+            volume, speed = 100, 100
+        self._loading_tuning = True
+        self._voice_volume_slider.setValue(volume)
+        self._voice_speed_slider.setValue(speed)
+        self._loading_tuning = False
+
+    def _on_voice_volume_changed(self, value: int) -> None:
+        if self._loading_tuning:
+            return
+        self._save_voice_tuning(value / 100.0, self._voice_speed_slider.value() / 100.0)
+
+    def _on_voice_speed_changed(self, value: int) -> None:
+        if self._loading_tuning:
+            return
+        self._save_voice_tuning(self._voice_volume_slider.value() / 100.0, value / 100.0)
+
+    def _save_voice_tuning(self, volume: float, speed: float) -> None:
+        try:
+            self._controller.set_voice_tuning(self._selected_voice_id(), volume, speed)
+        except Exception:  # noqa: BLE001 — test doubles lack the method
+            pass
 
     def _make_listener(self):
         """Build the chat listener for the currently selected platform."""

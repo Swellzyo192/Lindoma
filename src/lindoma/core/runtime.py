@@ -20,6 +20,7 @@ import inspect
 import io
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -29,6 +30,12 @@ from lindoma.core import audio_devices
 from lindoma.core.message_filters import FilterSettings, MessageFilter
 from lindoma.core.env import load_env_file
 from lindoma.core.voice_downloader import installed_piper_voices, is_voice_installed
+from lindoma.core.voice_settings import (
+    DEFAULT_SPEED,
+    VoiceTuning,
+    get_voice_tuning,
+    save_voice_tuning,
+)
 
 DEFAULT_VOICE = "ru_RU-irina-medium"
 FALLBACK_VOICE = "ru_RU-irina-medium"
@@ -208,6 +215,23 @@ def synthesize_with_fallback(
         return fallback_engine.speak(text, fallback_voice, **speak_kwargs), True
 
 
+@dataclass
+class PendingMessage:
+    """One queued chat message as the worker and the queue panel see it.
+
+    Mirrors the attribute shape :class:`lindoma.ui.queue_panel.QueueCard`
+    expects (``user``/``message``/``platform`` plus the role flags) so the
+    panel can render the controller's pending queue directly.
+    """
+
+    user: str
+    message: str
+    platform: str = "twitch"
+    is_subscriber: bool = False
+    is_vip: bool = False
+    is_mod: bool = False
+
+
 class SimpleModeController:
     """Drives the simple mode: one chat channel -> one voice -> audio out.
 
@@ -264,6 +288,13 @@ class SimpleModeController:
         self._device: str | int | None = None
         self._played = 0
         self._error: BaseException | None = None
+        # Queue control (срез 1): pause holds the worker BETWEEN messages,
+        # skip drops the next queued message without interrupting playback.
+        self._paused = threading.Event()
+        self._skip_lock = threading.Lock()
+        self._skip_count = 0
+        self._pending: deque[PendingMessage] = deque()
+        self._pending_lock = threading.Lock()
 
     # -- public API ---------------------------------------------------------
 
@@ -275,6 +306,17 @@ class SimpleModeController:
     @property
     def played(self) -> int:
         return self._played
+
+    @property
+    def paused(self) -> bool:
+        """True while the worker is held between messages."""
+        return self._paused.is_set()
+
+    @property
+    def pending_messages(self) -> list[PendingMessage]:
+        """Snapshot of queued messages (oldest first; the in-flight one leads)."""
+        with self._pending_lock:
+            return list(self._pending)
 
     @property
     def error(self) -> BaseException | None:
@@ -333,6 +375,48 @@ class SimpleModeController:
         else:
             self._device = device.strip() or None
 
+    def pause(self) -> None:
+        """Hold the worker between messages: the next one is not started.
+
+        The message currently being synthesized or played finishes first;
+        everything behind it waits until :meth:`resume` is called.
+        """
+        self._paused.set()
+        self._emit("Пауза: следующее сообщение не будет запущено", "info")
+
+    def resume(self) -> None:
+        """Release the worker held by :meth:`pause`."""
+        self._paused.clear()
+        self._emit("Возобновлено", "info")
+
+    def skip(self) -> None:
+        """Drop the next queued message; current playback is not interrupted.
+
+        The drop happens at the next dequeue, so a skip pressed while the
+        queue is still empty consumes the first message that arrives.
+        """
+        with self._skip_lock:
+            self._skip_count += 1
+
+    def clear(self) -> None:
+        """Drop every queued message; the in-flight one finishes playing."""
+        with self._pending_lock:
+            self._pending.clear()
+        loop = self._loop
+        queue = self._queue
+        if loop is not None and loop.is_running() and queue is not None:
+            asyncio.run_coroutine_threadsafe(self._drain_queue(queue), loop)
+
+    def voice_tuning(self, voice_id: str) -> VoiceTuning:
+        """Return the persisted per-voice volume/speed for ``voice_id``."""
+        return get_voice_tuning(voice_id)
+
+    def set_voice_tuning(
+        self, voice_id: str, volume: float, speed: float
+    ) -> VoiceTuning:
+        """Persist per-voice volume/speed; applied at the next synth/play."""
+        return save_voice_tuning(voice_id, volume, speed)
+
     def start(self, channel: str, voice_id: str = DEFAULT_VOICE, device: str | None = None) -> None:
         """Start the pipeline in a background thread. Raises on bad input.
 
@@ -351,6 +435,11 @@ class SimpleModeController:
         self._error = None
         self._fallback_active = False
         self._played = 0
+        self._paused.clear()
+        with self._skip_lock:
+            self._skip_count = 0
+        with self._pending_lock:
+            self._pending.clear()
         self._voice_id = voice_id
         self._engine_name = self._resolve_engine(voice_id)
         self._device = self._resolve_output_device(device)
@@ -469,10 +558,54 @@ class SimpleModeController:
             or p.kind is inspect.Parameter.VAR_KEYWORD
             for p in params
         )
+        # Per-voice volume multiplies the master volume (срез 1).
+        volume = self._volume * get_voice_tuning(self._voice_id).volume
         if wants_device:
-            player(wav, self._volume, self._device)
+            player(wav, volume, self._device)
         else:
-            player(wav, self._volume)
+            player(wav, volume)
+
+    def _track_pending(self, user: str, text: str) -> PendingMessage:
+        """Return the pending entry for a dequeued message (creating it if absent)."""
+        with self._pending_lock:
+            for entry in self._pending:
+                if entry.user == user and entry.message == text:
+                    return entry
+            entry = PendingMessage(user=user, message=text, platform=self._platform)
+            self._pending.append(entry)
+            return entry
+
+    def _release_pending(self, entry: PendingMessage) -> None:
+        """Remove ``entry`` from the pending queue once it starts/ends playing."""
+        with self._pending_lock:
+            try:
+                self._pending.remove(entry)
+            except ValueError:
+                pass
+
+    def _drop_pending(self, user: str, text: str) -> None:
+        """Remove the first pending entry matching ``(user, text)``, if any."""
+        with self._pending_lock:
+            for idx, entry in enumerate(self._pending):
+                if entry.user == user and entry.message == text:
+                    del self._pending[idx]
+                    return
+
+    def _take_skip(self) -> bool:
+        """Consume one pending skip request (True when the next message drops)."""
+        with self._skip_lock:
+            if self._skip_count > 0:
+                self._skip_count -= 1
+                return True
+            return False
+
+    async def _drain_queue(self, queue: asyncio.Queue) -> None:
+        """Remove every buffered item (used by :meth:`clear`)."""
+        while True:
+            try:
+                queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return
 
     def _request_stop(self) -> None:
         stop = self._asyncio_stop
@@ -547,10 +680,16 @@ class SimpleModeController:
         def put(user: str, text: str) -> None:
             if queue.full():
                 try:
-                    queue.get_nowait()  # drop oldest
+                    dropped = queue.get_nowait()  # drop oldest
                 except asyncio.QueueEmpty:
-                    pass
+                    dropped = None
+                if dropped is not None:
+                    self._drop_pending(dropped[0], dropped[1])
             queue.put_nowait((user, text))
+            with self._pending_lock:
+                self._pending.append(
+                    PendingMessage(user=user, message=text, platform=self._platform)
+                )
 
         def handler(msg) -> None:
             text = clamp_text(msg.message, self._max_text)
@@ -598,6 +737,24 @@ class SimpleModeController:
             if item is None:
                 break
             user, text = item
+            pending = self._track_pending(user, text)
+            # Pause holds the worker BETWEEN messages: the message just
+            # dequeued is not synthesized or played until resume() is called.
+            while (
+                self._paused.is_set()
+                and not stop.is_set()
+                and not self._thread_stop.is_set()
+            ):
+                await asyncio.sleep(0.1)
+            if stop.is_set() or self._thread_stop.is_set():
+                self._release_pending(pending)
+                break
+            # Skip drops the next queued message; playback already under way
+            # is never interrupted by it.
+            if self._take_skip():
+                self._release_pending(pending)
+                self._emit(f"⏭ пропущено: {user}: {text}", "info")
+                continue
             self._emit(f"{user}: {text}", "info")
             t0 = time.perf_counter()
             try:
@@ -605,6 +762,7 @@ class SimpleModeController:
             except Exception as exc:
                 self._error = exc
                 self._emit(f"Синтез не удался: {exc}", "error")
+                self._release_pending(pending)
                 self._request_stop()
                 break
             self._emit(f"Синтез {time.perf_counter() - t0:.1f}s ({len(wav)} байт)", "info")
@@ -613,9 +771,11 @@ class SimpleModeController:
             except Exception as exc:
                 self._error = exc
                 self._emit(f"Воспроизведение не удалось: {exc}", "error")
+                self._release_pending(pending)
                 self._request_stop()
                 break
             played += 1
+            self._release_pending(pending)
             self._emit(f"▶ {user}: {text}", "playing")
 
         self._played = played
@@ -625,15 +785,25 @@ class SimpleModeController:
         return played
 
     def _synthesize(self, text: str, voice_id: str) -> bytes:
+        speak_kwargs = self._speak_kwargs(voice_id)
         if self._fallback_active:
-            return self._fallback_engine.speak(text, FALLBACK_VOICE)
+            return self._fallback_engine.speak(text, FALLBACK_VOICE, **speak_kwargs)
         wav, fell_back = synthesize_with_fallback(
-            self._engines[self._engine_name], self._fallback_engine, text, voice_id
+            self._engines[self._engine_name], self._fallback_engine, text, voice_id,
+            **speak_kwargs,
         )
         if fell_back:
             self._fallback_active = True
             self._emit("Сеть недоступна — переключаюсь на Piper (fallback)", "error")
         return wav
+
+    def _speak_kwargs(self, voice_id: str) -> dict:
+        """Per-voice synthesis kwargs — ``speed`` only when a tuning is saved."""
+        tuning = get_voice_tuning(voice_id)
+        kwargs: dict = {}
+        if abs(tuning.speed - DEFAULT_SPEED) > 1e-9:
+            kwargs["speed"] = tuning.speed
+        return kwargs
 
     async def _supervise(self, listener: Any, channel: str, stop: asyncio.Event) -> None:
         attempt = 0

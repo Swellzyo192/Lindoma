@@ -348,3 +348,150 @@ class TestQueuePanelStructure:
     def test_volume_slider_horizontal(self, mock_queue_panel):
         from PyQt6.QtCore import Qt
         assert mock_queue_panel.volume_slider.orientation() == Qt.Orientation.Horizontal
+
+
+# ============================================
+# QueuePanel — controller binding (срез 1)
+# ============================================
+
+class FakeController:
+    """Minimal stand-in for SimpleModeController for binding tests.
+
+    Records pause/resume/skip/clear calls and exposes a mutable pending queue
+    plus a paused flag, mirroring the attributes QueuePanel reads.
+    """
+
+    def __init__(self, pending=None, paused=False):
+        self._pending = list(pending or [])
+        self._paused = paused
+        self.pause_calls = 0
+        self.resume_calls = 0
+        self.skip_calls = 0
+        self.clear_calls = 0
+
+    @property
+    def pending_messages(self):
+        return list(self._pending)
+
+    @property
+    def paused(self):
+        return self._paused
+
+    def pause(self):
+        self._paused = True
+        self.pause_calls += 1
+
+    def resume(self):
+        self._paused = False
+        self.resume_calls += 1
+
+    def skip(self):
+        self.skip_calls += 1
+
+    def clear(self):
+        self.clear_calls += 1
+        self._pending.clear()
+
+
+@pytest.fixture
+def bound_panel(mock_app, mock_registry):
+    """QueuePanel with QTimer patched, ready for set_controller()."""
+    from lindoma.ui.queue_panel import QueuePanel
+    with patch("lindoma.ui.queue_panel.QTimer"):
+        panel = QueuePanel(mock_registry)
+    return panel
+
+
+class TestQueuePanelControllerBinding:
+    """Кнопки привязаны к контроллеру; список зеркалит его очередь."""
+
+    def test_set_controller_stores_and_syncs(self, bound_panel):
+        ctrl = FakeController(pending=[FakeMessage(user="a", message="x")])
+        bound_panel.set_controller(ctrl)
+        assert bound_panel._controller is ctrl
+        # set_controller сразу синхронизирует список.
+        assert len(bound_panel._messages) == 1
+        assert bound_panel._queue_list.count() == 1
+
+    def test_pause_button_calls_controller_pause(self, bound_panel):
+        ctrl = FakeController()
+        bound_panel.set_controller(ctrl)
+        bound_panel._toggle_pause()  # не на паузе -> pause()
+        assert ctrl.pause_calls == 1
+        assert ctrl.paused is True
+        assert bound_panel._is_playing is True
+        assert "Играть" in bound_panel.pause_btn.text()
+
+    def test_pause_button_toggles_to_resume(self, bound_panel):
+        ctrl = FakeController(paused=True)
+        bound_panel.set_controller(ctrl)
+        assert "Играть" in bound_panel.pause_btn.text()
+        bound_panel._toggle_pause()  # на паузе -> resume()
+        assert ctrl.resume_calls == 1
+        assert ctrl.paused is False
+        assert bound_panel._is_playing is False
+        assert "Пауза" in bound_panel.pause_btn.text()
+
+    def test_skip_button_calls_controller_skip(self, bound_panel):
+        ctrl = FakeController(pending=[FakeMessage(user="a", message="x")])
+        bound_panel.set_controller(ctrl)
+        bound_panel._skip_message()
+        assert ctrl.skip_calls == 1
+
+    def test_clear_button_calls_controller_clear(self, bound_panel):
+        ctrl = FakeController(pending=[FakeMessage(user="a", message="x")])
+        bound_panel.set_controller(ctrl)
+        bound_panel._clear_queue()
+        assert ctrl.clear_calls == 1
+        assert len(bound_panel._messages) == 0
+
+    def test_list_reflects_controller_pending(self, bound_panel):
+        ctrl = FakeController(pending=[
+            FakeMessage(user="a", message="x"),
+            FakeMessage(user="b", message="y"),
+        ])
+        bound_panel.set_controller(ctrl)
+        assert len(bound_panel._messages) == 2
+        assert bound_panel._queue_list.count() == 2
+        assert [m.user for m in bound_panel._messages] == ["a", "b"]
+
+    def test_list_updates_when_controller_queue_changes(self, bound_panel):
+        ctrl = FakeController(pending=[FakeMessage(user="a", message="x")])
+        bound_panel.set_controller(ctrl)
+        assert bound_panel._queue_list.count() == 1
+        ctrl._pending.append(FakeMessage(user="b", message="y"))
+        bound_panel._sync_from_controller()
+        assert bound_panel._queue_list.count() == 2
+        assert [m.user for m in bound_panel._messages] == ["a", "b"]
+
+    def test_sync_noop_when_signature_unchanged(self, bound_panel):
+        ctrl = FakeController(pending=[FakeMessage(user="a", message="x")])
+        bound_panel.set_controller(ctrl)
+        sig_after_first = bound_panel._controller_sig
+        bound_panel._sync_from_controller()  # тот же сигнал -> ранний выход
+        assert bound_panel._controller_sig == sig_after_first
+        assert bound_panel._queue_list.count() == 1
+
+    def test_paused_status_text(self, bound_panel):
+        ctrl = FakeController(
+            pending=[FakeMessage(user="a", message="x")], paused=True
+        )
+        bound_panel.set_controller(ctrl)
+        assert "Пауза" in bound_panel.status_label.text()
+        assert "1" in bound_panel.status_label.text()
+
+    def test_playing_status_text(self, bound_panel):
+        ctrl = FakeController(pending=[FakeMessage(user="a", message="x")], paused=False)
+        bound_panel.set_controller(ctrl)
+        assert "Играет" in bound_panel.status_label.text()
+
+    def test_empty_controller_status(self, bound_panel):
+        ctrl = FakeController(pending=[])
+        bound_panel.set_controller(ctrl)
+        assert "Очередь пуста" in bound_panel.status_label.text()
+
+    def test_unbound_panel_pause_stays_local(self, mock_queue_panel):
+        # Без контроллера pause/список остаются локальными (старое поведение).
+        mock_queue_panel._toggle_pause()
+        assert mock_queue_panel._is_playing is True
+        assert mock_queue_panel._controller is None
