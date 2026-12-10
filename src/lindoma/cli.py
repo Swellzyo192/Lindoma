@@ -26,7 +26,8 @@ def main():
     args = parser.parse_args()
 
     if args.version:
-        print("Lindoma 0.2.0-portable")
+        from lindoma import __version__
+        print(f"Lindoma {__version__}")
         return 0
 
     # Detect portable mode
