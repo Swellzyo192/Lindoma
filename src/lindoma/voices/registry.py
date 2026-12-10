@@ -13,6 +13,13 @@ if TYPE_CHECKING:
     from lindoma.tts.kokoro_engine import KokoroEngine
 
 
+# Engines whose voices are NOT listed in the catalog / simple mode because the
+# engine is experimental or not fully implemented. They stay in ``engines``
+# (used for hardware recommendations) but are filtered out of the voice
+# listings so the catalog only ever shows proven engines.
+_EXPERIMENTAL_SOURCES = {"kokoro"}
+
+
 class VoiceRegistry:
     """Central registry for all voices from all engines.
     
@@ -79,17 +86,21 @@ class VoiceRegistry:
 
     @property
     def available_sources(self) -> list[VoiceSource]:
-        """Which voice sources are available."""
+        """Which voice sources are available (experimental engines excluded)."""
         sources = []
-        for engine in self.engines.values():
+        for name, engine in self.engines.items():
+            if name in _EXPERIMENTAL_SOURCES:
+                continue
             if engine.list_voices():
-                sources.append(VoiceSource(engine.id))
+                sources.append(VoiceSource(name))
         return sources
 
     def get_all_voices(self) -> list[Voice]:
-        """Get all voices from all engines."""
+        """Get all voices from all non-experimental engines."""
         voices = []
-        for engine in self.engines.values():
+        for name, engine in self.engines.items():
+            if name in _EXPERIMENTAL_SOURCES:
+                continue
             try:
                 voices.extend(engine.list_voices())
             except Exception:

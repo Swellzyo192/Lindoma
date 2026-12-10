@@ -1,4 +1,14 @@
-"""Kokoro TTS engine adapter — local ONNX model, 54 voices."""
+"""Kokoro TTS engine adapter — EXPERIMENTAL, not fully implemented.
+
+This engine does NOT do in-process inference: it shells out to an external
+``kokoro`` CLI binary via ``subprocess`` and requires the Kokoro-82M ONNX model
+plus voices bin to be downloaded into the cache dir first. It lists 15 voices.
+
+Because synthesis is not proven in-repo, kokoro is excluded from the voice
+catalog and simple mode (see ``lindoma.voices.registry._EXPERIMENTAL_SOURCES``).
+It remains in ``VoiceRegistry.engines`` only so hardware recommendations can
+still account for it.
+"""
 
 from __future__ import annotations
 
@@ -36,7 +46,16 @@ KOKORO_VOICES = [
 
 
 class KokoroEngine(BaseEngine):
-    """Adapter for Kokoro-82M TTS (local ONNX inference, Apache 2.0)."""
+    """Adapter for Kokoro-82M TTS — EXPERIMENTAL, not fully implemented.
+
+    Delegates synthesis to an external ``kokoro`` CLI via ``subprocess``; there
+    is no in-process ONNX inference here. Requires ``kokoro-v1.0.onnx`` and
+    ``voices-v1.0.bin`` in the cache dir and the ``kokoro`` binary on PATH.
+    """
+
+    #: Marks this engine as experimental / not proven in-repo. It is filtered
+    #: out of the voice catalog and simple mode by the registry.
+    experimental = True
 
     def __init__(self, cache_dir: Path | str | None = None):
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
