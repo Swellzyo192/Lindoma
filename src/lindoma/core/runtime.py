@@ -71,6 +71,9 @@ CURATED_VOICES: tuple[VoiceOption, ...] = (
     VoiceOption("ru-RU-DmitryNeural", "Дмитрий (Edge, RU, облако)", "edge"),
     VoiceOption("en-US-AriaNeural", "Aria (Edge, EN, облако)", "edge"),
     VoiceOption("en-US-GuyNeural", "Guy (Edge, EN, облако)", "edge"),
+    VoiceOption("af_heart", "Heart (Kokoro, EN, локально)", "kokoro"),
+    VoiceOption("am_michael", "Michael (Kokoro, EN, локально)", "kokoro"),
+    VoiceOption("jf_alpha", "Alpha (Kokoro, JA, локально)", "kokoro"),
 )
 
 
@@ -355,6 +358,8 @@ class SimpleModeController:
         self._engines.setdefault("piper", _default_engine("piper"))
         if self._engine_name == "edge":
             self._engines.setdefault("edge", _default_engine("edge"))
+        if self._engine_name == "kokoro":
+            self._engines.setdefault("kokoro", _default_engine("kokoro"))
         if self._fallback_engine is None:
             self._fallback_engine = self._engines["piper"]
 
@@ -439,6 +444,10 @@ class SimpleModeController:
             return "piper"
         if voice_id in _edge_voice_ids():
             return "edge"
+        from lindoma.tts.kokoro_engine import KOKORO_VOICE_IDS
+
+        if voice_id in KOKORO_VOICE_IDS:
+            return "kokoro"
         return resolve_engine_name(voice_id)
 
     def _play_current(self, wav: bytes) -> None:
@@ -657,6 +666,10 @@ def _default_engine(name: str) -> Any:
         from lindoma.tts.edge_engine import EdgeTTSEngine
 
         return EdgeTTSEngine()
+    if name == "kokoro":
+        from lindoma.tts.kokoro_engine import KokoroEngine
+
+        return KokoroEngine()
     from lindoma.tts.piper_engine import PiperEngine
 
     return PiperEngine()

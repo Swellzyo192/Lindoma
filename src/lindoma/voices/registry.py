@@ -17,7 +17,9 @@ if TYPE_CHECKING:
 # engine is experimental or not fully implemented. They stay in ``engines``
 # (used for hardware recommendations) but are filtered out of the voice
 # listings so the catalog only ever shows proven engines.
-_EXPERIMENTAL_SOURCES = {"kokoro"}
+# Kokoro was experimental (a stub CLI) until step B4 made it a real engine via
+# kokoro-onnx; it now ships real voices and is back in the catalog.
+_EXPERIMENTAL_SOURCES: set[str] = set()
 
 
 class VoiceRegistry:

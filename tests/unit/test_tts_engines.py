@@ -314,12 +314,12 @@ class TestKokoroEngine:
     def test_list_voices_has_japanese(self, engine):
         voices = engine.list_voices()
         ja_voices = [v for v in voices if v.language == "ja"]
-        assert len(ja_voices) == 2
+        assert len(ja_voices) == 5
 
     @pytest.mark.parametrize("voice_id,expected_tags", [
-        ("af", ["high", "female", "neural"]),
-        ("bm", ["high", "male", "neural"]),
-        ("ja_male", ["medium", "male", "neural"]),
+        ("af_heart", ["high", "female", "neural"]),
+        ("bm_george", ["high", "male", "neural"]),
+        ("jf_alpha", ["high", "female", "neural"]),
     ])
     def test_voice_tags(self, engine, voice_id, expected_tags):
         voices = engine.list_voices()
@@ -347,6 +347,95 @@ class TestKokoroEngine:
         mock_exists.return_value = False
         engine = KokoroEngine(cache_dir="/tmp/lindoma_test")
         assert engine._is_model_downloaded("af") is False
+
+
+# ─── KokoroEngine (headless, fake kokoro_onnx) ────────────────────
+class TestKokoroEngineHeadless:
+    """Headless tests using a fake ``kokoro_onnx`` — no network, no real model.
+
+    The fake module is injected into ``sys.modules`` so the engine's lazy
+    ``from kokoro_onnx import Kokoro`` picks it up, and empty model/voices
+    files are pre-created in the cache dir so ``ensure_model()`` never
+    downloads. This exercises the real ID list, the WAV container and the
+    catalog wiring without touching the network or the 82M ONNX model.
+    """
+
+    @pytest.fixture
+    def fake_engine(self, tmp_path, monkeypatch):
+        import types
+        import numpy as np
+        from lindoma.tts.kokoro_engine import KOKORO_VOICE_IDS, KokoroEngine
+
+        class FakeKokoro:
+            def __init__(self, model_path, voices_path, *args, **kwargs):
+                self.model_path = model_path
+                self.voices_path = voices_path
+
+            def get_voices(self):
+                return list(KOKORO_VOICE_IDS)
+
+            def create(self, text, voice=None, speed=1.0, lang="en-us",
+                       is_phonemes=False, trim=True):
+                # 0.1 s of deterministic float32 audio at 24 kHz.
+                n = 2400
+                audio = (np.sin(np.linspace(0.0, 8.0 * np.pi, n)) * 0.5).astype(np.float32)
+                return audio, 24000
+
+        fake_mod = types.ModuleType("kokoro_onnx")
+        fake_mod.Kokoro = FakeKokoro
+        monkeypatch.setitem(sys.modules, "kokoro_onnx", fake_mod)
+
+        cache = tmp_path / "kokoro_cache"
+        cache.mkdir(parents=True, exist_ok=True)
+        engine = KokoroEngine(cache_dir=cache)
+        # Pre-create the model + voices files so ensure_model() skips download.
+        engine._model_path().write_bytes(b"")
+        engine._voices_path().write_bytes(b"")
+        return engine
+
+    def test_speak_returns_pcm_wav_24khz(self, fake_engine):
+        import io
+        import wave
+        audio = fake_engine.speak("привет", "af_heart")
+        assert isinstance(audio, bytes)
+        with wave.open(io.BytesIO(audio)) as wav:
+            assert wav.getnchannels() == 1
+            assert wav.getsampwidth() == 2
+            assert wav.getframerate() == 24000
+            assert wav.getnframes() > 0
+
+    def test_speak_rejects_unknown_voice(self, fake_engine):
+        with pytest.raises(ValueError):
+            fake_engine.speak("привет", "not_a_real_voice")
+
+    def test_generate_file_writes_wav(self, fake_engine, tmp_path):
+        import wave
+        out = tmp_path / "out.wav"
+        path = fake_engine.generate_file("привет", "af_heart", out)
+        assert path.exists()
+        with wave.open(str(path)) as wav:
+            assert wav.getframerate() == 24000
+            assert wav.getnchannels() == 1
+
+    def test_preview_reports_kokoro_engine(self, fake_engine):
+        prev = fake_engine.preview("af_heart", "привет мир")
+        assert prev.engine == "kokoro"
+        assert prev.duration_ms > 0
+        assert prev.audio_data
+
+    def test_real_voice_ids_are_listed(self, fake_engine):
+        ids = {v.id for v in fake_engine.list_voices()}
+        assert len(ids) == 54
+        for real in ("af_heart", "am_michael", "jf_alpha", "zf_xiaobei"):
+            assert real in ids
+
+    def test_catalog_shows_kokoro_voices(self, tmp_path):
+        from lindoma.voices.registry import VoiceRegistry
+        reg = VoiceRegistry(cache_dir=tmp_path / "reg_cache")
+        assert VoiceSource.KOKORO in reg.available_sources
+        kokoro = reg.get_voices_by_source(VoiceSource.KOKORO)
+        assert len(kokoro) == 54
+        assert any(v.id == "af_heart" for v in kokoro)
 
 
 # ─── PiperEngine ──────────────────────────────────────────────────

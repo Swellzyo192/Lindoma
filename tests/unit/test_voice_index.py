@@ -5,7 +5,7 @@ Covers the four groups required by the spec:
   pydantic model),
 - ``filter_voices`` with different parameter combinations,
 - ``get_voice`` for existing and non-existing IDs,
-- ``load_voice_index`` returning 17 Piper + 315 Edge = 332 voices.
+- ``load_voice_index`` returning 17 Piper + 54 Kokoro + 315 Edge = 386 voices.
 """
 
 from __future__ import annotations
@@ -35,16 +35,18 @@ def _load_raw() -> list[dict]:
 
 
 class TestLoadVoiceIndex:
-    def test_returns_332_voices(self):
+    def test_returns_all_voices(self):
         voices = load_voice_index()
-        assert len(voices) == 332
+        assert len(voices) == 386
 
-    def test_17_piper_and_315_edge(self):
+    def test_17_piper_54_kokoro_and_315_edge(self):
         voices = load_voice_index()
         piper = [v for v in voices if v.engine == "piper"]
         edge = [v for v in voices if v.engine == "edge"]
+        kokoro = [v for v in voices if v.engine == "kokoro"]
         assert len(piper) == 17
         assert len(edge) == 315
+        assert len(kokoro) == 54
 
     def test_voice_ids_are_unique(self):
         voices = load_voice_index()
@@ -73,6 +75,20 @@ class TestLoadVoiceIndex:
             assert v.download_url is None
             assert v.download_size_mb == 0.0
             assert v.sample_rate == 24000
+
+    def test_kokoro_voices_have_apache_license_and_shared_model(self):
+        kokoro = filter_voices(engine="kokoro")
+        assert len(kokoro) == 54
+        for v in kokoro:
+            assert v.license == "Apache-2.0"
+            assert v.quality == "high"
+            assert v.sample_rate == 24000
+            assert v.download_url is not None
+            assert v.download_url.startswith(
+                "https://github.com/thewh1teagle/kokoro-onnx/releases/"
+            )
+            # one shared model + voices file, not a per-voice download
+            assert v.download_size_mb == 0.0
 
 
 class TestSchemaValidation:
@@ -115,7 +131,7 @@ class TestSchemaValidation:
 
 class TestFilterVoices:
     def test_no_args_returns_all(self):
-        assert len(filter_voices()) == 332
+        assert len(filter_voices()) == 386
 
     def test_filter_by_engine_piper(self):
         result = filter_voices(engine="piper")
@@ -127,8 +143,10 @@ class TestFilterVoices:
         assert len(result) == 315
         assert all(v.engine == "edge" for v in result)
 
-    def test_filter_by_engine_kokoro_is_empty(self):
-        assert filter_voices(engine="kokoro") == []
+    def test_filter_by_engine_kokoro(self):
+        result = filter_voices(engine="kokoro")
+        assert len(result) == 54
+        assert all(v.engine == "kokoro" for v in result)
 
     def test_filter_by_language_ru(self):
         result = filter_voices(language="ru")
@@ -137,12 +155,12 @@ class TestFilterVoices:
 
     def test_filter_by_language_en(self):
         result = filter_voices(language="en")
-        assert len(result) == 50
+        assert len(result) == 81
         assert all(v.language == "en" for v in result)
 
     def test_filter_by_quality_high(self):
         result = filter_voices(quality="high")
-        assert len(result) == 317
+        assert len(result) == 371
         assert all(v.quality == "high" for v in result)
 
     def test_filter_by_quality_medium(self):
@@ -203,6 +221,16 @@ class TestGetVoice:
         assert voice.language == "af"
         assert voice.gender == "female"
         assert voice.license == "MIT-like"
+
+    def test_get_existing_kokoro_voice(self):
+        voice = get_voice("af_heart")
+        assert voice is not None
+        assert voice.engine == "kokoro"
+        assert voice.language == "en"
+        assert voice.gender == "female"
+        assert voice.quality == "high"
+        assert voice.sample_rate == 24000
+        assert voice.license == "Apache-2.0"
 
     def test_get_three_letter_language_voice(self):
         voice = get_voice("fil-PH-AngeloNeural")
