@@ -1,70 +1,82 @@
 # Lindoma — Portable Distribution
 
-Портативная версия Lindoma: работает из любой папки, **без установки Python**, **без pip install**, **без скачивания моделей вручную**.
+Портативная версия Lindoma: работает из любой папки, **без pip install**,
+**без скачивания моделей вручную**, **без записей в реестр**.
 
-## 📦 Структура
+## 🚀 Честные требования к запуску
+
+Portable-сборка **не бандлит интерпретатор Python** и **не собирает
+`Lindoma.exe`**. Чтобы запустить, нужно:
+
+- **Установленный Python 3.14 (Windows x64).** Vendored-колёса в
+  `vendor/site-packages/` — это сборки `cp314-win_amd64`, поэтому
+  скомпилированные зависимости (PyQt6, onnxruntime, numpy, regex, rpds-py и
+  др.) импортируются только на этом точном ABI. Другая версия Python их не
+  подхватит.
+- **Без шага `pip install`.** Все зависимости уже vendored; лаунчер ставит
+  `src/` и `vendor/site-packages/` в `PYTHONPATH`.
+- **Без OBS / Stream Deck** для базового приложения — это опциональные
+  интеграции.
+
+`lindoma.bat` ищет встроенный интерпретатор в `python\python.exe` или
+`python314\python.exe`; так как сборка его не кладёт, он падает обратно на
+системный `python` из `PATH`. Этот системный Python должен быть 3.14 x64.
+
+## 📦 Что реально собирает build
+
+`python build_portable.py` создаёт `dist/Lindoma-Portable/`:
 
 ```
 Lindoma-Portable/
-├── Lindoma.exe          ← PyInstaller exe (если собран)
-├── lindoma.bat          ← Лаунчер (работает без PyInstaller)
-├── vendor/               ← Все pip-пакеты (wheels)
-├── bin/                  ← piper.exe, kokoro.exe (CLI бинарники)
-├── models/               ← TTS модели (kokoro-v1.0.onnx, voices-v1.0.bin)
+├── lindoma.bat            # лаунчер (ставит PYTHONPATH, запускает python -m lindoma.cli)
+├── src/
+│   └── lindoma/           # полный исходник приложения (копия пакета)
+├── vendor/
+│   ├── site-packages/     # все pip-зависимости, установлены --no-deps --target
+│   └── *.whl              # скачанные колёса
 ├── config/
-│   └── settings.json     ← Настройки приложения
-├── cache/                ← Runtime: очередь, временные аудиофайлы
-├── logs/                 ← Логи
-└── README.md
+│   └── settings.json      # портативные настройки (пути внутрь этой папки)
+├── models/
+│   └── manifest.json      # реестр моделей (голоса piper, kokoro)
+├── bin/                   # пусто — см. «CLI-бинарники» ниже
+├── cache/                 # сюда в рантайме падают скачанные модели/голоса
+└── logs/
 ```
 
-## 🚀 Быстрый старт
+Сборка тянет **core**-набор зависимостей плюс **optional**-набор
+(piper-tts, kokoro-onnx, twitchio, pytchat и их зависимости). Полная сборка —
+~650 MB vendored-пакетов.
 
-### Вариант 1: lindoma.bat (без PyInstaller)
-1. Распакуйте `Lindoma-Portable/` в любую папку
-2. Запустите `lindoma.bat`
-3. Приложение запустится на `http://127.0.0.1:8080`
+### CLI-бинарники
 
-### Вариант 2: Lindoma.exe (PyInstaller)
-1. Распакуйте `Lindoma-Portable/` в любую папку
-2. Запустите `Lindoma.exe`
-3. Откроется GUI или сервер (в зависимости от настроек)
+`build_portable.py` также пытается скачать отдельные CLI-бинарники `piper.exe`
+и `kokoro.exe` в `bin/`. На текущий момент оба URL отдают **404**, поэтому
+`bin/` остаётся пустым. Это не блокирует локальный TTS: **Python-пакеты**
+`piper-tts` и `kokoro-onnx` vendored, и движки Piper / Kokoro работают через
+них. Отдельные CLI-бинарники не нужны.
 
-## 📋 Что включено
+### PyInstaller exe
 
-### Core (всегда):
-| Компонент | Размер | Описание |
-|-----------|--------|----------|
-| Python 3.14 | ~20 MB | Embedded Python |
-| edge-tts | ~5 MB | Облачный TTS (нужен интернет) |
-| PyQt6 | ~80 MB | GUI фреймворк |
-| fastapi + uvicorn | ~5 MB | HTTP сервер |
-| sounddevice + soundfile | ~3 MB | Аудио playback |
-| остальные пакеты | ~10 MB | pydantic, httpx, psutil... |
-| **Итого core** | **~123 MB** | Работает с edge-tts сразу |
+`build_portable.py` пишет PyInstaller-spec (`Lindoma.spec`), но никогда не
+запускает сам PyInstaller, поэтому **`Lindoma.exe` не собирается**.
+Поддерживаемый артефакт — это папка плюс `lindoma.bat`. Собрать exe можно
+отдельно, прогнав PyInstaller по этому spec.
 
-### Local TTS (дополнительно):
-| Компонент | Размер | Описание |
-|-----------|--------|----------|
-| piper-tts | ~5 MB | CLI + runtime |
-| piper voices | 15-45 MB | Каждый голос отдельно |
-| kokoro-onnx | ~380 MB | Основная модель |
-| voices-v1.0.bin | ~15 MB | Голоса Kokoro |
-| **Итого local** | **~425 MB** | + core = ~548 MB |
-
-## 🎭 Модали (скачиваются по требованию)
+## 🎭 Модели (скачиваются по требованию)
 
 Модели можно скачать из интерфейса при первом запуске:
 
 1. Откройте настройки (⚙️)
-2. Перейдите на вкладку "Локальные модели"
-3. Нажмите "Скачать" рядом с нужным голосом
+2. Перейдите на вкладку «Локальные модели»
+3. Нажмите «Скачать» рядом с нужным голосом
 
-### Доступные модели:
-- **Kokoro-82M** (380 MB) — 54 голоса, нейросетевой
+### Доступные модели
 - **Piper: Irina** (20 MB) — русский female
 - **Piper: Lessac** (28 MB) — английский male
 - И другие — полный список в `models/manifest.json`
+
+Kokoro-82M помечен как **экспериментальный** движок (нет in-process инференса,
+делегирование внешнему `kokoro` CLI) и в каталог голосов не входит.
 
 ## 🔧 Команды
 
@@ -88,19 +100,22 @@ python -m lindoma.cli --version
 ## 🛠 Сборка портативной версии
 
 ```bash
-# Полная сборка (с PyInstaller)
+# Полная сборка (core + optional пакеты)
 python build_portable.py
 
-# Только папка (без PyInstaller, ~150MB)
+# Только папка (не писать PyInstaller spec)
 python build_portable.py --no-exe
 
-# Core + Kokoro модели (~550MB)
+# Core + скачивание моделей
 python build_portable.py --with-models
 
-# Только core, без моделей
+# Только core, без optional-пакетов
 python build_portable.py --core-only
 
-# Пересборка
+# Пропустить скачивание piper/kokoro CLI
+python build_portable.py --no-binaries
+
+# Пересборка с нуля
 python build_portable.py --clean
 ```
 
@@ -125,11 +140,11 @@ python build_portable.py --clean
 ## 📌 Особенности портативной версии
 
 - **Никаких записей в реестр**
-- **Никаких файлов в AppData/ roaming** (если не включено в настройках)
+- **Никаких файлов в AppData/roaming** (если не включено в настройках)
 - **Работает с флешки** — просто скопируйте папку
 - **Настройки в config/settings.json** — легко бэкапить
 - **Модели в models/** — легко переносить между установками
-- **Совместима с Windows 10/11** (x64)
+- **Совместима с Windows 10/11** (x64), но требует системный Python 3.14
 
 ## 🔗 Связь с OBS
 

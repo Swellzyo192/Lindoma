@@ -1,8 +1,8 @@
 """
 Lindoma — Multi-engine TTS chat reader for streamers.
 
-2200+ voices from edge-tts, Piper, Kokoro, Azure, ElevenLabs.
-Hardware-aware recommendations. OBS-ready. Stream Deck-ready.
+332 voices: 17 local Piper + 315 live Edge TTS (Kokoro is experimental).
+Hardware-aware recommendations. OBS / Stream Deck adapters are experimental.
 
 Architecture:
   Core app (Python/PyQt6) with HTTP API (localhost:8080)
@@ -15,7 +15,7 @@ Modules:
   lindoma.obs      — OBS WebSocket client + triggers
   lindoma.streamdeck — Stream Deck integration (USB HID/WS)
   lindoma.ui       — PyQt6 UI (MainWindow, QueueCard, etc.)
-  lindoma.chat     — Chat listeners (Twitch, YouTube, Kick)
+  lindoma.chat     — Chat listeners (Twitch implemented; YouTube/Kick not yet)
   lindoma.hardware — Hardware profiler
   lindoma.core     — App + HTTP API server
   lindoma.portable — Portable packaging & launcher
