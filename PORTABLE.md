@@ -5,22 +5,24 @@
 
 ## 🚀 Честные требования к запуску
 
-Portable-сборка **не бандлит интерпретатор Python** и **не собирает
-`Lindoma.exe`**. Чтобы запустить, нужно:
+Portable-сборка **бандлит собственный интерпретатор** (официальный embeddable
+Python 3.14 x64 в `python/`), поэтому **системный Python не нужен**. Чтобы
+запустить:
 
-- **Установленный Python 3.14 (Windows x64).** Vendored-колёса в
-  `vendor/site-packages/` — это сборки `cp314-win_amd64`, поэтому
-  скомпилированные зависимости (PyQt6, onnxruntime, numpy, regex, rpds-py и
-  др.) импортируются только на этом точном ABI. Другая версия Python их не
-  подхватит.
-- **Без шага `pip install`.** Все зависимости уже vendored; лаунчер ставит
-  `src/` и `vendor/site-packages/` в `PYTHONPATH`.
+- **Windows 10/11 x64.** Vendored-колёса в `vendor/site-packages/` — это сборки
+  `cp314-win_amd64`, поэтому скомпилированные зависимости (PyQt6, onnxruntime,
+  numpy, regex, rpds-py и др.) импортируются только на этом точном ABI —
+  забандленный интерпретатор и есть именно этот ABI.
+- **Без шага `pip install`.** Все зависимости уже vendored; `python314._pth`
+  забандленного интерпретатора кладёт `src/` и `vendor/site-packages/` в
+  `sys.path` и включает `site`.
 - **Без OBS / Stream Deck** для базового приложения — это опциональные
   интеграции.
 
-`lindoma.bat` ищет встроенный интерпретатор в `python\python.exe` или
-`python314\python.exe`; так как сборка его не кладёт, он падает обратно на
-системный `python` из `PATH`. Этот системный Python должен быть 3.14 x64.
+`lindoma.bat` предпочитает забандленный `python\python.exe`; на системный
+`python` из `PATH` он падает только если бандла нет. Visual C++ runtime DLL,
+которые нужны PyQt6 / onnxruntime / numpy, копируются в `python/`, поэтому
+отдельная установка VC redist не требуется.
 
 ## 📦 Что реально собирает build
 
@@ -29,11 +31,13 @@ Portable-сборка **не бандлит интерпретатор Python** 
 ```
 Lindoma-Portable/
 ├── lindoma.bat            # лаунчер (ставит PYTHONPATH, запускает python -m lindoma.cli)
+├── python/                # забандленный embeddable Python 3.14 x64:
+│                          #   python.exe, python314.zip (stdlib), python314._pth,
+│                          #   C-extension .pyd файлы, VC runtime DLL
 ├── src/
 │   └── lindoma/           # полный исходник приложения (копия пакета)
 ├── vendor/
-│   ├── site-packages/     # все pip-зависимости, установлены --no-deps --target
-│   └── *.whl              # скачанные колёса
+│   └── site-packages/     # все pip-зависимости, установлены --no-deps --target
 ├── config/
 │   └── settings.json      # портативные настройки (пути внутрь этой папки)
 ├── models/
@@ -44,8 +48,9 @@ Lindoma-Portable/
 ```
 
 Сборка тянет **core**-набор зависимостей плюс **optional**-набор
-(piper-tts, kokoro-onnx, twitchio, pytchat и их зависимости). Полная сборка —
-~650 MB vendored-пакетов.
+(piper-tts, kokoro-onnx, twitchio, pytchat и их зависимости). Лишние
+скачанные колёса вычищаются перед упаковкой в zip, поэтому `vendor/` несёт
+только установленный `site-packages/`.
 
 ### CLI-бинарники
 
@@ -119,6 +124,10 @@ python build_portable.py --no-binaries
 python build_portable.py --clean
 ```
 
+Сборка также вычищает `__pycache__`, `*.pyc`, `tests/` и лишние `vendor/*.whl`,
+затем сама пишет `dist/Lindoma-Portable-v<version>.zip` — это и есть релизный
+артефакт.
+
 ## 📝 Настройки
 
 `config/settings.json` — редактируйте вручную или через GUI:
@@ -144,7 +153,8 @@ python build_portable.py --clean
 - **Работает с флешки** — просто скопируйте папку
 - **Настройки в config/settings.json** — легко бэкапить
 - **Модели в models/** — легко переносить между установками
-- **Совместима с Windows 10/11** (x64), но требует системный Python 3.14
+- **Совместима с Windows 10/11** (x64); несёт собственный Python 3.14, системный
+  Python не нужен
 
 ## 🔗 Связь с OBS
 

@@ -4,6 +4,40 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-10
+
+Portable release: the portable zip now ships its own interpreter, so it runs on
+a machine with **no system Python installed**. Packaging only — no new
+platforms, engines or features.
+
+### Added
+
+- **Bundled embeddable Python 3.14 x64** (`python/`) in the portable build —
+  the official `python-3.14.3-embed-amd64.zip` is unpacked into the
+  distribution. Its `python314._pth` is rewritten to keep the stdlib zip, add
+  `..\src` and `..\vendor\site-packages` to `sys.path`, and enable `import
+  site`, so the vendored cp314 wheels import without a system interpreter.
+- **`lindoma.bat` launcher** now prefers the bundled `python\python.exe` and
+  only falls back to a system Python when the bundle is absent.
+- **Bundled Visual C++ runtime DLLs** (`vcruntime140*.dll`, `msvcp140*.dll`,
+  `concrt140.dll`, `vccorlib140.dll`) copied into `python/` so PyQt6 /
+  onnxruntime / numpy load on machines without the VC redist.
+
+### Changed
+
+- **`build_portable.py`** gained `bundle_embedded_python()`, `clean_build_junk()`
+  and `create_zip()` steps. The build now strips `__pycache__`, `*.pyc`,
+  `tests/` and the redundant `vendor/*.whl` before zipping, and emits
+  `dist/Lindoma-Portable-v<version>.zip` itself.
+- **Portable zip no longer ships the downloaded wheels** alongside the
+  installed `vendor/site-packages`, and now carries the interpreter.
+
+### Not ready yet
+
+- **Kick chat listener** — not implemented.
+- **OBS / Stream Deck / HTTP API `/obs` / Plugin system** — unchanged from
+  0.1.0, still experimental / exercised against stubs in tests.
+
 ## [0.2.0] - 2026-12-10
 
 Consolidation release: the YouTube live-chat platform, the real in-process
@@ -44,8 +78,6 @@ no bundle-Python yet.
 ### Not ready yet
 
 - **Kick chat listener** — not implemented.
-- **Bundle-Python portable build** — the portable zip still needs a system
-  Python 3.14 x64; a bundled interpreter is planned for a later release.
 - **OBS / Stream Deck / HTTP API `/obs` / Plugin system** — unchanged from
   0.1.0, still experimental / exercised against stubs in tests.
 

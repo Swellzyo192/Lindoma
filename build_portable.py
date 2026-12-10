@@ -75,6 +75,26 @@ KOKORO_BINARY_NAME = "kokoro.exe"
 KOKORO_MODEL_URL = "https://huggingface.co/hexgrad/Kokoro-82M/resolve/main/kokoro-v1.0.onnx"
 KOKORO_VOICES_URL = "https://huggingface.co/hexgrad/Kokoro-82M/resolve/main/voices-v1.0.bin"
 
+# Embedded Python — official embeddable package bundled into python/.
+# This is what makes the distribution run with NO system Python installed.
+EMBEDDED_PYTHON_VERSION = "3.14.3"
+EMBEDDED_PYTHON_URL = (
+    "https://www.python.org/ftp/python/"
+    f"{EMBEDDED_PYTHON_VERSION}/python-{EMBEDDED_PYTHON_VERSION}-embed-amd64.zip"
+)
+# Visual C++ runtime DLLs that PyQt6 / onnxruntime / numpy need on a machine
+# without the VC redist. Copied from System32 into python/ so the bundled
+# interpreter finds them first (the executable's own directory is searched first).
+VC_RUNTIME_DLLS = [
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+    "msvcp140.dll",
+    "msvcp140_1.dll",
+    "msvcp140_2.dll",
+    "concrt140.dll",
+    "vccorlib140.dll",
+]
+
 
 # ─── Utility ───────────────────────────────────────────────────
 
@@ -275,8 +295,106 @@ def create_manifest():
 def create_launcher():
     """Create lindoma.bat launcher in the portable root."""
     launcher = BUILD_DIR / "lindoma.bat"
-    launcher.write_text("@echo off\r\nrem Lindoma Portable Launcher\r\nset APP_DIR=%~dp0\r\nset PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages\r\nset PATH=%APP_DIR%bin;%PATH%\r\n\r\necho ================================\r\necho   Lindoma Portable Launcher\r\necho ================================\r\necho.\r\n\r\nrem Try to find Python\r\nif exist \"%APP_DIR%python\\python.exe\" (\r\n    set PYTHON=%APP_DIR%python\\python.exe\r\n) else if exist \"%APP_DIR%python314\\python.exe\" (\r\n    set PYTHON=%APP_DIR%python314\\python.exe\r\n) else (\r\n    set PYTHON=python\r\n)\r\n\r\nrem Run the app\r\n%PYTHON% -m lindoma.cli --portable \"%APP_DIR%\" %*\r\n\r\npause\r\n", encoding="utf-8")
+    launcher.write_text("@echo off\r\nrem Lindoma Portable Launcher\r\nset APP_DIR=%~dp0\r\nset PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages\r\nset PATH=%APP_DIR%bin;%PATH%\r\n\r\necho ================================\r\necho   Lindoma Portable Launcher\r\necho ================================\r\necho.\r\n\r\nrem Try to find Python\r\nif exist \"%APP_DIR%python\\python.exe\" (\r\n    set PYTHON=%APP_DIR%python\\python.exe\r\n) else if exist \"%APP_DIR%python314\\python.exe\" (\r\n    set PYTHON=%APP_DIR%python314\\python.exe\r\n) else (\r\n    set PYTHON=python\r\n)\r\n\r\nrem Run the app\r\nrem Strip the trailing backslash so the quoted --portable path cannot escape its quotes.\r\nset \"APP_ROOT=%APP_DIR:~0,-1%\"\r\n%PYTHON% -m lindoma.cli --portable \"%APP_ROOT%\" %*\r\n\r\npause\r\n", encoding="utf-8")
     print(f"Launcher created: {launcher}")
+
+
+def bundle_embedded_python():
+    """Download the official embeddable Python and unpack it into python/.
+
+    The embeddable package is a self-contained CPython (python.exe + stdlib
+    python314.zip + C-extension .pyd files). We rewrite its ``._pth`` so the
+    bundled interpreter also sees ``src/`` and ``vendor/site-packages/`` and
+    initialises ``site`` — that is what makes the vendored cp314 wheels
+    importable with NO system Python present.
+    """
+    print("\nBundling embeddable Python...")
+    py_dir = BUILD_DIR / "python"
+    py_dir.mkdir(parents=True, exist_ok=True)
+
+    zip_path = BUILD_DIR / f"python-{EMBEDDED_PYTHON_VERSION}-embed-amd64.zip"
+    download(EMBEDDED_PYTHON_URL, zip_path)
+    with zipfile.ZipFile(zip_path) as zf:
+        zf.extractall(py_dir)
+    zip_path.unlink()
+
+    # Rewrite the ._pth file: keep the stdlib zip, add src + vendor/site-packages,
+    # and turn on site initialisation.
+    pth_files = list(py_dir.glob("python*._pth"))
+    if not pth_files:
+        print("No ._pth file found in embedded Python!", file=sys.stderr)
+        sys.exit(1)
+    pth_file = pth_files[0]
+    stdlib_zip = pth_file.name[: -len("._pth")] + ".zip"  # python314.zip
+    pth_file.write_text(
+        f"{stdlib_zip}\n"
+        ".\n"
+        "..\\vendor\\site-packages\n"
+        "..\\src\n"
+        "import site\n",
+        encoding="utf-8",
+    )
+    print(f"  rewrote {pth_file.name}: site on, +src +vendor/site-packages")
+
+    # Bundle the VC runtime DLLs so PyQt6/onnxruntime load without the redist.
+    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    copied = []
+    for dll in VC_RUNTIME_DLLS:
+        src = system32 / dll
+        if src.exists():
+            shutil.copy2(src, py_dir / dll)
+            copied.append(dll)
+    print(f"  bundled VC runtime DLLs: {', '.join(copied) if copied else 'none found'}")
+    print(f"  embedded Python {EMBEDDED_PYTHON_VERSION} ready in python/")
+
+
+def clean_build_junk():
+    """Strip build detritus (__pycache__, *.pyc, tests/, vendor wheels) before zipping."""
+    print("\nCleaning build junk...")
+    pycache_count = 0
+    for pycache in list(BUILD_DIR.rglob("__pycache__")):
+        shutil.rmtree(pycache, ignore_errors=True)
+        pycache_count += 1
+    pyc_count = 0
+    for pyc in BUILD_DIR.rglob("*.pyc"):
+        pyc.unlink(missing_ok=True)
+        pyc_count += 1
+
+    tests_dir = BUILD_DIR / "tests"
+    had_tests = tests_dir.exists()
+    if had_tests:
+        shutil.rmtree(tests_dir)
+
+    wheel_count = 0
+    for whl in VENDOR_DIR.glob("*.whl"):
+        whl.unlink()
+        wheel_count += 1
+
+    print(
+        f"  removed {pycache_count} __pycache__, {pyc_count} .pyc, "
+        f"{'tests/' if had_tests else 'no tests/'}, {wheel_count} vendor wheels"
+    )
+
+
+def create_zip():
+    """Zip the portable folder into dist/Lindoma-Portable-v<version>.zip."""
+    print("\nCreating zip archive...")
+    init_py = ROOT / "src" / "lindoma" / "__init__.py"
+    version = "0.0.0"
+    for line in init_py.read_text(encoding="utf-8").splitlines():
+        if line.startswith("__version__"):
+            version = line.split("=", 1)[1].strip().strip('"').strip("'")
+            break
+    zip_path = ROOT / "dist" / f"Lindoma-Portable-v{version}.zip"
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    if zip_path.exists():
+        zip_path.unlink()
+    shutil.make_archive(
+        str(zip_path.with_suffix("")), "zip",
+        root_dir=BUILD_DIR.parent, base_dir=BUILD_DIR.name,
+    )
+    print(f"  zip: {zip_path} ({size_mb(zip_path):.1f} MB)")
+    return zip_path
 
 
 def create_pyinstaller_exe():
@@ -375,9 +493,18 @@ def main():
     # Launcher
     create_launcher()
 
+    # Embedded Python — the whole point: run with no system Python installed.
+    bundle_embedded_python()
+
+    # Strip build detritus before zipping.
+    clean_build_junk()
+
     # PyInstaller
     if not args.no_exe:
         create_pyinstaller_exe()
+
+    # Zip the distribution for release.
+    create_zip()
 
     print_summary()
 
