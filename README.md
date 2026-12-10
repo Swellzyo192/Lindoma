@@ -10,6 +10,12 @@ when the network drops).
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![CI](https://github.com/Swellzyo192/Lindoma/actions/workflows/ci.yml/badge.svg)
 
+## About the name
+
+**Lindóma** is an Elvish-inspired name, pronounced *LIND-oh-mah* with the
+stress on the second syllable. It is the project's name; no specific Elvish
+translation is claimed.
+
 ## Features (proven)
 
 Every claim below is backed by a slice script or the test suite:
@@ -26,17 +32,19 @@ Every claim below is backed by a slice script or the test suite:
 
 ## Not ready yet
 
-- Simple GUI (PyQt6 code exists in the repo but is not wired into the proven slice)
-- Hardware calibration (automatic engine recommendation by CPU/RAM)
-- Kokoro engine
-- OBS triggers
-- Stream Deck integration
+- Kokoro engine — experimental; it shells out to an external CLI and is
+  excluded from the voice catalog and simple mode
+- OBS triggers — the code is real, but only tested against a mocked OBS
+  connection; no live OBS run has proven it
+- Stream Deck integration — the code is real, but not proven on hardware
+- HTTP API `/obs/*` and Stream Deck endpoints — stubbed in tests, not proven live
 - YouTube / Kick chat listeners
 - Plugin system
 
-The repository also contains experimental code (GUI modules, OBS/Stream Deck
-adapters, a FastAPI server, Docker files). None of it is integrated into or
-proven by the slice scripts — treat it as work in progress.
+The simple-mode GUI and hardware calibration are wired in and covered by the
+test suite. The remaining experimental code (OBS/Stream Deck adapters, the
+HTTP API's `/obs/*` wiring, Docker files) is marked experimental in its module
+docstring — treat it as work in progress.
 
 ## Engines
 
@@ -123,10 +131,10 @@ Lindoma/
 │   ├── chat/        # Twitch listener (EventSub via twitchio)
 │   ├── tts/         # engine adapters: piper_engine.py, edge_engine.py
 │   ├── voices/      # voice model + registry
-│   ├── ui/          # experimental PyQt6 GUI (not proven)
+│   ├── ui/          # PyQt6 GUI — simple mode wired, covered by tests
 │   ├── obs/         # experimental OBS adapter (not proven)
 │   ├── streamdeck/  # experimental Stream Deck adapter (not proven)
-│   └── hardware/    # experimental hardware scanner (not proven)
+│   └── hardware/    # hardware calibration — measured, covered by tests
 ├── scripts/         # slice scripts + setup_twitch.py
 └── tests/           # pytest suite
 ```
@@ -136,25 +144,16 @@ Lindoma/
 ```bash
 pip install -e ".[dev]"
 
-# non-Qt suite (the exact same command CI runs)
-pytest tests/ -q \
-  --ignore=tests/unit/test_app.py \
-  --ignore=tests/unit/test_cli.py \
-  --ignore=tests/unit/test_main_window.py \
-  --ignore=tests/unit/test_queue_panel.py \
-  --ignore=tests/unit/test_theme.py \
-  --ignore=tests/unit/test_toast.py \
-  --ignore=tests/unit/test_voice_picker.py
+# the exact command CI runs (Qt tests run headless via the offscreen QPA plugin)
+QT_QPA_PLATFORM=offscreen pytest tests/ -q -rs
 ```
 
-**657 non-Qt tests pass.** The 7 Qt (PyQt6) test files are excluded: they hit
-a known Qt object-lifecycle issue (`RuntimeError: wrapped C/C++ object of type
-QWidget has been deleted`). The fix is in progress — they are not counted as
-green until then. CI runs the same non-Qt command
+The full suite passes in CI, including the PyQt6 tests, which run headless via
+`QT_QPA_PLATFORM=offscreen` (CI installs the headless Qt system libraries and
+verifies the PyQt6 import before the suite runs). As of this commit:
+**1135 passed, 4 skipped** — the 4 skips are network tests, run explicitly with
+`--run-network`. CI runs the same command plus a verbose per-test Qt proof
 (`.github/workflows/ci.yml`).
-
-Tests marked `network` are skipped by default; run them explicitly with
-`--run-network`.
 
 ## Development
 
