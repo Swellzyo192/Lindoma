@@ -203,6 +203,8 @@ class _DownloadThread(QThread):
 class VoiceCatalogCard(QFrame):
     """A single voice card: name, flags, preview, download/cloud, installed."""
 
+    voice_installed = pyqtSignal(str)  # voice_id — a Piper model finished downloading
+
     def __init__(
         self,
         voice: CatalogVoice,
@@ -422,6 +424,7 @@ class VoiceCatalogCard(QFrame):
         self._status_label.setText("установлен")
         if self._on_installed is not None:
             self._on_installed(self._voice.id)
+        self.voice_installed.emit(self._voice.id)
 
     def _on_download_failed(self, message: str) -> None:
         self._download_btn.setEnabled(True)
@@ -435,6 +438,8 @@ class VoiceCatalogCard(QFrame):
 
 class VoiceCatalogWindow(QMainWindow):
     """Filterable grid of every voice in the index."""
+
+    voice_installed = pyqtSignal(str)  # voice_id — a Piper model finished downloading
 
     def __init__(
         self,
@@ -594,8 +599,8 @@ class VoiceCatalogWindow(QMainWindow):
                 player=self._player,
                 cache_dir=self._cache_dir,
                 previews_dir=self._previews_dir,
-                on_installed=self._on_voice_installed,
             )
+            card.voice_installed.connect(self._on_voice_installed)
             row, col = divmod(index, GRID_COLUMNS)
             self._grid.addWidget(card, row, col)
             self._cards.append(card)
@@ -607,6 +612,7 @@ class VoiceCatalogWindow(QMainWindow):
             if entry.id == voice_id:
                 entry.is_local = True
         catalog_signals.voice_installed.emit(voice_id)
+        self.voice_installed.emit(voice_id)
 
     # -- test helpers ------------------------------------------------------
 

@@ -14,6 +14,7 @@ from lindoma.ui.voice_picker import VoicePicker
 from lindoma.ui.queue_panel import QueuePanel
 from lindoma.ui.theme import WinUIPalette, WINUI_STYLESHEET
 from lindoma.ui.voice_catalog import VoiceCatalogWindow
+from lindoma.ui.simple_mode import SimpleModeWindow
 
 
 # ============================================
@@ -70,6 +71,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Lindoma — Multi-Engine Chat TTS")
         self.resize(960, 720)
         self.setWindowOpacity(0.0)
+        self._catalog_window = None
+        self._simple_window = None
         self._apply_winui_style()
         self._setup_ui()
 
@@ -122,6 +125,24 @@ class MainWindow(QMainWindow):
         """)
         self.catalog_button.clicked.connect(self._open_voice_catalog)
         header.addWidget(self.catalog_button)
+        
+        self.simple_button = QPushButton("Простой режим")
+        self.simple_button.setObjectName("simple-mode-button")
+        self.simple_button.setToolTip("Открыть простой режим (выбор голоса и запуск)")
+        self.simple_button.setStyleSheet("""
+            QPushButton {
+                background-color: #2a2a2a;
+                color: #ffffff;
+                border: 1px solid #3a3a3a;
+                border-radius: 4px;
+                padding: 6px 14px;
+                font-size: 13px;
+            }
+            QPushButton:hover { background-color: #333333; }
+            QPushButton:pressed { background-color: #252525; }
+        """)
+        self.simple_button.clicked.connect(self._open_simple_mode)
+        header.addWidget(self.simple_button)
         
         self.status_label = QLabel("Готов к работе")
         self.status_label.setStyleSheet("""
@@ -215,10 +236,27 @@ class MainWindow(QMainWindow):
 
     def _open_voice_catalog(self):
         """Open the LM Studio-style voice catalog window."""
-        self._catalog_window = VoiceCatalogWindow(parent=self)
+        if self._catalog_window is None:
+            self._catalog_window = VoiceCatalogWindow(parent=self)
+            # A catalog download installs a voice — refresh the simple-mode dropdown.
+            self._catalog_window.voice_installed.connect(self._on_catalog_voice_installed)
         self._catalog_window.show()
         self._catalog_window.raise_()
         self._catalog_window.activateWindow()
+
+    def _open_simple_mode(self):
+        """Open the simple-mode window (voice dropdown + start/stop)."""
+        if self._simple_window is None:
+            self._simple_window = SimpleModeWindow(parent=self)
+        self._simple_window.show()
+        self._simple_window.raise_()
+        self._simple_window.activateWindow()
+
+    def _on_catalog_voice_installed(self, voice_id: str):
+        """The catalog finished downloading a voice — refresh the simple-mode
+        dropdown so the new voice shows up there."""
+        if self._simple_window is not None:
+            self._simple_window.refresh_voices()
 
     def set_status(self, message: str, color: str = ""):
         """Update status text and dot color."""

@@ -341,3 +341,128 @@ class TestMainWindowButton:
             assert hasattr(window, "catalog_button")
             assert hasattr(window, "_open_voice_catalog")
             assert window.catalog_button.text() == "Каталог голосов"
+
+
+# ============================================
+# Integration — catalog install → simple-mode dropdown
+# ============================================
+
+def _dropdown_ids(list_widget):
+    """Voice ids currently shown in a simple-mode dropdown (UserRole payload)."""
+    from PyQt6.QtCore import Qt
+    return [
+        list_widget.item(i).data(Qt.ItemDataRole.UserRole)
+        for i in range(list_widget.count())
+    ]
+
+
+@pytest.fixture
+def main_window(qapp, monkeypatch):
+    """A MainWindow with panel widgets mocked and audio devices neutralised."""
+    from PyQt6.QtWidgets import QWidget
+    from unittest.mock import patch as _patch
+    from lindoma.core import audio_devices
+    monkeypatch.setattr(audio_devices, "load_output_device", lambda path=None: "")
+    monkeypatch.setattr(audio_devices, "list_output_devices", lambda *a, **k: [])
+    monkeypatch.setattr(audio_devices, "save_output_device", lambda name, path=None: None)
+    with _patch("lindoma.ui.main_window.VoicePicker") as MockVP, \
+         _patch("lindoma.ui.main_window.QueuePanel") as MockQP, \
+         _patch("lindoma.ui.main_window._fade_in"), \
+         _patch("lindoma.ui.main_window._slide_up"):
+        MockVP.return_value = QWidget()
+        MockQP.return_value = QWidget()
+        from lindoma.ui.main_window import MainWindow
+        registry = MagicMock()
+        registry.list_voices.return_value = []
+        yield MainWindow(registry)
+
+
+class TestCatalogCardSignal:
+    def test_card_emits_voice_installed_on_download(self, qapp):
+        card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper"))
+        received = []
+        card.voice_installed.connect(received.append)
+        card._on_downloaded()
+        assert received == ["ru_RU-irina-medium"]
+
+    def test_card_signal_drives_window_handler(self, qapp, fake_index_copy, tmp_path):
+        """A card download completion re-emits through the window signal."""
+        entries = [_cv("ru_RU-irina-medium", engine="piper")]
+        window = VoiceCatalogWindow(
+            entries=entries,
+            piper_engine=_FakeEngine(),
+            edge_engine=_FakeEngine(),
+            player=lambda audio: None,
+            cache_dir=tmp_path / "cache",
+            previews_dir=tmp_path / "previews",
+        )
+        received = []
+        window.voice_installed.connect(received.append)
+        card = window.cards()[0]
+        card._on_downloaded()
+        assert received == ["ru_RU-irina-medium"]
+        assert entries[0].is_local is True
+
+
+class TestMainWindowSimpleMode:
+    def test_simple_button_exists_and_opens_window(self, main_window, monkeypatch):
+        from lindoma.ui import simple_mode as sm
+        monkeypatch.setattr(sm, "SimpleModeController", lambda *a, **k: MagicMock())
+        assert hasattr(main_window, "simple_button")
+        assert main_window.simple_button.text() == "Простой режим"
+        main_window._open_simple_mode()
+        assert main_window._simple_window is not None
+        main_window._simple_window.close()
+
+    def test_open_voice_catalog_creates_window(self, main_window, monkeypatch):
+        # Keep the grid tiny and hermetic instead of building the full index.
+        from lindoma.ui import main_window as mw
+        tiny = [_cv("p-ru-fem", engine="piper")]
+        monkeypatch.setattr(
+            mw, "VoiceCatalogWindow",
+            lambda parent=None: VoiceCatalogWindow(
+                entries=list(tiny), parent=parent,
+                piper_engine=_FakeEngine(), edge_engine=_FakeEngine(),
+                player=lambda audio: None,
+            ),
+        )
+        main_window._open_voice_catalog()
+        assert main_window._catalog_window is not None
+        assert main_window._catalog_window.card_count() == 1
+
+
+class TestCatalogSimpleModeIntegration:
+    def test_install_via_catalog_refreshes_simple_dropdown(self, main_window):
+        """End-to-end: catalog install → MainWindow → simple dropdown update."""
+        from lindoma.core.runtime import VoiceOption
+        from lindoma.ui.simple_mode import SimpleModeWindow
+
+        edge = VoiceOption("ru-RU-SvetlanaNeural", "Светлана (Edge, RU, облако)", "edge")
+        piper = VoiceOption("ru_RU-irina-medium", "Ирина (Piper, RU, локально)", "piper")
+
+        controller = MagicMock()
+        controller.running = False
+        controller.list_voices.return_value = [edge]
+        simple = SimpleModeWindow(controller=controller)
+        main_window._simple_window = simple
+
+        # Initially only the Edge voice is present in the dropdown.
+        assert _dropdown_ids(simple._voice_list) == ["ru-RU-SvetlanaNeural"]
+
+        # Open the catalog — this wires its voice_installed signal to MainWindow.
+        main_window._open_voice_catalog()
+        catalog = main_window._catalog_window
+        assert catalog is not None
+
+        # The catalog installs the Piper voice and announces it.
+        controller.list_voices.return_value = [edge, piper]
+        catalog._on_voice_installed("ru_RU-irina-medium")
+
+        # The simple-mode dropdown now shows the newly installed voice.
+        assert "ru_RU-irina-medium" in _dropdown_ids(simple._voice_list)
+        simple.close()
+
+    def test_handler_is_noop_when_simple_window_absent(self, main_window):
+        """Installing a voice before opening simple mode must not raise."""
+        main_window._simple_window = None
+        main_window._on_catalog_voice_installed("ru_RU-irina-medium")  # no raise

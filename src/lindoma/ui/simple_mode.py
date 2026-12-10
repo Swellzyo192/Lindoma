@@ -40,7 +40,6 @@ from lindoma.core.runtime import (
     VoiceOption,
 )
 from lindoma.hardware import scanner
-from lindoma.ui.voice_catalog import catalog_signals
 
 _STATUS_COLORS = {
     "error": "#d13438",
@@ -64,8 +63,8 @@ class _CalibrateBridge(QObject):
 class SimpleModeWindow(QMainWindow):
     """Simple mode: one window, six core widgets + recommendation/calibrate."""
 
-    def __init__(self, controller: SimpleModeController | None = None) -> None:
-        super().__init__()
+    def __init__(self, controller: SimpleModeController | None = None, *, parent=None) -> None:
+        super().__init__(parent)
         self._running = False
         self._bridge = _StatusBridge()
         self._bridge.status.connect(self._on_status)
@@ -77,8 +76,6 @@ class SimpleModeWindow(QMainWindow):
             )
         self._controller = controller
         self._setup_ui()
-        # Refresh the dropdown when the voice catalog finishes a download.
-        catalog_signals.voice_installed.connect(self._on_voice_installed)
 
     # -- UI -----------------------------------------------------------------
 
@@ -191,8 +188,9 @@ class SimpleModeWindow(QMainWindow):
             self._voice_list.addItem(item)
         self._select_default_voice()
 
-    def _on_voice_installed(self, voice_id: str) -> None:
-        """A catalog download finished — refresh the dropdown to show it."""
+    def refresh_voices(self) -> None:
+        """Re-read the voice list — MainWindow calls this when the catalog
+        finishes installing a voice, so the dropdown picks it up."""
         self._populate_voices()
 
     def _populate_devices(self) -> None:
@@ -307,8 +305,4 @@ class SimpleModeWindow(QMainWindow):
         if self._running:
             self._controller.stop()
             self._running = False
-        try:
-            catalog_signals.voice_installed.disconnect(self._on_voice_installed)
-        except Exception:  # noqa: BLE001 - not connected / already gone
-            pass
         super().closeEvent(event)
