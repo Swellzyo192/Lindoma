@@ -1,0 +1,343 @@
+"""Tests for ``lindoma.ui.voice_catalog`` (ШАГ 8 — каталог голосов).
+
+Covers the catalog model helpers, the per-voice card (badges, preview caching,
+download state transitions) and the filterable grid window. Engines and the
+audio player are injected as fakes so nothing touches the network or the sound
+card, and the index copy seed is neutralised for hermeticity.
+"""
+
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
+from PyQt6.QtWidgets import QApplication
+
+from lindoma.ui import voice_catalog as vc
+from lindoma.ui.voice_catalog import (
+    CatalogVoice,
+    VoiceCatalogCard,
+    VoiceCatalogWindow,
+    catalog_signals,
+    display_name,
+    preview_text,
+)
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = QApplication.instance() or QApplication(sys.argv)
+    yield app
+
+
+# ============================================
+# Helpers / fakes
+# ============================================
+
+def _cv(voice_id, engine="piper", language="ru", gender="female",
+        quality="medium", size_mb=60.0, is_local=False, download_url=None, name=None):
+    return CatalogVoice(
+        id=voice_id,
+        name=name if name is not None else voice_id,
+        engine=engine,
+        language=language,
+        gender=gender,
+        quality=quality,
+        size_mb=size_mb,
+        download_url=download_url,
+        is_local=is_local,
+    )
+
+
+class _FakeEngine:
+    """Records speak() calls and returns canned WAV bytes."""
+
+    def __init__(self, audio: bytes = b"WAV"):
+        self.calls = []
+        self._audio = audio
+
+    def speak(self, text, voice_id):
+        self.calls.append((text, voice_id))
+        return self._audio
+
+
+@pytest.fixture
+def fake_index_copy(monkeypatch):
+    """Neutralise the best-effort index seed so windows stay hermetic."""
+    monkeypatch.setattr(vc.voice_downloader, "ensure_voice_index_copy", lambda: None)
+
+
+# ============================================
+# preview_text / display_name
+# ============================================
+
+class TestPreviewText:
+    def test_russian(self):
+        assert preview_text("ru_RU") == "Привет, это тест голоса"
+
+    def test_russian_lowercase(self):
+        assert preview_text("ru") == "Привет, это тест голоса"
+
+    def test_english(self):
+        assert preview_text("en_US") == "Hello, this is a voice test"
+
+    def test_empty_defaults_english(self):
+        assert preview_text("") == "Hello, this is a voice test"
+
+
+class TestDisplayName:
+    def test_piper_title(self):
+        assert display_name("ru_RU-irina-medium", "piper") == "Irina"
+
+    def test_edge_strips_neural_suffix(self):
+        assert display_name("ru-RU-SvetlanaNeural", "edge") == "Svetlana"
+
+    def test_edge_strips_multilingual(self):
+        assert display_name("en-US-JennyMultilingualNeural", "edge") == "Jenny"
+
+
+# ============================================
+# catalog_voice_from_metadata
+# ============================================
+
+class TestCatalogVoiceFromMetadata:
+    def test_maps_fields(self):
+        meta = MagicMock()
+        meta.engine = "piper"
+        meta.voice_id = "ru_RU-irina-medium"
+        meta.language = "ru"
+        meta.gender = "female"
+        meta.quality = "medium"
+        meta.download_size_mb = 61.5
+        meta.download_url = "https://x/y.onnx"
+        meta.tags = ["a"]
+        entry = vc.catalog_voice_from_metadata(meta)
+        assert entry.id == "ru_RU-irina-medium"
+        assert entry.engine == "piper"
+        assert entry.size_mb == 61.5
+        assert entry.is_local is False
+        assert entry.name == "Irina"
+
+
+# ============================================
+# VoiceCatalogCard
+# ============================================
+
+class TestVoiceCatalogCard:
+    def test_edge_card_hides_download_shows_cloud(self, qapp):
+        card = VoiceCatalogCard(_cv("ru-RU-SvetlanaNeural", engine="edge"))
+        assert card._download_btn.isHidden()
+        assert not card._cloud_badge.isHidden()
+
+    def test_piper_card_shows_download_hides_cloud(self, qapp):
+        card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper"))
+        assert not card._download_btn.isHidden()
+        assert card._cloud_badge.isHidden()
+
+    def test_installed_piper_shows_check_and_hides_download(self, qapp):
+        card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper", is_local=True))
+        assert card._installed_label.text() == "✅"
+        assert card._download_btn.isHidden()
+
+    def test_not_installed_piper_has_no_check(self, qapp):
+        card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper", is_local=False))
+        assert card._installed_label.text() == ""
+
+    def test_size_label_shown_for_piper(self, qapp):
+        card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper", size_mb=61.5))
+        assert "61.5" in card._size_label.text()
+
+    def test_size_label_hidden_for_edge(self, qapp):
+        card = VoiceCatalogCard(_cv("ru-RU-SvetlanaNeural", engine="edge", size_mb=0))
+        assert card._size_label.isHidden()
+
+    def test_preview_plays_and_caches(self, qapp, tmp_path):
+        engine = _FakeEngine(b"PREVIEW-WAV")
+        previews = tmp_path / "previews"
+        card = VoiceCatalogCard(
+            _cv("ru_RU-irina-medium", engine="piper"),
+            piper_engine=engine,
+            previews_dir=previews,
+            player=lambda audio: None,
+        )
+        card._on_preview()
+        assert engine.calls == [("Привет, это тест голоса", "ru_RU-irina-medium")]
+        cache = previews / "ru_RU-irina-medium.wav"
+        assert cache.is_file()
+        assert cache.read_bytes() == b"PREVIEW-WAV"
+
+    def test_preview_uses_cache_on_second_call(self, qapp, tmp_path):
+        engine = _FakeEngine(b"PREVIEW-WAV")
+        previews = tmp_path / "previews"
+        card = VoiceCatalogCard(
+            _cv("ru_RU-irina-medium", engine="piper"),
+            piper_engine=engine,
+            previews_dir=previews,
+            player=lambda audio: None,
+        )
+        card._on_preview()
+        card._on_preview()
+        # Engine invoked only once; the second call reads from cache.
+        assert len(engine.calls) == 1
+
+    def test_preview_player_receives_audio(self, qapp, tmp_path):
+        played = []
+        engine = _FakeEngine(b"AUDIO")
+        card = VoiceCatalogCard(
+            _cv("ru-RU-SvetlanaNeural", engine="edge"),
+            edge_engine=engine,
+            previews_dir=tmp_path / "previews",
+            player=lambda audio: played.append(audio),
+        )
+        card._on_preview()
+        assert played == [b"AUDIO"]
+        assert engine.calls == [("Привет, это тест голоса", "ru-RU-SvetlanaNeural")]
+
+    def test_on_downloaded_marks_installed_and_notifies(self, qapp):
+        notified = []
+        card = VoiceCatalogCard(
+            _cv("ru_RU-irina-medium", engine="piper", is_local=False),
+            on_installed=notified.append,
+        )
+        card._on_downloaded()
+        assert card._voice.is_local is True
+        assert card._installed_label.text() == "✅"
+        assert card._download_btn.isHidden()
+        assert notified == ["ru_RU-irina-medium"]
+
+    def test_on_progress_updates_status(self, qapp):
+        card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper"))
+        card._on_progress(50.0, 30.0, 60.0)
+        assert card._progress.value() == 50
+        assert "50%" in card._status_label.text()
+
+    def test_on_download_failed_reenables_button(self, qapp):
+        card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper"))
+        card._download_btn.setEnabled(False)
+        card._on_download_failed("boom")
+        assert card._download_btn.isEnabled()
+        assert "ошибка" in card._status_label.text()
+
+
+# ============================================
+# VoiceCatalogWindow — filtering
+# ============================================
+
+@pytest.fixture
+def window(qapp, fake_index_copy, tmp_path):
+    """Window over a fixed, fully-determined entry set."""
+    entries = [
+        _cv("p-ru-fem", engine="piper", language="ru", gender="female", quality="medium"),
+        _cv("p-en-mal", engine="piper", language="en", gender="male", quality="high"),
+        _cv("e-ru-fem", engine="edge", language="ru", gender="female", quality="high"),
+        _cv("e-en-mal", engine="edge", language="en", gender="male", quality="medium"),
+    ]
+    return VoiceCatalogWindow(
+        entries=entries,
+        piper_engine=_FakeEngine(),
+        edge_engine=_FakeEngine(),
+        player=lambda audio: None,
+        cache_dir=tmp_path / "cache",
+        previews_dir=tmp_path / "previews",
+    )
+
+
+class TestVoiceCatalogWindow:
+    def test_shows_all_entries(self, window):
+        assert window.card_count() == 4
+
+    def test_count_label(self, window):
+        assert window._count_label.text() == "4 голосов"
+
+    def test_search_filters(self, window):
+        window._search.setText("p-ru")
+        assert window.card_count() == 1
+        assert window.cards()[0].voice.id == "p-ru-fem"
+
+    def test_search_no_match(self, window):
+        window._search.setText("zzz-nope")
+        assert window.card_count() == 0
+
+    def test_engine_filter_piper(self, window):
+        window._engine_combo.setCurrentIndex(1)  # "Piper"
+        assert window.card_count() == 2
+        assert all(c.voice.engine == "piper" for c in window.cards())
+
+    def test_engine_filter_edge(self, window):
+        window._engine_combo.setCurrentIndex(2)  # "Edge"
+        assert window.card_count() == 2
+        assert all(c.voice.engine == "edge" for c in window.cards())
+
+    def test_language_filter(self, window):
+        # Language combo: index 0 = "все", 1.. = sorted languages [en, ru]
+        idx = window._language_combo.findData("ru")
+        window._language_combo.setCurrentIndex(idx)
+        assert window.card_count() == 2
+        assert all(c.voice.language == "ru" for c in window.cards())
+
+    def test_gender_filter(self, window):
+        idx = window._gender_combo.findData("female")
+        window._gender_combo.setCurrentIndex(idx)
+        assert window.card_count() == 2
+        assert all(c.voice.gender == "female" for c in window.cards())
+
+    def test_quality_filter(self, window):
+        idx = window._quality_combo.findData("high")
+        window._quality_combo.setCurrentIndex(idx)
+        assert window.card_count() == 2
+        assert all(c.voice.quality == "high" for c in window.cards())
+
+    def test_combined_filters(self, window):
+        window._engine_combo.setCurrentIndex(1)  # piper
+        idx = window._gender_combo.findData("female")
+        window._gender_combo.setCurrentIndex(idx)
+        assert window.card_count() == 1
+        assert window.cards()[0].voice.id == "p-ru-fem"
+
+    def test_reset_filter_restores_all(self, window):
+        window._engine_combo.setCurrentIndex(1)
+        assert window.card_count() == 2
+        window._engine_combo.setCurrentIndex(0)  # "все"
+        assert window.card_count() == 4
+
+
+# ============================================
+# VoiceCatalogWindow — installed signal
+# ============================================
+
+class TestInstalledSignal:
+    def test_on_voice_installed_emits_and_marks_local(self, window):
+        received = []
+        catalog_signals.voice_installed.connect(received.append)
+        try:
+            window._on_voice_installed("p-ru-fem")
+            assert received == ["p-ru-fem"]
+            entry = next(e for e in window._entries if e.id == "p-ru-fem")
+            assert entry.is_local is True
+        finally:
+            catalog_signals.voice_installed.disconnect(received.append)
+
+
+# ============================================
+# MainWindow integration — button wiring
+# ============================================
+
+class TestMainWindowButton:
+    def test_main_window_has_catalog_button_and_handler(self, qapp):
+        from PyQt6.QtWidgets import QWidget
+        from unittest.mock import patch as _patch
+        with _patch("lindoma.ui.main_window.VoicePicker") as MockVP, \
+             _patch("lindoma.ui.main_window.QueuePanel") as MockQP, \
+             _patch("lindoma.ui.main_window._fade_in"), \
+             _patch("lindoma.ui.main_window._slide_up"):
+            MockVP.return_value = QWidget()
+            MockQP.return_value = QWidget()
+            from lindoma.ui.main_window import MainWindow
+            registry = MagicMock()
+            registry.list_voices.return_value = []
+            window = MainWindow(registry)
+            assert hasattr(window, "catalog_button")
+            assert hasattr(window, "_open_voice_catalog")
+            assert window.catalog_button.text() == "Каталог голосов"

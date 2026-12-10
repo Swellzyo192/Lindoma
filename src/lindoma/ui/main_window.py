@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PyQt6.QtWidgets import (
     QMainWindow, QVBoxLayout, QWidget, QHBoxLayout,
-    QLabel, QStatusBar, QSplitter,
+    QLabel, QStatusBar, QSplitter, QPushButton,
 )
 from PyQt6.QtCore import Qt, QPoint, QPropertyAnimation, QEasingCurve, QTimer, QSequentialAnimationGroup, QParallelAnimationGroup
 from PyQt6.QtGui import QLinearGradient, QPalette, QColor
@@ -13,6 +13,7 @@ from PyQt6.QtGui import QLinearGradient, QPalette, QColor
 from lindoma.ui.voice_picker import VoicePicker
 from lindoma.ui.queue_panel import QueuePanel
 from lindoma.ui.theme import WinUIPalette, WINUI_STYLESHEET
+from lindoma.ui.voice_catalog import VoiceCatalogWindow
 
 
 # ============================================
@@ -104,6 +105,24 @@ class MainWindow(QMainWindow):
         
         header.addStretch()
         
+        self.catalog_button = QPushButton("Каталог голосов")
+        self.catalog_button.setObjectName("catalog-button")
+        self.catalog_button.setToolTip("Открыть каталог голосов (Piper + Edge)")
+        self.catalog_button.setStyleSheet("""
+            QPushButton {
+                background-color: #2a2a2a;
+                color: #ffffff;
+                border: 1px solid #3a3a3a;
+                border-radius: 4px;
+                padding: 6px 14px;
+                font-size: 13px;
+            }
+            QPushButton:hover { background-color: #333333; }
+            QPushButton:pressed { background-color: #252525; }
+        """)
+        self.catalog_button.clicked.connect(self._open_voice_catalog)
+        header.addWidget(self.catalog_button)
+        
         self.status_label = QLabel("Готов к работе")
         self.status_label.setStyleSheet("""
             color: #a0a0a0;
@@ -193,6 +212,13 @@ class MainWindow(QMainWindow):
         """Add a message from chat to the queue."""
         self.queue_panel.add_message(message)
         self.status_label.setText(f"Новое сообщение от {message.user}")
+
+    def _open_voice_catalog(self):
+        """Open the LM Studio-style voice catalog window."""
+        self._catalog_window = VoiceCatalogWindow(parent=self)
+        self._catalog_window.show()
+        self._catalog_window.raise_()
+        self._catalog_window.activateWindow()
 
     def set_status(self, message: str, color: str = ""):
         """Update status text and dot color."""

@@ -1,0 +1,245 @@
+"""Piper voice download with progress reporting (ШАГ 8 — каталог голосов).
+
+The catalog needs to fetch a Piper ``.onnx`` model (plus its ``.onnx.json``
+config) and show a real progress bar. ``piper_tts.download_voices.download_voice``
+cannot drive a progress bar: it streams into a ``TemporaryDirectory`` and then
+``replace()``s the files into place, so the destination path never sees partial
+bytes. This module re-implements the same transfer — same HuggingFace source
+(``rhasspy/piper-voices``), same URL layout, same on-disk result
+(``{voice_id}.onnx`` + ``{voice_id}.onnx.json``) that ``PiperEngine`` reads —
+but writes chunk-by-chunk to the final location so a callback can report
+percent + megabytes as the bytes arrive.
+
+Storage layout (matches ``PiperEngine._default_cache()`` and the task spec):
+
+- models:  ``~/.cache/lindoma/piper/{voice_id}.onnx`` (+ ``.onnx.json``)
+- previews: ``~/.cache/lindoma/previews/{voice_id}.wav``
+- index copy: ``~/.config/lindoma/voice_index.json`` (seeded from the repo copy)
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any, Callable, Optional
+from urllib.request import urlopen
+
+# Mirrors ``piper_tts.download_voices.URL_FORMAT`` so a reconstructed URL is
+# byte-identical to the one piper-tts itself uses. Kept local to avoid a hard
+# import-time dependency on piper_tts in headless/test contexts.
+URL_FORMAT = (
+    "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+    "{lang_family}/{lang_code}/{voice_name}/{voice_quality}/"
+    "{lang_code}-{voice_name}-{voice_quality}{extension}?download=true"
+)
+
+_CHUNK = 64 * 1024
+_MB = 1024 * 1024
+
+# --- canonical storage locations -------------------------------------------
+PIPER_CACHE_DIR = Path.home() / ".cache" / "lindoma" / "piper"
+PREVIEWS_DIR = Path.home() / ".cache" / "lindoma" / "previews"
+CONFIG_DIR = Path.home() / ".config" / "lindoma"
+VOICE_INDEX_COPY = CONFIG_DIR / "voice_index.json"
+
+# A progress callback receives (percent, downloaded_mb, total_mb).
+ProgressCallback = Callable[[float, float, float], None]
+
+
+def _parse_voice_id(voice_id: str) -> Optional[tuple[str, str, str, str]]:
+    """Split ``ru_RU-irina-medium`` into (lang_family, lang_code, name, quality).
+
+    Returns ``None`` when the id does not follow the Piper ``<lang>_<region>-<name>-<quality>``
+    convention, so callers can fall back to an explicit download URL.
+    """
+    if "_" not in voice_id or "-" not in voice_id:
+        return None
+    lang, rest = voice_id.split("-", 1)
+    if "_" not in lang or "-" not in rest:
+        return None
+    name, quality = rest.rsplit("-", 1)
+    if not name or not quality:
+        return None
+    lang_family = lang.split("_")[0]
+    return lang_family, lang, name, quality
+
+
+def piper_urls(voice_id: str, download_url: Optional[str] = None) -> tuple[str, str]:
+    """Return ``(onnx_url, config_url)`` for a Piper voice.
+
+    Prefers the index-provided ``download_url`` for the ``.onnx`` file and derives
+    the ``.onnx.json`` config URL by swapping the extension. When no download URL
+    is given (or it cannot be parsed), the URLs are reconstructed from
+    ``URL_FORMAT`` exactly the way ``piper_tts`` does it.
+    """
+    parsed = _parse_voice_id(voice_id)
+    if download_url:
+        onnx_url = download_url
+        config_url = _config_url_from(onnx_url)
+        return onnx_url, config_url
+    if parsed is None:
+        raise ValueError(
+            f"Voice '{voice_id}' does not match the Piper pattern "
+            "<lang>_<region>-<name>-<quality> and no download_url was given"
+        )
+    lang_family, lang_code, name, quality = parsed
+    onnx_url = URL_FORMAT.format(
+        lang_family=lang_family,
+        lang_code=lang_code,
+        voice_name=name,
+        voice_quality=quality,
+        extension=".onnx",
+    )
+    config_url = URL_FORMAT.format(
+        lang_family=lang_family,
+        lang_code=lang_code,
+        voice_name=name,
+        voice_quality=quality,
+        extension=".onnx.json",
+    )
+    return onnx_url, config_url
+
+
+def _config_url_from(onnx_url: str) -> str:
+    """Derive the ``.onnx.json`` config URL from an ``.onnx`` download URL."""
+    if onnx_url.endswith(".onnx"):
+        return onnx_url[: -len(".onnx")] + ".onnx.json"
+    if ".onnx?" in onnx_url:
+        return onnx_url.replace(".onnx?", ".onnx.json?", 1)
+    # Last resort: append the config extension.
+    return onnx_url + ".json"
+
+
+def model_path(voice_id: str, cache_dir: Optional[Path] = None) -> Path:
+    directory = Path(cache_dir) if cache_dir else PIPER_CACHE_DIR
+    return directory / f"{voice_id}.onnx"
+
+
+def config_path(voice_id: str, cache_dir: Optional[Path] = None) -> Path:
+    directory = Path(cache_dir) if cache_dir else PIPER_CACHE_DIR
+    return directory / f"{voice_id}.onnx.json"
+
+
+def preview_path(voice_id: str, previews_dir: Optional[Path] = None) -> Path:
+    directory = Path(previews_dir) if previews_dir else PREVIEWS_DIR
+    return directory / f"{voice_id}.wav"
+
+
+def is_voice_installed(voice_id: str, cache_dir: Optional[Path] = None) -> bool:
+    """True when both the ``.onnx`` model and its ``.onnx.json`` config exist.
+
+    ``PiperEngine._is_model_downloaded`` requires both files, so a voice is only
+    considered installed when both are present and non-empty.
+    """
+    onnx = model_path(voice_id, cache_dir)
+    config = config_path(voice_id, cache_dir)
+    try:
+        return onnx.is_file() and onnx.stat().st_size > 0 and config.is_file()
+    except OSError:
+        return False
+
+
+def installed_piper_voices(cache_dir: Optional[Path] = None) -> list[str]:
+    """Every Piper voice id whose model + config are present in the cache dir."""
+    directory = Path(cache_dir) if cache_dir else PIPER_CACHE_DIR
+    if not directory.is_dir():
+        return []
+    ids: list[str] = []
+    for onnx in sorted(directory.glob("*.onnx")):
+        voice_id = onnx.stem  # ru_RU-irina-medium
+        config = directory / f"{voice_id}.onnx.json"
+        try:
+            if config.is_file() and config.stat().st_size > 0 and onnx.stat().st_size > 0:
+                ids.append(voice_id)
+        except OSError:
+            continue
+    return ids
+
+
+def _stream_url(
+    url: str,
+    dest: Path,
+    on_progress: Optional[ProgressCallback],
+    url_opener: Callable[[str], Any],
+) -> int:
+    """Stream ``url`` into ``dest`` chunk-by-chunk, reporting progress.
+
+    Writes to a ``.part`` sibling first and renames on success, so a failed or
+    interrupted download never leaves a half-written file at the final path.
+    Returns the number of bytes written.
+    """
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
+    opener = url_opener or urlopen
+    downloaded = 0
+    with opener(url) as response:  # type: ignore[union-attr]
+        headers = getattr(response, "headers", None)
+        content_length = headers.get("Content-Length") if headers is not None else None
+        total_bytes = 0
+        if content_length is not None:
+            try:
+                total_bytes = int(content_length)
+            except (TypeError, ValueError):
+                total_bytes = 0
+        total_mb = total_bytes / _MB if total_bytes else 0.0
+        with open(tmp, "wb") as handle:
+            while True:
+                chunk = response.read(_CHUNK)  # type: ignore[union-attr]
+                if not chunk:
+                    break
+                handle.write(chunk)
+                downloaded += len(chunk)
+                if on_progress is not None:
+                    percent = (downloaded / total_bytes * 100.0) if total_bytes else 0.0
+                    on_progress(percent, downloaded / _MB, total_mb)
+    tmp.replace(dest)
+    return downloaded
+
+
+def download_voice(
+    voice_id: str,
+    cache_dir: Optional[Path] = None,
+    download_url: Optional[str] = None,
+    on_progress: Optional[ProgressCallback] = None,
+    url_opener: Optional[Callable[[str], Any]] = None,
+) -> Path:
+    """Download a Piper voice (``.onnx`` + ``.onnx.json``) into the cache dir.
+
+    ``on_progress(percent, downloaded_mb, total_mb)`` is invoked as bytes arrive
+    for the model file (the config file is tiny and downloaded silently after
+    it). Returns the path to the written ``.onnx`` model. Raises on transport
+    failure; the final files are only present once both transfers succeed.
+    """
+    onnx_url, config_url = piper_urls(voice_id, download_url)
+    directory = Path(cache_dir) if cache_dir else PIPER_CACHE_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+
+    onnx_dest = directory / f"{voice_id}.onnx"
+    config_dest = directory / f"{voice_id}.onnx.json"
+
+    _stream_url(onnx_url, onnx_dest, on_progress, url_opener or urlopen)
+    # The config is small; download it without progress noise.
+    _stream_url(config_url, config_dest, None, url_opener or urlopen)
+    return onnx_dest
+
+
+def ensure_voice_index_copy() -> Optional[Path]:
+    """Seed ``~/.config/lindoma/voice_index.json`` from the bundled repo copy.
+
+    The catalog reads the bundled index; this produces the user-facing copy the
+    task spec asks for (``~/.config/…/voice_index.json``). Best-effort: returns
+    the copy path on success, ``None`` when the bundled index is missing or the
+    copy cannot be written.
+    """
+    try:
+        from lindoma.voices.index import INDEX_PATH
+    except Exception:  # pragma: no cover - index module always present
+        return None
+    if not INDEX_PATH.is_file():
+        return None
+    try:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(INDEX_PATH, VOICE_INDEX_COPY)
+    except OSError:
+        return None
+    return VOICE_INDEX_COPY

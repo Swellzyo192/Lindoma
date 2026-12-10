@@ -28,6 +28,7 @@ from lindoma.chat.listeners import ChatEventListener, clamp_text
 from lindoma.core import audio_devices
 from lindoma.core.message_filters import FilterSettings, MessageFilter
 from lindoma.core.env import load_env_file
+from lindoma.core.voice_downloader import installed_piper_voices, is_voice_installed
 
 DEFAULT_VOICE = "ru_RU-irina-medium"
 FALLBACK_VOICE = "ru_RU-irina-medium"
@@ -79,6 +80,60 @@ def resolve_engine_name(voice_id: str) -> str:
         if option.id == voice_id:
             return option.engine
     return "piper"
+
+
+def _display_name(voice_id: str, engine: str) -> str:
+    """Human-readable voice name from a voice id (Piper/Edge conventions)."""
+    if engine == "edge":
+        stem = voice_id.rsplit("-", 1)[0] if "-" in voice_id else voice_id
+        return stem.replace("-", " ").replace("_", " ").strip() or voice_id
+    # Piper: <lang>_<region>-<name>-<quality>
+    if "-" in voice_id:
+        parts = voice_id.split("-")
+        if len(parts) >= 2:
+            return parts[1].replace("_", " ").strip() or voice_id
+    return voice_id.replace("_", " ").strip()
+
+
+_EDGE_VOICE_IDS: set[str] | None = None
+_INDEX_META: dict[str, Any] | None = None
+
+
+def _edge_voice_ids() -> set[str]:
+    """Cached set of every Edge voice id in the bundled index (no network)."""
+    global _EDGE_VOICE_IDS
+    if _EDGE_VOICE_IDS is None:
+        ids: set[str] = set()
+        try:
+            from lindoma.voices.index import load_voice_index
+
+            for meta in load_voice_index():
+                if getattr(meta, "engine", "") == "edge":
+                    vid = getattr(meta, "voice_id", "")
+                    if vid:
+                        ids.add(vid)
+        except Exception:  # noqa: BLE001 - index is optional at runtime
+            pass
+        _EDGE_VOICE_IDS = ids
+    return _EDGE_VOICE_IDS
+
+
+def _index_meta_by_id() -> dict[str, Any]:
+    """Cached ``voice_id -> VoiceMetadata`` map from the bundled index."""
+    global _INDEX_META
+    if _INDEX_META is None:
+        mapping: dict[str, Any] = {}
+        try:
+            from lindoma.voices.index import load_voice_index
+
+            for meta in load_voice_index():
+                vid = getattr(meta, "voice_id", "")
+                if vid:
+                    mapping[vid] = meta
+        except Exception:  # noqa: BLE001 - index is optional at runtime
+            pass
+        _INDEX_META = mapping
+    return _INDEX_META
 
 
 def play_wav(
@@ -220,6 +275,42 @@ class SimpleModeController:
     def error(self) -> BaseException | None:
         return self._error
 
+    def list_voices(self) -> list[VoiceOption]:
+        """Simple-mode dropdown contents: all Edge voices + installed Piper voices.
+
+        Edge voices come from the bundled index (cloud, always available); Piper
+        voices are the ones whose ``.onnx`` model already sits in the local cache.
+        No network access — the index is read from disk and cached.
+        """
+        options: list[VoiceOption] = []
+        seen: set[str] = set()
+        meta_by_id = _index_meta_by_id()
+        for voice_id in sorted(_edge_voice_ids()):
+            seen.add(voice_id)
+            meta = meta_by_id.get(voice_id)
+            language = getattr(meta, "language", "") if meta is not None else ""
+            name = _display_name(voice_id, "edge")
+            label = (
+                f"{name} (Edge, {language}, облако)"
+                if language
+                else f"{name} (Edge, облако)"
+            )
+            options.append(VoiceOption(id=voice_id, label=label, engine="edge"))
+        for voice_id in installed_piper_voices():
+            if voice_id in seen:
+                continue
+            seen.add(voice_id)
+            meta = meta_by_id.get(voice_id)
+            language = getattr(meta, "language", "") if meta is not None else ""
+            name = _display_name(voice_id, "piper")
+            label = (
+                f"{name} (Piper, {language}, локально)"
+                if language
+                else f"{name} (Piper, локально)"
+            )
+            options.append(VoiceOption(id=voice_id, label=label, engine="piper"))
+        return options
+
     def set_volume(self, volume: float) -> None:
         """Set playback volume, clamped to 0.0..1.0."""
         self._volume = max(0.0, min(1.0, float(volume)))
@@ -256,7 +347,7 @@ class SimpleModeController:
         self._fallback_active = False
         self._played = 0
         self._voice_id = voice_id
-        self._engine_name = resolve_engine_name(voice_id)
+        self._engine_name = self._resolve_engine(voice_id)
         self._device = self._resolve_output_device(device)
 
         if not self._engines:
@@ -334,6 +425,21 @@ class SimpleModeController:
             return None
         index = audio_devices.resolve_device_index(name, devices)
         return index if index is not None else resolved
+
+    def _resolve_engine(self, voice_id: str) -> str:
+        """Resolve a voice id to its engine without touching the network.
+
+        Order: curated map -> installed Piper cache -> Edge index -> fallback
+        (:func:`resolve_engine_name`, which defaults unknown ids to Piper).
+        """
+        for option in CURATED_VOICES:
+            if option.id == voice_id:
+                return option.engine
+        if is_voice_installed(voice_id):
+            return "piper"
+        if voice_id in _edge_voice_ids():
+            return "edge"
+        return resolve_engine_name(voice_id)
 
     def _play_current(self, wav: bytes) -> None:
         """Invoke the injected player, forwarding the selected output device.

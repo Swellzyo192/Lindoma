@@ -33,8 +33,14 @@ from PyQt6.QtWidgets import (
 )
 
 from lindoma.core import audio_devices
-from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE, SimpleModeController
+from lindoma.core.runtime import (
+    CURATED_VOICES,
+    DEFAULT_VOICE,
+    SimpleModeController,
+    VoiceOption,
+)
 from lindoma.hardware import scanner
+from lindoma.ui.voice_catalog import catalog_signals
 
 _STATUS_COLORS = {
     "error": "#d13438",
@@ -71,6 +77,8 @@ class SimpleModeWindow(QMainWindow):
             )
         self._controller = controller
         self._setup_ui()
+        # Refresh the dropdown when the voice catalog finishes a download.
+        catalog_signals.voice_installed.connect(self._on_voice_installed)
 
     # -- UI -----------------------------------------------------------------
 
@@ -90,14 +98,10 @@ class SimpleModeWindow(QMainWindow):
         self._channel_edit.setText("olezha611")
         self._channel_edit.setToolTip("Канал, из которого читать чат")
 
-        # 2. Voice list (curated 5-10, Piper default; edge voices included)
+        # 2. Voice list (dynamic: all Edge + installed Piper; curated fallback)
         self._voice_list = QListWidget()
         self._voice_list.setObjectName("voice_list")
-        for option in CURATED_VOICES:
-            item = QListWidgetItem(option.label)
-            item.setData(Qt.ItemDataRole.UserRole, option.id)
-            self._voice_list.addItem(item)
-        self._select_default_voice()
+        self._populate_voices()
 
         # 3. Volume slider
         self._volume_slider = QSlider(Qt.Orientation.Horizontal)
@@ -162,6 +166,34 @@ class SimpleModeWindow(QMainWindow):
             if item.data(Qt.ItemDataRole.UserRole) == DEFAULT_VOICE:
                 self._voice_list.setCurrentRow(row)
                 return
+
+    def _populate_voices(self) -> None:
+        """Fill the voice dropdown from the controller, falling back to curated.
+
+        The controller exposes every Edge voice plus the Piper voices already in
+        the local cache (``SimpleModeController.list_voices``). A test double or
+        any controller without that method falls back to the curated set so the
+        window stays usable and the existing dropdown tests keep passing.
+        """
+        options: list[VoiceOption] = []
+        try:
+            result = self._controller.list_voices()
+        except Exception:  # noqa: BLE001 - dropdown must stay usable
+            result = None
+        if isinstance(result, list):
+            options = [o for o in result if isinstance(o, VoiceOption)]
+        if not options:
+            options = list(CURATED_VOICES)
+        self._voice_list.clear()
+        for option in options:
+            item = QListWidgetItem(option.label)
+            item.setData(Qt.ItemDataRole.UserRole, option.id)
+            self._voice_list.addItem(item)
+        self._select_default_voice()
+
+    def _on_voice_installed(self, voice_id: str) -> None:
+        """A catalog download finished — refresh the dropdown to show it."""
+        self._populate_voices()
 
     def _populate_devices(self) -> None:
         """Fill the output-device dropdown and restore the saved selection."""
@@ -275,4 +307,8 @@ class SimpleModeWindow(QMainWindow):
         if self._running:
             self._controller.stop()
             self._running = False
+        try:
+            catalog_signals.voice_installed.disconnect(self._on_voice_installed)
+        except Exception:  # noqa: BLE001 - not connected / already gone
+            pass
         super().closeEvent(event)
