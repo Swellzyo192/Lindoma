@@ -1,4 +1,4 @@
-"""Build the community voice index seed data (ШАГ B1).
+"""Build the community voice index seed data (step B1).
 
 Generates ``src/lindoma/voices/voice_index.json`` from:
 - all 17 Piper voices in ``PIPER_VOICES`` (license Apache-2.0),

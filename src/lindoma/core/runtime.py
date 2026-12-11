@@ -42,7 +42,7 @@ FALLBACK_VOICE = "ru_RU-irina-medium"
 MAX_TEXT = 200
 QUEUE_SIZE = 100
 
-# Г4: a single synthesis/playback failure only skips that message; the stream
+# G4: a single synthesis/playback failure only skips that message; the stream
 # stops after this many failures IN A ROW. Named constant, not a magic number.
 MAX_CONSECUTIVE_FAILURES = 3
 
@@ -159,7 +159,7 @@ def play_wav(
     """Decode WAV bytes and play them on ``device``/``device_index`` (blocking).
 
     Playback goes through :class:`sounddevice.OutputStream` so the target is
-    explicit (ШАГ 10). ``device_index`` (a concrete output index) takes
+    explicit (step 10). ``device_index`` (a concrete output index) takes
     precedence over ``device`` (a name); both default to ``None`` = system
     default. If the chosen device is unavailable the call falls back to the
     system default instead of failing (the step A1 fallback, now in the player).
@@ -273,7 +273,7 @@ class SimpleModeController:
         self._max_text = max_text
         self._queue_size = queue_size
         self._max_consecutive_failures = max_consecutive_failures
-        # Г4: consecutive synthesis/playback failures within one active run.
+        # G4: consecutive synthesis/playback failures within one active run.
         self._consecutive_failures = 0
         self._join_timeout = join_timeout
         self._reconnect_delay = reconnect_delay
@@ -295,7 +295,7 @@ class SimpleModeController:
         self._device: str | int | None = None
         self._played = 0
         self._error: BaseException | None = None
-        # Queue control (срез 1): pause holds the worker BETWEEN messages,
+        # Queue control (slice 1): pause holds the worker BETWEEN messages,
         # skip drops the next queued message without interrupting playback.
         self._paused = threading.Event()
         self._skip_lock = threading.Lock()
@@ -440,7 +440,7 @@ class SimpleModeController:
         load_env_file()
         self._thread_stop.clear()
         self._error = None
-        # Г4: the consecutive-failure counter lives within one active session.
+        # G4: the consecutive-failure counter lives within one active session.
         self._consecutive_failures = 0
         self._played = 0
         self._paused.clear()
@@ -566,7 +566,7 @@ class SimpleModeController:
             or p.kind is inspect.Parameter.VAR_KEYWORD
             for p in params
         )
-        # Per-voice volume multiplies the master volume (срез 1).
+        # Per-voice volume multiplies the master volume (slice 1).
         volume = self._volume * get_voice_tuning(self._voice_id).volume
         if wants_device:
             player(wav, volume, self._device)
@@ -627,10 +627,10 @@ class SimpleModeController:
                 pass
 
     def _record_failure(self, exc: BaseException, what: str) -> bool:
-        """Г4: count one consecutive synthesis/playback failure.
+        """G4: count one consecutive synthesis/playback failure.
 
         Returns ``True`` when the stream must stop (N consecutive failures).
-        The counter lives within one active session — it is reset on ``start()``.
+        The counter lives within one active session - it is reset on ``start()``.
         A skipped message is NOT a success, so it never resets the counter; only
         a full synth+play success does (in ``_worker``).
         """
@@ -725,7 +725,7 @@ class SimpleModeController:
             if not text:
                 return
             user = msg.user
-            # Message hygiene (ШАГ A2): filters run BEFORE the queue, so junk
+            # Message hygiene (step A2): filters run BEFORE the queue, so junk
             # and spam never reach the TTS worker.
             decision = self._filter.check(user, text)
             if decision.action == "skip":
@@ -789,7 +789,7 @@ class SimpleModeController:
             try:
                 wav = await asyncio.to_thread(self._synthesize, text, voice_id)
             except Exception as exc:
-                # Г4: a synthesis error skips THIS message and the worker keeps
+                # G4: a synthesis error skips THIS message and the worker keeps
                 # going; only N consecutive failures stop the stream.
                 self._emit(f"Синтез не удался: {exc}", "error")
                 self._release_pending(pending)
@@ -800,7 +800,7 @@ class SimpleModeController:
             try:
                 await asyncio.to_thread(self._play_current, wav)
             except Exception as exc:
-                # Г4: a playback error also skips the message and continues. The
+                # G4: a playback error also skips the message and continues. The
                 # player already retries on the default device (step A1), so no
                 # second retry is added here — the failure just feeds the counter.
                 self._emit(f"Воспроизведение не удалось: {exc}", "error")
@@ -809,7 +809,7 @@ class SimpleModeController:
                     break
                 continue
             played += 1
-            # Г4: a successful synth+play resets the consecutive-failure counter.
+            # G4: a successful synth+play resets the consecutive-failure counter.
             self._consecutive_failures = 0
             self._release_pending(pending)
             self._emit(f"▶ {user}: {text}", "playing")
@@ -823,7 +823,7 @@ class SimpleModeController:
     def _synthesize(self, text: str, voice_id: str) -> bytes:
         """Synthesize in the worker thread, falling back to Piper on network error.
 
-        Г4: the fallback is PER-MESSAGE — every message probes the primary engine
+        G4: the fallback is PER-MESSAGE - every message probes the primary engine
         first, so a recovered Edge is picked up again on the next message. The
         re-probe neither loses nor duplicates the message: it is synthesized
         exactly once, on whichever engine succeeds.
@@ -873,7 +873,7 @@ class SimpleModeController:
             stopped.cancel()
             if stop.is_set():
                 break
-            # Г5: a mid-stream fatal disconnect (e.g. the chat subscription was
+            # G5: a mid-stream fatal disconnect (e.g. the chat subscription was
             # revoked because the token expired) must stop the stream with a clear
             # status instead of reconnecting into a 401 loop.
             fatal = getattr(listener, "fatal_disconnect_reason", None)

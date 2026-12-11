@@ -30,10 +30,10 @@ class VoiceRegistry:
     """
 
     def __init__(self, cache_dir: Path | str | None = None, user_paths=None):
-        # Г2: a UserDataPaths object is the preferred source of truth. When one
+        # G2: a UserDataPaths object is the preferred source of truth. When one
         # is injected (portable mode), every engine cache resolves under it; the
         # legacy ``cache_dir`` only pins the registry's own voice_cache.json and
-        # keeps the pre-Г2 engine wiring for callers that pass no user_paths.
+        # keeps the pre-G2 engine wiring for callers that pass no user_paths.
         self._inject = user_paths is not None
         self._user_paths = user_paths if user_paths is not None else UserDataPaths()
         self._cache_dir = (

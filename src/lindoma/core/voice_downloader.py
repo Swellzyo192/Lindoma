@@ -1,12 +1,12 @@
-"""Piper voice download with progress reporting (ШАГ 8 — каталог голосов).
+"""Piper voice download with progress reporting (step 8 - voice catalog).
 
 The catalog needs to fetch a Piper ``.onnx`` model (plus its ``.onnx.json``
 config) and show a real progress bar. ``piper_tts.download_voices.download_voice``
 cannot drive a progress bar: it streams into a ``TemporaryDirectory`` and then
 ``replace()``s the files into place, so the destination path never sees partial
-bytes. This module re-implements the same transfer — same HuggingFace source
+bytes. This module re-implements the same transfer - same HuggingFace source
 (``rhasspy/piper-voices``), same URL layout, same on-disk result
-(``{voice_id}.onnx`` + ``{voice_id}.onnx.json``) that ``PiperEngine`` reads —
+(``{voice_id}.onnx`` + ``{voice_id}.onnx.json``) that ``PiperEngine`` reads -
 but writes chunk-by-chunk to the final location so a callback can report
 percent + megabytes as the bytes arrive.
 
@@ -37,12 +37,12 @@ URL_FORMAT = (
 
 _CHUNK = 64 * 1024
 _MB = 1024 * 1024
-_DOWNLOAD_TIMEOUT = 30.0  # сек на один read(); Г3-lite: timeout обязателен
-_MAX_DOWNLOAD_BYTES = 500 * _MB  # 500 MiB — разумный максимум, когда нет Content-Length
+_DOWNLOAD_TIMEOUT = 30.0  # sec per single read(); G3-lite: timeout is mandatory
+_MAX_DOWNLOAD_BYTES = 500 * _MB  # 500 MiB - a sensible ceiling when there is no Content-Length
 
 
 class DownloadError(RuntimeError):
-    """Ошибка загрузки/валидации голоса (обрезок, превышение лимита, транспорт)."""
+    """Voice download/validation error (truncation, size limit exceeded, transport)."""
 
 # --- canonical storage locations -------------------------------------------
 # Profile-mode defaults resolved through the user-data paths object; portable
@@ -179,8 +179,9 @@ def _stream_url(
     interrupted download never leaves a half-written file at the final path.
     Returns the number of bytes written.
 
-    Г3-lite: timeout обязателен; Content-Length есть → сверять, нет → разумный
-    максимум; .part удалять при ЛЮБОЙ ошибке; частичный файл не публикуется.
+    G3-lite: timeout is mandatory; with Content-Length -> verify against it,
+    without -> a sensible ceiling; delete .part on ANY error; a partial file
+    is never published.
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
@@ -218,7 +219,7 @@ def _stream_url(
                 )
         tmp.replace(dest)
     except Exception:
-        # .part удалять при ЛЮБОЙ ошибке; частичный файл не публикуется.
+        # delete .part on ANY error; a partial file is never published.
         tmp.unlink(missing_ok=True)
         raise
     return downloaded

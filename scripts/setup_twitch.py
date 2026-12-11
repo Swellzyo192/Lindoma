@@ -123,7 +123,7 @@ async def run_setup(client_id: str, *, assume_yes: bool = False) -> int:
         print("[1/4] Запрашиваю device-код у Twitch...", flush=True)
         try:
             flow = await oauth.device_code_flow()
-        except Exception as exc:  # noqa: BLE001 — CLI-скрипт, выводим внятную ошибку
+        except Exception as exc:  # noqa: BLE001 - CLI script, print a clear error
             print(f"    Не удалось получить device-код: {exc}", flush=True)
             print(
                 "    Проверь Client ID: приложение должно быть зарегистрировано на "
@@ -162,13 +162,13 @@ async def run_setup(client_id: str, *, assume_yes: bool = False) -> int:
             print("    Время истекло — код больше не действует. Запусти скрипт заново.", flush=True)
             return 1
         except (DeviceCodeFlowException, ValueError) as exc:
-            # twitchio 3.3.2 баг: сообщения отказа вне его enum
-            # (access_denied / expired_token / slow_down) падают как ValueError.
+            # twitchio 3.3.2 bug: denial messages outside its enum
+            # (access_denied / expired_token / slow_down) surface as ValueError.
             print(f"    Twitch отклонил авторизацию: {exc}", flush=True)
             print("    Если нажал «Отказ» или код истёк — запусти скрипт заново.", flush=True)
             return 1
 
-        access = resp["access_token"]  # никогда не печатаем
+        access = resp["access_token"]  # never print it
         granted = resp.get("scope") or []
         granted_str = ", ".join(granted) if isinstance(granted, list) else str(granted)
         print(f"[3/4] Токен получен (scope: {granted_str or '?'}). Пишу .env...", flush=True)
@@ -229,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    load_env_file()  # репозиторный .env -> os.environ (реальное окружение приоритетнее)
+    load_env_file()  # repo .env -> os.environ (the real environment takes precedence)
 
     client_id = resolve_client_id(args.client_id)
     try:

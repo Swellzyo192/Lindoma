@@ -1,11 +1,11 @@
-"""Г2 regression: an isolated portable launch keeps every write inside the root.
+"""G2 regression: an isolated portable launch keeps every write inside the root.
 
 This is the end-to-end counterpart of ``test_user_paths.py``. Those tests pin the
-*contract* of :class:`UserDataPaths`; this one exercises the actual *wiring* —
-``apply_user_paths`` + ``VoiceRegistry`` injection + the settings writers — and
+*contract* of :class:`UserDataPaths`; this one exercises the actual *wiring* -
+``apply_user_paths`` + ``VoiceRegistry`` injection + the settings writers - and
 asserts that a ``--portable <root>`` launch writes NOTHING outside ``root``.
 
-Before Г2 the CLI relocated only the bundle (``LindomaPaths``), while ten modules
+Before G2 the CLI relocated only the bundle (``LindomaPaths``), while ten modules
 kept writing to their own ``Path.home()`` locations, so an "isolated" launch still
 leaked settings, caches and the voice index into the user profile.
 """

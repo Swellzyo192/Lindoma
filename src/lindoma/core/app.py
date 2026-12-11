@@ -35,7 +35,7 @@ def main():
     print(f"Recommended engine profile: {profile.value}")
 
     # Voice registry — paths resolve through the user-data paths object so a
-    # portable launch can relocate them (Г2).
+    # portable launch can relocate them (G2).
     user_paths = UserDataPaths()
     registry = VoiceRegistry(user_paths=user_paths)
 

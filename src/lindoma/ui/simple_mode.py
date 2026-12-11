@@ -1,8 +1,8 @@
-"""Simple-mode window — "канал -> голос -> громкость -> устройство -> Старт".
+"""Simple-mode window - "channel -> voice -> volume -> device -> Start".
 
-Six core widgets — channel field, voice list, volume slider, output-device
-dropdown, start/stop button, status line — plus the step-8 recommendation line
-and «Калибровать» button. The output-device dropdown (step A1) lets a streamer
+Six core widgets - channel field, voice list, volume slider, output-device
+dropdown, start/stop button, status line - plus the step-8 recommendation line
+and the "Calibrate" button. The output-device dropdown (step A1) lets a streamer
 route TTS to a specific device (separate headphones or a VB-Cable input) so OBS
 can capture the voice separately from the game; the selection is persisted in
 ``~/.config/lindoma/settings.json``. All pipeline logic lives in
@@ -81,7 +81,7 @@ class SimpleModeWindow(QMainWindow):
 
     @property
     def controller(self) -> SimpleModeController:
-        """The controller driving playback (срез 1: очередь привязывается к нему)."""
+        """The controller driving playback (slice 1: the queue binds to it)."""
         return self._controller
 
     # -- UI -----------------------------------------------------------------
@@ -120,7 +120,7 @@ class SimpleModeWindow(QMainWindow):
         self._voice_list = QListWidget()
         self._voice_list.setObjectName("voice_list")
 
-        # 2b. Per-voice tuning (срез 1): volume/speed for the selected voice,
+        # 2b. Per-voice tuning (slice 1): volume/speed for the selected voice,
         # persisted in settings.json, applied at synth/playback.
         self._loading_tuning = False
         self._voice_volume_slider = QSlider(Qt.Orientation.Horizontal)
@@ -330,7 +330,7 @@ class SimpleModeWindow(QMainWindow):
     def _on_volume_changed(self, value: int) -> None:
         self._controller.set_volume(value / 100.0)
 
-    # -- per-voice tuning (срез 1) -------------------------------------------
+    # -- per-voice tuning (slice 1) -------------------------------------------
 
     def _on_voice_selection_changed(self, _row: int) -> None:
         """Load the saved per-voice tuning for the newly selected voice."""

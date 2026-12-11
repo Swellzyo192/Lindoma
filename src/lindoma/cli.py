@@ -43,7 +43,7 @@ def main():
 
     paths = LindomaPaths(app_root=app_root) if app_root else LindomaPaths()
 
-    # Г2: create the user-data paths object ONCE and inject it everywhere, so a
+    # G2: create the user-data paths object ONCE and inject it everywhere, so a
     # single --portable flag relocates the whole application (settings, cache,
     # models, previews, logs) — not just the bundle.
     user_paths = (

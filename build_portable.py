@@ -536,7 +536,7 @@ def main():
     parser.add_argument("--no-binaries", action="store_true", help="Skip CLI binary downloads")
     args = parser.parse_args()
 
-    # v0.3.1 Г2: the repo-root .env holds the Twitch token — a secret. Abort the
+    # v0.3.1 G2: the repo-root .env holds the Twitch token - a secret. Abort the
     # build while it is present so it can never leak into the bundle, the log
     # archives or the diagnostic reports.
     env_file = ROOT / ".env"
@@ -547,7 +547,7 @@ def main():
               file=sys.stderr)
         return 1
 
-    # v0.3.1 Г2: clean BEFORE building so no stale artifact (or stale .env) survives.
+    # v0.3.1 G2: clean BEFORE building so no stale artifact (or stale .env) survives.
     cleanup()
     print(f"[clean] удалён {BUILD_DIR}")
 

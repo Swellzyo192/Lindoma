@@ -1,4 +1,4 @@
-"""Live end-to-end slice for ШАГ A1 device routing.
+"""Live end-to-end slice for step A1 device routing.
 
 Real SimpleModeController + real Piper engine + real play_wav + real device
 enumeration. The chat source is a one-shot listener that injects exactly one

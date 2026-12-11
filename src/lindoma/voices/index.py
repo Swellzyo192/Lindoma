@@ -1,13 +1,13 @@
-"""Community Voice Index — JSON schema + Python API for reading it (ШАГ B1).
+"""Community Voice Index - JSON schema + Python API for reading it (step B1).
 
 The index lives next to this module as ``voice_index.json`` (a JSON array of
 voice entries) and is described by ``voice_index_schema.json``. This module
 exposes the read-only API required by the B1 spec:
 
-* :func:`load_voice_index` — load and validate the committed seed data.
-* :func:`validate_voice_metadata` — pydantic-backed dict validation.
-* :func:`filter_voices` — filter by engine / language / quality.
-* :func:`get_voice` — lookup a single voice by ``voice_id``.
+* :func:`load_voice_index` - load and validate the committed seed data.
+* :func:`validate_voice_metadata` - pydantic-backed dict validation.
+* :func:`filter_voices` - filter by engine / language / quality.
+* :func:`get_voice` - lookup a single voice by ``voice_id``.
 """
 
 from __future__ import annotations

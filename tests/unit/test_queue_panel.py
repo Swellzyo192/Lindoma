@@ -351,7 +351,7 @@ class TestQueuePanelStructure:
 
 
 # ============================================
-# QueuePanel — controller binding (срез 1)
+# QueuePanel - controller binding (slice 1)
 # ============================================
 
 class FakeController:
@@ -403,20 +403,20 @@ def bound_panel(mock_app, mock_registry):
 
 
 class TestQueuePanelControllerBinding:
-    """Кнопки привязаны к контроллеру; список зеркалит его очередь."""
+    """Buttons bound to the controller; the list mirrors its queue."""
 
     def test_set_controller_stores_and_syncs(self, bound_panel):
         ctrl = FakeController(pending=[FakeMessage(user="a", message="x")])
         bound_panel.set_controller(ctrl)
         assert bound_panel._controller is ctrl
-        # set_controller сразу синхронизирует список.
+        # set_controller syncs the list immediately.
         assert len(bound_panel._messages) == 1
         assert bound_panel._queue_list.count() == 1
 
     def test_pause_button_calls_controller_pause(self, bound_panel):
         ctrl = FakeController()
         bound_panel.set_controller(ctrl)
-        bound_panel._toggle_pause()  # не на паузе -> pause()
+        bound_panel._toggle_pause()  # not paused -> pause()
         assert ctrl.pause_calls == 1
         assert ctrl.paused is True
         assert bound_panel._is_playing is True
@@ -426,7 +426,7 @@ class TestQueuePanelControllerBinding:
         ctrl = FakeController(paused=True)
         bound_panel.set_controller(ctrl)
         assert "Играть" in bound_panel.pause_btn.text()
-        bound_panel._toggle_pause()  # на паузе -> resume()
+        bound_panel._toggle_pause()  # paused -> resume()
         assert ctrl.resume_calls == 1
         assert ctrl.paused is False
         assert bound_panel._is_playing is False
@@ -468,7 +468,7 @@ class TestQueuePanelControllerBinding:
         ctrl = FakeController(pending=[FakeMessage(user="a", message="x")])
         bound_panel.set_controller(ctrl)
         sig_after_first = bound_panel._controller_sig
-        bound_panel._sync_from_controller()  # тот же сигнал -> ранний выход
+        bound_panel._sync_from_controller()  # same signal -> early return
         assert bound_panel._controller_sig == sig_after_first
         assert bound_panel._queue_list.count() == 1
 
@@ -491,7 +491,7 @@ class TestQueuePanelControllerBinding:
         assert "Очередь пуста" in bound_panel.status_label.text()
 
     def test_unbound_panel_pause_stays_local(self, mock_queue_panel):
-        # Без контроллера pause/список остаются локальными (старое поведение).
+        # Without a controller pause/list stay local (old behaviour).
         mock_queue_panel._toggle_pause()
         assert mock_queue_panel._is_playing is True
         assert mock_queue_panel._controller is None

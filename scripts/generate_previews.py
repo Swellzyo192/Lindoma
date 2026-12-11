@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Generate short audio previews for every voice in the community voice index.
 
-ШАГ B2 — preview pipeline for the voice catalog.
+Step B2 - preview pipeline for the voice catalog.
 
 Reads ``src/lindoma/voices/voice_index.json`` through ``load_voice_index()``,
 synthesises a ~3-5 second sample with the matching engine and writes it to
 ``previews/<voice_id>.wav`` as 16 kHz / 16-bit / mono WAV:
 
-* **piper** — downloads the local ONNX model with ``download_voice()`` (skipped
+* **piper** - downloads the local ONNX model with ``download_voice()`` (skipped
   when it is already cached) and synthesises with ``synthesize()``.
-* **edge** — streams the sample through ``edge_tts.Communicate()``.
+* **edge** - streams the sample through ``edge_tts.Communicate()``.
 
 Existing previews are skipped unless ``--force`` is given. Per-voice failures
 (missing model, network drop, decode error) are logged and never abort the run.

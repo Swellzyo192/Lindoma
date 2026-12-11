@@ -1,4 +1,4 @@
-"""Г1 regression — chat-carrying UI surfaces render external text literally.
+"""G1 regression - chat-carrying UI surfaces render external text literally.
 
 Every QLabel that can carry chat text (user names, messages), voice names or
 status lines is pinned to ``Qt.TextFormat.PlainText`` via
@@ -8,12 +8,12 @@ of being interpreted as markup. Tooltips have no ``setTextFormat``, so tooltip
 text goes through :func:`lindoma.ui.safe_text.tooltip` (``html.escape``).
 
 Surfaces covered:
-  * queue_panel  — QueueCard message/user/platform labels, QueuePanel status
-  * toast        — ToastWidget title + message labels
-  * voice_picker — VoiceCard name + language/engine/quality badges
-  * voice_catalog— VoiceCatalogCard name + status labels
-  * simple_mode  — status + recommendation labels
-  * main_window  — status bar label
+  * queue_panel  - QueueCard message/user/platform labels, QueuePanel status
+  * toast        - ToastWidget title + message labels
+  * voice_picker - VoiceCard name + language/engine/quality badges
+  * voice_catalog- VoiceCatalogCard name + status labels
+  * simple_mode  - status + recommendation labels
+  * main_window  - status bar label
 """
 
 from __future__ import annotations

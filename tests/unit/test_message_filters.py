@@ -1,4 +1,4 @@
-"""Message-hygiene filter tests (ШАГ A2).
+"""Message-hygiene filter tests (step A2).
 
 Headless and deterministic: each filter is exercised in isolation, the cooldown
 is driven by a fake clock, settings are read from / written to an explicit path,
@@ -186,7 +186,7 @@ def test_swear_multiple_words():
 
 def test_swear_word_with_regex_chars_is_literal():
     f, _ = make_filter(swear_words=["а.b"], swear_mode=SWEAR_MODE_REPLACE)
-    # "а.b" must match literally, not as a regex dot.
+# "a.b" must match literally, not as a regex dot.
     assert f.check("u", "а.b").text == "***"
     assert f.check("u", "аxb").action == "keep"
 
@@ -263,10 +263,10 @@ def test_save_preserves_other_keys(tmp_path):
         p,
     )
     data = json.loads(p.read_text(encoding="utf-8"))
-    # чужие ключи не тронуты
+    # foreign keys untouched
     assert data["output_device"] == "CABLE Input"
     assert data["theme"] == "dark"
-    # наши ключи записаны
+    # our keys written
     assert data["filters"]["cooldown_seconds"] == 7.5
     assert data["filters"]["link_mode"] == LINK_MODE_REPLACE
     assert data["filters"]["swear_words"] == ["крол"]

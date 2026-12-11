@@ -1,13 +1,13 @@
-"""Live filter probe (ШАГ A2): real controller + real filter, curated messages.
+"""Live filter probe (step A2): real controller + real filter, curated messages.
 
 Runs the real ``SimpleModeController`` against the real Twitch channel and
 injects a curated set of chat messages that trigger every message-hygiene
-filter. Prints the "отфильтровано (причина)" lines against the "озвучено"
+filter. Prints the ``filtered (reason)`` lines against the ``voiced``
 lines so it is visible exactly what is cut and why.
 
 Credentials are read from .env by the listener layer; nothing is hardcoded.
-Exit codes: 0 — every filter reason observed AND at least one message voiced;
-1 — otherwise.
+Exit codes: 0 - every filter reason observed AND at least one message voiced;
+1 - otherwise.
 """
 
 from __future__ import annotations
@@ -32,13 +32,13 @@ CHANNEL = "stalflamma"
 
 # (user, text) — curated so each filter fires at least once.
 CURATED: list[tuple[str, str]] = [
-    ("mush", "("),                              # нет букв/цифр
-    ("emoji", "😂😂"),                          # нет букв/цифр (эмодзи-онли)
-    ("linker", "смотри https://example.com ок"),  # ссылка (дефолт скип)
-    ("anna", "привет всем на стриме"),          # пройдёт все фильтры -> озвучено
-    ("anna", "ещё разок"),                      # тот же юзер в кулдауне -> кулдаун
-    ("swearer", "это крол тут"),                # мат (список задан ниже) -> скип
-    ("bob", "отличное сообщение, продолжай"),   # пройдёт все фильтры -> озвучено
+    ("mush", "("),                              # no letters/digits
+    ("emoji", "😂😂"),                          # no letters/digits (emoji only)
+    ("linker", "смотри https://example.com ок"),  # link (skipped by default)
+    ("anna", "привет всем на стриме"),          # passes all filters -> voiced
+    ("anna", "ещё разок"),                      # same user within cooldown -> cooldown
+    ("swearer", "это крол тут"),                # swear word (list defined below) -> skip
+    ("bob", "отличное сообщение, продолжай"),   # passes all filters -> voiced
 ]
 
 

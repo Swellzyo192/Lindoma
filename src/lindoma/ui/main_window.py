@@ -251,10 +251,10 @@ class MainWindow(QMainWindow):
         """Open the simple-mode window (voice dropdown + start/stop)."""
         if self._simple_window is None:
             self._simple_window = SimpleModeWindow(parent=self)
-            # Срез 1: привязываем контроллер простого режима к очереди,
-            # чтобы pause/resume/skip управляли реальным воркером.
-            # hasattr-страховка: в тестах queue_panel может быть упрощённым
-            # виджетом без set_controller — тогда привязка просто пропускается.
+            # Slice 1: bind the simple-mode controller to the queue,
+            # so pause/resume/skip drive the real worker.
+            # hasattr guard: in tests queue_panel may be a simplified
+            # widget without set_controller - then the binding is simply skipped.
             if hasattr(self.queue_panel, "set_controller"):
                 self.queue_panel.set_controller(self._simple_window.controller)
         self._simple_window.show()

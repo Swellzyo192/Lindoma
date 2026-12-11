@@ -67,7 +67,7 @@ class DownloadWorker(QThread):
                     tmp.unlink(missing_ok=True)
                     self.finished.emit(self.dest.name, False, "Отменено")
         except Exception as e:
-            # .part удалять при ЛЮБОЙ ошибке; частичный файл не публикуется.
+            # delete .part on ANY error; a partial file is never published.
             tmp.unlink(missing_ok=True)
             self.finished.emit(self.dest.name, False, str(e))
 
@@ -261,7 +261,7 @@ class LindomaApp(QMainWindow):
     def __init__(self, paths=None, user_paths=None):
         super().__init__()
         self.paths = paths
-        # Г2: the injected user-data paths object (portable or profile). Used for
+        # G2: the injected user-data paths object (portable or profile). Used for
         # the voice registry so every cache resolves under it.
         self._user_paths = user_paths
         self._main_window = None
@@ -296,7 +296,7 @@ class LindomaApp(QMainWindow):
         self._paths.cache_dir.mkdir(parents=True, exist_ok=True)
         self._paths.config_dir.mkdir(parents=True, exist_ok=True)
 
-        # Г2: the registry resolves its cache (and every engine cache) through the
+        # G2: the registry resolves its cache (and every engine cache) through the
         # injected user-data paths object, so --portable relocates them too.
         up = self._user_paths if self._user_paths is not None else UserDataPaths()
         up.ensure_dirs()

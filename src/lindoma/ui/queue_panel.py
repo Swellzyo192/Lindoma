@@ -126,8 +126,8 @@ class QueuePanel(QWidget):
         self._is_playing = False
         self._current_index = 0
         self._volume = 1.0
-        # SimpleModeController (срез 1): когда привязан, pause/resume/skip
-        # действуют на реального воркера, а список зеркалит его очередь.
+        # SimpleModeController (slice 1): when bound, pause/resume/skip
+        # act on the real worker, and the list mirrors its queue.
         self._controller = controller
         self._controller_timer = None
         self._controller_sig = None
@@ -251,11 +251,11 @@ class QueuePanel(QWidget):
             self._queue_list.addItem(item)
             self._queue_list.setItemWidget(item, card)
 
-    # -- Controller binding (срез 1) ----------------------------------------
+    # -- Controller binding (slice 1) ----------------------------------------
 
     def set_controller(self, controller):
-        """Привязать SimpleModeController: кнопки действуют на воркер,
-        список отображает его очередь ожидающих сообщений."""
+        """Bind a SimpleModeController: the buttons act on the worker,
+        the list shows its queue of pending messages."""
         self._controller = controller
         self._controller_sig = None
         self._start_controller_sync()
@@ -270,7 +270,7 @@ class QueuePanel(QWidget):
             self._controller_timer.start()
 
     def _sync_from_controller(self):
-        """Отразить очередь и состояние паузы контроллера в списке."""
+        """Mirror the controller queue and pause state into the list."""
         if self._controller is None:
             return
         pending = list(self._controller.pending_messages)
@@ -304,7 +304,7 @@ class QueuePanel(QWidget):
 
     def _skip_message(self):
         if self._controller is not None:
-            # Skip отбрасывает следующее в очереди воркера, не трогая текущее.
+            # Skip drops the next message in the worker queue, leaving the current one alone.
             self._controller.skip()
             self._sync_from_controller()
             return

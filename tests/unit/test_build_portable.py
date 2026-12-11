@@ -1,6 +1,6 @@
-"""v0.3.1 Г2 regression — the portable build and its launchers.
+"""v0.3.1 G2 regression - the portable build and its launchers.
 
-Pins the contract introduced by the bat/сборка substep:
+Pins the contract introduced by the bat/build substep:
 
 * the build aborts while the secret repo-root ``.env`` is present, so the
   Twitch token can never leak into the bundle or the artifacts;

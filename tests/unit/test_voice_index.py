@@ -1,4 +1,4 @@
-"""Tests for the community voice index (ШАГ B1).
+"""Tests for the community voice index (step B1).
 
 Covers the four groups required by the spec:
 - schema validation (every seed voice is valid against the JSON schema and the

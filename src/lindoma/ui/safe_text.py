@@ -24,7 +24,7 @@ def plain(label: QLabel) -> QLabel:
 
     Use at construction time so every later ``setText`` renders literally::
 
-        self._status_label = plain(QLabel("Готов"))
+        self._status_label = plain(QLabel("Ready"))
     """
     label.setTextFormat(Qt.TextFormat.PlainText)
     return label

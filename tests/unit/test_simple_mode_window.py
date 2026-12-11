@@ -1,9 +1,9 @@
-"""Simple-mode window smoke tests (ШАГ 6, расширено ШАГ 8).
+"""Simple-mode window smoke tests (step 6, extended in step 8).
 
 Skipped in CI when PyQt6 cannot import (module-level skip below).
 Covers: window creates, the step-8 widget set is present (five core widgets
-plus the recommendation line and «Калибровать» button), voice list populated
-with the curated set and the default selected, Старт/Стоп call the
+plus the recommendation line and the "Calibrate" button), voice list populated
+with the curated set and the default selected, Start/Stop call the
 controller, volume slider forwards to the controller, status bridge updates
 the status line, the recommendation line reflects the scanner, the calibrate
 button runs a calibration and updates the UI, close stops the controller.
@@ -176,7 +176,7 @@ class TestSimpleModeWindow:
 
     def test_platform_switch_enables_video_id_field(self, window):
         w = _widgets(window)
-        assert w["video_id"].isEnabled() is False  # Twitch по умолчанию
+        assert w["video_id"].isEnabled() is False  # Twitch by default
         w["platform"].setCurrentIndex(1)  # YouTube
         QApplication.processEvents()
         assert w["video_id"].isEnabled() is True
@@ -302,7 +302,7 @@ class TestSimpleModeWindow:
         window.close()
         controller.stop.assert_called_once_with()
 
-    # -- per-voice tuning (срез 1) --
+    # -- per-voice tuning (slice 1) --
 
     def test_voice_tuning_sliders_have_expected_ranges(self, window):
         w = _widgets(window)

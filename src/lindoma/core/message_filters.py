@@ -1,4 +1,4 @@
-"""Chat-message hygiene filters (ШАГ A2).
+"""Chat-message hygiene filters (step A2).
 
 Filters run in the controller BEFORE a message is enqueued, so junk and spam
 never reach the TTS queue. All settings live in ``~/.config/lindoma/settings.json``
@@ -6,13 +6,13 @@ under the ``filters`` key (merged; other keys are preserved).
 
 Filters, applied in order:
 
-1. **no-alphanumeric** — skip messages with no letters/digits (``(``, emoji-only,
+1. **no-alphanumeric** - skip messages with no letters/digits (``(``, emoji-only,
    punctuation-only).
-2. **links** — skip (default) or replace each URL with the word «ссылка».
-3. **per-user cooldown** — skip repeat messages from the same user that arrive
+2. **links** - skip (default) or replace each URL with the word ``link``.
+3. **per-user cooldown** - skip repeat messages from the same user that arrive
    within the cooldown window (default 5 s). The window is measured from the
    last *accepted* message, so ignored repeats do not push it forward.
-4. **swear** — configurable word list (default empty = nothing blocked);
+4. **swear** - configurable word list (default empty = nothing blocked);
    skip or replace each hit with ``***``.
 
 Everything is headless and injectable: :class:`MessageFilter` takes a ``clock``
@@ -63,7 +63,7 @@ class FilterDecision:
 
     action: str  # "keep" | "skip"
     text: str  # text to enqueue (possibly replaced); "" when skipped
-    reason: str  # human-readable why (for the «отфильтровано (причина)» log)
+    reason: str  # human-readable why (for the "filtered (reason)" log)
 
 
 # -- settings storage (merge; other keys preserved) -------------------------
@@ -167,7 +167,7 @@ class MessageFilter:
         if not any(ch.isalnum() for ch in text):
             return FilterDecision("skip", "", "нет букв/цифр")
 
-        # 2. links — skip, or replace each URL with «ссылка».
+        # 2. links - skip, or replace each URL with the word "link".
         if _URL_RE.search(text):
             if s.link_mode == LINK_MODE_REPLACE:
                 text = _URL_RE.sub(LINK_REPLACEMENT, text)

@@ -1,6 +1,6 @@
-"""Г2 regression: the user-data paths object is the single source of truth.
+"""G2 regression: the user-data paths object is the single source of truth.
 
-Before Г2, ten modules each hard-coded their own ``Path.home()`` location, so
+Before G2, ten modules each hard-coded their own ``Path.home()`` location, so
 ``--portable <root>`` relocated nothing but the bundle. These tests pin the
 contract of :class:`lindoma.user_paths.UserDataPaths`:
 
@@ -25,7 +25,7 @@ from lindoma.user_paths import UserDataPaths
 
 class TestPortableMode:
     def test_every_path_is_under_root(self, tmp_path):
-        root = tmp_path / "Lindoma Portable"  # spaces on purpose (Г2 regression)
+        root = tmp_path / "Lindoma Portable"  # spaces on purpose (G2 regression)
         up = UserDataPaths(root=root, portable=True)
 
         paths = [

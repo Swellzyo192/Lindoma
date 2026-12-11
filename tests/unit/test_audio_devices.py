@@ -1,6 +1,6 @@
-"""Headless tests for lindoma.core.audio_devices (ШАГ A1).
+"""Headless tests for lindoma.core.audio_devices (step A1).
 
-Fake devices via an injected ``query`` callable and a tmp settings path — no
+Fake devices via an injected ``query`` callable and a tmp settings path - no
 sounddevice backend, no network, no Qt. Covers: output filtering, default
 marking, save/load round-trip, key preservation, and device resolution with
 fallback when a saved device disappears.
@@ -237,11 +237,11 @@ def _fake_sounddevice(monkeypatch, fail_devices=()):
     return opened
 
 
-# --- ШАГ 10: the four spec-named audio-routing tests ------------------------
+# --- Step 10: the four spec-named audio-routing tests ------------------------
 
 
 class TestStep10AudioRouting:
-    """The four tests required by ШАГ 10 (TTS routing to OBS)."""
+    """The four tests required by step 10 (TTS routing to OBS)."""
 
     def test_list_output_devices(self):
         # list_output_devices returns the output-capable devices from the query.

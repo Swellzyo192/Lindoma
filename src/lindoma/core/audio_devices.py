@@ -62,7 +62,7 @@ def _import_sounddevice():
 
 
 #: Name fragments that mark a Windows pseudo-device rather than real hardware.
-#: The localized Sound Mapper shows up as «Переназначение звуковых устр. -
+#: The localized Sound Mapper shows up as <<Sound device remapping -
 #: Output» (full or abbreviated); the English build uses "Sound Mapper".
 #: These mirror the whole OS but are not physical endpoints, so they are
 #: hidden from the device dropdown.
@@ -144,7 +144,7 @@ def list_output_devices(
 
     ``query`` defaults to ``sounddevice.query_devices`` and may be replaced
     with a fake returning the same list-of-dicts shape. If sounddevice is
-    missing/unusable or the query raises, an empty list is returned — callers
+    missing/unusable or the query raises, an empty list is returned - callers
     then treat the selection as unverifiable and fall back to the default.
 
     The sounddevice backend is only touched to fill in the *defaults* for
@@ -154,10 +154,10 @@ def list_output_devices(
     a host-API index to its name and can be injected the same way; otherwise
     it is read from ``sounddevice.query_hostapis()``.
 
-    Pseudo-devices (the Windows Sound Mapper / «Переназначение звуковых
-    устр.») are dropped, and one physical device enumerated under several
-    host APIs is collapsed to a single entry preferring the WASAPI endpoint
-    (see :func:`_dedup_by_name`).
+    Pseudo-devices (the Windows Sound Mapper / the localized
+    ``Sound device remapping`` entry) are dropped, and one physical device
+    enumerated under several host APIs is collapsed to a single entry
+    preferring the WASAPI endpoint (see :func:`_dedup_by_name`).
     """
     if query is None or default_output is None:
         sd = _import_sounddevice()

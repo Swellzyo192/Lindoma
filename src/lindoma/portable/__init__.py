@@ -400,7 +400,7 @@ class PortableAPIServer:
 
     def __init__(self, paths: LindomaPaths, user_paths=None):
         self.paths = paths
-        # Г2: the injected user-data paths object (portable or profile). Used for
+        # G2: the injected user-data paths object (portable or profile). Used for
         # the voice registry so every cache resolves under it.
         self._user_paths = user_paths
         self.settings = LindomaSettings.load(paths.config_file)

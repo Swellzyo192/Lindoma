@@ -1,6 +1,6 @@
-"""SimpleModeController headless tests (ШАГ 6).
+"""SimpleModeController headless tests (step 6).
 
-Fake engines, fake listener, recording player — no Qt, no network, no audio.
+Fake engines, fake listener, recording player - no Qt, no network, no audio.
 Covers: start/stop, FIFO order, volume passthrough, Piper fallback on network
 error, re-probed fallback, consecutive-failure stop, max_messages auto-stop,
 reconnect, fatal connect errors, handler clamping/drop-oldest, curated voices.
@@ -89,7 +89,7 @@ class FakeListener:
         self._listener = None
         self._loop = None
         self._disconnected = asyncio.Event()
-        self.fatal_disconnect_reason: str | None = None  # Г5: mid-stream fatal cause
+        self.fatal_disconnect_reason: str | None = None  # G5: mid-stream fatal cause
 
     def set_event_listener(self, listener) -> None:
         self._listener = listener
@@ -131,7 +131,7 @@ class FakeListener:
             self._disconnected.set()
 
     def revoke(self, reason: str) -> None:
-        """Г5: simulate a mid-stream fatal disconnect (expired token)."""
+# the snapshot is a copy; the controller must not change
         self.fatal_disconnect_reason = reason
         self.drop()
 
@@ -191,7 +191,7 @@ def make_controller(**kwargs) -> tuple[SimpleModeController, list, list]:
     return controller, played, statuses
 
 
-# --- Curated voice list contract (п.2) --------------------------------------
+# --- Curated voice list contract (item 2) -----------------------------------
 
 
 class TestBuildListener:
@@ -247,7 +247,7 @@ class TestCuratedVoices:
         assert resolve_engine_name("some-unknown-voice") == "piper"
 
 
-# --- synthesize_with_fallback (модульная функция) ----------------------------
+# --- synthesize_with_fallback (module-level function) ------------------------
 
 
 class TestSynthesizeWithFallback:
@@ -315,7 +315,7 @@ class TestControllerLifecycle:
         texts = [text for text, _ in statuses]
         assert "stopped" in kinds
         assert any("Остановлено" in t for t in texts)
-        # п.3: ensure_voice status around the load
+        # item 3: ensure_voice status around the load
         assert any("Загрузка голоса" in t for t in texts)
         assert any("Голос готов" in t for t in texts)
 
@@ -421,7 +421,7 @@ class TestControllerLifecycle:
         assert any("Готово: озвучено 2" in t for t, _ in statuses)
 
 
-# --- Controller: fallback (п.2: Piper при сетевой ошибке) --------------------
+# --- Controller: fallback (item 2: Piper on network error) -------------------
 
 
 class TestControllerFallback:
@@ -446,7 +446,7 @@ class TestControllerFallback:
         assert any("fallback" in t for t, _ in statuses)
 
     def test_fallback_is_reprobed_each_message(self):
-        # Г4: the fallback is no longer sticky. Edge fails on the FIRST message
+        # G4: the fallback is no longer sticky. Edge fails on the FIRST message
         # only, then recovers; the worker must re-probe Edge on the second message
         # instead of staying stuck on Piper.
         edge = FakeEngine(fail_times=1)
@@ -468,7 +468,7 @@ class TestControllerFallback:
         assert edge.speak_calls == [("второе", EDGE_VOICE)]
 
     def test_consecutive_synthesis_failures_stop_controller(self):
-        # Г4: N consecutive synthesis failures (both engines down) stop the
+        # G4: N consecutive synthesis failures (both engines down) stop the
         # stream; the failure counter — not a single error — is the stop condition.
         edge = FakeEngine(fail_with=OSError("net down"))
         piper = FakeEngine(fail_with=OSError("piper down"))
@@ -520,7 +520,7 @@ class TestControllerReconnect:
         assert any("Ошибка" in t for t, _ in statuses)
 
     def test_mid_stream_revocation_stops_without_reconnect(self):
-        # Г5: a mid-stream subscription revocation (expired token) must stop
+        # G5: a mid-stream subscription revocation (expired token) must stop
         # the stream with a clear fatal status, not reconnect into a 401 loop.
         controller, _, statuses = make_controller()
         controller.start("chan", DEFAULT_VOICE)
@@ -533,7 +533,7 @@ class TestControllerReconnect:
         assert any("отозвана" in t for t, _ in statuses)
 
     def test_player_failure_stops_controller(self):
-        # Г4: a single playback error only skips that message; the stream stops
+        # G4: a single playback error only skips that message; the stream stops
         # after MAX_CONSECUTIVE_FAILURES consecutive playback errors.
         statuses: list = []
         holder: list = []
@@ -566,7 +566,7 @@ class TestControllerReconnect:
         assert any("Сбоев подряд: 3 из 3" in t for t, _ in statuses)
 
     def test_single_playback_failure_skips_message_and_continues(self):
-        # Г4: one playback error skips that message; the stream keeps going and
+        # G4: one playback error skips that message; the stream keeps going and
         # the next message is still played.
         statuses: list = []
         holder: list = []
@@ -607,7 +607,7 @@ class TestControllerReconnect:
         controller.stop()
 
 
-# --- Handler: clamp + drop-oldest (семантика слайса) --------------------------
+# --- Handler: clamp + drop-oldest (slice semantics) -------------------------
 
 
 class TestHandler:
@@ -653,12 +653,12 @@ class TestHandler:
 
         push("первое")
         push("второе")
-        push("третье")  # queue full -> oldest ("первое") dropped
+        push("третье")  # queue full -> oldest ("first") dropped
         items = [queue.get_nowait()[1] for _ in range(queue.qsize())]
         assert items == ["второе", "третье"]
 
 
-# --- Handler: message-hygiene filters (ШАГ A2) -------------------------------
+# --- Handler: message-hygiene filters (step A2) -----------------------------
 
 
 class _HandlerClock:
@@ -756,7 +756,7 @@ class TestHandlerFilters:
         assert queue.qsize() == 1
 
     def test_filter_runs_before_clamp_truncation_kept(self):
-        # clamp до 200 остаётся: длинный текст режется, фильтры его не видят целиком.
+        # the clamp at 200 holds: long text is cut, filters never see all of it.
         controller, _, statuses = make_controller(
             max_text=10,
             filter_settings=FilterSettings(swear_words=["крол"], swear_mode="skip"),
@@ -764,13 +764,13 @@ class TestHandlerFilters:
         )
         queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
         handler = controller._make_handler(queue)
-        # «крол» попадает в первые 10 символов -> отфильтровано.
+# "krol" lands in the first 10 chars -> filtered out.
         handler(_msg("u", "крол " + "х" * 50))
         assert queue.empty()
         assert any("отфильтровано" in t and "мат" in t for t, _ in statuses)
 
 
-# --- Output-device routing (ШАГ A1) -----------------------------------------
+# --- Output-device routing (step A1) ----------------------------------------
 
 
 def _device_controller(played, statuses=None, devices=None, **kwargs):
@@ -923,7 +923,7 @@ class TestPlayWavDevice:
         assert opened[0][0] is None, "без device -> None"
 
 
-# --- срез 1: реальная очередь — pause/resume/skip/clear + видимость ----------
+# --- slice 1: real queue - pause/resume/skip/clear + visibility -------------
 
 
 class _BlockingPlayer:
@@ -984,7 +984,7 @@ def _pending_texts(controller) -> list[str]:
 
 
 class TestQueuePauseResumeSkip:
-    """pause/resume/skip/clear drive the worker BETWEEN messages (не no-op)."""
+    """pause/resume/skip/clear drive the worker BETWEEN messages (not a no-op)."""
 
     def test_pause_holds_worker_between_messages(self):
         controller, player, _ = make_blocking_controller()
@@ -998,7 +998,7 @@ class TestQueuePauseResumeSkip:
         listener.push("u3", "три")
         assert wait_for(lambda: "два" in _pending_texts(controller))
         assert wait_for(lambda: "три" in _pending_texts(controller))
-        player.release()  # «одно» доигрывает; воркер берёт «два» и встаёт на паузу
+        player.release()  # "one" finishes playing; the worker takes "two" and pauses
         assert wait_for(lambda: "одно" not in _pending_texts(controller))
         time.sleep(0.3)
         assert player.played == ["одно"], "пауза не удержала воркер между сообщениями"
@@ -1032,7 +1032,7 @@ class TestQueuePauseResumeSkip:
         listener.push("u2", "два")
         assert wait_for(lambda: "два" in _pending_texts(controller))
         controller.skip()
-        player.release()  # «одно» доигрывает; «два» снимается со очереди(skip)
+        player.release()  # "one" finishes playing; "two" is removed from the queue (skip)
         assert wait_for(lambda: any("пропущено" in t for t, _ in statuses), timeout=8.0)
         time.sleep(0.3)
         controller.stop()
@@ -1043,7 +1043,7 @@ class TestQueuePauseResumeSkip:
         controller, player, statuses = make_blocking_controller()
         controller.start("chan", DEFAULT_VOICE)
         listener = wait_listener(controller)
-        controller.skip()  # нажато при пустой очереди
+        controller.skip()  # pressed on an empty queue
         listener.push("u1", "одно")
         assert wait_for(lambda: any("пропущено" in t for t, _ in statuses), timeout=8.0)
         time.sleep(0.3)
@@ -1062,7 +1062,7 @@ class TestQueuePauseResumeSkip:
         assert wait_for(lambda: "три" in _pending_texts(controller))
         controller.clear()
         assert wait_for(lambda: len(controller.pending_messages) == 0)
-        player.release()  # «одно» доигрывает; «два»/«три» уже сброшены
+        player.release()  # "one" finishes playing; "two"/"three" were already cleared
         time.sleep(0.3)
         controller.stop()
         assert player.played == ["одно"], "clear должен оставить только текущее сообщение"
@@ -1082,18 +1082,18 @@ class TestQueuePauseResumeSkip:
             ("u1", "одно", "twitch"),
             ("u2", "два", "twitch"),
         ]
-        snap.clear()  # снимок — копия; контроллер не должен измениться
+        snap.clear()  # the snapshot is a copy; the controller must not change
         assert len(controller.pending_messages) == 2
         controller.resume()
         assert wait_for(lambda: len(player.played) >= 2, timeout=8.0)
         controller.stop()
 
 
-# --- срез 1: per-voice громкость/скорость -------------------------------------
+# --- slice 1: per-voice volume/speed -----------------------------------------
 
 
 class TestPerVoiceSettings:
-    """Громкость и скорость на голос: персист в settings.json + применение."""
+    """Per-voice volume and speed: persist in settings.json + apply."""
 
     def test_tuning_roundtrip_through_controller(self, tmp_path, monkeypatch):
         from lindoma.core import voice_settings
@@ -1106,7 +1106,7 @@ class TestPerVoiceSettings:
         loaded = controller.voice_tuning("voice-a")
         assert loaded.volume == pytest.approx(0.7)
         assert loaded.speed == pytest.approx(1.3)
-        # Другой голос — дефолты, чужая настройка не «протекла».
+        # Another voice - defaults; the foreign setting did not leak over.
         assert controller.voice_tuning("voice-b") == VoiceTuning()
 
     def test_per_voice_volume_reaches_player(self, tmp_path, monkeypatch):
@@ -1121,7 +1121,7 @@ class TestPerVoiceSettings:
         listener.push("u", "тише")
         assert wait_for(lambda: len(played) >= 1)
         controller.stop()
-        # Мастер-громкость 1.0 × per-voice 0.5 = 0.5 доходит до плеера.
+        # Master volume 1.0 x per-voice 0.5 = 0.5 reaches the player.
         assert played[0][2] == pytest.approx(0.5)
 
     def test_per_voice_speed_reaches_engine(self, tmp_path, monkeypatch):

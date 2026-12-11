@@ -1,4 +1,4 @@
-"""Offline tests for scripts/generate_previews.py (ШАГ B2).
+"""Offline tests for scripts/generate_previews.py (step B2).
 
 No network, no real models: the engine seams (download_voice / synthesize /
 edge_tts.Communicate) are patched, and WAV fixtures are generated with soundfile.

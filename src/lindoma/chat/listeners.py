@@ -66,9 +66,9 @@ class BaseChatListener(ABC):
 
 
 def _twitch_connect_error(exc: BaseException) -> RuntimeError | None:
-    """Г5: classify a Twitch connect error into fatal vs. transient.
+    """G5: classify a Twitch connect error into fatal vs. transient.
 
-    Returns a ``RuntimeError`` (fatal — the supervisor must NOT reconnect) for
+    Returns a ``RuntimeError`` (fatal - the supervisor must NOT reconnect) for
     auth/permission/config failures, or ``None`` for transient errors (network
     timeout/DNS/refused, HTTP 5xx) that the supervisor should retry with
     backoff. twitchio raises ``HTTPException`` (carrying ``.status``) for any
@@ -110,7 +110,7 @@ class TwitchListener(BaseChatListener):
         self._listener = ChatEventListener()
         self._connected = False
         self._disconnected: asyncio.Event | None = None
-        self._fatal_disconnect_reason: str | None = None  # Г5: mid-stream fatal cause
+        self._fatal_disconnect_reason: str | None = None  # G5: mid-stream fatal cause
 
     @property
     def connected(self) -> bool:
@@ -118,7 +118,7 @@ class TwitchListener(BaseChatListener):
 
     @property
     def fatal_disconnect_reason(self) -> str | None:
-        """Г5: set when a mid-stream subscription revocation (expired token)
+        """G5: set when a mid-stream subscription revocation (expired token)
         forces a fatal disconnect; the supervisor stops instead of reconnecting."""
         return self._fatal_disconnect_reason
 
@@ -151,7 +151,7 @@ class TwitchListener(BaseChatListener):
         client_id, access_token = self._resolve_credentials()
 
         self._channel = channel.lower().lstrip("#")
-        self._fatal_disconnect_reason = None  # Г5: fresh connect, no stale fatal reason
+        self._fatal_disconnect_reason = None  # G5: fresh connect, no stale fatal reason
         self._disconnected = asyncio.Event()
         self._client = twitchio.Client(client_id=client_id)
         # User access token is installed as the client's app token; login()
@@ -219,7 +219,7 @@ class TwitchListener(BaseChatListener):
 
         @self._client.listen()
         async def event_subscription_revoked(_event):
-            # Г5: for our single chat subscription Twitch signals an expired
+            # G5: for our single chat subscription Twitch signals an expired
             # token mid-stream as a subscription revocation (the lib then closes
             # the websocket because no subscriptions remain). Surface it as a
             # fatal disconnect so the supervisor stops with a clear status

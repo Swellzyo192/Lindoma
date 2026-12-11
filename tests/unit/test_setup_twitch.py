@@ -122,7 +122,7 @@ def test_merge_empty_existing_value_replaced_without_confirm(mod):
 
     text, _, _ = mod.merge_env_text(existing, {key: "cid"}, confirm=confirm)
     assert f"{key}=cid" in text
-    assert calls == []  # пустое старое значение не требует вопроса
+    assert calls == []  # an empty old value needs no prompt
 
 
 def test_merge_identical_value_no_confirm(mod):

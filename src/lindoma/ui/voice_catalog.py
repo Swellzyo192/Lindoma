@@ -1,6 +1,6 @@
-"""VoiceCatalogWindow — LM Studio-style voice catalog (ШАГ 8).
+"""VoiceCatalogWindow - LM Studio-style voice catalog (step 8).
 
-A separate window opened from the main window's «Каталог голосов» button. It
+A separate window opened from the main window's "Voice catalog" button. It
 lists every voice from ``voice_index.json`` (Piper + Edge) as a grid of cards,
 each with name, flags (language / engine / gender / quality), a Preview button,
 a Download button (Piper) or a Cloud badge (Edge), an installed indicator and
@@ -9,8 +9,8 @@ the model size. Filters on top: name search, engine, language, gender, quality.
 Preview plays a short standard phrase (cached under
 ``~/.cache/lindoma/previews/{voice_id}.wav``); Download streams the Piper model
 into ``~/.cache/lindoma/piper/`` with a live progress bar. After a successful
-download the card flips to ✅ and a module-level ``voice_installed`` signal lets
-any open simple-mode window refresh its voice dropdown automatically.
+download the card flips to a check mark and a module-level ``voice_installed``
+signal lets any open simple-mode window refresh its voice dropdown automatically.
 """
 
 from __future__ import annotations

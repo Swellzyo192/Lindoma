@@ -1,4 +1,4 @@
-"""Hardware profiler — scans system and recommends TTS engines.
+"""Hardware profiler - scans system and recommends TTS engines.
 
 Step 8: the profiler MEASURES instead of guessing. :func:`calibrate`
 synthesises a fixed test phrase through each engine and records the real
@@ -7,7 +7,7 @@ wall-time / RTF, peak RSS (psutil) and latency, persisting them to
 the default engine from those measurements (Piper when its RTF is acceptable,
 otherwise Edge) and returns the choice with a justification. The fabricated
 engine-load numbers that used to live in ``get_engine_recommendations()``
-("0% CPU", "1-3% CPU", "1500+ голосов", "178 голосов", "8GB+ RAM", "54 голоса")
+("0% CPU", "1-3% CPU", "1500+ voices", "178 voices", "8GB+ RAM", "54 voices")
 are gone; reasons are either neutral or cite the real calibration figures.
 """
 

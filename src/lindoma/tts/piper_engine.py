@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 
 # Real Piper voices (rhasspy/piper-voices on HuggingFace, medium/high quality).
 # voice_id is the canonical download name accepted by piper_tts.download_voices.
-# download_size_mb — реальный размер .onnx (HTTP content-length из HF API,
-# замер 2026-12-06; MB = bytes / 1e6, один знак после запятой).
+# download_size_mb - the real .onnx size (HTTP content-length from the HF API,
+# measured 2026-12-06; MB = bytes / 1e6, one decimal place).
 # Format: (voice_id, name, language, language_name, quality, gender, accent, download_size_mb)
 PIPER_VOICES = [
     # Russian
@@ -184,10 +184,10 @@ class PiperEngine(BaseEngine):
             try:
                 voice = PiperVoice.load(model_path, config_path)
             except Exception as exc:
-                # Г3-lite: инициализация модели упала → .onnx повреждён. Удаляем
-                # ТОЛЬКО однозначно идентифицированную повреждённую модель+конфиг
-                # и повторяем загрузку один раз. Ошибка текста/звука позже модель
-                # не трогает.
+                # G3-lite: model initialisation failed -> .onnx is corrupt. Delete
+                # ONLY the unambiguously identified corrupt model+config
+                # and retry the download once. A text/audio error later does
+                # not touch the model.
                 logger.warning(
                     "Piper model init failed for %s, deleting corrupt model and retrying once: %s",
                     voice_id, exc,

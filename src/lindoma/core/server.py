@@ -46,7 +46,7 @@ from lindoma.tts import (
 
 
 # ============================================
-# Origin / Host guard (Г6 / M1)
+# Origin / Host guard (G6 / M1)
 # ============================================
 
 # Methods that mutate server state; a present Origin must be trusted for these.
@@ -260,7 +260,7 @@ class APIServer:
             description="HTTP API for TTS chat reader — OBS/Stream Deck ready.",
         )
 
-        # ─── Origin / Host guard (Г6 / M1) ──────────────────────
+        # --- Origin / Host guard (G6 / M1) ----------------------
         self._allowed_hosts = set(allowed_hosts or [])
         self._local_ips = _local_ip_addresses()
         self._setup_security_middleware()
@@ -307,7 +307,7 @@ class APIServer:
         logger.info("Stream Deck action handler initialized")
 
     def _setup_security_middleware(self):
-        """Register the Origin/Host guard (Г6 / M1).
+        """Register the Origin/Host guard (G6 / M1).
 
         Security model
         --------------
@@ -325,7 +325,7 @@ class APIServer:
           so they are subject only to the Host allowlist.
 
         NOTE (0.0.0.0 mode): the server is NOT intended for untrusted networks
-        and is NOT authenticated — any local client that passes the Host
+        and is NOT authenticated - any local client that passes the Host
         allowlist can drive it. A real auth token is deferred to v0.3.2.
         """
         allowed = self._allowed_hosts | _DEFAULT_ALLOWED_HOSTS

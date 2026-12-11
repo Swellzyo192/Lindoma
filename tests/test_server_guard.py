@@ -1,4 +1,4 @@
-"""Г6 / M1 — Origin/Host allowlist guard regression tests.
+"""G6 / M1 - Origin/Host allowlist guard regression tests.
 
 Covers the plan's regression set:
   - Origin with a non-standard port            -> 4xx

@@ -1,14 +1,14 @@
-"""ШАГ 2 — вертикальный срез: Piper TTS → WAV-байты → звук.
+"""Step 2 - vertical slice: Piper TTS -> WAV bytes -> sound.
 
-Запуск из корня репозитория:
+Run from the repo root:
 
     python scripts/test_vertical_slice.py
 
-Скрипт:
-1. Инициализирует ``PiperEngine``.
-2. Скачивает (при необходимости) модель выбранного русского голоса.
-3. Синтезирует фразу и проверяет, что результат — корректный WAV.
-4. Сохраняет WAV во временный файл и воспроизводит его через sounddevice.
+Script:
+1. Initialises ``PiperEngine``.
+2. Downloads the model for the selected Russian voice (if needed).
+3. Synthesises a phrase and checks the result is a valid WAV.
+4. Saves the WAV to a temp file and plays it through sounddevice.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import time
 import wave
 from pathlib import Path
 
-# Позволять запускать скрипт из checkout без установки пакета.
+# Allow running the script from a checkout without installing the package.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from lindoma.tts.piper_engine import PiperEngine  # noqa: E402
@@ -29,7 +29,7 @@ TEST_TEXT = "Привет, это тест вертикального среза
 
 
 def pick_voice(engine: PiperEngine) -> str:
-    """Выбрать голос: локальный русский, иначе первый русский из каталога."""
+    """Pick a voice: a local Russian one, else the first Russian in the catalog."""
     voices = engine.list_voices()
     local_ru = [v for v in voices if v.language == "ru" and v.is_local]
     if local_ru:
@@ -60,7 +60,7 @@ def main() -> int:
     elapsed = time.perf_counter() - started
     print(f"Синтез завершён за {elapsed:.2f} сек ({len(wav_bytes)} байт WAV)")
 
-    # Проверка: результат — валидный WAV-контейнер.
+    # Check: the result is a valid WAV container.
     with wave.open(io.BytesIO(wav_bytes)) as wav:
         duration = wav.getnframes() / wav.getframerate()
         print(
@@ -81,7 +81,7 @@ def main() -> int:
         sd.play(data, sample_rate)
         sd.wait()
         print("Воспроизведение завершено успешно.")
-    except Exception as exc:  # noqa: BLE001 — нет аудиоустройства и т.п.
+    except Exception as exc:  # noqa: BLE001 - no audio device, etc.
         print(f"Воспроизведение недоступно: {exc}")
         print(f"WAV-файл сохранён для прослушивания: {out_path}")
         print("Вертикальный срез ПРОВАЛЕН: синтез есть, но звук недоступен (exit 2).")

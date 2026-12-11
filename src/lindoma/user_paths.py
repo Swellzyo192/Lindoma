@@ -1,24 +1,24 @@
 """Single source of truth for Lindoma *user-data* paths.
 
-Every module that reads or writes user data — settings, calibration, the voice
+Every module that reads or writes user data - settings, calibration, the voice
 index, Piper/Kokoro/Edge model caches, preview WAVs, logs and the ``.env``
-secret — resolves its location through a :class:`UserDataPaths` instance
-instead of calling ``Path.home()`` directly. That is the whole point of Г2:
+secret - resolves its location through a :class:`UserDataPaths` instance
+instead of calling ``Path.home()`` directly. That is the whole point of G2:
 before it, ten different modules each hard-coded their own ``Path.home()``
 location, so ``--portable <root>`` relocated nothing but the bundle.
 
 Two modes:
 
-* **profile** (default, no ``--portable``) — the historical layout, unchanged:
+* **profile** (default, no ``--portable``) - the historical layout, unchanged:
   config under ``~/.config/lindoma``, caches under ``~/.cache/lindoma``. A
   normal launch keeps writing to the user profile exactly as before.
-* **portable** (``--portable <root>``) — ALL user data lives under ``<root>``:
+* **portable** (``--portable <root>``) - ALL user data lives under ``<root>``:
   ``<root>/config``, ``<root>/cache``, ``<root>/logs`` and ``<root>/.env``.
 
 The object is created **once** (in :func:`lindoma.cli.main`) and injected into
 the components that need it, so a single flag relocates the whole application.
-It is deliberately dependency-free (only :mod:`pathlib`) so every layer — core,
-tts, voices, hardware, ui — can import it without cycles.
+It is deliberately dependency-free (only :mod:`pathlib`) so every layer - core,
+tts, voices, hardware, ui - can import it without cycles.
 """
 
 from __future__ import annotations

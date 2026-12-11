@@ -22,7 +22,7 @@ KickListener = _m.KickListener
 
 
 class _FakeHTTPError(Exception):
-    """Г5: stand-in for twitchio.exceptions.HTTPException — carries ``.status``
+    """G5: stand-in for twitchio.exceptions.HTTPException - carries ``.status``
     so :func:`_twitch_connect_error` can classify it without a live twitchio."""
 
     def __init__(self, status: int):
@@ -144,7 +144,7 @@ class TestTwitchListener:
         assert l._connected is False
         mock_client.close.assert_called_once()
 
-    # --- Г5: connect-error classification + mid-stream revocation ---
+    # --- G5: connect-error classification + mid-stream revocation ---
 
     def _patch_twitchio(self, monkeypatch, mock_client):
         """Install a fake twitchio whose Client() returns mock_client."""

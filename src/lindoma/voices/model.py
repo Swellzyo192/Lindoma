@@ -76,7 +76,7 @@ class Voice:
     name: str                         # display name
     source: VoiceSource               # which engine provides this voice
     language: str                     # ISO 639-1 (en, ru, fr...)
-    language_name: str                # "English", "Русский"...
+    language_name: str                # "English", "Russian"...
     quality: VoiceQuality             # quality tier
     gender: Optional[VoiceGender] = None
     accent: Optional[str] = None      # regional accent (us, gb, ru...)

@@ -1,4 +1,4 @@
-"""Tests for ``lindoma.ui.voice_catalog`` (ШАГ 8 — каталог голосов).
+"""Tests for ``lindoma.ui.voice_catalog`` (step 8 - voice catalog).
 
 Covers the catalog model helpers, the per-voice card (badges, preview caching,
 download state transitions) and the filterable grid window. Engines and the
@@ -297,7 +297,7 @@ class TestVoiceCatalogWindow:
         assert all(c.voice.engine == "edge" for c in window.cards())
 
     def test_language_filter(self, window):
-        # Language combo: index 0 = "все", 1.. = sorted languages [en, ru]
+        # Language combo: index 0 = "all", 1.. = sorted languages [en, ru]
         idx = window._language_combo.findData("ru")
         window._language_combo.setCurrentIndex(idx)
         assert window.card_count() == 2
@@ -325,7 +325,7 @@ class TestVoiceCatalogWindow:
     def test_reset_filter_restores_all(self, window):
         window._engine_combo.setCurrentIndex(1)
         assert window.card_count() == 2
-        window._engine_combo.setCurrentIndex(0)  # "все"
+        window._engine_combo.setCurrentIndex(0)  # "all"
         assert window.card_count() == 4
 
 
@@ -463,7 +463,7 @@ class TestMainWindowSimpleMode:
         main_window._simple_window.close()
 
     def test_open_simple_mode_binds_controller_to_queue_panel(self, main_window, monkeypatch):
-        """Срез 1: opening simple mode wires its controller into the queue panel."""
+        """Slice 1: opening simple mode wires its controller into the queue panel."""
         from lindoma.ui import simple_mode as sm
         monkeypatch.setattr(sm, "SimpleModeController", lambda *a, **k: MagicMock())
         recorder = MagicMock()
