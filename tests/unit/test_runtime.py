@@ -89,6 +89,7 @@ class FakeListener:
         self._listener = None
         self._loop = None
         self._disconnected = asyncio.Event()
+        self.fatal_disconnect_reason: str | None = None  # Г5: mid-stream fatal cause
 
     def set_event_listener(self, listener) -> None:
         self._listener = listener
@@ -128,6 +129,11 @@ class FakeListener:
             loop.call_soon_threadsafe(self._disconnected.set)
         else:
             self._disconnected.set()
+
+    def revoke(self, reason: str) -> None:
+        """Г5: simulate a mid-stream fatal disconnect (expired token)."""
+        self.fatal_disconnect_reason = reason
+        self.drop()
 
 
 def wait_for(predicate, timeout: float = 5.0, interval: float = 0.01) -> bool:
@@ -512,6 +518,19 @@ class TestControllerReconnect:
         assert wait_for(lambda: controller.running is False, timeout=8.0)
         assert isinstance(controller.error, RuntimeError)
         assert any("Ошибка" in t for t, _ in statuses)
+
+    def test_mid_stream_revocation_stops_without_reconnect(self):
+        # Г5: a mid-stream subscription revocation (expired token) must stop
+        # the stream with a clear fatal status, not reconnect into a 401 loop.
+        controller, _, statuses = make_controller()
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        assert wait_for(lambda: listener._loop is not None)  # connect fully done
+        listener.revoke("Подписка на чат отозвана — вероятно, истёк токен")
+        assert wait_for(lambda: controller.running is False, timeout=8.0)
+        assert listener.connect_attempts == 1  # no reconnect after revocation
+        assert isinstance(controller.error, RuntimeError)
+        assert any("отозвана" in t for t, _ in statuses)
 
     def test_player_failure_stops_controller(self):
         # Г4: a single playback error only skips that message; the stream stops

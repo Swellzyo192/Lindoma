@@ -873,6 +873,12 @@ class SimpleModeController:
             stopped.cancel()
             if stop.is_set():
                 break
+            # Г5: a mid-stream fatal disconnect (e.g. the chat subscription was
+            # revoked because the token expired) must stop the stream with a clear
+            # status instead of reconnecting into a 401 loop.
+            fatal = getattr(listener, "fatal_disconnect_reason", None)
+            if fatal:
+                raise RuntimeError(fatal)
             self._emit("Соединение потеряно — переподключаюсь…", "error")
             await asyncio.sleep(self._reconnect_delay)
 

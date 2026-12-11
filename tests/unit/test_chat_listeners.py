@@ -21,6 +21,15 @@ YouTubeListener = _m.YouTubeListener
 KickListener = _m.KickListener
 
 
+class _FakeHTTPError(Exception):
+    """Г5: stand-in for twitchio.exceptions.HTTPException — carries ``.status``
+    so :func:`_twitch_connect_error` can classify it without a live twitchio."""
+
+    def __init__(self, status: int):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+
+
 class TestChatMessage:
     def test_default_fields(self):
         msg = ChatMessage(user="testuser", message="hello", timestamp=datetime.now(timezone.utc), platform="twitch")
@@ -134,6 +143,101 @@ class TestTwitchListener:
         await l.disconnect()
         assert l._connected is False
         mock_client.close.assert_called_once()
+
+    # --- Г5: connect-error classification + mid-stream revocation ---
+
+    def _patch_twitchio(self, monkeypatch, mock_client):
+        """Install a fake twitchio whose Client() returns mock_client."""
+        import sys
+        from unittest.mock import MagicMock, AsyncMock
+        monkeypatch.setenv("LINDOMA_TWITCH_CLIENT_ID", "test_id")
+        monkeypatch.setenv("LINDOMA_TWITCH_TOKEN", "test_value")
+        mock_client.listen = MagicMock(side_effect=lambda name=None: (lambda fn: fn))
+        mock_client.login = AsyncMock()
+        ftwitchio = type(sys)("twitchio")
+        ftwitchio.Client = MagicMock(return_value=mock_client)
+        feventsub = type(sys)("twitchio.eventsub")
+        feventsub.ChatMessageSubscription = MagicMock()
+        sys.modules["twitchio"] = ftwitchio
+        sys.modules["twitchio.eventsub"] = feventsub
+        monkeypatch.setitem(sys.modules, "twitchio", ftwitchio)
+        monkeypatch.setitem(sys.modules, "twitchio.eventsub", feventsub)
+
+    @pytest.mark.asyncio
+    async def test_connect_401_raises_token_message(self, monkeypatch):
+        from unittest.mock import MagicMock, AsyncMock
+        mock_client = MagicMock()
+        mock_client.http.validate_token = AsyncMock(side_effect=_FakeHTTPError(401))
+        self._patch_twitchio(monkeypatch, mock_client)
+        l = TwitchListener()
+        with pytest.raises(RuntimeError) as ei:
+            await l.connect("testchannel")
+        msg = str(ei.value).lower()
+        assert "токен" in msg
+        assert "setup_twitch" in msg
+
+    @pytest.mark.asyncio
+    async def test_connect_403_raises_access_message(self, monkeypatch):
+        from unittest.mock import MagicMock, AsyncMock
+        mock_client = MagicMock()
+        mock_client.http.validate_token = AsyncMock(side_effect=_FakeHTTPError(403))
+        self._patch_twitchio(monkeypatch, mock_client)
+        l = TwitchListener()
+        with pytest.raises(RuntimeError) as ei:
+            await l.connect("testchannel")
+        assert "отказал в доступе" in str(ei.value)
+
+    @pytest.mark.asyncio
+    async def test_connect_network_error_reraises_for_reconnect(self, monkeypatch):
+        from unittest.mock import MagicMock, AsyncMock
+        mock_client = MagicMock()
+        mock_client.http.validate_token = AsyncMock(side_effect=ConnectionError("dns"))
+        self._patch_twitchio(monkeypatch, mock_client)
+        l = TwitchListener()
+        with pytest.raises(ConnectionError):
+            await l.connect("testchannel")
+
+    @pytest.mark.asyncio
+    async def test_connect_5xx_reraises_for_reconnect(self, monkeypatch):
+        from unittest.mock import MagicMock, AsyncMock
+        mock_client = MagicMock()
+        mock_client.http.validate_token = AsyncMock(side_effect=_FakeHTTPError(503))
+        self._patch_twitchio(monkeypatch, mock_client)
+        l = TwitchListener()
+        with pytest.raises(_FakeHTTPError):
+            await l.connect("testchannel")
+
+    @pytest.mark.asyncio
+    async def test_subscription_revoked_sets_fatal_reason(self, monkeypatch):
+        from unittest.mock import MagicMock, AsyncMock
+        mock_client = MagicMock()
+        registered = {}
+
+        def listen(name=None):
+            def deco(fn):
+                registered[fn.__name__] = fn
+                return fn
+            return deco
+
+        mock_client.listen = MagicMock(side_effect=listen)
+        mock_client.login = AsyncMock()
+        mock_client.http.validate_token = AsyncMock(
+            return_value=MagicMock(user_id="reader1")
+        )
+        mock_client.fetch_users = AsyncMock(return_value=[MagicMock(id="bcast1")])
+        mock_client.subscribe_websocket = AsyncMock()
+        self._patch_twitchio(monkeypatch, mock_client)
+        # re-install the capturing listen() (patch_twitchio set a no-op one)
+        mock_client.listen = MagicMock(side_effect=listen)
+
+        l = TwitchListener()
+        await l.connect("testchannel")
+        assert l.fatal_disconnect_reason is None
+        handler = registered["event_subscription_revoked"]
+        await handler(MagicMock())
+        assert l.fatal_disconnect_reason is not None
+        assert "отозвана" in l.fatal_disconnect_reason
+        assert l._disconnected.is_set()
 
 
 class TestYouTubeListener:
