@@ -9,11 +9,14 @@ OBS and deck connections, so treat them as work in progress.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import io
 import json
+import socket
 import uuid
 from dataclasses import asdict
 from typing import Optional
+from urllib.parse import urlparse
 
 import logging
 logger = logging.getLogger(__name__)
@@ -40,6 +43,122 @@ from lindoma.tts import (
     InstancePriority,
     VoiceSource,
 )
+
+
+# ============================================
+# Origin / Host guard (Г6 / M1)
+# ============================================
+
+# Methods that mutate server state; a present Origin must be trusted for these.
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+# Hosts trusted regardless of bind mode. ``testserver`` is Starlette's TestClient
+# default host (keeps the suite working); ``localhost`` is the canonical loopback
+# name. Explicitly configured names are merged in per-instance via ``allowed_hosts``.
+_DEFAULT_ALLOWED_HOSTS = frozenset({"localhost", "testserver"})
+
+
+def _split_host_port(host_header: str) -> tuple[str, "int | None"]:
+    """Split a Host header into ``(host, port)``.
+
+    Handles ``host:port``, ``[ipv6]:port`` and bare ``host``. Host is lowercased;
+    port is ``None`` when absent or unparseable.
+    """
+    h = (host_header or "").strip()
+    if not h:
+        return "", None
+    if h.startswith("["):
+        end = h.find("]")
+        if end != -1:
+            ip = h[1:end]
+            rest = h[end + 1:]
+            port = None
+            if rest.startswith(":"):
+                try:
+                    port = int(rest[1:])
+                except ValueError:
+                    port = None
+            return ip.lower(), port
+        return h.lower(), None
+    if ":" in h:
+        if h.count(":") > 1:
+            # Bare IPv6 literal without brackets/port (e.g. "::1").
+            return h.lower(), None
+        host, _, port = h.rpartition(":")
+        try:
+            return host.lower(), int(port)
+        except ValueError:
+            return host.lower(), None
+    return h.lower(), None
+
+
+def _host_allowed(host_header: str, allowed_names: set, local_ips: set) -> bool:
+    """Host-allowlist gate.
+
+    Only IP literals that are loopback/private/local, ``localhost``,
+    ``testserver`` or an explicitly configured name are trusted. Any other
+    domain (``evil.com``, ``localhost.evil.example``, a public IP) → False.
+
+    Applied to EVERY request, including 0.0.0.0 mode: matching Origin and Host
+    does NOT protect against DNS rebinding, so the Host itself must be trusted.
+    """
+    host, _ = _split_host_port(host_header)
+    if not host:
+        return False
+    if host in allowed_names:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False  # arbitrary domain
+    if ip.is_loopback or ip.is_private or host in local_ips:
+        return True
+    return False
+
+
+def _origin_trusted(origin: str, host_header: str) -> bool:
+    """True when ``origin`` equals the server's own scheme+host+port.
+
+    The server is plain HTTP, so only ``http`` origins are considered. The
+    origin's host:port must match the request's Host header (default ports
+    normalised). A ``null`` or empty origin is never trusted.
+    """
+    if not origin or origin == "null":
+        return False
+    try:
+        parsed = urlparse(origin)
+    except ValueError:
+        return False
+    if parsed.scheme != "http":
+        return False
+    origin_host = (parsed.hostname or "").lower()
+    origin_port = parsed.port  # None when the port is the default (80)
+    host, port = _split_host_port(host_header)
+    if origin_port is None:
+        origin_port = 80
+    if port is None:
+        port = 80
+    return origin_host == host and origin_port == port
+
+
+def _local_ip_addresses() -> set:
+    """Best-effort set of this machine's local IP literals (Host allowlist)."""
+    ips: set = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))  # sends no packets; just picks the route
+            ips.add(s.getsockname()[0])
+        finally:
+            s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    return ips
 
 
 # ============================================
@@ -112,7 +231,8 @@ class InstanceUpdateRequest(BaseModel):
 class APIServer:
     """HTTP API server for OBS/Stream Deck."""
 
-    def __init__(self, registry, obs_config: dict = None, deck_config: dict = None):
+    def __init__(self, registry, obs_config: dict = None, deck_config: dict = None,
+                 allowed_hosts: list[str] | None = None):
         self.registry = registry
         self.obs_config = obs_config or {}
         self.deck_config = deck_config or {}
@@ -139,6 +259,12 @@ class APIServer:
             version=__version__,
             description="HTTP API for TTS chat reader — OBS/Stream Deck ready.",
         )
+
+        # ─── Origin / Host guard (Г6 / M1) ──────────────────────
+        self._allowed_hosts = set(allowed_hosts or [])
+        self._local_ips = _local_ip_addresses()
+        self._setup_security_middleware()
+
         self._setup_routes()
         self._queue: list[QueueItem] = []
         self._current: Optional[QueueItem] = None
@@ -179,6 +305,48 @@ class APIServer:
             api_base_url=f"http://{self.obs_config.get('api_host', '127.0.0.1')}:{self.obs_config.get('api_port', 8080)}",
         )
         logger.info("Stream Deck action handler initialized")
+
+    def _setup_security_middleware(self):
+        """Register the Origin/Host guard (Г6 / M1).
+
+        Security model
+        --------------
+        - The Host allowlist is applied to EVERY request, including when the
+          server is bound to 0.0.0.0. Matching Origin and Host does NOT protect
+          against DNS rebinding, so the Host itself must be a trusted literal
+          (loopback/private/local IP), ``localhost``, ``testserver`` or an
+          explicitly configured name; any other domain is rejected with 403.
+        - On mutating methods (POST/PUT/PATCH/DELETE) a present ``Origin`` must
+          equal the server's own scheme+host+port; a ``null`` or foreign origin
+          is rejected with 403. A missing ``Origin`` (curl, the mobile panel's
+          same-origin fetches, the OBS browser source) is allowed as long as the
+          Host is trusted.
+        - GET requests are never state-mutating here (audited: no mutating GET),
+          so they are subject only to the Host allowlist.
+
+        NOTE (0.0.0.0 mode): the server is NOT intended for untrusted networks
+        and is NOT authenticated — any local client that passes the Host
+        allowlist can drive it. A real auth token is deferred to v0.3.2.
+        """
+        allowed = self._allowed_hosts | _DEFAULT_ALLOWED_HOSTS
+        local_ips = self._local_ips
+
+        @self.app.middleware("http")
+        async def origin_host_guard(request, call_next):
+            host_header = request.headers.get("host", "")
+            if not _host_allowed(host_header, allowed, local_ips):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": f"Host not allowed: {host_header!r}"},
+                )
+            if request.method in _MUTATING_METHODS:
+                origin = request.headers.get("origin")
+                if origin is not None and not _origin_trusted(origin, host_header):
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": f"Origin not allowed: {origin!r}"},
+                    )
+            return await call_next(request)
 
     def _setup_routes(self):
         @self.app.get("/api/health")
