@@ -242,9 +242,9 @@ Existing previews are skipped unless you pass `--force`. A failing voice (missin
 model, network drop, decode error) is logged and never aborts the run.
 
 ```bash
-python scripts/generate_previews.py  # для всех голосов
-python scripts/generate_previews.py --voice en_US-lessac-medium  # для одного
-python scripts/generate_previews.py --force  # перегенерировать все
+python scripts/generate_previews.py  # for all voices
+python scripts/generate_previews.py --voice en_US-lessac-medium  # for a single voice
+python scripts/generate_previews.py --force  # regenerate all
 ```
 
 Generated `*.wav` files are ignored by git (see `previews/.gitignore`) — they are
