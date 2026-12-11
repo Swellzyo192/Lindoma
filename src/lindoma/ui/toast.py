@@ -13,6 +13,8 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, pyqtProperty
 
+from lindoma.ui.safe_text import plain
+
 
 # ============================================
 # Toast Types
@@ -44,6 +46,12 @@ class ToastWidget(QWidget):
         super().__init__(parent)
         self._type = toast_type
         self._duration = duration
+        # Store the incoming text BEFORE _setup_ui() reads it. ``title`` goes
+        # through its property setter (-> self._title); ``message`` is a plain
+        # attribute read by _setup_ui. Without these the toast crashes on a real
+        # QWidget (self.message was never assigned).
+        self.title = title
+        self.message = message
         self.setFixedWidth(380)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -83,7 +91,7 @@ class ToastWidget(QWidget):
         content_layout = QVBoxLayout()
         content_layout.setSpacing(2)
 
-        title_label = QLabel(self._type.value[0].upper() + ": " + self.title)
+        title_label = plain(QLabel(self._type.value[0].upper() + ": " + self.title))
         title_label.setStyleSheet("""
             font-size: 13px;
             font-weight: 600;
@@ -91,7 +99,7 @@ class ToastWidget(QWidget):
         """)
         content_layout.addWidget(title_label)
 
-        msg_label = QLabel(self.message)
+        msg_label = plain(QLabel(self.message))
         msg_label.setStyleSheet("""
             font-size: 12px;
             color: #a0a0a0;

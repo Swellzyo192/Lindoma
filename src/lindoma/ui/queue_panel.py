@@ -10,6 +10,8 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve, QVariant
 from PyQt6.QtGui import QFont
 
+from lindoma.ui.safe_text import plain
+
 
 # ============================================
 # Queue Item Card
@@ -39,7 +41,7 @@ class QueueCard(QtWidget):
         }
         platform_color = colors.get(self._msg.platform, "#808080")
 
-        badge = QLabel(self._msg.platform.upper())
+        badge = plain(QLabel(self._msg.platform.upper()))
         self._badge_style = f"""
             background-color: {platform_color}33;
             border: 1px solid {platform_color}66;
@@ -53,7 +55,7 @@ class QueueCard(QtWidget):
         layout.addWidget(badge)
 
         # User badge
-        user_badge = QLabel(self._msg.user)
+        user_badge = plain(QLabel(self._msg.user))
         user_badge.setStyleSheet("font-size: 13px; font-weight: 600; color: #ffffff;")
         layout.addWidget(user_badge)
 
@@ -73,7 +75,7 @@ class QueueCard(QtWidget):
         layout.addWidget(status)
 
         # Message text
-        msg_label = QLabel(self._msg.message)
+        msg_label = plain(QLabel(self._msg.message))
         msg_label.setStyleSheet("font-size: 13px; color: #c0c0c0;")
         msg_label.setWordWrap(True)
         msg_label.setMaximumWidth(400)
@@ -143,7 +145,7 @@ class QueuePanel(QWidget):
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
         
-        self.status_label = QLabel("Очередь пуста")
+        self.status_label = plain(QLabel("Очередь пуста"))
         self.status_label.setStyleSheet("""
             color: #a0a0a0;
             font-size: 13px;

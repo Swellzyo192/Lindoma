@@ -40,6 +40,7 @@ from lindoma.core.voice_downloader import (
     is_voice_installed,
     preview_path,
 )
+from lindoma.ui.safe_text import plain, tooltip
 
 # Engine badge colours, shared with voice_picker for visual consistency.
 ENGINE_COLORS = {
@@ -264,7 +265,7 @@ class VoiceCatalogCard(QFrame):
 
         # Header: name + installed indicator.
         header = QHBoxLayout()
-        self._name_label = QLabel(self._voice.name)
+        self._name_label = plain(QLabel(self._voice.name))
         self._name_label.setObjectName("voice_card_name")
         header.addWidget(self._name_label, 1)
         self._installed_label = QLabel("")
@@ -306,7 +307,7 @@ class VoiceCatalogCard(QFrame):
         layout.addWidget(self._progress)
 
         # Status line.
-        self._status_label = QLabel("")
+        self._status_label = plain(QLabel(""))
         self._status_label.setObjectName("voice_card_status")
         layout.addWidget(self._status_label)
 
@@ -325,7 +326,7 @@ class VoiceCatalogCard(QFrame):
 
         self._select_btn = QPushButton("Selected")
         self._select_btn.setObjectName("voice_card_select")
-        self._select_btn.setToolTip("Выбрать этот голос в простом режиме")
+        self._select_btn.setToolTip(tooltip("Выбрать этот голос в простом режиме"))
         self._select_btn.clicked.connect(self._on_select)
         actions.addWidget(self._select_btn)
 
@@ -348,7 +349,7 @@ class VoiceCatalogCard(QFrame):
         self._select_btn.setVisible(self._voice.engine == "edge" or self._voice.is_local)
 
     def _badge(self, text: str, color: Optional[str] = None) -> QLabel:
-        label = QLabel(text)
+        label = plain(QLabel(text))
         label.setObjectName("voice_card_badge")
         if color:
             label.setStyleSheet(

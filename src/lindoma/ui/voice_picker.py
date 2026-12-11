@@ -11,6 +11,7 @@ from PyQt6.QtCore import Qt, QSize, pyqtSignal
 from PyQt6.QtGui import QFont, QColor
 
 from lindoma.core import audio_devices
+from lindoma.ui.safe_text import plain
 
 
 # ============================================
@@ -55,7 +56,7 @@ class VoiceCard(QtWidget):
         info_layout = QVBoxLayout()
         info_layout.setSpacing(2)
 
-        name_label = QLabel(self._voice.name)
+        name_label = plain(QLabel(self._voice.name))
         name_label.setObjectName("voice-name")
         name_label.setStyleSheet("""
             font-size: 14px;
@@ -69,7 +70,7 @@ class VoiceCard(QtWidget):
         meta_layout.setSpacing(6)
 
         # Language badge
-        lang_badge = QLabel(self._voice.language_name)
+        lang_badge = plain(QLabel(self._voice.language_name))
         lang_badge.setObjectName("lang-badge")
         lang_badge.setStyleSheet("""
             background-color: #2a2a2a;
@@ -82,7 +83,7 @@ class VoiceCard(QtWidget):
         meta_layout.addWidget(lang_badge)
 
         # Engine badge
-        source_badge = QLabel(self._voice.source.value.upper())
+        source_badge = plain(QLabel(self._voice.source.value.upper()))
         source_badge.setObjectName("engine-badge")
         source_colors = {
             "EDGE": "#0078d4",
@@ -105,7 +106,7 @@ class VoiceCard(QtWidget):
         meta_layout.addWidget(source_badge)
 
         # Quality badge
-        quality_badge = QLabel(self._voice.quality.value)
+        quality_badge = plain(QLabel(self._voice.quality.value))
         quality_badge.setObjectName("quality-badge")
         quality_badge.setStyleSheet("background-color: #2a2a2a; border: 1px solid #3a3a3a; border-radius: 4px; padding: 2px 8px; font-size: 11px; color: #808080;")
         meta_layout.addWidget(quality_badge)

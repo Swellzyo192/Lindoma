@@ -15,6 +15,7 @@ from lindoma.ui.queue_panel import QueuePanel
 from lindoma.ui.theme import WinUIPalette, WINUI_STYLESHEET
 from lindoma.ui.voice_catalog import VoiceCatalogWindow
 from lindoma.ui.simple_mode import SimpleModeWindow
+from lindoma.ui.safe_text import plain, tooltip
 
 
 # ============================================
@@ -110,7 +111,7 @@ class MainWindow(QMainWindow):
         
         self.catalog_button = QPushButton("Каталог голосов")
         self.catalog_button.setObjectName("catalog-button")
-        self.catalog_button.setToolTip("Открыть каталог голосов (Piper + Edge)")
+        self.catalog_button.setToolTip(tooltip("Открыть каталог голосов (Piper + Edge)"))
         self.catalog_button.setStyleSheet("""
             QPushButton {
                 background-color: #2a2a2a;
@@ -128,7 +129,7 @@ class MainWindow(QMainWindow):
         
         self.simple_button = QPushButton("Простой режим")
         self.simple_button.setObjectName("simple-mode-button")
-        self.simple_button.setToolTip("Открыть простой режим (выбор голоса и запуск)")
+        self.simple_button.setToolTip(tooltip("Открыть простой режим (выбор голоса и запуск)"))
         self.simple_button.setStyleSheet("""
             QPushButton {
                 background-color: #2a2a2a;
@@ -144,7 +145,7 @@ class MainWindow(QMainWindow):
         self.simple_button.clicked.connect(self._open_simple_mode)
         header.addWidget(self.simple_button)
         
-        self.status_label = QLabel("Готов к работе")
+        self.status_label = plain(QLabel("Готов к работе"))
         self.status_label.setStyleSheet("""
             color: #a0a0a0;
             font-size: 13px;

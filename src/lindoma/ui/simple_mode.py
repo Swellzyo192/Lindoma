@@ -40,6 +40,7 @@ from lindoma.core.runtime import (
     VoiceOption,
 )
 from lindoma.hardware import scanner
+from lindoma.ui.safe_text import plain, tooltip
 
 _STATUS_COLORS = {
     "error": "#d13438",
@@ -99,19 +100,19 @@ class SimpleModeWindow(QMainWindow):
         self._channel_edit.setObjectName("channel")
         self._channel_edit.setPlaceholderText("Канал Twitch (например, olezha611)")
         self._channel_edit.setText("olezha611")
-        self._channel_edit.setToolTip("Канал, из которого читать чат")
+        self._channel_edit.setToolTip(tooltip("Канал, из которого читать чат"))
 
         # 1b. Platform switch + YouTube video id/URL field
         self._platform_combo = QComboBox()
         self._platform_combo.setObjectName("platform")
         self._platform_combo.addItem("Twitch", "twitch")
         self._platform_combo.addItem("YouTube", "youtube")
-        self._platform_combo.setToolTip("Платформа чата")
+        self._platform_combo.setToolTip(tooltip("Платформа чата"))
 
         self._video_id_edit = QLineEdit()
         self._video_id_edit.setObjectName("video_id")
         self._video_id_edit.setPlaceholderText("Ссылка или ID YouTube-стрима")
-        self._video_id_edit.setToolTip("Ссылка на YouTube-стрим или его video id")
+        self._video_id_edit.setToolTip(tooltip("Ссылка на YouTube-стрим или его video id"))
         self._video_id_edit.setEnabled(False)
         self._platform_combo.currentIndexChanged.connect(self._on_platform_changed)
 
@@ -126,14 +127,14 @@ class SimpleModeWindow(QMainWindow):
         self._voice_volume_slider.setObjectName("voice_volume")
         self._voice_volume_slider.setRange(0, 100)
         self._voice_volume_slider.setValue(100)
-        self._voice_volume_slider.setToolTip("Громкость выбранного голоса (0–100%)")
+        self._voice_volume_slider.setToolTip(tooltip("Громкость выбранного голоса (0–100%)"))
         self._voice_volume_slider.valueChanged.connect(self._on_voice_volume_changed)
 
         self._voice_speed_slider = QSlider(Qt.Orientation.Horizontal)
         self._voice_speed_slider.setObjectName("voice_speed")
         self._voice_speed_slider.setRange(50, 200)
         self._voice_speed_slider.setValue(100)
-        self._voice_speed_slider.setToolTip("Скорость речи выбранного голоса (50–200%)")
+        self._voice_speed_slider.setToolTip(tooltip("Скорость речи выбранного голоса (50–200%)"))
         self._voice_speed_slider.valueChanged.connect(self._on_voice_speed_changed)
 
         voice_tuning_row = QHBoxLayout()
@@ -151,7 +152,7 @@ class SimpleModeWindow(QMainWindow):
         self._volume_slider.setObjectName("volume")
         self._volume_slider.setRange(0, 100)
         self._volume_slider.setValue(80)
-        self._volume_slider.setToolTip("Громкость воспроизведения")
+        self._volume_slider.setToolTip(tooltip("Громкость воспроизведения"))
         self._volume_slider.valueChanged.connect(self._on_volume_changed)
 
         # 4. Output device dropdown (step A1 — stream audio routing)
@@ -160,30 +161,34 @@ class SimpleModeWindow(QMainWindow):
         self._device_combo = QComboBox()
         self._device_combo.setObjectName("output_device")
         self._device_combo.setToolTip(
-            "Куда воспроизводить TTS: системное устройство по умолчанию, "
-            "отдельные наушники или VB-Cable для захвата в OBS"
+            tooltip(
+                "Куда воспроизводить TTS: системное устройство по умолчанию, "
+                "отдельные наушники или VB-Cable для захвата в OBS"
+            )
         )
         self._populate_devices()
 
         # 5. Start/stop button
         self._start_button = QPushButton("Старт")
         self._start_button.setObjectName("start_stop")
-        self._start_button.setToolTip("Запустить/остановить озвучку чата")
+        self._start_button.setToolTip(tooltip("Запустить/остановить озвучку чата"))
         self._start_button.clicked.connect(self._on_start_stop)
 
         # 6. Status line
-        self._status_label = QLabel("Готов. Укажите канал и нажмите «Старт».")
+        self._status_label = plain(QLabel("Готов. Укажите канал и нажмите «Старт»."))
         self._status_label.setObjectName("status")
         self._status_label.setWordWrap(True)
 
         # 7. Recommendation line + calibrate button (step 8)
-        self._rec_label = QLabel("")
+        self._rec_label = plain(QLabel(""))
         self._rec_label.setObjectName("recommendation")
         self._rec_label.setWordWrap(True)
         self._calibrate_button = QPushButton("Калибровать")
         self._calibrate_button.setObjectName("calibrate")
         self._calibrate_button.setToolTip(
-            "Измерить RTF / RAM / задержку реальных движков и выбрать дефолт"
+            tooltip(
+                "Измерить RTF / RAM / задержку реальных движков и выбрать дефолт"
+            )
         )
         self._calibrate_button.clicked.connect(self._on_calibrate)
         rec_row = QHBoxLayout()
