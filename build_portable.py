@@ -293,9 +293,84 @@ def create_manifest():
 
 
 def create_launcher():
-    """Create lindoma.bat launcher in the portable root."""
+    """Create lindoma.bat launcher in the portable root.
+
+    The batch file launches the chat-reader GUI with --portable so every write
+    stays inside the bundle. The trailing backslash of %~dp0 is stripped before
+    it is quoted, so the C++ runtime cannot let the quoted --portable path escape.
+    """
     launcher = BUILD_DIR / "lindoma.bat"
-    launcher.write_text("@echo off\r\nrem Lindoma Portable Launcher\r\nset APP_DIR=%~dp0\r\nset PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages\r\nset PATH=%APP_DIR%bin;%PATH%\r\n\r\necho ================================\r\necho   Lindoma Portable Launcher\r\necho ================================\r\necho.\r\n\r\nrem Try to find Python\r\nif exist \"%APP_DIR%python\\python.exe\" (\r\n    set PYTHON=%APP_DIR%python\\python.exe\r\n) else if exist \"%APP_DIR%python314\\python.exe\" (\r\n    set PYTHON=%APP_DIR%python314\\python.exe\r\n) else (\r\n    set PYTHON=python\r\n)\r\n\r\nrem Run the app\r\nrem Strip the trailing backslash so the quoted --portable path cannot escape its quotes.\r\nset \"APP_ROOT=%APP_DIR:~0,-1%\"\r\n%PYTHON% -m lindoma.cli --portable \"%APP_ROOT%\" %*\r\n\r\npause\r\n", encoding="utf-8")
+    lines = [
+        "@echo off",
+        "rem Lindoma Portable Launcher",
+        "set APP_DIR=%~dp0",
+        "set PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages",
+        "set PATH=%APP_DIR%bin;%PATH%",
+        "",
+        "echo ================================",
+        "echo   Lindoma Portable Launcher",
+        "echo ================================",
+        "echo.",
+        "",
+        "rem Try to find Python",
+        "if exist \"%APP_DIR%python\\python.exe\" (",
+        "    set PYTHON=%APP_DIR%python\\python.exe",
+        ") else if exist \"%APP_DIR%python314\\python.exe\" (",
+        "    set PYTHON=%APP_DIR%python314\\python.exe",
+        ") else (",
+        "    set PYTHON=python",
+        ")",
+        "",
+        "rem Run the app (chat-reader GUI; --portable keeps every write inside the bundle)",
+        "rem Strip the trailing backslash so the quoted --portable path cannot escape its quotes.",
+        "set \"APP_ROOT=%APP_DIR:~0,-1%\"",
+        "%PYTHON% -m lindoma.cli --gui --portable \"%APP_ROOT%\" %*",
+        "",
+        "pause",
+    ]
+    launcher.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
+    print(f"Launcher created: {launcher}")
+
+
+def bundle_setup_twitch():
+    """Copy scripts/setup_twitch.py into the bundle so the Twitch token can be
+    set up from the portable root. In the bundle setup_twitch.py resolves its
+    .env to parents[1]/.env, i.e. the portable root — exactly where we want it."""
+    src = ROOT / "scripts" / "setup_twitch.py"
+    if not src.exists():
+        print("  setup_twitch.py not found — skipping", file=sys.stderr)
+        return
+    dst_dir = BUILD_DIR / "scripts"
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst_dir / "setup_twitch.py")
+    print("  bundled scripts/setup_twitch.py")
+
+
+def create_setup_twitch_launcher():
+    """Create setup_twitch.bat in the portable root — runs the bundled
+    Device-Code-Flow setup with the embedded Python. The token is written to
+    .env in the bundle root and is never echoed to the console."""
+    launcher = BUILD_DIR / "setup_twitch.bat"
+    lines = [
+        "@echo off",
+        "rem Lindoma Portable — Twitch setup (Device Code Flow)",
+        "set APP_DIR=%~dp0",
+        "set PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages",
+        "",
+        "if exist \"%APP_DIR%python\\python.exe\" (",
+        "    set PYTHON=%APP_DIR%python\\python.exe",
+        ") else if exist \"%APP_DIR%python314\\python.exe\" (",
+        "    set PYTHON=%APP_DIR%python314\\python.exe",
+        ") else (",
+        "    set PYTHON=python",
+        ")",
+        "",
+        "rem Token is never printed; it lands in .env next to this batch file.",
+        "%PYTHON% \"%APP_DIR%scripts\\setup_twitch.py\"",
+        "",
+        "pause",
+    ]
+    launcher.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
     print(f"Launcher created: {launcher}")
 
 
@@ -454,15 +529,27 @@ def print_summary():
 
 def main():
     parser = argparse.ArgumentParser(description="Build Lindoma Portable")
-    parser.add_argument("--clean", action="store_true", help="Clean build dir first")
+    parser.add_argument("--clean", action="store_true", help="Clean build dir first (now always done)")
     parser.add_argument("--no-exe", action="store_true", help="Skip PyInstaller build")
     parser.add_argument("--core-only", action="store_true", help="Only core packages (skip optional)")
     parser.add_argument("--with-models", action="store_true", help="Download Kokoro models")
     parser.add_argument("--no-binaries", action="store_true", help="Skip CLI binary downloads")
     args = parser.parse_args()
 
-    if args.clean:
-        cleanup()
+    # v0.3.1 Г2: the repo-root .env holds the Twitch token — a secret. Abort the
+    # build while it is present so it can never leak into the bundle, the log
+    # archives or the diagnostic reports.
+    env_file = ROOT / ".env"
+    if env_file.exists():
+        print(f"[env] ОШИБКА: найден секретный {env_file} — он не должен попадать в сборку.",
+              file=sys.stderr)
+        print("      Удали .env (или перенеси Twitch-креды) и запусти сборку заново.",
+              file=sys.stderr)
+        return 1
+
+    # v0.3.1 Г2: clean BEFORE building so no stale artifact (or stale .env) survives.
+    cleanup()
+    print(f"[clean] удалён {BUILD_DIR}")
 
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -490,8 +577,10 @@ def main():
     create_settings()
     create_manifest()
 
-    # Launcher
+    # Launcher (chat-reader GUI) + Twitch setup (script + batch)
     create_launcher()
+    bundle_setup_twitch()
+    create_setup_twitch_launcher()
 
     # Embedded Python — the whole point: run with no system Python installed.
     bundle_embedded_python()
@@ -507,6 +596,7 @@ def main():
     create_zip()
 
     print_summary()
+    return 0
 
 
 if __name__ == "__main__":
