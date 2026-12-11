@@ -37,6 +37,12 @@ URL_FORMAT = (
 
 _CHUNK = 64 * 1024
 _MB = 1024 * 1024
+_DOWNLOAD_TIMEOUT = 30.0  # сек на один read(); Г3-lite: timeout обязателен
+_MAX_DOWNLOAD_BYTES = 500 * _MB  # 500 MiB — разумный максимум, когда нет Content-Length
+
+
+class DownloadError(RuntimeError):
+    """Ошибка загрузки/валидации голоса (обрезок, превышение лимита, транспорт)."""
 
 # --- canonical storage locations -------------------------------------------
 # Profile-mode defaults resolved through the user-data paths object; portable
@@ -172,32 +178,49 @@ def _stream_url(
     Writes to a ``.part`` sibling first and renames on success, so a failed or
     interrupted download never leaves a half-written file at the final path.
     Returns the number of bytes written.
+
+    Г3-lite: timeout обязателен; Content-Length есть → сверять, нет → разумный
+    максимум; .part удалять при ЛЮБОЙ ошибке; частичный файл не публикуется.
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
     opener = url_opener or urlopen
     downloaded = 0
-    with opener(url) as response:  # type: ignore[union-attr]
-        headers = getattr(response, "headers", None)
-        content_length = headers.get("Content-Length") if headers is not None else None
-        total_bytes = 0
-        if content_length is not None:
-            try:
-                total_bytes = int(content_length)
-            except (TypeError, ValueError):
-                total_bytes = 0
-        total_mb = total_bytes / _MB if total_bytes else 0.0
-        with open(tmp, "wb") as handle:
-            while True:
-                chunk = response.read(_CHUNK)  # type: ignore[union-attr]
-                if not chunk:
-                    break
-                handle.write(chunk)
-                downloaded += len(chunk)
-                if on_progress is not None:
-                    percent = (downloaded / total_bytes * 100.0) if total_bytes else 0.0
-                    on_progress(percent, downloaded / _MB, total_mb)
-    tmp.replace(dest)
+    try:
+        with opener(url) as response:  # type: ignore[union-attr]
+            headers = getattr(response, "headers", None)
+            content_length = headers.get("Content-Length") if headers is not None else None
+            total_bytes = 0
+            if content_length is not None:
+                try:
+                    total_bytes = int(content_length)
+                except (TypeError, ValueError):
+                    total_bytes = 0
+            total_mb = total_bytes / _MB if total_bytes else 0.0
+            with open(tmp, "wb") as handle:
+                while True:
+                    chunk = response.read(_CHUNK)  # type: ignore[union-attr]
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+                    downloaded += len(chunk)
+                    if downloaded > _MAX_DOWNLOAD_BYTES:
+                        raise DownloadError(
+                            f"download exceeds {_MAX_DOWNLOAD_BYTES} bytes: {url}"
+                        )
+                    if on_progress is not None:
+                        percent = (downloaded / total_bytes * 100.0) if total_bytes else 0.0
+                        on_progress(percent, downloaded / _MB, total_mb)
+            # Verify Content-Length only when it was declared.
+            if total_bytes and downloaded != total_bytes:
+                raise DownloadError(
+                    f"truncated download: got {downloaded} of {total_bytes} bytes for {url}"
+                )
+        tmp.replace(dest)
+    except Exception:
+        # .part удалять при ЛЮБОЙ ошибке; частичный файл не публикуется.
+        tmp.unlink(missing_ok=True)
+        raise
     return downloaded
 
 

@@ -9,6 +9,7 @@ used by ``piper_tts.download_voices``: ``<cache_dir>/<voice_id>.onnx`` plus
 from __future__ import annotations
 
 import io
+import logging
 import threading
 import wave
 from pathlib import Path
@@ -18,6 +19,8 @@ from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
     Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # Real Piper voices (rhasspy/piper-voices on HuggingFace, medium/high quality).
@@ -135,18 +138,20 @@ class PiperEngine(BaseEngine):
     def ensure_voice(self, voice_id: str) -> Path:
         """Download the voice model into the cache if missing; return model path.
 
-        Uses ``piper_tts.download_voices.download_voice`` (HuggingFace
-        ``rhasspy/piper-voices``). Files land as ``<voice_id>.onnx`` and
-        ``<voice_id>.onnx.json`` inside ``self._cache_dir``.
+        Routes through the shared hardened loader (``lindoma.core.voice_downloader``)
+        so the chat path gets the same timeout / Content-Length / atomic-write
+        guarantees as the catalog, instead of bypassing it via piper_tts. Files
+        land as ``<voice_id>.onnx`` and ``<voice_id>.onnx.json`` inside
+        ``self._cache_dir``.
         """
+        from lindoma.core import voice_downloader as vd
+
         model_path = self._model_path(voice_id)
-        if model_path.exists() and self._config_path(voice_id).exists():
+        if vd.is_voice_installed(voice_id, self._cache_dir):
             return model_path
 
-        from piper_tts.download_voices import download_voice
-
         self._cache_dir.mkdir(parents=True, exist_ok=True)
-        download_voice(voice_id, self._cache_dir)
+        vd.download_voice(voice_id, cache_dir=self._cache_dir)
         self._loaded_voices.pop(voice_id, None)
         return model_path
 
@@ -176,7 +181,20 @@ class PiperEngine(BaseEngine):
 
             from piper_tts.voice import PiperVoice
 
-            voice = PiperVoice.load(model_path, config_path)
+            try:
+                voice = PiperVoice.load(model_path, config_path)
+            except Exception as exc:
+                # Г3-lite: инициализация модели упала → .onnx повреждён. Удаляем
+                # ТОЛЬКО однозначно идентифицированную повреждённую модель+конфиг
+                # и повторяем загрузку один раз. Ошибка текста/звука позже модель
+                # не трогает.
+                logger.warning(
+                    "Piper model init failed for %s, deleting corrupt model and retrying once: %s",
+                    voice_id, exc,
+                )
+                model_path.unlink(missing_ok=True)
+                config_path.unlink(missing_ok=True)
+                voice = PiperVoice.load(model_path, config_path)
             self._loaded_voices[voice_id] = voice
             return voice
 

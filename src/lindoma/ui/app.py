@@ -37,6 +37,7 @@ class DownloadWorker(QThread):
         self._cancelled = True
 
     def run(self):
+        tmp = self.dest.with_name(self.dest.name + ".part")
         try:
             import httpx
             total = 0
@@ -45,7 +46,7 @@ class DownloadWorker(QThread):
                 r.raise_for_status()
                 total = int(r.headers.get("content-length", 0))
                 self.dest.parent.mkdir(parents=True, exist_ok=True)
-                with open(self.dest, "wb") as f:
+                with open(tmp, "wb") as f:
                     for chunk in r.iter_bytes(8192):
                         if self._cancelled:
                             break
@@ -60,10 +61,14 @@ class DownloadWorker(QThread):
                             self.progress.emit(f"{mb:.1f} MB", 0)
 
                 if not self._cancelled:
+                    tmp.replace(self.dest)
                     self.finished.emit(self.dest.name, True, "Скачано успешно")
                 else:
+                    tmp.unlink(missing_ok=True)
                     self.finished.emit(self.dest.name, False, "Отменено")
         except Exception as e:
+            # .part удалять при ЛЮБОЙ ошибке; частичный файл не публикуется.
+            tmp.unlink(missing_ok=True)
             self.finished.emit(self.dest.name, False, str(e))
 
 

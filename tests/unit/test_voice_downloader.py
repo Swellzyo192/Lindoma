@@ -253,3 +253,186 @@ class TestEnsureVoiceIndexCopy:
         monkeypatch.setattr(vd, "CONFIG_DIR", tmp_path / "config")
         monkeypatch.setattr(vd, "VOICE_INDEX_COPY", tmp_path / "config" / "voice_index.json")
         assert vd.ensure_voice_index_copy() is None
+
+
+# ============================================
+# Г3-lite регресс: hardened загрузка и валидация
+# ============================================
+
+class _TruncatingResponse:
+    """Ответ, который отдаёт МЕНЬШЕ байт, чем заявлено в Content-Length.
+
+    Имитирует обрезок при скачивании: заголовок обещает N байт, а поток
+    обрывается на M < N. До фикса _stream_url считал это успехом.
+    """
+
+    def __init__(self, payload: bytes, content_length: int) -> None:
+        self._payload = payload
+        self._offset = 0
+        self.headers = {"Content-Length": str(content_length)}
+
+    def read(self, n: int) -> bytes:
+        chunk = self._payload[self._offset:self._offset + n]
+        self._offset += len(chunk)
+        return chunk
+
+    def __enter__(self) -> "_TruncatingResponse":
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        return False
+
+
+class TestГ3HardenedDownload:
+    """Г3-lite: обрезок → not installed + .part удалён; timeout; Content-Length."""
+
+    def test_truncated_download_raises_and_cleans_part(self, tmp_path):
+        """Content-Length заявлен, но пришло меньше байт → обрезок.
+
+        До фикса: _stream_url молча переименовывал .part в финальный путь,
+        обрезанный .onnx считался «установленным», а .part оставался на диске.
+        """
+        voice_id = "ru_RU-irina-medium"
+        full_len = 1000
+        truncated = b"X" * 400  # меньше заявленного Content-Length
+
+        def opener(url: str):
+            return _TruncatingResponse(truncated, full_len)
+
+        with pytest.raises(vd.DownloadError):
+            vd.download_voice(voice_id, cache_dir=tmp_path, url_opener=opener)
+
+        # Финальный .onnx НЕ опубликован (обрезок не должен становиться моделью).
+        assert not vd.model_path(voice_id, tmp_path).exists()
+        # .part удалён при ошибке.
+        assert not (tmp_path / f"{voice_id}.onnx.part").exists()
+        # is_voice_installed()==False.
+        assert vd.is_voice_installed(voice_id, tmp_path) is False
+
+    def test_download_without_content_length_uses_reasonable_max(self, tmp_path):
+        """Content-Length нет → разумный максимум; огромный поток обрезается по нему."""
+        voice_id = "en_US-lessac-medium"
+        # announce a max far below the payload so the max actually bites.
+        big = b"Y" * (vd._MAX_DOWNLOAD_BYTES + 10)
+
+        def opener(url: str):
+            # Content-Length отсутствует (headers пустой) → работаем по максимуму.
+            resp = _TruncatingResponse(big, len(big))
+            resp.headers = {}
+            return resp
+
+        with pytest.raises(vd.DownloadError):
+            vd.download_voice(voice_id, cache_dir=tmp_path, url_opener=opener)
+
+        assert vd.is_voice_installed(voice_id, tmp_path) is False
+
+    def test_successful_download_publishes_files(self, tmp_path):
+        """Контроль: полный download с верным Content-Length публикует оба файла."""
+        voice_id = "ru_RU-denis-medium"
+        payload = b"Z" * 500
+
+        def opener(url: str):
+            return _TruncatingResponse(payload, len(payload))
+
+        out = vd.download_voice(voice_id, cache_dir=tmp_path, url_opener=opener)
+
+        assert out.exists()
+        assert vd.config_path(voice_id, tmp_path).exists()
+        assert vd.is_voice_installed(voice_id, tmp_path) is True
+
+
+class TestГ3PiperSharedLoader:
+    """Г3-lite: chat-путь Piper идёт через общий загрузчик."""
+
+    def test_piper_ensure_voice_uses_shared_loader(self, tmp_path):
+        """PiperEngine.ensure_voice должен звать voice_downloader.download_voice,
+        а не обходить его через piper_tts.download_voices.download_voice."""
+        from lindoma.tts.piper_engine import PiperEngine
+        from unittest.mock import patch
+
+        eng = PiperEngine(cache_dir=tmp_path)
+        voice_id = "ru_RU-irina-medium"
+
+        called = {}
+
+        def fake_download(vid, cache_dir=None, download_url=None, on_progress=None, url_opener=None):
+            called["vid"] = vid
+            (Path(cache_dir) / f"{vid}.onnx").write_bytes(b"model")
+            (Path(cache_dir) / f"{vid}.onnx.json").write_bytes(b"{}")
+            return Path(cache_dir) / f"{vid}.onnx"
+
+        with patch.object(vd, "download_voice", fake_download):
+            eng.ensure_voice(voice_id)
+
+        assert called.get("vid") == voice_id, (
+            "PiperEngine.ensure_voice must route through the shared hardened loader"
+        )
+
+
+class TestГ3ModelValidation:
+    """Г3-lite: ошибка инициализации модели → delete+retry; ошибка текста → модель цела."""
+
+    def test_model_init_error_deletes_and_retries_once(self, tmp_path):
+        """PiperVoice.load падает на повреждённой модели → удалить и retry один раз.
+
+        До фикса: повреждённый .onnx оставался на диске, следующий запуск спотыкался
+        о тот же файл.
+        """
+        from lindoma.tts.piper_engine import PiperEngine
+        from unittest.mock import patch
+
+        eng = PiperEngine(cache_dir=tmp_path)
+        voice_id = "ru_RU-irina-medium"
+        model = tmp_path / f"{voice_id}.onnx"
+        config = tmp_path / f"{voice_id}.onnx.json"
+        model.write_bytes(b"corrupt")
+        config.write_bytes(b"{}")
+
+        load_calls = {"n": 0}
+
+        class _FakeVoice:
+            pass
+
+        def fake_load(model_path, config_path):
+            load_calls["n"] += 1
+            if load_calls["n"] == 1:
+                raise RuntimeError("ONNX init failed: corrupt model")
+            return _FakeVoice()
+
+        import piper_tts.voice as pv
+        with patch.object(pv, "PiperVoice") as fake_pv:
+            fake_pv.load.side_effect = fake_load
+            voice = eng._load_voice(voice_id)
+
+        # после retry модель была перезагружена (второй вызов load успешен)
+        assert load_calls["n"] == 2
+        assert voice is not None
+
+    def test_text_synthesis_error_does_not_delete_model(self, tmp_path):
+        """Ошибка синтеза текста (не инициализации модели) → модель остаётся.
+
+        До фикса: любая ошибка в _load_voice/_synthesize could вести к удалению.
+        """
+        from lindoma.tts.piper_engine import PiperEngine
+        from unittest.mock import patch
+
+        eng = PiperEngine(cache_dir=tmp_path)
+        voice_id = "ru_RU-irina-medium"
+        model = tmp_path / f"{voice_id}.onnx"
+        config = tmp_path / f"{voice_id}.onnx.json"
+        model.write_bytes(b"good-model")
+        config.write_bytes(b"{}")
+
+        class _FakeVoice:
+            def synthesize(self, text, syn_config=None):
+                raise RuntimeError("synthesis text error")
+
+        import piper_tts.voice as pv
+        with patch.object(pv, "PiperVoice") as fake_pv:
+            fake_pv.load.return_value = _FakeVoice()
+            with pytest.raises(RuntimeError):
+                eng.speak("привет", voice_id)
+
+        # модель НЕ удалена — ошибка была в тексте, не в модели
+        assert model.exists()
+        assert config.exists()
