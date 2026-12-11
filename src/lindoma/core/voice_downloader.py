@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.request import urlopen
 
+from lindoma.user_paths import UserDataPaths
+
 # Mirrors ``piper_tts.download_voices.URL_FORMAT`` so a reconstructed URL is
 # byte-identical to the one piper-tts itself uses. Kept local to avoid a hard
 # import-time dependency on piper_tts in headless/test contexts.
@@ -37,10 +39,13 @@ _CHUNK = 64 * 1024
 _MB = 1024 * 1024
 
 # --- canonical storage locations -------------------------------------------
-PIPER_CACHE_DIR = Path.home() / ".cache" / "lindoma" / "piper"
-PREVIEWS_DIR = Path.home() / ".cache" / "lindoma" / "previews"
-CONFIG_DIR = Path.home() / ".config" / "lindoma"
-VOICE_INDEX_COPY = CONFIG_DIR / "voice_index.json"
+# Profile-mode defaults resolved through the user-data paths object; portable
+# mode re-points these module constants (see lindoma.cli).
+_user_paths = UserDataPaths()
+PIPER_CACHE_DIR = _user_paths.piper_cache_dir
+PREVIEWS_DIR = _user_paths.previews_dir
+CONFIG_DIR = _user_paths.config_dir
+VOICE_INDEX_COPY = _user_paths.voice_index_file
 
 # A progress callback receives (percent, downloaded_mb, total_mb).
 ProgressCallback = Callable[[float, float, float], None]

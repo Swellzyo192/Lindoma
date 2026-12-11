@@ -21,21 +21,37 @@ import edge_tts
 import soundfile
 
 from lindoma.tts._base_types import BaseEngine
+from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
     Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
 )
 
 
 # Disk cache for the real Edge TTS voice catalog (offline-friendly).
-_EDGE_CACHE_DIR = Path.home() / ".cache" / "lindoma"
+# Profile-mode default resolved through the user-data paths object; portable
+# mode overrides it via EdgeTTSEngine(cache_dir=...). Kept as module-level
+# constants so existing tests can monkeypatch them.
+_EDGE_CACHE_DIR = UserDataPaths().edge_cache_dir
 _EDGE_VOICES_CACHE = _EDGE_CACHE_DIR / "edge_voices.json"
 
 
 class EdgeTTSEngine(BaseEngine):
     """Adapter for Microsoft Edge TTS (cloud, 300+ real voices)."""
 
-    def __init__(self) -> None:
+    def __init__(self, cache_dir: Path | str | None = None) -> None:
         self._voice_cache: list[Voice] | None = None
+        # Portable override; None means "use the module-level profile default".
+        self._cache_dir = Path(cache_dir) if cache_dir else None
+
+    def _cache_root(self) -> Path:
+        """Cache root: the injected dir, else the module-level profile default."""
+        return self._cache_dir if self._cache_dir is not None else _EDGE_CACHE_DIR
+
+    def _voices_cache_file(self) -> Path:
+        """edge_voices.json path: under the injected dir, else the module default."""
+        if self._cache_dir is not None:
+            return self._cache_dir / "edge_voices.json"
+        return _EDGE_VOICES_CACHE
 
     @property
     def id(self) -> str:
@@ -107,11 +123,10 @@ class EdgeTTSEngine(BaseEngine):
             tags=tuple(EdgeTTSEngine._guess_tags(short_name, lang)),
         )
 
-    @staticmethod
-    def _load_disk_cache() -> Optional[list[Voice]]:
+    def _load_disk_cache(self) -> Optional[list[Voice]]:
         """Load previously cached voices; None when absent or unreadable."""
         try:
-            data = json.loads(_EDGE_VOICES_CACHE.read_text(encoding="utf-8"))
+            data = json.loads(self._voices_cache_file().read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
         entries = data.get("voices") if isinstance(data, dict) else None
@@ -137,11 +152,10 @@ class EdgeTTSEngine(BaseEngine):
                 continue
         return voices or None
 
-    @staticmethod
-    def _save_disk_cache(voices: list[Voice]) -> None:
+    def _save_disk_cache(self, voices: list[Voice]) -> None:
         """Best-effort disk cache write (never raises)."""
         try:
-            _EDGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            self._cache_root().mkdir(parents=True, exist_ok=True)
             payload = {
                 "version": 1,
                 "voices": [
@@ -157,7 +171,7 @@ class EdgeTTSEngine(BaseEngine):
                     for v in voices
                 ],
             }
-            _EDGE_VOICES_CACHE.write_text(
+            self._voices_cache_file().write_text(
                 json.dumps(payload, ensure_ascii=False), encoding="utf-8"
             )
         except (OSError, TypeError, ValueError):

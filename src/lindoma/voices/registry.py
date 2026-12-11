@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
 
+from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import Voice, VoiceFilter, VoiceSource, VoiceQuality, VoiceGender
 
 if TYPE_CHECKING:
@@ -28,8 +29,16 @@ class VoiceRegistry:
     Manages discovery, caching, filtering, and user preferences.
     """
 
-    def __init__(self, cache_dir: Path | str | None = None):
-        self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
+    def __init__(self, cache_dir: Path | str | None = None, user_paths=None):
+        # Г2: a UserDataPaths object is the preferred source of truth. When one
+        # is injected (portable mode), every engine cache resolves under it; the
+        # legacy ``cache_dir`` only pins the registry's own voice_cache.json and
+        # keeps the pre-Г2 engine wiring for callers that pass no user_paths.
+        self._inject = user_paths is not None
+        self._user_paths = user_paths if user_paths is not None else UserDataPaths()
+        self._cache_dir = (
+            Path(cache_dir) if cache_dir else self._user_paths.registry_cache_dir
+        )
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         self._cache_file = self._cache_dir / "voice_cache.json"
 
@@ -45,20 +54,27 @@ class VoiceRegistry:
         self._load_cache()
 
     def _default_cache(self) -> Path:
-        return Path.home() / ".config" / "lindoma" / "cache"
+        return self._user_paths.registry_cache_dir
 
     def _get_engine(self, name: str) -> object:
         """Lazy engine loader to break circular import."""
         if name not in self._engines:
             if name == "edge":
                 from lindoma.tts.edge_engine import EdgeTTSEngine
-                self._engines["edge"] = EdgeTTSEngine()
+                edge_dir = self._user_paths.edge_cache_dir if self._inject else None
+                self._engines["edge"] = EdgeTTSEngine(cache_dir=edge_dir)
             elif name == "piper":
                 from lindoma.tts.piper_engine import PiperEngine
-                self._engines["piper"] = PiperEngine(self._cache_dir)
+                piper_dir = (
+                    self._user_paths.piper_cache_dir if self._inject else self._cache_dir
+                )
+                self._engines["piper"] = PiperEngine(piper_dir)
             elif name == "kokoro":
                 from lindoma.tts.kokoro_engine import KokoroEngine
-                self._engines["kokoro"] = KokoroEngine(self._cache_dir)
+                kokoro_dir = (
+                    self._user_paths.kokoro_cache_dir if self._inject else self._cache_dir
+                )
+                self._engines["kokoro"] = KokoroEngine(kokoro_dir)
         return self._engines[name]
 
     def _load_cache(self):

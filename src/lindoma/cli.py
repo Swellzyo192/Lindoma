@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from lindoma.portable import LindomaPaths, LindomaSettings, DependencyChecker
+from lindoma.user_paths import UserDataPaths, apply_user_paths
 
 
 def main():
@@ -42,6 +43,14 @@ def main():
 
     paths = LindomaPaths(app_root=app_root) if app_root else LindomaPaths()
 
+    # Г2: create the user-data paths object ONCE and inject it everywhere, so a
+    # single --portable flag relocates the whole application (settings, cache,
+    # models, previews, logs) — not just the bundle.
+    user_paths = (
+        UserDataPaths(root=app_root, portable=True) if app_root else UserDataPaths()
+    )
+    apply_user_paths(user_paths)
+
     if args.check_deps:
         checker = DependencyChecker(paths)
         results = checker.check_all()
@@ -61,12 +70,12 @@ def main():
         return 1 if missing else 0
 
     if args.gui:
-        launch_gui(paths)
+        launch_gui(paths, user_paths)
     else:
-        launch_server(paths, args.host, args.port)
+        launch_server(paths, args.host, args.port, user_paths)
 
 
-def launch_gui(paths):
+def launch_gui(paths, user_paths=None):
     """Launch the PyQt6 GUI."""
     try:
         from lindoma.ui.app import LindomaApp
@@ -78,15 +87,15 @@ def launch_gui(paths):
     import sys as _sys
 
     app = QApplication(_sys.argv)
-    window = LindomaApp(paths=paths)
+    window = LindomaApp(paths=paths, user_paths=user_paths)
     window.show()
     _sys.exit(app.exec())
 
 
-def launch_server(paths, host, port):
+def launch_server(paths, host, port, user_paths=None):
     """Launch the HTTP API server."""
     from lindoma.portable import PortableAPIServer
-    server = PortableAPIServer(paths)
+    server = PortableAPIServer(paths, user_paths=user_paths)
     server.start(host, port)
 
 

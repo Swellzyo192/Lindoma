@@ -16,11 +16,15 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from lindoma.user_paths import UserDataPaths
+
 #: First entry of the device dropdown — play on whatever the OS uses.
 DEFAULT_DEVICE_LABEL = "System default"
 
 #: Persisted settings file (merged; other keys are preserved).
-SETTINGS_PATH = Path.home() / ".config" / "lindoma" / "settings.json"
+# Profile-mode default via the user-data paths object; portable mode overrides
+# it by re-pointing this module constant (see lindoma.cli).
+SETTINGS_PATH = UserDataPaths().settings_file
 
 
 @dataclass(frozen=True)

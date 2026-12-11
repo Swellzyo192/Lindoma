@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-__all__ = ["UserDataPaths"]
+__all__ = ["UserDataPaths", "apply_user_paths"]
 
 
 class UserDataPaths:
@@ -139,3 +139,30 @@ class UserDataPaths:
     def __repr__(self) -> str:  # pragma: no cover - debug aid
         mode = "portable" if self._portable else "profile"
         return f"UserDataPaths({mode}, root={self._root!s})"
+
+
+def apply_user_paths(up: UserDataPaths) -> None:
+    """Re-point every module-level user-data constant at ``up``.
+
+    The settings/calibration/cache locations live as module-level constants so
+    existing tests can monkeypatch them; this is the portable-mode counterpart
+    of that patching. Called once from :func:`lindoma.cli.main` with the single
+    injected :class:`UserDataPaths`, so ``--portable <root>`` relocates the whole
+    application instead of just the bundle.
+
+    Imports are done lazily inside the function because the target modules import
+    :mod:`lindoma.user_paths` themselves — a top-level import here would cycle.
+    """
+    from lindoma.core import audio_devices, message_filters, voice_downloader
+    from lindoma.core import voice_settings
+    from lindoma.hardware import scanner
+
+    audio_devices.SETTINGS_PATH = up.settings_file
+    voice_settings.SETTINGS_PATH = up.settings_file
+    message_filters.SETTINGS_PATH = up.settings_file
+    scanner.CALIBRATION_PATH = up.calibration_file
+
+    voice_downloader.PIPER_CACHE_DIR = up.piper_cache_dir
+    voice_downloader.PREVIEWS_DIR = up.previews_dir
+    voice_downloader.CONFIG_DIR = up.config_dir
+    voice_downloader.VOICE_INDEX_COPY = up.voice_index_file

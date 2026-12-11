@@ -398,8 +398,11 @@ class DependencyChecker:
 class PortableAPIServer:
     """HTTP server that runs in portable mode."""
 
-    def __init__(self, paths: LindomaPaths):
+    def __init__(self, paths: LindomaPaths, user_paths=None):
         self.paths = paths
+        # Г2: the injected user-data paths object (portable or profile). Used for
+        # the voice registry so every cache resolves under it.
+        self._user_paths = user_paths
         self.settings = LindomaSettings.load(paths.config_file)
 
     def start(self, host: str = "127.0.0.1", port: int = 8080):
@@ -413,7 +416,10 @@ class PortableAPIServer:
         self.paths.config_dir.mkdir(parents=True, exist_ok=True)
 
         # Create API server with portable paths
-        registry = VoiceRegistry(self.paths.cache_dir)
+        from lindoma.user_paths import UserDataPaths
+        up = self._user_paths if self._user_paths is not None else UserDataPaths()
+        up.ensure_dirs()
+        registry = VoiceRegistry(user_paths=up)
         api_server = APIServer(registry)
 
         config = uvicorn.Config(

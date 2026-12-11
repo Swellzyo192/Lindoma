@@ -28,6 +28,7 @@ import numpy as np
 import soundfile
 
 from lindoma.voices.index import VoiceMetadata, load_voice_index
+from lindoma.user_paths import UserDataPaths
 
 # --- Preview settings --------------------------------------------------------
 #: Spoken once per voice; ~3-5 seconds of speech at a normal rate.
@@ -38,7 +39,7 @@ TARGET_CHANNELS = 1      # mono
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PREVIEWS_DIR = REPO_ROOT / "previews"
-DEFAULT_CACHE_DIR = Path.home() / ".cache" / "lindoma" / "piper"
+DEFAULT_CACHE_DIR = UserDataPaths().piper_cache_dir
 
 
 # --- Engine seams (unit tests patch these) ----------------------------------

@@ -30,6 +30,7 @@ from typing import Optional
 import numpy as np
 
 from lindoma.tts._base_types import BaseEngine
+from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
     Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
 )
@@ -177,7 +178,8 @@ class KokoroEngine(BaseEngine):
     # Cache / model files
     # ------------------------------------------------------------------
     def _default_cache(self) -> Path:
-        cache = Path.home() / ".cache" / "lindoma" / "kokoro"
+        # Default Kokoro cache dir (via the user-data paths object).
+        cache = UserDataPaths().kokoro_cache_dir
         cache.mkdir(parents=True, exist_ok=True)
         return cache
 

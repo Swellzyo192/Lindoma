@@ -253,9 +253,12 @@ class ModelManagerDialog(QDialog):
 class LindomaApp(QMainWindow):
     """Lindoma application wrapper for portable mode."""
 
-    def __init__(self, paths=None):
+    def __init__(self, paths=None, user_paths=None):
         super().__init__()
         self.paths = paths
+        # Г2: the injected user-data paths object (portable or profile). Used for
+        # the voice registry so every cache resolves under it.
+        self._user_paths = user_paths
         self._main_window = None
         self._setup()
 
@@ -284,10 +287,15 @@ class LindomaApp(QMainWindow):
 
         # Create main window
         from lindoma.voices.registry import VoiceRegistry
+        from lindoma.user_paths import UserDataPaths
         self._paths.cache_dir.mkdir(parents=True, exist_ok=True)
         self._paths.config_dir.mkdir(parents=True, exist_ok=True)
 
-        registry = VoiceRegistry(self._paths.cache_dir)
+        # Г2: the registry resolves its cache (and every engine cache) through the
+        # injected user-data paths object, so --portable relocates them too.
+        up = self._user_paths if self._user_paths is not None else UserDataPaths()
+        up.ensure_dirs()
+        registry = VoiceRegistry(user_paths=up)
         self._main_window = MainWindow(registry)
         self._main_window.setWindowTitle(f"Lindoma {self._paths.portable}")
         self.setCentralWidget(self._main_window)

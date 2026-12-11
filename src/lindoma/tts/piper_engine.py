@@ -14,6 +14,7 @@ import wave
 from pathlib import Path
 
 from lindoma.tts._base_types import BaseEngine
+from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
     Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
 )
@@ -89,8 +90,8 @@ class PiperEngine(BaseEngine):
         return 200
 
     def _default_cache(self) -> Path:
-        """Default Piper cache dir."""
-        cache = Path.home() / ".cache" / "lindoma" / "piper"
+        """Default Piper cache dir (via the user-data paths object)."""
+        cache = UserDataPaths().piper_cache_dir
         cache.mkdir(parents=True, exist_ok=True)
         return cache
 

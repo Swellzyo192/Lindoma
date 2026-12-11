@@ -28,6 +28,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from lindoma.user_paths import UserDataPaths
+
 try:
     import psutil
 except ImportError:  # pragma: no cover — psutil is a declared dependency
@@ -53,8 +55,9 @@ CALIBRATION_EDGE_VOICE = "ru-RU-SvetlanaNeural"
 #: it can keep up with a live chat; above that it falls behind and Edge wins.
 RTF_GOOD = 1.0
 
-#: Where calibration results are persisted.
-CALIBRATION_PATH = Path.home() / ".config" / "lindoma" / "calibration.json"
+#: Where calibration results are persisted. Profile-mode default via the
+#: user-data paths object; portable mode re-points this module constant.
+CALIBRATION_PATH = UserDataPaths().calibration_file
 
 
 class HardwareProfile(Enum):

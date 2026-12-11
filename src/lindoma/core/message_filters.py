@@ -29,7 +29,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-SETTINGS_PATH = Path.home() / ".config" / "lindoma" / "settings.json"
+from lindoma.user_paths import UserDataPaths
+
+# Profile-mode default via the user-data paths object; portable mode overrides
+# it by re-pointing this module constant (see lindoma.cli).
+SETTINGS_PATH = UserDataPaths().settings_file
 
 DEFAULT_COOLDOWN_SECONDS = 5.0
 LINK_MODE_SKIP = "skip"

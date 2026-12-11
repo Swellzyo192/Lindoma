@@ -94,7 +94,7 @@ class TestLaunchFunctions:
         mock_app_cls.return_value = MagicMock()
         launch_gui(paths)
         mock_qapp.assert_called_once()
-        mock_app_cls.assert_called_once_with(paths=paths)
+        mock_app_cls.assert_called_once_with(paths=paths, user_paths=None)
         mock_app_cls.return_value.show.assert_called_once()
         mock_qapp.return_value.exec.assert_called_once()
 

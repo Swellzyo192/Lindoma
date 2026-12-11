@@ -13,6 +13,7 @@ from lindoma.voices.registry import VoiceRegistry
 from lindoma.hardware.scanner import HardwareScanner
 from lindoma.ui.main_window import MainWindow
 from lindoma.core.server import APIServer
+from lindoma.user_paths import UserDataPaths
 
 
 def main():
@@ -33,10 +34,10 @@ def main():
     print(f"GPU: {system_info.gpu_name} ({system_info.gpu_vram_gb}GB)")
     print(f"Recommended engine profile: {profile.value}")
 
-    # Voice registry
-    cache_dir = Path.home() / ".config" / "lindoma" / "cache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    registry = VoiceRegistry(cache_dir)
+    # Voice registry — paths resolve through the user-data paths object so a
+    # portable launch can relocate them (Г2).
+    user_paths = UserDataPaths()
+    registry = VoiceRegistry(user_paths=user_paths)
 
     # Log available voices
     total_voices = len(registry.get_all_voices())
