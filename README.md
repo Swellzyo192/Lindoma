@@ -42,6 +42,10 @@ Every claim below is backed by a slice script or the test suite:
   playback.
 - **Device Code Flow authorization** — `scripts/setup_twitch.py`: browser
   activation code → token in `.env`, no manual OAuth wrangling.
+- **HTTP API Origin/Host allowlist** — the server rejects cross-site and
+  DNS-rebinding requests: the Host is always checked (even in `0.0.0.0` mode)
+  and a present `Origin` on mutating calls must match the server itself.
+  Covered by 50 regression tests.
 
 ## Not ready yet
 
@@ -165,7 +169,7 @@ QT_QPA_PLATFORM=offscreen pytest tests/ -q -rs
 The full suite passes in CI, including the PyQt6 tests, which run headless via
 `QT_QPA_PLATFORM=offscreen` (CI installs the headless Qt system libraries and
 verifies the PyQt6 import before the suite runs). As of this commit:
-**1209 passed, 4 skipped** — the 4 skips are network tests, run explicitly with
+**1342 passed, 4 skipped** — the 4 skips are network tests, run explicitly with
 `--run-network`. CI runs the same command plus a verbose per-test Qt proof
 (`.github/workflows/ci.yml`).
 

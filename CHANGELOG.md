@@ -4,6 +4,62 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-12
+
+Extended-mode fix batch (G1–G6): UI chat-label hardening, a single source of
+truth for user-data paths, hardened voice loading, per-message TTS fallback,
+Twitch connect-error classification with mid-stream revocation, and an
+Origin/Host allowlist on the HTTP API. No new platforms, no hotkeys, no
+sound-alerts, no OBS-live, no plugin system — those stay in the next slices.
+
+### Added
+
+- **UserDataPaths** (`user_paths.py`) — a single source of truth for every
+  user-data location (settings, cache, logs, models, voices). The CLI, GUI,
+  server, TTS engines and the voice registry all resolve their paths through
+  it instead of hard-coding `~/.config/lindoma` / `~/.cache/lindoma`, so the
+  portable bundle and `--portable` keep every write inside the bundle.
+- **Origin/Host allowlist on the HTTP API** (`core/server.py`) — a middleware
+  guard rejects cross-site and DNS-rebinding requests. The Host header is
+  always checked (even in `0.0.0.0` mode): only IP literals that are
+  loopback/private/local, `localhost`, `testserver`, or an explicitly
+  configured name are accepted; any other host gets `403`. On mutating methods
+  (POST/PUT/PATCH/DELETE) a present `Origin` must equal the server's own
+  scheme+host+port, else `403`. A missing `Origin` (curl, the same-origin
+  panel, an OBS browser source) is allowed when the Host is trusted. Covered
+  by 50 regression tests (`tests/test_server_guard.py`).
+
+### Changed
+
+- **Chat-bearing UI labels pinned to PlainText and tooltips escaped** (G1) —
+  chat text and nicknames can no longer inject rich-text/markup into the
+  window, and tooltips escape their content.
+- **Voice loading hardened** (G3-lite) — downloads now carry a timeout and a
+  Content-Length check, model files are written atomically, and a failed model
+  download is deleted and retried instead of leaving a corrupt file behind.
+- **Per-message TTS fallback** (G4) — a synthesis failure now falls back per
+  message and is counted in a consecutive-failure counter, instead of a sticky
+  "engine is down" latch that never recovers.
+- **Twitch connect-error classification** (G5) — connect failures are
+  classified (auth, network, rate-limit, unknown) and a mid-stream token
+  revocation is detected and surfaced instead of silently dropping the
+  connection.
+- **Portable build** (G2-c) — `lindoma.bat` gained `--gui`, the build cleans
+  before assembling, a `.env` guard aborts the build while the secret Twitch
+  token file is present, and `scripts/setup_twitch.py` is bundled so the token
+  can be set up from the portable root.
+- **CLI `--version`** now prints `0.3.1`.
+- **Test suite** grew by 50 tests (the HTTP API guard) — **1342 passed,
+  4 skipped**.
+
+### Not ready yet
+
+- **Hotkeys, sound-alerts, OBS-live, plugin system, new platforms** — still
+  the next extended-mode slices.
+- **Kick chat listener** — not implemented; Twitch and YouTube are live.
+- **OBS / Stream Deck / HTTP API `/obs`** — unchanged, still experimental and
+  exercised against stubs in tests.
+
 ## [0.3.0] - 2026-12-10
 
 Extended-mode slice 1: the simple-mode queue is now real, and every voice

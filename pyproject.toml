@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lindoma"
-version = "0.3.0"
+version = "0.3.1"
 description = "Twitch/YouTube chat-to-speech via Piper (local), Edge TTS (cloud) or Kokoro (local)."
 readme = "README.md"
 requires-python = ">=3.11"
