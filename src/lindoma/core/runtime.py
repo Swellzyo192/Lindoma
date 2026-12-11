@@ -42,6 +42,10 @@ FALLBACK_VOICE = "ru_RU-irina-medium"
 MAX_TEXT = 200
 QUEUE_SIZE = 100
 
+# Г4: a single synthesis/playback failure only skips that message; the stream
+# stops after this many failures IN A ROW. Named constant, not a magic number.
+MAX_CONSECUTIVE_FAILURES = 3
+
 # Network errors that trigger the Piper fallback (same set as the edge slice).
 try:
     import aiohttp
@@ -252,6 +256,7 @@ class SimpleModeController:
         max_messages: int = 0,
         max_text: int = MAX_TEXT,
         queue_size: int = QUEUE_SIZE,
+        max_consecutive_failures: int = MAX_CONSECUTIVE_FAILURES,
         join_timeout: float = 15.0,
         reconnect_delay: float = 2.0,
         list_devices: Callable[[], Any] | None = None,
@@ -267,6 +272,9 @@ class SimpleModeController:
         self._max_messages = max_messages
         self._max_text = max_text
         self._queue_size = queue_size
+        self._max_consecutive_failures = max_consecutive_failures
+        # Г4: consecutive synthesis/playback failures within one active run.
+        self._consecutive_failures = 0
         self._join_timeout = join_timeout
         self._reconnect_delay = reconnect_delay
         self._list_devices = list_devices or audio_devices.list_output_devices
@@ -283,7 +291,6 @@ class SimpleModeController:
         self._queue: asyncio.Queue | None = None
         self._engine_name = "piper"
         self._voice_id = DEFAULT_VOICE
-        self._fallback_active = False
         self._volume = 1.0
         self._device: str | int | None = None
         self._played = 0
@@ -433,7 +440,8 @@ class SimpleModeController:
         load_env_file()
         self._thread_stop.clear()
         self._error = None
-        self._fallback_active = False
+        # Г4: the consecutive-failure counter lives within one active session.
+        self._consecutive_failures = 0
         self._played = 0
         self._paused.clear()
         with self._skip_lock:
@@ -618,6 +626,27 @@ class SimpleModeController:
             except asyncio.QueueFull:
                 pass
 
+    def _record_failure(self, exc: BaseException, what: str) -> bool:
+        """Г4: count one consecutive synthesis/playback failure.
+
+        Returns ``True`` when the stream must stop (N consecutive failures).
+        The counter lives within one active session — it is reset on ``start()``.
+        A skipped message is NOT a success, so it never resets the counter; only
+        a full synth+play success does (in ``_worker``).
+        """
+        self._consecutive_failures += 1
+        limit = self._max_consecutive_failures
+        if limit and self._consecutive_failures >= limit:
+            self._error = exc
+            self._emit(
+                f"Сбоев подряд: {self._consecutive_failures} из {limit} ({what}) — "
+                "останавливаю озвучку",
+                "error",
+            )
+            self._request_stop()
+            return True
+        return False
+
     def _thread_main(self, channel: str, voice_id: str) -> None:
         loop = asyncio.new_event_loop()
         self._loop = loop
@@ -760,21 +789,28 @@ class SimpleModeController:
             try:
                 wav = await asyncio.to_thread(self._synthesize, text, voice_id)
             except Exception as exc:
-                self._error = exc
+                # Г4: a synthesis error skips THIS message and the worker keeps
+                # going; only N consecutive failures stop the stream.
                 self._emit(f"Синтез не удался: {exc}", "error")
                 self._release_pending(pending)
-                self._request_stop()
-                break
+                if self._record_failure(exc, "синтез"):
+                    break
+                continue
             self._emit(f"Синтез {time.perf_counter() - t0:.1f}s ({len(wav)} байт)", "info")
             try:
                 await asyncio.to_thread(self._play_current, wav)
             except Exception as exc:
-                self._error = exc
+                # Г4: a playback error also skips the message and continues. The
+                # player already retries on the default device (step A1), so no
+                # second retry is added here — the failure just feeds the counter.
                 self._emit(f"Воспроизведение не удалось: {exc}", "error")
                 self._release_pending(pending)
-                self._request_stop()
-                break
+                if self._record_failure(exc, "воспроизведение"):
+                    break
+                continue
             played += 1
+            # Г4: a successful synth+play resets the consecutive-failure counter.
+            self._consecutive_failures = 0
             self._release_pending(pending)
             self._emit(f"▶ {user}: {text}", "playing")
 
@@ -785,15 +821,19 @@ class SimpleModeController:
         return played
 
     def _synthesize(self, text: str, voice_id: str) -> bytes:
+        """Synthesize in the worker thread, falling back to Piper on network error.
+
+        Г4: the fallback is PER-MESSAGE — every message probes the primary engine
+        first, so a recovered Edge is picked up again on the next message. The
+        re-probe neither loses nor duplicates the message: it is synthesized
+        exactly once, on whichever engine succeeds.
+        """
         speak_kwargs = self._speak_kwargs(voice_id)
-        if self._fallback_active:
-            return self._fallback_engine.speak(text, FALLBACK_VOICE, **speak_kwargs)
         wav, fell_back = synthesize_with_fallback(
             self._engines[self._engine_name], self._fallback_engine, text, voice_id,
             **speak_kwargs,
         )
         if fell_back:
-            self._fallback_active = True
             self._emit("Сеть недоступна — переключаюсь на Piper (fallback)", "error")
         return wav
 

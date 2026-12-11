@@ -2,8 +2,8 @@
 
 Fake engines, fake listener, recording player — no Qt, no network, no audio.
 Covers: start/stop, FIFO order, volume passthrough, Piper fallback on network
-error, sticky fallback, max_messages auto-stop, reconnect, fatal connect
-errors, handler clamping/drop-oldest, curated voice list contract.
+error, re-probed fallback, consecutive-failure stop, max_messages auto-stop,
+reconnect, fatal connect errors, handler clamping/drop-oldest, curated voices.
 """
 
 from __future__ import annotations
@@ -38,21 +38,38 @@ EDGE_VOICE = "ru-RU-SvetlanaNeural"
 
 
 class FakeEngine:
-    """Records speak/ensure_voice calls; optionally fails or delays."""
+    """Records speak/ensure_voice calls; optionally fails or delays.
 
-    def __init__(self, fail_with: BaseException | None = None, delay: float = 0.0):
+    ``fail_times`` makes the first N speak() calls raise (then succeed), which
+    lets a test prove the worker RE-PROBES a recovered engine instead of staying
+    stuck on the fallback. ``speak_attempts`` records every speak() call, including
+    the ones that raised, so a re-probe is observable even when it fails.
+    """
+
+    def __init__(
+        self,
+        fail_with: BaseException | None = None,
+        delay: float = 0.0,
+        fail_times: int = 0,
+    ):
         self.fail_with = fail_with
         self.delay = delay
+        self.fail_times = fail_times
         self.speak_calls: list[tuple[str, str]] = []
         self.speak_kwargs: list[dict] = []
+        self.speak_attempts: list[tuple[str, str]] = []
         self.ensure_calls: list[str] = []
 
     def ensure_voice(self, voice_id: str) -> None:
         self.ensure_calls.append(voice_id)
 
     def speak(self, text: str, voice_id: str, **kwargs) -> bytes:
+        self.speak_attempts.append((text, voice_id))
         if self.delay:
             time.sleep(self.delay)
+        if self.fail_times > 0:
+            self.fail_times -= 1
+            raise self.fail_with if self.fail_with is not None else OSError("net down")
         if self.fail_with is not None:
             raise self.fail_with
         self.speak_calls.append((text, voice_id))
@@ -422,8 +439,15 @@ class TestControllerFallback:
         assert edge.speak_calls == []
         assert any("fallback" in t for t, _ in statuses)
 
-    def test_fallback_is_sticky(self):
-        controller, played, statuses, piper, edge = self._make()
+    def test_fallback_is_reprobed_each_message(self):
+        # Г4: the fallback is no longer sticky. Edge fails on the FIRST message
+        # only, then recovers; the worker must re-probe Edge on the second message
+        # instead of staying stuck on Piper.
+        edge = FakeEngine(fail_times=1)
+        piper = FakeEngine()
+        controller, played, statuses = make_controller(
+            engines={"piper": piper, "edge": edge}, fallback_engine=piper
+        )
         controller.start("chan", EDGE_VOICE)
         listener = wait_listener(controller)
         listener.push("u", "первое")
@@ -431,10 +455,30 @@ class TestControllerFallback:
         listener.push("u", "второе")
         assert wait_for(lambda: len(played) >= 2)
         controller.stop()
-        # Edge is never retried once the fallback kicked in.
-        assert edge.speak_calls == []
-        assert len(piper.speak_calls) == 2
-        assert all(voice == FALLBACK_VOICE for _, voice in piper.speak_calls)
+        # Edge was probed on BOTH messages (re-probe, not a sticky fallback).
+        assert len(edge.speak_attempts) == 2
+        # Message 1 fell back to Piper; message 2 succeeded on the recovered Edge.
+        assert piper.speak_calls == [("первое", FALLBACK_VOICE)]
+        assert edge.speak_calls == [("второе", EDGE_VOICE)]
+
+    def test_consecutive_synthesis_failures_stop_controller(self):
+        # Г4: N consecutive synthesis failures (both engines down) stop the
+        # stream; the failure counter — not a single error — is the stop condition.
+        edge = FakeEngine(fail_with=OSError("net down"))
+        piper = FakeEngine(fail_with=OSError("piper down"))
+        controller, played, statuses = make_controller(
+            engines={"piper": piper, "edge": edge},
+            fallback_engine=piper,
+            max_consecutive_failures=3,
+        )
+        controller.start("chan", EDGE_VOICE)
+        listener = wait_listener(controller)
+        for i in range(3):
+            listener.push("u", f"тест {i}")
+        assert wait_for(lambda: controller.running is False, timeout=8.0)
+        assert isinstance(controller.error, OSError)
+        assert not played  # nothing ever played
+        assert any("Сбоев подряд: 3 из 3" in t for t, _ in statuses)
 
 
 # --- Controller: reconnect / fatal errors -------------------------------------
@@ -470,6 +514,8 @@ class TestControllerReconnect:
         assert any("Ошибка" in t for t, _ in statuses)
 
     def test_player_failure_stops_controller(self):
+        # Г4: a single playback error only skips that message; the stream stops
+        # after MAX_CONSECUTIVE_FAILURES consecutive playback errors.
         statuses: list = []
         holder: list = []
 
@@ -488,13 +534,58 @@ class TestControllerReconnect:
             on_status=lambda text, kind: statuses.append((text, kind)),
             join_timeout=5.0,
             reconnect_delay=0.05,
+            max_consecutive_failures=3,
+            filter_settings=FilterSettings(cooldown_seconds=0.0),
         )
         controller.start("chan", DEFAULT_VOICE)
         assert wait_for(lambda: len(holder) >= 1)
-        holder[0].push("u", "тест")
+        for i in range(3):
+            holder[0].push("u", f"тест {i}")
         assert wait_for(lambda: controller.running is False, timeout=8.0)
         assert isinstance(controller.error, RuntimeError)
         assert any("Воспроизведение не удалось" in t for t, _ in statuses)
+        assert any("Сбоев подряд: 3 из 3" in t for t, _ in statuses)
+
+    def test_single_playback_failure_skips_message_and_continues(self):
+        # Г4: one playback error skips that message; the stream keeps going and
+        # the next message is still played.
+        statuses: list = []
+        holder: list = []
+        played: list = []
+
+        def factory():
+            listener = FakeListener()
+            holder.append(listener)
+            return listener
+
+        calls = {"n": 0}
+
+        def flaky_player(wav, volume):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("no audio device")
+            played.append(wav)
+
+        controller = SimpleModeController(
+            engines={"piper": FakeEngine()},
+            listener_factory=factory,
+            player=flaky_player,
+            on_status=lambda text, kind: statuses.append((text, kind)),
+            join_timeout=5.0,
+            reconnect_delay=0.05,
+            max_consecutive_failures=3,
+            filter_settings=FilterSettings(cooldown_seconds=0.0),
+        )
+        controller.start("chan", DEFAULT_VOICE)
+        assert wait_for(lambda: len(holder) >= 1)
+        holder[0].push("u", "первое")
+        holder[0].push("u", "второе")
+        # First message's playback failed (skipped); the second one played.
+        assert wait_for(lambda: len(played) >= 1, timeout=8.0)
+        # One failure did NOT stop the stream.
+        assert controller.running is True
+        assert any("Воспроизведение не удалось" in t for t, _ in statuses)
+        controller.stop()
 
 
 # --- Handler: clamp + drop-oldest (семантика слайса) --------------------------
