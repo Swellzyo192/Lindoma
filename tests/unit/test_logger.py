@@ -293,3 +293,34 @@ def test_no_logger_is_silent_before_configuration(tmp_path: Path):
     log = evt.get_logger("test", paths=UserDataPaths(root=tmp_path))
     log.session_started(channel="c", voice="v", platform="twitch")
     assert not list(tmp_path.rglob(evt.LOG_FILENAME))
+
+
+# --------------------------------------------------------------------------
+# robustness (review defects 1 and 2)
+# --------------------------------------------------------------------------
+
+
+def test_non_serialisable_field_keeps_the_line(paths: UserDataPaths):
+    """A Path/object field must be stringified, not swallow the whole event."""
+    log = evt.get_logger("test", paths=paths)
+    log.log("weird_event", level="info", path=Path("/tmp/x"), obj=object())
+    lines = read_lines(paths)
+    assert len(lines) == 1
+    assert lines[0]["event"] == "weird_event"
+    assert isinstance(lines[0]["path"], str)
+
+
+def test_broken_log_dir_degrades_to_console_only(tmp_path: Path):
+    """A file squatting on log_dir must not raise out of configure_logging."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "logs").write_text("I am not a directory", encoding="utf-8")
+
+    evt.reset_logging()
+    broken = UserDataPaths(root=root, portable=True)
+    path = evt.configure_logging(broken)  # must not raise
+    assert path.name == evt.LOG_FILENAME
+
+    log = evt.get_logger("test", paths=broken)
+    log.playback_failed(error_type="OSError")  # must not raise either
+    evt.reset_logging()

@@ -91,7 +91,12 @@ class _JsonFormatter(logging.Formatter):
                 "logger": record.name,
                 "message": record.getMessage(),
             }
-        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        # default=str keeps the line alive when a caller passes something odd
+        # (a Path, an exception, a numpy scalar): stringifying one field is
+        # always better than losing the whole event.
+        return json.dumps(
+            payload, ensure_ascii=False, separators=(",", ":"), default=str
+        )
 
 
 def _now() -> str:
@@ -209,8 +214,15 @@ def configure_logging(paths: UserDataPaths | None = None) -> Path:
                     old.close()
                 except Exception:  # noqa: BLE001
                     pass
-            _state["handler"] = _file_handler(log_path)
-            _state["handler_path"] = log_path
+            # A broken log destination (a file squatting on log_dir, a read-only
+            # volume, a full disk) must degrade to console-only, never stop TTS:
+            # apply_user_paths() calls this during startup.
+            try:
+                _state["handler"] = _file_handler(log_path)
+                _state["handler_path"] = log_path
+            except OSError:
+                _state["handler"] = None
+                _state["handler_path"] = None
     return log_path
 
 
