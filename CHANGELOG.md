@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Runtime logging and diagnostics** (`core/logger.py`,
+  `scripts/analyze_logs.py`) — structured JSON Lines log at
+  `<paths.log_dir>/runtime.log`, rotating at 10 MB with 5 backups, plus a
+  WARNING-only console handler. Paths come from `UserDataPaths`, so portable
+  mode keeps logs inside the bundle root. Events cover chat intake,
+  synthesis/playback (with timings and failure types), reconnects, voice
+  downloads, `system_health` every 60 s and session start/stop. Message text is
+  hashed (SHA-256 prefix + length) at INFO and only written verbatim at DEBUG
+  with an explicit `logging.log_full_text` opt-in; tokens and `.env` values are
+  never logged. `scripts/analyze_logs.py` reports message rate, synthesis and
+  playback latency percentiles, error rate by type, reconnect reasons, fallbacks
+  and a memory trend with a slope-based leak check (`--json` available).
+
 ## [0.3.1] - 2026-12-12
 
 Extended-mode fix batch (G1–G6): UI chat-label hardening, a single source of
