@@ -363,6 +363,8 @@ class APIServer:
                     is_favorite=v.id in self.registry.get_favorites(),
                 ) for v in voices]
             except Exception as e:
+                # Only failures reach the log — a successful request says nothing.
+                logger.warning("list_voices failed: %s", e)
                 raise HTTPException(status_code=500, detail=str(e))
 
         @self.app.get("/api/voices/{language}", response_model=list[VoiceResponse])
@@ -375,6 +377,7 @@ class APIServer:
                     is_favorite=v.id in self.registry.get_favorites(),
                 ) for v in voices]
             except Exception as e:
+                logger.warning("list_voices_by_language failed: %s", e)
                 raise HTTPException(status_code=500, detail=str(e))
 
         @self.app.post("/api/speak", response_model=SpeakResponse)

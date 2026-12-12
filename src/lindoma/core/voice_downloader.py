@@ -20,10 +20,12 @@ Storage layout (matches ``PiperEngine._default_cache()`` and the task spec):
 from __future__ import annotations
 
 import shutil
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.request import urlopen
 
+from lindoma.core.logger import get_logger
 from lindoma.user_paths import UserDataPaths
 
 # Mirrors ``piper_tts.download_voices.URL_FORMAT`` so a reconstructed URL is
@@ -246,9 +248,24 @@ def download_voice(
     onnx_dest = directory / f"{voice_id}.onnx"
     config_dest = directory / f"{voice_id}.onnx.json"
 
-    _stream_url(onnx_url, onnx_dest, on_progress, url_opener or urlopen)
-    # The config is small; download it without progress noise.
-    _stream_url(config_url, config_dest, None, url_opener or urlopen)
+    log = get_logger("voice_downloader")
+    log.voice_download_started(voice_id=voice_id)
+    started = time.perf_counter()
+    written = 0
+    try:
+        written += _stream_url(onnx_url, onnx_dest, on_progress, url_opener or urlopen)
+        # The config is small; download it without progress noise.
+        written += _stream_url(config_url, config_dest, None, url_opener or urlopen)
+    except Exception as exc:
+        log.voice_download_failed(
+            voice_id=voice_id, error_type=type(exc).__name__, bytes_written=written
+        )
+        raise
+    log.voice_download_completed(
+        voice_id=voice_id,
+        bytes_written=written,
+        duration_ms=(time.perf_counter() - started) * 1000.0,
+    )
     return onnx_dest
 
 

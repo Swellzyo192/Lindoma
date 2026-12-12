@@ -166,3 +166,10 @@ def apply_user_paths(up: UserDataPaths) -> None:
     voice_downloader.PREVIEWS_DIR = up.previews_dir
     voice_downloader.CONFIG_DIR = up.config_dir
     voice_downloader.VOICE_INDEX_COPY = up.voice_index_file
+
+    # Logging follows the same single flag: <root>/logs in portable mode,
+    # ~/.config/lindoma/logs otherwise. Bound here so every later get_logger()
+    # call writes to the right place without being told where it is.
+    from lindoma.core import logger as event_logger
+
+    event_logger.configure_logging(up)

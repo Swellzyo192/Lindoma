@@ -169,9 +169,56 @@ QT_QPA_PLATFORM=offscreen pytest tests/ -q -rs
 The full suite passes in CI, including the PyQt6 tests, which run headless via
 `QT_QPA_PLATFORM=offscreen` (CI installs the headless Qt system libraries and
 verifies the PyQt6 import before the suite runs). As of this commit:
-**1342 passed, 4 skipped** — the 4 skips are network tests, run explicitly with
+**1371 passed, 4 skipped** — the 4 skips are network tests, run explicitly with
 `--run-network`. CI runs the same command plus a verbose per-test Qt proof
 (`.github/workflows/ci.yml`).
+
+## Logs and diagnostics
+
+Lindoma writes a structured **JSON Lines** log — one JSON object per event — to
+`runtime.log`. It rotates at 10 MB and keeps 5 backups (`runtime.log.1` …
+`runtime.log.5`), so a long E2E run can never fill the disk.
+
+**Where the log lives.** The path comes from `UserDataPaths`, never from a
+hard-coded `~/.config/lindoma`:
+
+| Mode | Log location |
+| --- | --- |
+| normal | `~/.config/lindoma/logs/runtime.log` (on Windows: `%APPDATA%`) |
+| portable (`lindoma --portable <root>`) | `<root>/logs/runtime.log` |
+
+**Changing the level.** `LINDOMA_LOG_LEVEL` accepts `DEBUG`, `INFO` (default),
+`WARNING`, `ERROR`:
+
+```bash
+LINDOMA_LOG_LEVEL=DEBUG lindoma --portable ./bundle
+```
+
+The console handler only shows `WARNING` and above, so the GUI and terminal stay
+quiet; the file always gets everything at or above the configured level.
+
+**What is logged.** Events carry `ts` (ISO-8601), `event` and a per-process
+`session_id`. Alongside chat/synthesis/playback timings there are reconnects,
+voice downloads, `system_health` every 60 s (memory, CPU, queue depth) and
+`session_started`/`session_stopped`.
+
+**Privacy.** Message text never lands in the log at `INFO`: chat events record
+only `text_hash` (first 12 hex chars of SHA-256) and `text_length`. Full text is
+written only at `DEBUG` **and** when `logging.log_full_text` is set to `true` in
+`settings.json` (off by default). Tokens and `.env` values are never logged.
+
+**Analysing a run.**
+
+```bash
+# a single file, or a whole directory (includes rotated backups)
+python scripts/analyze_logs.py ~/.config/lindoma/logs/runtime.log
+python scripts/analyze_logs.py ./bundle/logs --json
+```
+
+It reports message count and rate, synthesis/playback latency (p50/p95/p99),
+error rate by type, reconnect count and reasons, fallback count and the memory
+trend with a cheap leak check. `--json` prints the same report machine-readable;
+the exit code is 0 either way.
 
 ## Development
 

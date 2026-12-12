@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from typing import Optional, Callable
 from datetime import datetime, timezone
 
+from lindoma.core.logger import get_logger
+
 
 @dataclass
 class ChatMessage:
@@ -76,18 +78,56 @@ def _twitch_connect_error(exc: BaseException) -> RuntimeError | None:
     network failures carry no ``.status``.
     """
     status = getattr(exc, "status", None)
+    log = get_logger("chat")
     if status == 401:
+        log.log(
+            "connect_failed",
+            level="error",
+            platform="twitch",
+            error_type="auth",
+            fatal=True,
+        )
         return RuntimeError(
             "Токен Twitch недействителен или истёк — обнови его: setup_twitch(.bat)"
         )
     if status == 403:
+        log.log(
+            "connect_failed",
+            level="error",
+            platform="twitch",
+            error_type="forbidden",
+            fatal=True,
+        )
         return RuntimeError(
             "Twitch отказал в доступе (403) — проверь права и scopes токена канала"
         )
     if status is not None and status >= 500:
+        log.log(
+            "connect_failed",
+            level="warning",
+            platform="twitch",
+            error_type="server",
+            status=status,
+            fatal=False,
+        )
         return None  # transient server error — reconnect
     if status is not None:
+        log.log(
+            "connect_failed",
+            level="error",
+            platform="twitch",
+            error_type="api",
+            status=status,
+            fatal=True,
+        )
         return RuntimeError(f"Twitch API error {status}: {exc}")
+    log.log(
+        "connect_failed",
+        level="warning",
+        platform="twitch",
+        error_type="network",
+        fatal=False,
+    )
     return None  # network error (no status) — reconnect
 
 

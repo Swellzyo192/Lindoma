@@ -27,6 +27,7 @@ from typing import Any
 
 from lindoma.chat.listeners import ChatEventListener, clamp_text
 from lindoma.core import audio_devices
+from lindoma.core.logger import get_logger, monotonic_ms
 from lindoma.core.message_filters import FilterSettings, MessageFilter
 from lindoma.core.env import load_env_file
 from lindoma.core.voice_downloader import installed_piper_voices, is_voice_installed
@@ -281,6 +282,11 @@ class SimpleModeController:
         self._filter_settings = filter_settings
         self._clock = clock
         self._platform = (platform or "twitch").lower()
+        # Structured event log for this controller; the level is read from the
+        # environment and the destination from apply_user_paths().
+        self._log = get_logger("runtime")
+        self._run_started_at: float | None = None
+        self._current_channel: str = ""
         # Per-run message-hygiene filter (recreated in _run to reset cooldown).
         self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
 
@@ -295,6 +301,12 @@ class SimpleModeController:
         self._device: str | int | None = None
         self._played = 0
         self._error: BaseException | None = None
+        # Set by _request_stop so session_stopped can tell "user stopped" from
+        # "the work finished on its own" without guessing.
+        self._stop_requested = False
+        # Messages skipped because synthesis/playback failed; reported by
+        # system_health and reset per session.
+        self._dropped = 0
         # Queue control (slice 1): pause holds the worker BETWEEN messages,
         # skip drops the next queued message without interrupting playback.
         self._paused = threading.Event()
@@ -443,6 +455,7 @@ class SimpleModeController:
         # G4: the consecutive-failure counter lives within one active session.
         self._consecutive_failures = 0
         self._played = 0
+        self._dropped = 0
         self._paused.clear()
         with self._skip_lock:
             self._skip_count = 0
@@ -615,7 +628,16 @@ class SimpleModeController:
             except asyncio.QueueEmpty:
                 return
 
+    def _stop_reason(self) -> str:
+        """Why the session ended — for the session_stopped event."""
+        if self._error is not None:
+            return "error"
+        if self._stop_requested:
+            return "user"
+        return "completed"
+
     def _request_stop(self) -> None:
+        self._stop_requested = True
         stop = self._asyncio_stop
         if stop is not None and not stop.is_set():
             stop.set()
@@ -635,6 +657,8 @@ class SimpleModeController:
         a full synth+play success does (in ``_worker``).
         """
         self._consecutive_failures += 1
+        # Counted by system_health as "processed but dropped"; reset per session.
+        self._dropped += 1
         limit = self._max_consecutive_failures
         if limit and self._consecutive_failures >= limit:
             self._error = exc
@@ -667,6 +691,11 @@ class SimpleModeController:
     async def _run(self, channel: str, voice_id: str) -> None:
         if self._thread_stop.is_set():
             return
+        self._run_started_at = time.perf_counter()
+        self._current_channel = channel
+        self._log.session_started(
+            channel=channel, voice=voice_id, platform=self._platform, reason="start"
+        )
         stop = asyncio.Event()
         self._asyncio_stop = stop
         queue: asyncio.Queue = asyncio.Queue(maxsize=self._queue_size)
@@ -685,6 +714,7 @@ class SimpleModeController:
 
         worker_task = asyncio.create_task(self._worker(queue, voice_id, stop))
         supervise_task = asyncio.create_task(self._supervise(listener, channel, stop))
+        health_task = asyncio.create_task(self._health_loop(queue, stop))
         try:
             done, _pending = await asyncio.wait(
                 {worker_task, supervise_task}, return_when=asyncio.FIRST_COMPLETED
@@ -695,15 +725,58 @@ class SimpleModeController:
                     raise exc
         finally:
             self._request_stop()
-            for task in (worker_task, supervise_task):
+            for task in (worker_task, supervise_task, health_task):
                 if not task.done():
                     task.cancel()
-            await asyncio.gather(worker_task, supervise_task, return_exceptions=True)
+            await asyncio.gather(
+                worker_task, supervise_task, health_task, return_exceptions=True
+            )
             try:
                 await listener.disconnect()
             except Exception:
                 pass
+            self._log.session_stopped(
+                channel=channel,
+                voice=voice_id,
+                platform=self._platform,
+                reason=self._stop_reason(),
+                played=self._played,
+            )
             self._emit("Остановлено", "stopped")
+
+    async def _health_loop(self, queue: asyncio.Queue, stop: asyncio.Event) -> None:
+        """Emit ``system_health`` every 60 s for long E2E runs.
+
+        psutil is a hard dependency, but the import stays inside the loop so a
+        broken build (or a test that stubs it out) can never stop the stream.
+        """
+        interval = 60.0
+        while True:
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=interval)
+                return
+            except asyncio.TimeoutError:
+                pass
+            try:
+                import psutil
+
+                proc = psutil.Process()
+                memory_mb = proc.memory_info().rss / (1024 * 1024)
+                cpu_percent = proc.cpu_percent(interval=None)
+            except Exception:  # noqa: BLE001 - health is best-effort
+                memory_mb, cpu_percent = 0.0, 0.0
+            self._log.system_health(
+                memory_mb=memory_mb,
+                cpu_percent=cpu_percent,
+                queue_size=queue.qsize(),
+                messages_processed=self._played + self._failure_count(),
+                uptime_s=monotonic_ms(self._run_started_at or time.perf_counter())
+                / 1000.0,
+            )
+
+    def _failure_count(self) -> int:
+        """Messages dropped by a synth/play failure — part of 'processed'."""
+        return getattr(self, "_dropped", 0)
 
     def _make_handler(self, queue: asyncio.Queue) -> Callable:
         def put(user: str, text: str) -> None:
@@ -719,6 +792,14 @@ class SimpleModeController:
                 self._pending.append(
                     PendingMessage(user=user, message=text, platform=self._platform)
                 )
+            # Queue size AFTER the put: it is the backlog a monitor cares about.
+            self._log.chat_message_received(
+                platform=self._platform,
+                channel=self._current_channel,
+                user=user,
+                text=text,
+                queue_size=queue.qsize(),
+            )
 
         def handler(msg) -> None:
             text = clamp_text(msg.message, self._max_text)
@@ -786,28 +867,49 @@ class SimpleModeController:
                 continue
             self._emit(f"{user}: {text}", "info")
             t0 = time.perf_counter()
+            self._log.synthesis_started(engine=self._engine_name, voice_id=voice_id)
             try:
                 wav = await asyncio.to_thread(self._synthesize, text, voice_id)
             except Exception as exc:
                 # G4: a synthesis error skips THIS message and the worker keeps
                 # going; only N consecutive failures stop the stream.
+                self._log.synthesis_failed(
+                    error_type=type(exc).__name__,
+                    fallback_to=getattr(self._fallback_engine, "name", None),
+                    engine=self._engine_name,
+                )
                 self._emit(f"Синтез не удался: {exc}", "error")
                 self._release_pending(pending)
                 if self._record_failure(exc, "синтез"):
                     break
                 continue
-            self._emit(f"Синтез {time.perf_counter() - t0:.1f}s ({len(wav)} байт)", "info")
+            synth_ms = monotonic_ms(t0)
+            self._log.synthesis_completed(
+                engine=self._engine_name,
+                voice_id=voice_id,
+                duration_ms=synth_ms,
+                audio_bytes=len(wav),
+            )
+            self._emit(f"Синтез {synth_ms / 1000:.1f}s ({len(wav)} байт)", "info")
+            t_play = time.perf_counter()
+            self._log.playback_started(device=self._device)
             try:
                 await asyncio.to_thread(self._play_current, wav)
             except Exception as exc:
                 # G4: a playback error also skips the message and continues. The
                 # player already retries on the default device (step A1), so no
                 # second retry is added here — the failure just feeds the counter.
+                self._log.playback_failed(
+                    error_type=type(exc).__name__, device=self._device
+                )
                 self._emit(f"Воспроизведение не удалось: {exc}", "error")
                 self._release_pending(pending)
                 if self._record_failure(exc, "воспроизведение"):
                     break
                 continue
+            self._log.playback_completed(
+                duration_ms=monotonic_ms(t_play), device=self._device
+            )
             played += 1
             # G4: a successful synth+play resets the consecutive-failure counter.
             self._consecutive_failures = 0
@@ -856,6 +958,12 @@ class SimpleModeController:
             except Exception as exc:
                 attempt += 1
                 delay = min(self._reconnect_delay * 2 ** (attempt - 1), 30.0)
+                self._log.reconnect_attempt(
+                    platform=self._platform,
+                    attempt=attempt,
+                    reason=type(exc).__name__,
+                    backoff_s=delay,
+                )
                 self._emit(f"Не удалось подключиться: {exc} — повтор через {delay}с", "error")
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=delay)

@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Summarise a Lindoma ``runtime.log``.
+
+The log is JSON Lines: one event per line. This script streams it and reports
+what an E2E run needs to answer: did messages arrive, how slow was synthesis
+and playback, what failed and why, how often did we reconnect, and is memory
+climbing.
+
+Usage::
+
+    python scripts/analyze_logs.py ~/.config/lindoma/logs/runtime.log
+    python scripts/analyze_logs.py ~/.config/lindoma/logs          # all *.log*
+    python scripts/analyze_logs.py runtime.log --json
+
+Exit code is always 0 for a successful read; a malformed line is counted and
+skipped, because a log you cannot parse is itself the finding.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any, Iterable
+
+# --------------------------------------------------------------------------
+# reading
+# --------------------------------------------------------------------------
+
+
+def iter_log_files(target: Path) -> list[Path]:
+    """Resolve ``target`` into the log files to read, oldest first.
+
+    A directory yields every ``runtime.log*`` (rotated backups included); a
+    single file yields just itself.
+    """
+    if target.is_dir():
+        files = [p for p in target.glob("runtime.log*") if p.is_file()]
+
+        # Oldest first: runtime.log.5, .4, ... .1, then the live runtime.log.
+        # Higher rotation index = older content, so the numbers sort descending
+        # while the un-suffixed live file always goes last.
+        def sort_key(p: Path) -> tuple[int, int]:
+            suffix = p.name[len("runtime.log") :].lstrip(".")
+            if suffix.isdigit():
+                return (0, -int(suffix))
+            return (1, 0)
+
+        return sorted(files, key=sort_key)
+    return [target]
+
+
+def iter_events(files: Iterable[Path]) -> tuple[list[dict[str, Any]], int]:
+    """Load events from ``files``; return ``(events, bad_line_count)``."""
+    events: list[dict[str, Any]] = []
+    bad = 0
+    for path in files:
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except (json.JSONDecodeError, ValueError):
+                        bad += 1
+                        continue
+                    if isinstance(record, dict):
+                        events.append(record)
+                    else:
+                        bad += 1
+        except OSError:
+            bad += 1
+    return events, bad
+
+
+# --------------------------------------------------------------------------
+# statistics
+# --------------------------------------------------------------------------
+
+
+def percentile(values: list[float], q: float) -> float | None:
+    """Nearest-rank percentile (q in 0..100). ``None`` for an empty list."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return float(ordered[0])
+    rank = (q / 100.0) * (len(ordered) - 1)
+    low = math.floor(rank)
+    high = math.ceil(rank)
+    if low == high:
+        return float(ordered[int(rank)])
+    weight = rank - low
+    return float(ordered[low] * (1 - weight) + ordered[high] * weight)
+
+
+def _latency_block(values: list[float]) -> dict[str, Any]:
+    return {
+        "count": len(values),
+        "p50": _round(percentile(values, 50)),
+        "p95": _round(percentile(values, 95)),
+        "p99": _round(percentile(values, 99)),
+        "mean": _round(sum(values) / len(values)) if values else None,
+        "max": _round(max(values)) if values else None,
+    }
+
+
+def _round(value: float | None) -> float | None:
+    return None if value is None else round(float(value), 2)
+
+
+def _memory_trend(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """min/max/last plus a linear slope over the ``system_health`` samples.
+
+    ``leak_suspected`` is a heuristic, deliberately crude: a positive slope of
+    at least 0.5 MB per sample alongside a >10% rise from first to last sample.
+    Health ticks are 60 s apart, so 0.5 MB/tick is ~30 MB/hour — enough to page
+    someone, far below normal TTS churn.
+    """
+    samples = [
+        float(e["memory_mb"])
+        for e in events
+        if e.get("event") == "system_health" and isinstance(e.get("memory_mb"), (int, float))
+    ]
+    if not samples:
+        return {
+            "samples": 0,
+            "min": None,
+            "max": None,
+            "last": None,
+            "slope_mb_per_sample": None,
+            "leak_suspected": False,
+        }
+    n = len(samples)
+    xs = list(range(n))
+    mean_x = sum(xs) / n
+    mean_y = sum(samples) / n
+    denom = sum((x - mean_x) ** 2 for x in xs)
+    slope = (
+        0.0 if denom == 0 else sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, samples)) / denom
+    )
+    grew = samples[-1] > samples[0] * 1.10
+    return {
+        "samples": n,
+        "min": _round(min(samples)),
+        "max": _round(max(samples)),
+        "last": _round(samples[-1]),
+        "slope_mb_per_sample": _round(slope),
+        "leak_suspected": bool(slope >= 0.5 and grew),
+    }
+
+
+def _elapsed_minutes(events: list[dict[str, Any]]) -> float | None:
+    """Wall-clock span covered by the events, from their ISO timestamps."""
+    from datetime import datetime
+
+    stamps: list[datetime] = []
+    for e in events:
+        ts = e.get("ts")
+        if not isinstance(ts, str):
+            continue
+        try:
+            stamps.append(datetime.fromisoformat(ts.replace("Z", "+00:00")))
+        except ValueError:
+            continue
+    if len(stamps) < 2:
+        return None
+    span = (max(stamps) - min(stamps)).total_seconds()
+    return span / 60.0 if span > 0 else None
+
+
+def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any]:
+    """Compute the full report as plain data (JSON-serialisable)."""
+    counts = Counter(e.get("event", "unknown") for e in events)
+
+    synth = [
+        float(e["duration_ms"])
+        for e in events
+        if e.get("event") == "synthesis_completed"
+        and isinstance(e.get("duration_ms"), (int, float))
+    ]
+    play = [
+        float(e["duration_ms"])
+        for e in events
+        if e.get("event") == "playback_completed" and isinstance(e.get("duration_ms"), (int, float))
+    ]
+
+    errors: Counter[str] = Counter()
+    for e in events:
+        if e.get("event") in {"synthesis_failed", "playback_failed", "voice_download_failed"}:
+            kind = str(e.get("error_type") or "unknown")
+            errors[f"{e['event']}:{kind}"] += 1
+
+    reconnects = [e for e in events if e.get("event") == "reconnect_attempt"]
+    reconnect_reasons = Counter(str(e.get("reason") or "unknown") for e in reconnects)
+
+    fallbacks = sum(
+        1 for e in events if e.get("event") == "synthesis_failed" and e.get("fallback_to")
+    )
+
+    messages = counts.get("chat_message_received", 0)
+    elapsed = _elapsed_minutes(events)
+    # A span of a few milliseconds would extrapolate to an absurd rate
+    # (7 events in 0.0001 min = 60000/min); below a second, don't report one.
+    rate = (messages / elapsed) if elapsed and elapsed >= (1.0 / 60.0) else None
+
+    return {
+        "events_total": len(events),
+        "bad_lines": bad_lines,
+        "counts": dict(sorted(counts.items())),
+        "messages": messages,
+        "messages_per_minute": _round(rate),
+        "elapsed_minutes": _round(elapsed),
+        "synthesis_latency_ms": _latency_block(synth),
+        "playback_latency_ms": _latency_block(play),
+        "errors": dict(sorted(errors.items())),
+        "error_rate": _round(sum(errors.values()) / max(1, len(synth)) if synth else None),
+        "reconnects": len(reconnects),
+        "reconnect_reasons": dict(sorted(reconnect_reasons.items())),
+        "fallbacks": fallbacks,
+        "memory": _memory_trend(events),
+    }
+
+
+# --------------------------------------------------------------------------
+# rendering
+# --------------------------------------------------------------------------
+
+
+def _fmt(value: Any, unit: str = "") -> str:
+    if value is None:
+        return "n/a"
+    if isinstance(value, float):
+        return f"{value:.2f}{unit}"
+    return f"{value}{unit}"
+
+
+def render_text(report: dict[str, Any]) -> str:
+    """Human-readable report."""
+    lines = [
+        "=== Lindoma runtime log summary ===",
+        f"events: {report['events_total']}   bad lines: {report['bad_lines']}",
+        f"messages: {report['messages']}   "
+        f"rate: {_fmt(report['messages_per_minute'], ' msg/min')}   "
+        f"span: {_fmt(report['elapsed_minutes'], ' min')}",
+        "",
+        "synthesis latency (ms): "
+        f"p50 {_fmt(report['synthesis_latency_ms']['p50'])}  "
+        f"p95 {_fmt(report['synthesis_latency_ms']['p95'])}  "
+        f"p99 {_fmt(report['synthesis_latency_ms']['p99'])}  "
+        f"n={report['synthesis_latency_ms']['count']}",
+        "playback latency (ms):  "
+        f"p50 {_fmt(report['playback_latency_ms']['p50'])}  "
+        f"p95 {_fmt(report['playback_latency_ms']['p95'])}  "
+        f"p99 {_fmt(report['playback_latency_ms']['p99'])}  "
+        f"n={report['playback_latency_ms']['count']}",
+        "",
+        f"errors: {sum(report['errors'].values())} (rate {_fmt(report['error_rate'])})",
+    ]
+    for kind, count in report["errors"].items():
+        lines.append(f"  {kind}: {count}")
+    lines.append(f"reconnects: {report['reconnects']} {report['reconnect_reasons'] or ''}".rstrip())
+    lines.append(f"fallbacks: {report['fallbacks']}")
+    mem = report["memory"]
+    lines.append(
+        "memory (MB): "
+        f"min {_fmt(mem['min'])}  max {_fmt(mem['max'])}  last {_fmt(mem['last'])}  "
+        f"slope {_fmt(mem['slope_mb_per_sample'], ' /sample')}  "
+        f"samples {mem['samples']}"
+    )
+    if mem["leak_suspected"]:
+        lines.append("  ! memory trend looks like a leak")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Summarise a Lindoma runtime.log")
+    parser.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="runtime.log file or the logs directory (default: profile log dir)",
+    )
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    args = parser.parse_args(argv)
+
+    target: Path
+    if args.path:
+        target = Path(args.path).expanduser()
+    else:
+        from lindoma.user_paths import UserDataPaths
+
+        target = UserDataPaths().log_dir
+
+    if not target.exists():
+        print(f"no such file or directory: {target}", file=sys.stderr)
+        return 0
+
+    files = iter_log_files(target)
+    events, bad = iter_events(files)
+    report = summarize(events, bad)
+
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(render_text(report))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

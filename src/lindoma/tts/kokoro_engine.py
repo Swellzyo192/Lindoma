@@ -22,12 +22,15 @@ from __future__ import annotations
 
 import io
 import threading
+import time
 import urllib.request
 import wave
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
+
+from lindoma.core.logger import get_logger
 
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
@@ -199,16 +202,38 @@ class KokoroEngine(BaseEngine):
 
     @staticmethod
     def _download(url: str, dest: Path) -> None:
-        """Download ``url`` to ``dest`` atomically (via a ``.part`` file)."""
+        """Download ``url`` to ``dest`` atomically (via a ``.part`` file).
+
+        Logged as a voice_download_* trio so a stalled Kokoro model fetch shows
+        up in the same place as a Piper voice fetch.
+        """
+        log = get_logger("kokoro")
+        voice_id = dest.name
+        log.voice_download_started(voice_id=voice_id)
+        started = time.perf_counter()
+        written = 0
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(dest.suffix + ".part")
-        with urllib.request.urlopen(url) as resp, open(tmp, "wb") as fh:
-            while True:
-                chunk = resp.read(1 << 16)
-                if not chunk:
-                    break
-                fh.write(chunk)
-        tmp.replace(dest)
+        try:
+            with urllib.request.urlopen(url) as resp, open(tmp, "wb") as fh:
+                while True:
+                    chunk = resp.read(1 << 16)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    written += len(chunk)
+            tmp.replace(dest)
+        except Exception as exc:
+            tmp.unlink(missing_ok=True)
+            log.voice_download_failed(
+                voice_id=voice_id, error_type=type(exc).__name__, bytes_written=written
+            )
+            raise
+        log.voice_download_completed(
+            voice_id=voice_id,
+            bytes_written=written,
+            duration_ms=(time.perf_counter() - started) * 1000.0,
+        )
 
     def ensure_model(self) -> tuple[Path, Path]:
         """Download the ONNX model + voices file if missing; return both paths."""
