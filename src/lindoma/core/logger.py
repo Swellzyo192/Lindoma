@@ -44,6 +44,8 @@ from lindoma.user_paths import UserDataPaths
 __all__ = [
     "EventLogger",
     "get_logger",
+    "get_event_logger",
+    "monotonic_ms",
     "hash_text",
     "configure_logging",
     "reset_logging",
@@ -75,6 +77,35 @@ _state: dict[str, Any] = {"paths": None, "handler": None, "path": None}
 # --------------------------------------------------------------------------
 # formatter
 # --------------------------------------------------------------------------
+
+
+SECRET_KEY_HINTS = (
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "api_key",
+    "apikey",
+    "credential",
+    "cookie",
+    "authorization",
+    "session_key",
+)
+REDACTED = "[REDACTED]"
+
+
+def _redact_secrets(payload: dict[str, Any]) -> dict[str, Any]:
+    """Blank any field whose name looks like a secret.
+
+    The spec says tokens and ``.env`` values never reach a log. Callers should
+    not pass them at all, but a defensive pass here means one careless
+    ``log("connect", level="info", **cfg)`` cannot leak a token to disk.
+    """
+    for key in list(payload):
+        lowered = key.lower()
+        if any(hint in lowered for hint in SECRET_KEY_HINTS):
+            payload[key] = REDACTED
+    return payload
 
 
 class _JsonFormatter(logging.Formatter):
@@ -264,11 +295,11 @@ def _build_logger(name: str) -> logging.Logger:
             pass
     with _lock:
         file_handler = _state.get("handler")
-    if file_handler is None:
-        return logger
-    logger.addHandler(file_handler)
-    logger.addHandler(_console_handler())
-    _LOGGERS[py_name] = logger
+        if file_handler is None:
+            return logger
+        logger.addHandler(file_handler)
+        logger.addHandler(_console_handler())
+        _LOGGERS[py_name] = logger
     return logger
 
 
@@ -304,12 +335,16 @@ class EventLogger:
         """
         paths = _paths_for(self._paths)
         cached = self._logger
+        # A handler-less state means reset_logging() ran (or the file handler
+        # failed): drop the cached logger so we never write into a dead one.
+        if _state.get("handler") is None:
+            self._logger = None
+            self._resolved_paths = None
+            return None, paths
         if cached is None or self._resolved_paths is not paths:
             # No destination bound yet: stay silent instead of inventing one.
             # Production binds it from apply_user_paths(); tests bind it
             # explicitly when they want to assert on log content.
-            if _state.get("handler") is None:
-                return None, paths
             self._logger = _build_logger(self.name)
             self._resolved_paths = paths
             cached = self._logger
@@ -336,14 +371,16 @@ class EventLogger:
             if "text" in payload:
                 text = payload.pop("text") or ""
                 payload.update(hash_text(text))
-                if _settings_allow_full_text(paths) and logger.isEnabledFor(
-                    logging.DEBUG
+                # DEBUG first: the settings read hits the disk, so skip it when
+                # full-text could not be emitted anyway.
+                if logger.isEnabledFor(logging.DEBUG) and _settings_allow_full_text(
+                    paths
                 ):
                     payload["text"] = text
                     payload["text_full"] = True
 
-            level_name = level.lower()
-            payload["level"] = level_name if level_name != "info" else "info"
+            payload["level"] = level.lower()
+            _redact_secrets(payload)
             logger.log(self._level_number(level), "", extra={"event_payload": payload})
         except Exception:  # noqa: BLE001 - logging must never break a stream
             pass

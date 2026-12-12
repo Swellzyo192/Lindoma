@@ -324,3 +324,47 @@ def test_broken_log_dir_degrades_to_console_only(tmp_path: Path):
     log = evt.get_logger("test", paths=broken)
     log.playback_failed(error_type="OSError")  # must not raise either
     evt.reset_logging()
+
+
+# --------------------------------------------------------------------------
+# review round 2 (non-blocking notes, fixed proactively)
+# --------------------------------------------------------------------------
+
+
+def test_secret_looking_fields_are_redacted(paths: UserDataPaths):
+    """A token handed to a log call must never reach disk verbatim."""
+    log = evt.get_logger("test", paths=paths)
+    log.log(
+        "connect",
+        level="info",
+        channel="twitch",
+        oauth_token="oauth:abc123",
+        client_secret="s3cr3t",
+        api_key="key-xyz",
+        cookie="sess=1",
+    )
+    line = read_lines(paths)[0]
+    for field in ("oauth_token", "client_secret", "api_key", "cookie"):
+        assert line[field] == evt.REDACTED, field
+    assert line["channel"] == "twitch"  # innocuous fields survive
+
+
+def test_public_helpers_are_exported():
+    for name in ("get_logger", "get_event_logger", "monotonic_ms", "hash_text"):
+        assert name in evt.__all__
+
+
+def test_reset_logging_drops_the_cached_logger(paths: UserDataPaths):
+    """After reset_logging(), a cached EventLogger must go silent, not write."""
+    log = evt.get_logger("test", paths=paths)
+    log.session_started(channel="c", voice="v", platform="twitch")
+    assert len(read_lines(paths)) == 1
+
+    evt.reset_logging()
+    log.session_started(channel="c", voice="v", platform="twitch")
+    assert len(read_lines(paths)) == 1  # nothing appended
+
+    # ...and reconfiguring brings it back.
+    evt.configure_logging(paths)
+    log.session_started(channel="c", voice="v", platform="twitch")
+    assert len(read_lines(paths)) == 2
