@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-20
+
+- **GUI-кнопка «Настроить Twitch»** в Simple Mode: `setup_twitch.py --gui`
+  (JSON-lines), диалог device-code + URL, «Открыть браузер», токен из `.env`.
+- **Фикс браузера**: при `openUrl → False` показывается URL вручную вместо молчания.
+- Security hardening (Г1–Г6) унаследован из v0.3.1; bundled Python 3.14.9.
+- Full suite: **1412 passed, 5 skipped**.
+
 ## [0.4.0] - 2026-12-20
 
 Stabilization release (chapters 1–6): observability, message tracing, queue

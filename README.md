@@ -11,12 +11,17 @@ automatic Piper fallback when the network drops).
 ![CI](https://github.com/Swellzyo192/Lindoma/actions/workflows/ci.yml/badge.svg)
 ![Release](https://img.shields.io/github/v/release/Swellzyo192/Lindoma?label=release)
 
+## Latest Release
+
+**v0.4.1** (2026-12-20) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.4.1):
+GUI-кнопка «Настроить Twitch» в Simple Mode, фикс открытия браузера,
+bundled Python 3.14.9. SHA256 архива: `55a7447e331d990b6e6db2ab45fe929d278b86e3e661fe4f3126052b3be56d10`.
+
 ## Download
 
 Портативная сборка (bundled Python, без установки):
-[Lindoma-Portable-v0.2.0.zip — release v0.2.0-rerelease](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.2.0-rerelease).
-Версия публикуемого бандла: **v0.2.0** (production-релиз портативной версии;
-текущий код репозитория — 0.4.0). Системные требования: Windows 10/11 x64,
+[Lindoma-Portable-v0.4.1.zip — release v0.4.1](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.4.1).
+Текущая версия: **0.4.1**. Системные требования: Windows 10/11 x64,
 интернет для Edge-движка; Piper/Kokoro работают офлайн.
 
 ## About the name
