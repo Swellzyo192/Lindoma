@@ -119,6 +119,11 @@ token with the `user:read:chat` scope is required.
    browser and click «Authorize». It then fetches the token by itself, writes
    `LINDOMA_TWITCH_CLIENT_ID` and `LINDOMA_TWITCH_TOKEN` into `.env` and
    validates the result. The token is never printed to the screen.
+
+   **In the GUI (Simple Mode) the same flow is one button — «Настроить Twitch»:**
+   it runs `scripts/setup_twitch.py --gui` in the background, shows the device
+   code and URL in a dialog (with «Открыть браузер»), and after authorization
+   reloads the token from `.env` automatically.
    Without `--client-id`, the script reads `LINDOMA_TWITCH_CLIENT_ID` from
    the environment or asks once interactively. Existing `.env` values are
    never overwritten without confirmation (`--yes` forces replacement).
