@@ -115,7 +115,7 @@ def download(url, dest, chunk_size=8192):
     import httpx
     print(f"Downloading {url} -> {dest} ({dest.parent})")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with httpx.stream("GET", url) as r:
+    with httpx.stream("GET", url, timeout=httpx.Timeout(30.0, read=120.0)) as r:
         r.raise_for_status()
         total = int(r.headers.get("content-length", 0))
         downloaded = 0
