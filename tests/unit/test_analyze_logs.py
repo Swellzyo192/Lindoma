@@ -217,3 +217,29 @@ def test_drops_and_accounting_in_report(tmp_path: Path):
     text = analyze_logs.render_text(report)
     assert "dropped: 2" in text
     assert "accounting: received 2" in text
+
+
+def test_accounting_ignores_filter_drops(tmp_path: Path):
+    # filter/cooldown drops happen BEFORE the queue, so they must not be
+    # subtracted from `received`; only queue_full drops were ever received.
+    events: list[dict] = []
+    for i in range(10):
+        events.append(
+            _event(ts="2026-12-12T10:00:00.000Z", event="chat_message_received",
+                   platform="twitch", channel="c", user=f"u{i}",
+                   text_hash="0" * 12, text_length=5, queue_size=i)
+        )
+    for _ in range(3):
+        events.append(_event(event="message_dropped", reason="filter",
+                             user="x", text_hash="f" * 12, text_length=5))
+    for _ in range(2):
+        events.append(_event(event="message_dropped", reason="queue_full",
+                             user="y", text_hash="q" * 12, text_length=5))
+    for _ in range(5):
+        events.append(_event(event="synthesis_completed", engine="edge",
+                             voice_id="v", duration_ms=100, audio_bytes=10))
+    report = analyze_logs.summarize(events, 0)
+    assert report["messages"] == 10
+    # in-flight = received - queue_full_drops - synthesized - failed = 10-2-5-0 = 3
+    text = analyze_logs.render_text(report)
+    assert "in-flight/unprocessed 3" in text

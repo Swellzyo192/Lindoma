@@ -228,6 +228,10 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         1 for e in events if e.get("event") in {"synthesis_failed", "playback_failed"}
     )
     messages = counts.get("chat_message_received", 0)
+    # Reconcile only the drops that were actually received into the queue:
+    # `filter`/`cooldown` drops happen BEFORE the queue, so they never appear in
+    # `chat_message_received` and must not be subtracted from it.
+    queued_drops = sum(1 for e in drops if e.get("reason") == "queue_full")
     elapsed = _elapsed_minutes(events)
     # A span of a few milliseconds would extrapolate to an absurd rate
     # (7 events in 0.0001 min = 60000/min); below a second, don't report one.
@@ -313,9 +317,9 @@ def render_text(report: dict[str, Any]) -> str:
         f"dropped: {report['dropped']} {report['dropped_by_reason'] or ''}".rstrip()
     )
     lines.append(
-        f"accounting: received {report['messages']} = dropped {report['dropped']}"
+        f"accounting: received {report['messages']} = queued-dropped {report['dropped_by_reason'].get('queue_full', 0)}"
         f" + synthesized {report['synthesized']} + failed_final {report['failed_final']}"
-        f" + in-flight/unprocessed {report['messages'] - report['dropped'] - report['synthesized'] - report['failed_final']}"
+        f" + in-flight/unprocessed {report['messages'] - report['dropped_by_reason'].get('queue_full', 0) - report['synthesized'] - report['failed_final']}"
     )
     mem = report["memory"]
     lines.append(
