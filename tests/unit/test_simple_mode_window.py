@@ -147,7 +147,7 @@ class TestSimpleModeWindow:
         assert lists == 1, "ровно один список голосов"
         assert sliders == 3, "мастер-громкость + per-voice громкость + per-voice скорость"
         assert combos == 2, "dropdown устройства вывода (ШАГ A1) + переключатель платформы"
-        assert buttons == 2, "кнопка Старт/Стоп + кнопка Калибровать"
+        assert buttons == 3, "кнопка Старт/Стоп + Калибровать + Настроить Twitch"
         assert labels == 4, "статус + рекомендация + подпись устройства + подпись «Голос:»"
 
     def test_calibrate_button_label(self, window):

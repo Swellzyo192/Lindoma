@@ -15,11 +15,17 @@ the calibrate button, which runs a real measurement in the background.
 
 from __future__ import annotations
 
+import json
+import os
+import sys
 import threading
+from pathlib import Path
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -31,6 +37,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from PyQt6.QtCore import QProcess
 
 from lindoma.core import audio_devices
 from lindoma.core.runtime import (
@@ -59,6 +66,62 @@ class _CalibrateBridge(QObject):
     """Marshals background-calibration results onto the Qt thread."""
 
     finished = pyqtSignal(str, str, str)
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+TWITCH_SETUP_SCRIPT = _REPO_ROOT / "scripts" / "setup_twitch.py"
+TWITCH_ENV_PATH = _REPO_ROOT / ".env"
+
+
+class TwitchSetupDialog(QDialog):
+    """Modal dialog showing the device code + URL while setup_twitch.py runs.
+
+    The script (``--gui`` mode) emits JSON lines; this dialog renders them:
+    device_code -> code/URL + "Открыть браузер", polling -> status line,
+    success -> "Готово", error -> the message/stderr.
+    """
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Настройка Twitch")
+        self.setModal(True)
+        layout = QVBoxLayout(self)
+        self._code_label = QLabel("")
+        self._code_label.setObjectName("twitch_code")
+        self._code_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self._status_label = QLabel("Запускаю настройку Twitch…")
+        self._status_label.setObjectName("twitch_status")
+        self._status_label.setWordWrap(True)
+        self._browser_button = QPushButton("Открыть браузер")
+        self._browser_button.setObjectName("twitch_open_browser")
+        self._browser_button.clicked.connect(self._open_browser)
+        self._browser_button.setEnabled(False)
+        self._url = ""
+        layout.addWidget(self._code_label)
+        layout.addWidget(self._status_label)
+        layout.addWidget(self._browser_button)
+
+    def _open_browser(self) -> None:
+        if self._url:
+            QDesktopServices.openUrl(QUrl(self._url))
+
+    def show_code(self, code: str, url: str) -> None:
+        self._code_label.setText(f"Код: {code}\n{url}")
+        self._url = url
+        self._browser_button.setEnabled(True)
+        self._status_label.setText("Ожидание авторизации…")
+
+    def show_status(self, message: str) -> None:
+        self._status_label.setText(message)
+
+    def show_error(self, message: str) -> None:
+        self._status_label.setText(f"Ошибка: {message}")
+
+    def mark_done(self) -> None:
+        self._status_label.setText("Готово — токен сохранён в .env")
+        self._browser_button.setEnabled(False)
 
 
 class SimpleModeWindow(QMainWindow):
@@ -142,6 +205,16 @@ class SimpleModeWindow(QMainWindow):
         voice_tuning_row.addWidget(QLabel("Голос:"))
         voice_tuning_row.addWidget(self._voice_volume_slider, 1)
         voice_tuning_row.addWidget(self._voice_speed_slider, 1)
+        self._twitch_button = QPushButton("Настроить Twitch")
+        self._twitch_button.setObjectName("configure_twitch")
+        self._twitch_button.setToolTip(
+            tooltip(
+                "Настроить Twitch-токен через Device Code Flow "
+                "(запускает scripts/setup_twitch.py в фоне)"
+            )
+        )
+        self._twitch_button.clicked.connect(self._on_configure_twitch)
+        voice_tuning_row.addWidget(self._twitch_button, 0)
 
         # Selection drives which voice the tuning sliders edit.
         self._voice_list.currentRowChanged.connect(self._on_voice_selection_changed)
@@ -316,6 +389,70 @@ class SimpleModeWindow(QMainWindow):
         self._rec_label.setText(rec_text)
         self._calibrate_button.setEnabled(True)
         self._on_status(status_text, kind)
+
+    # -- Twitch setup button (GUI device-code flow) ---------------------------
+
+    def _on_configure_twitch(self) -> None:
+        """Run scripts/setup_twitch.py --gui in the background, show its dialog."""
+        self._twitch_dialog = TwitchSetupDialog(self)
+        self._twitch_process = QProcess(self)
+        self._twitch_process.setProgram(sys.executable or "python")
+        self._twitch_process.setArguments([str(TWITCH_SETUP_SCRIPT), "--gui"])
+        self._twitch_stderr = ""
+        self._twitch_error_shown = False
+        self._twitch_process.readyReadStandardOutput.connect(self._on_twitch_stdout)
+        self._twitch_process.readyReadStandardError.connect(self._on_twitch_stderr)
+        self._twitch_process.finished.connect(self._on_twitch_finished)
+        self._twitch_process.start()
+        self._twitch_dialog.show()
+
+    def _on_twitch_stdout(self) -> None:
+        data = bytes(self._twitch_process.readAllStandardOutput()).decode(
+            "utf-8", errors="replace"
+        )
+        for line in data.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            kind = event.get("type")
+            if kind == "device_code":
+                self._twitch_dialog.show_code(str(event.get("code", "")), str(event.get("url", "")))
+            elif kind == "polling":
+                self._twitch_dialog.show_status(str(event.get("message", "")))
+            elif kind == "success":
+                self._reload_twitch_token()
+                self._twitch_dialog.mark_done()
+            elif kind == "error":
+                self._twitch_error_shown = True
+                self._twitch_dialog.show_error(str(event.get("message", "")))
+
+    def _on_twitch_stderr(self) -> None:
+        data = bytes(self._twitch_process.readAllStandardError()).decode(
+            "utf-8", errors="replace"
+        )
+        self._twitch_stderr += data
+
+    def _on_twitch_finished(self, exit_code: int, _status) -> None:
+        if exit_code != 0 and not self._twitch_error_shown:
+            msg = self._twitch_stderr.strip() or f"процесс завершился с кодом {exit_code}"
+            self._twitch_dialog.show_error(msg)
+
+    def _reload_twitch_token(self) -> str | None:
+        """Читает LINDOMA_TWITCH_TOKEN из .env; возвращает токен или None."""
+        try:
+            text = TWITCH_ENV_PATH.read_text(encoding="utf-8")
+        except OSError:
+            return None
+        for line in text.splitlines():
+            if line.startswith("LINDOMA_TWITCH_TOKEN="):
+                token = line.split("=", 1)[1].strip()
+                os.environ["LINDOMA_TWITCH_TOKEN"] = token
+                return token
+        return None
 
     # -- wiring ---------------------------------------------------------------
 
