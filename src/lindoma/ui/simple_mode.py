@@ -105,7 +105,10 @@ class TwitchSetupDialog(QDialog):
 
     def _open_browser(self) -> None:
         if self._url:
-            QDesktopServices.openUrl(QUrl(self._url))
+            if not QDesktopServices.openUrl(QUrl(self._url)):
+                self._status_label.setText(
+                    f"Браузер не открылся — зайди вручную: {self._url}"
+                )
 
     def show_code(self, code: str, url: str) -> None:
         self._code_label.setText(f"Код: {code}\n{url}")

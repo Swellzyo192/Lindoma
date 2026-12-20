@@ -106,6 +106,19 @@ def test_button_launches_qprocess_with_gui_flag(window, fake_qprocess):
     assert proc.args == [str(simple_mode.TWITCH_SETUP_SCRIPT), "--gui"]
 
 
+def test_browser_failure_shows_manual_url(app, monkeypatch):
+    monkeypatch.setattr(
+        simple_mode, "QDesktopServices",
+        type("DS", (), {"openUrl": staticmethod(lambda url: False)}),
+    )
+    dialog = TwitchSetupDialog()
+    dialog.show_code("ABC123", "https://www.twitch.tv/activate")
+    dialog.findChild(QPushButton, "twitch_open_browser").click()
+    status = dialog.findChild(QLabel, "twitch_status")
+    assert "Браузер не открылся" in status.text()
+    assert "https://www.twitch.tv/activate" in status.text()
+
+
 def test_full_flow_success_reloads_token(window, fake_qprocess, monkeypatch, tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text("LINDOMA_TWITCH_TOKEN=***\n", encoding="utf-8")
