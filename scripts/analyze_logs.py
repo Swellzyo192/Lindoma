@@ -235,7 +235,10 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
     # Reconcile only the drops that were actually received into the queue:
     # `filter`/`cooldown` drops happen BEFORE the queue, so they never appear in
     # `chat_message_received` and must not be subtracted from it.
-    queued_drops = sum(1 for e in drops if e.get("reason") == "queue_full")
+    # Queue drops (queue_full backstop + stale-skip policy) are dequeued and
+    # never synthesized; filter/cooldown drops happen BEFORE the queue and are
+    # not part of `received`.
+    queued_drops = sum(1 for e in drops if e.get("reason") in ("queue_full", "stale"))
     # Message age (received -> synthesis_completed) joined by message_id:
     # proves the stale-skip policy bounds end-to-end latency.
     from datetime import datetime
@@ -353,9 +356,10 @@ def render_text(report: dict[str, Any]) -> str:
         f"dropped: {report['dropped']} {report['dropped_by_reason'] or ''}".rstrip()
     )
     lines.append(
-        f"accounting: received {report['messages']} = queued-dropped {report['dropped_by_reason'].get('queue_full', 0)}"
+        f"accounting: received {report['messages']} = queued-dropped "
+        f"{report['dropped_by_reason'].get('queue_full', 0) + report['dropped_by_reason'].get('stale', 0)}"
         f" + synthesized {report['synthesized']} + failed_final {report['failed_final']}"
-        f" + in-flight/unprocessed {report['messages'] - report['dropped_by_reason'].get('queue_full', 0) - report['synthesized'] - report['failed_final']}"
+        f" + in-flight/unprocessed {report['messages'] - report['dropped_by_reason'].get('queue_full', 0) - report['dropped_by_reason'].get('stale', 0) - report['synthesized'] - report['failed_final']}"
     )
     mem = report["memory"]
     lines.append(

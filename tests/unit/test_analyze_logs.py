@@ -235,14 +235,18 @@ def test_accounting_ignores_filter_drops(tmp_path: Path):
     for _ in range(2):
         events.append(_event(event="message_dropped", reason="queue_full",
                              user="y", text_hash="q" * 12, text_length=5))
+    for _ in range(1):
+        events.append(_event(event="message_dropped", reason="stale",
+                             user="z", text_hash="s" * 12, text_length=5))
     for _ in range(5):
         events.append(_event(event="synthesis_completed", engine="edge",
                              voice_id="v", duration_ms=100, audio_bytes=10))
     report = analyze_logs.summarize(events, 0)
     assert report["messages"] == 10
-    # in-flight = received - queue_full_drops - synthesized - failed = 10-2-5-0 = 3
+    # in-flight = received - queue drops (queue_full + stale) - synthesized
+    #            - failed = 10 - 2 - 1 - 5 - 0 = 2
     text = analyze_logs.render_text(report)
-    assert "in-flight/unprocessed 3" in text
+    assert "in-flight/unprocessed 2" in text
 
 
 def test_fallbacks_metric_counts_successful_fallbacks(tmp_path: Path):
