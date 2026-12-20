@@ -169,7 +169,7 @@ QT_QPA_PLATFORM=offscreen pytest tests/ -q -rs
 The full suite passes in CI, including the PyQt6 tests, which run headless via
 `QT_QPA_PLATFORM=offscreen` (CI installs the headless Qt system libraries and
 verifies the PyQt6 import before the suite runs). As of this commit:
-**1371 passed, 4 skipped** — the 4 skips are network tests, run explicitly with
+**1405 passed, 5 skipped** — the skips are network tests, run explicitly with
 `--run-network`. CI runs the same command plus a verbose per-test Qt proof
 (`.github/workflows/ci.yml`).
 
@@ -218,7 +218,15 @@ python scripts/analyze_logs.py ./bundle/logs --json
 It reports message count and rate, synthesis/playback latency (p50/p95/p99),
 error rate by type, reconnect count and reasons, fallback count and the memory
 trend with a cheap leak check. `--json` prints the same report machine-readable;
-the exit code is 0 either way.
+the exit code is 0 either way. Queue age (`age_at_dequeue`) and total latency
+(`total_latency`) are reported as separate p50/p95 buckets.
+
+**Runtime policies.** Two deadlines protect a live chat: messages older than
+`max_queue_age_s` (default 20 s) are dropped at dequeue (`reason=stale`,
+visible in the log), and every synthesis call runs under `synthesis_timeout_s`
+(default 10 s) — Edge over the deadline falls back to piper, piper/kokoro over
+it fail with `error_type=Timeout` and the message is skipped. Both keys live in
+`settings.json`.
 
 ## Development
 

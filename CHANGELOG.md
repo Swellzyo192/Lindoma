@@ -4,7 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-20
+
+Stabilization release (chapters 1–6): observability, message tracing, queue
+policies and a synthesis deadline on top of the v0.3.1 hardening. Minor bump:
+new policies + observability, not only fixes.
 
 ### Added
 
@@ -19,7 +23,46 @@ All notable changes to this project are documented here. The format follows
   with an explicit `logging.log_full_text` opt-in; tokens and `.env` values are
   never logged. `scripts/analyze_logs.py` reports message rate, synthesis and
   playback latency percentiles, error rate by type, reconnect reasons, fallbacks
-  and a memory trend with a slope-based leak check (`--json` available).
+  and a memory trend with a slope-based leak check (`--json` available). Queue
+  age (`age_at_dequeue`) and total latency (`total_latency`) are reported as
+  separate p50/p95 buckets.
+- **End-to-end `message_id` tracing** — every chat message gets a
+  `session_id:monotonic_counter` id at queue time; it is carried through five
+  events per chain (`chat_message_received`, `synthesis_started`,
+  `synthesis_completed`/`synthesis_failed`, `playback_started`,
+  `playback_completed`/`playback_failed`, plus `message_dropped`), so a single
+  message can be followed from intake to speaker.
+- **Stale-skip policy** (`FilterSettings.max_queue_age_s`, default 20 s) —
+  messages older than the deadline are dropped at dequeue instead of being
+  synthesized late; drops are counted and visible as `message_dropped` with
+  `reason=stale`.
+- **Synthesis deadline** (`synthesis_timeout_s` setting, default 10 s) — every
+  synthesis call runs under a wall-clock deadline. Edge over the deadline falls
+  back to piper; piper/kokoro over the deadline fail with `error_type=Timeout`
+  and the message is skipped (worker survives, Г4 counter as usual). The tail
+  is cut: on a fake slow engine p95/p50 drops from ~1.0 at 500 ms to 1.0 at
+  200 ms with the deadline on.
+- **Fallback chain carries the actual engine** — `synthesis_completed` and
+  playback events report the engine that really produced the audio plus a
+  `fallback:true` flag; the fallbacks metric counts recovered messages too,
+  not only failures.
+
+### Fixed
+
+- **M2 (YouTube):** the supervisor stops after 3 reconnect attempts with a
+  clear status («стрим завершён или ID битый») instead of reconnecting
+  forever; the fatal disconnect reason from the listener is surfaced.
+- **M5 (voice preview):** preview synthesis moved to a QThread — the GUI no
+  longer freezes on a slow network; the button disables until the worker
+  finishes.
+- **Low trio:** `env.py` reads `.env` as `utf-8-sig` (BOM-safe); `voice_id`
+  validated by regex and the resolved model path must stay inside the cache
+  (`is_within_cache`); Dockerfile CMD verified (`python -m lindoma.core.server`,
+  `/api/health` 200).
+
+### Tests
+
+Full suite: **1405 passed, 5 skipped** (was 1209 at v0.3.1).
 
 ## [0.3.1] - 2026-12-12
 
