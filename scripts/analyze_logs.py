@@ -258,13 +258,25 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
             t = _ts_ms(e)
             if t is not None:
                 received_at[str(e["message_id"])] = t
-    ages = []
+    # age_at_dequeue = received -> synthesis_started (queue wait);
+    # total_latency   = received -> synthesis_completed (queue wait + synth).
+    ages_dequeue = []
+    ages_total = []
+    started_at: dict[str, float] = {}
     for e in events:
+        if e.get("event") == "synthesis_started" and e.get("message_id"):
+            t = _ts_ms(e)
+            if t is not None:
+                started_at[str(e["message_id"])] = t
         if e.get("event") == "synthesis_completed" and e.get("message_id"):
-            t0 = received_at.get(str(e["message_id"]))
+            mid = str(e["message_id"])
+            t0 = received_at.get(mid)
             t1 = _ts_ms(e)
             if t0 is not None and t1 is not None:
-                ages.append(t1 - t0)
+                ages_total.append(t1 - t0)
+                ts = started_at.get(mid)
+                if ts is not None:
+                    ages_dequeue.append(ts - t0)
 
     elapsed = _elapsed_minutes(events)
     # A span of a few milliseconds would extrapolate to an absurd rate
@@ -280,7 +292,8 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         "elapsed_minutes": _round(elapsed),
         "synthesis_latency_ms": _latency_block(synth),
         "synthesis_latency_fallback_ms": _latency_block(synth_fb),
-        "message_age_ms": _latency_block(ages),
+        "age_at_dequeue_ms": _latency_block(ages_dequeue),
+        "total_latency_ms": _latency_block(ages_total),
         "playback_latency_ms": _latency_block(play),
         "playback_latency_fallback_ms": _latency_block(play_fb),
         "errors": dict(sorted(errors.items())),
@@ -323,10 +336,14 @@ def render_text(report: dict[str, Any]) -> str:
         f"p95 {_fmt(report['synthesis_latency_ms']['p95'])}  "
         f"p99 {_fmt(report['synthesis_latency_ms']['p99'])}  "
         f"n={report['synthesis_latency_ms']['count']}",
-        "message age (ms):     "
-        f"p50 {_fmt(report['message_age_ms']['p50'])}  "
-        f"p95 {_fmt(report['message_age_ms']['p95'])}  "
-        f"n={report['message_age_ms']['count']}",
+        "age_at_dequeue (ms):  "
+        f"p50 {_fmt(report['age_at_dequeue_ms']['p50'])}  "
+        f"p95 {_fmt(report['age_at_dequeue_ms']['p95'])}  "
+        f"n={report['age_at_dequeue_ms']['count']}",
+        "total_latency (ms):   "
+        f"p50 {_fmt(report['total_latency_ms']['p50'])}  "
+        f"p95 {_fmt(report['total_latency_ms']['p95'])}  "
+        f"n={report['total_latency_ms']['count']}",
         "playback latency (ms):  "
         f"p50 {_fmt(report['playback_latency_ms']['p50'])}  "
         f"p95 {_fmt(report['playback_latency_ms']['p95'])}  "

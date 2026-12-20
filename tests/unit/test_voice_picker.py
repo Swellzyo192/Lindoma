@@ -233,3 +233,41 @@ class TestVoicePickerSelection:
     def test_current_voice_id_starts_none(self, mock_registry):
         from lindoma.ui.voice_picker import VoicePicker
         assert VoicePicker(mock_registry)._current_voice_id is None
+
+
+class TestPreviewQThread:
+    """M5: превью голоса в QThread — GUI-поток не блокируется на медленной сети."""
+
+    def test_preview_does_not_block_gui_thread(self, mock_registry):
+        import time
+
+        from lindoma.ui.voice_picker import VoicePicker
+
+        class _SlowEngine:
+            used = False
+
+            def speak(self, text, voice_id, **kwargs):
+                self.used = True
+                time.sleep(0.4)  # «медленная сеть»: синтез не завершён сразу
+                return b"RIFFpreview"
+
+        slow_engine = _SlowEngine()
+        mock_registry.get_engine.return_value = slow_engine
+        picker = VoicePicker(mock_registry)
+        picker._current_voice_id = "v1"
+        # Ключ engines — сам enum-источник (см. voice_picker._play_preview).
+        from lindoma.voices.model import VoiceSource
+
+        mock_registry.engines = {VoiceSource.EDGE: slow_engine}
+
+        t0 = time.perf_counter()
+        picker._play_preview()
+        elapsed = time.perf_counter() - t0
+        # GUI-поток вернулся мгновенно, не дожидаясь синтеза.
+        assert elapsed < 0.1, f"GUI-поток заблокирован на {elapsed:.2f}s"
+        assert not picker.preview_btn.isEnabled(), "кнопка не задизейблена"
+
+        picker._preview_worker.wait(3000)
+        QApplication.processEvents()
+        assert picker.preview_btn.isEnabled(), "кнопка не восстановлена"
+        assert slow_engine.used, "превью не синтезировалось в воркере"

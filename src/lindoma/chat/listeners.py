@@ -344,10 +344,18 @@ class YouTubeListener(BaseChatListener):
         self._stop = threading.Event()
         self._disconnected: Optional[asyncio.Event] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        # M2: why the chat died, surfaced as a clear status instead of an
+        # endless reconnect loop into a finished stream / broken ID.
+        self._fatal_reason: Optional[str] = None
 
     @property
     def connected(self) -> bool:
         return self._connected
+
+    @property
+    def fatal_disconnect_reason(self) -> Optional[str]:
+        """M2: non-None once the chat is dead for good (stream over / bad ID)."""
+        return self._fatal_reason
 
     async def connect(self, channel: str, video_id: Optional[str] = None):
         """Start polling the live chat of ``video_id`` (or ``channel`` URL)."""
@@ -375,10 +383,14 @@ class YouTubeListener(BaseChatListener):
         while not self._stop.is_set():
             chat = self._chat
             if chat is None or not chat.is_alive():
+                self._fatal_reason = (
+                    "YouTube-чат недоступен: стрим завершён или ID битый"
+                )
                 break
             try:
                 chatdata = chat.get()
-            except Exception:
+            except Exception as exc:
+                self._fatal_reason = f"YouTube-чат: ошибка опроса: {type(exc).__name__}"
                 break
             # pytchat.get() returns a Chatdata wrapper whose .items holds the
             # new Chat objects; fall back to the object itself for list-like

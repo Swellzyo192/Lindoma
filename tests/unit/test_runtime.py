@@ -1231,3 +1231,94 @@ class TestMessageIdChain:
             assert mid.split(":")[1].isdigit()  # session-id:monotonic-counter
         finally:
             evt.reset_logging()
+
+
+class _SlowThenFastEngine:
+    """First speak() sleeps past the deadline, later ones are fast."""
+
+    name = "piper"
+
+    def __init__(self, delay: float):
+        self.delay = delay
+        self.calls = 0
+        self.speak_calls: list[tuple[str, str]] = []
+
+    def ensure_voice(self, voice_id: str) -> None:
+        pass
+
+    def speak(self, text: str, voice_id: str, **kwargs) -> bytes:
+        self.calls += 1
+        self.speak_calls.append((text, voice_id))  # до сна: иначе гонка
+        if self.calls == 1:
+            time.sleep(self.delay)
+        return b"RIFFslow"
+
+
+class TestSynthesisDeadline:
+    """D4: synthesis_timeout_s cuts a slow engine instead of a 30s tail."""
+
+    def test_edge_timeout_falls_back_to_piper(self):
+        slow = FakeEngine(delay=1.5)
+        piper = FakeEngine()
+        controller, played, statuses = make_controller(
+            engines={"piper": piper, "edge": slow},
+            fallback_engine=piper,
+            synthesis_timeout_s=0.3,
+        )
+        controller.start("chan", EDGE_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u", "длинное")
+        assert wait_for(lambda: len(played) >= 1)
+        controller.stop()
+        assert controller.error is None, "воркер умер на таймауте"
+        # Edge прошёл дедлайн → синтез ушёл на fallback Piper.
+        assert slow.speak_attempts == [("длинное", EDGE_VOICE)]
+        assert piper.speak_calls == [("длинное", FALLBACK_VOICE)]
+
+    def test_piper_timeout_skips_message_and_worker_survives(self):
+        # Без fallback движка таймаут = synthesis_failed (error_type=Timeout),
+        # сообщение пропускается, воркер жив, счётчик Г4 инкрементируется.
+        slow = _SlowThenFastEngine(1.5)
+        controller, played, statuses = make_controller(
+            engines={"piper": slow, "edge": FakeEngine()},
+            fallback_engine=None,
+            synthesis_timeout_s=0.3,
+        )
+        controller.start("chan", FALLBACK_VOICE)  # piper — основной движок
+        listener = wait_listener(controller)
+        listener.push("u", "длинное")
+        assert wait_for(lambda: controller._consecutive_failures == 1)
+        assert controller.error is None, "воркер умер на таймауте"
+        assert any("Синтез не удался" in t for t, _ in statuses)
+        # Skip+continue: следующее сообщение синтезируется и сбрасывает счётчик.
+        listener.push("u", "короткое")
+        assert wait_for(lambda: len(played) >= 1)
+        assert controller._consecutive_failures == 0
+        assert slow.speak_calls == [
+            ("длинное", FALLBACK_VOICE),  # просроченный первый вызов
+            ("короткое", FALLBACK_VOICE),  # следующее сообщение прошло
+        ]
+        controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_youtube_stops_after_3_attempts() -> None:
+    """M2: завершённый стрим / битый ID — стоп после 3 попыток, не вечно."""
+
+    class _BadListener:
+        def __init__(self) -> None:
+            self.connects = 0
+
+        async def connect(self, channel: str) -> None:
+            self.connects += 1
+            raise ConnectionError("410 Gone")
+
+    listener = _BadListener()
+    ctl = SimpleModeController(
+        listener_factory=lambda: listener,
+        platform="youtube",
+        reconnect_delay=0.01,
+    )
+    with pytest.raises(RuntimeError, match="3 попытки"):
+        await ctl._supervise(listener, "chan", asyncio.Event())
+    assert listener.connects == 3

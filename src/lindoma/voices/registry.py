@@ -259,3 +259,12 @@ class VoiceRegistry:
             if word.lower() in text_lower:
                 found.append(word)
         return found
+
+
+def is_within_cache(cache_dir, path) -> bool:
+    """Low-priority guard: a resolved voice path must stay inside the cache."""
+    try:
+        Path(path).resolve().relative_to(Path(cache_dir).resolve())
+        return True
+    except ValueError:
+        return False

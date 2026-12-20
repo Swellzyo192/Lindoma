@@ -284,3 +284,37 @@ def test_roundtrip_settings(tmp_path):
     save_filter_settings(original, p)
     loaded = load_filter_settings(p)
     assert loaded == original
+
+class TestSynthesisTimeoutSetting:
+    """D4: synthesis_timeout_s — ключ в settings.json, дефолт 10 с."""
+
+    def test_default_is_10(self, monkeypatch, tmp_path):
+        from pathlib import Path
+
+        from lindoma.core.message_filters import load_synthesis_timeout_s
+
+        monkeypatch.setattr(
+            "lindoma.core.message_filters.SETTINGS_PATH",
+            tmp_path / "missing.json",
+        )
+        assert load_synthesis_timeout_s() == 10.0
+
+    def test_override(self, monkeypatch, tmp_path):
+        from lindoma.core.message_filters import load_synthesis_timeout_s
+
+        p = tmp_path / "settings.json"
+        p.write_text('{"synthesis_timeout_s": 3}', encoding="utf-8")
+        monkeypatch.setattr(
+            "lindoma.core.message_filters.SETTINGS_PATH", p
+        )
+        assert load_synthesis_timeout_s() == 3.0
+
+    def test_invalid_value_falls_back_to_default(self, monkeypatch, tmp_path):
+        from lindoma.core.message_filters import load_synthesis_timeout_s
+
+        p = tmp_path / "settings.json"
+        p.write_text('{"synthesis_timeout_s": "нет"}', encoding="utf-8")
+        monkeypatch.setattr(
+            "lindoma.core.message_filters.SETTINGS_PATH", p
+        )
+        assert load_synthesis_timeout_s() == 10.0

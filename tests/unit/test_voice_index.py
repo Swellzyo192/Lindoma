@@ -250,3 +250,9 @@ class TestGetVoice:
 
     def test_get_voice_case_sensitive(self):
         assert get_voice("RU_RU-IRINA-MEDIUM") is None
+
+def test_get_voice_rejects_non_identifier_ids():
+    """Low-тройка: voice_id — только [A-Za-z0-9_-]+, иначе None."""
+    assert get_voice("../../etc/passwd") is None
+    assert get_voice("ru_RU-irina (копия)") is None
+    assert get_voice("a" * 200) is None

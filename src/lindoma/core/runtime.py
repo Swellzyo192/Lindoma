@@ -29,7 +29,11 @@ from typing import Any
 from lindoma.chat.listeners import ChatEventListener, clamp_text
 from lindoma.core import audio_devices
 from lindoma.core.logger import get_logger, monotonic_ms
-from lindoma.core.message_filters import FilterSettings, MessageFilter
+from lindoma.core.message_filters import (
+    FilterSettings,
+    MessageFilter,
+    load_synthesis_timeout_s,
+)
 from lindoma.core.env import load_env_file
 from lindoma.core.voice_downloader import installed_piper_voices, is_voice_installed
 from lindoma.core.voice_settings import (
@@ -197,12 +201,37 @@ def _write_to_device(
             stream.write(data)
 
 
+DEFAULT_SYNTHESIS_TIMEOUT_S = 10.0
+
+
+class Timeout(TimeoutError):
+    """D4: a synthesis call exceeded its deadline (``synthesis_timeout_s``)."""
+
+
+def _speak_timed(fn, timeout_s: float):
+    """Run ``fn`` with a wall-clock deadline; raise :class:`Timeout` on overrun."""
+    if not timeout_s or timeout_s <= 0:
+        return fn()
+    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import TimeoutError as _FutTimeout
+
+    # NB: no ``with`` — its shutdown(wait=True) would block the deadline away.
+    ex = ThreadPoolExecutor(max_workers=1)
+    fut = ex.submit(fn)
+    try:
+        return fut.result(timeout=timeout_s)
+    except _FutTimeout:
+        ex.shutdown(wait=False, cancel_futures=True)
+        raise Timeout(f"синтез дольше {timeout_s:g}s") from None
+
+
 def synthesize_with_fallback(
     engine: Any,
     fallback_engine: Any,
     text: str,
     voice_id: str,
     fallback_voice: str = FALLBACK_VOICE,
+    timeout_s: float = DEFAULT_SYNTHESIS_TIMEOUT_S,
     **speak_kwargs: Any,
 ) -> tuple[bytes, bool]:
     """Synthesize ``text`` with ``engine``; on a network error fall back once.
@@ -212,14 +241,19 @@ def synthesize_with_fallback(
     when no fallback is configured.
     """
     try:
-        return engine.speak(text, voice_id, **speak_kwargs), False
-    except NETWORK_ERRORS:
+        return _speak_timed(lambda: engine.speak(text, voice_id, **speak_kwargs),
+                            timeout_s), False
+    except NETWORK_ERRORS + (Timeout,):
+        # D4: an edge that overruns its deadline counts as a synthesis error
+        # and drops to the piper fallback, like a network error.
         if fallback_engine is None or fallback_engine is engine:
             raise
         try:
             if hasattr(fallback_engine, "ensure_voice"):
                 fallback_engine.ensure_voice(fallback_voice)
-            return fallback_engine.speak(text, fallback_voice, **speak_kwargs), True
+            return _speak_timed(
+                lambda: fallback_engine.speak(text, fallback_voice, **speak_kwargs),
+                timeout_s), True
         except ModuleNotFoundError as exc:
             # Graceful degrade: the fallback engine's own dependency is missing
             # (e.g. piper-tts not installed). Surface a clear, actionable error
@@ -272,6 +306,7 @@ class SimpleModeController:
         reconnect_delay: float = 2.0,
         list_devices: Callable[[], Any] | None = None,
         filter_settings: FilterSettings | None = None,
+        synthesis_timeout_s: float | None = None,
         clock: Callable[[], float] | None = None,
         platform: str = "twitch",
     ) -> None:
@@ -290,6 +325,13 @@ class SimpleModeController:
         self._reconnect_delay = reconnect_delay
         self._list_devices = list_devices or audio_devices.list_output_devices
         self._filter_settings = filter_settings
+        # D4: a deadline on every synthesis call; None means "read the setting"
+        # (synthesis_timeout_s in settings.json, default 10 s).
+        self._synthesis_timeout_s = (
+            synthesis_timeout_s
+            if synthesis_timeout_s is not None
+            else load_synthesis_timeout_s()
+        )
         self._clock = clock
         self._platform = (platform or "twitch").lower()
         # Structured event log for this controller; the level is read from the
@@ -1014,6 +1056,7 @@ class SimpleModeController:
         speak_kwargs = self._speak_kwargs(voice_id)
         wav, fell_back = synthesize_with_fallback(
             self._engines[self._engine_name], self._fallback_engine, text, voice_id,
+            timeout_s=self._synthesis_timeout_s,
             **speak_kwargs,
         )
         if fell_back:
@@ -1038,6 +1081,12 @@ class SimpleModeController:
                 raise  # credentials / bad channel — fatal
             except Exception as exc:
                 attempt += 1
+                # M2: a finished stream / broken ID never heals by retrying —
+                # stop after 3 attempts with a clear status, not forever.
+                if self._platform == "youtube" and attempt >= 3:
+                    raise RuntimeError(
+                        "YouTube: 3 попытки не помогли — стрим завершён или ID битый"
+                    ) from exc
                 delay = min(self._reconnect_delay * 2 ** (attempt - 1), 30.0)
                 self._log.reconnect_attempt(
                     platform=self._platform,

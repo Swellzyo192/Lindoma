@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -92,7 +93,16 @@ def filter_voices(
 
 def get_voice(voice_id: str) -> Optional[VoiceMetadata]:
     """Return the voice with ``voice_id``, or ``None`` if it is not in the index."""
+    if not validate_voice_id(voice_id):
+        return None
     for voice in load_voice_index():
         if voice.voice_id == voice_id:
             return voice
     return None
+
+VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def validate_voice_id(voice_id: str) -> bool:
+    """Low-priority guard: voice ids are cache path segments, keep them tame."""
+    return bool(voice_id) and bool(VOICE_ID_RE.match(voice_id))

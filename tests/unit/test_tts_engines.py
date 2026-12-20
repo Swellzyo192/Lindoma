@@ -528,3 +528,21 @@ class TestVoicePreview:
         audio = b"\x00" * 16000  # ~0.5 second
         duration_ms = len(audio) * 1000 // 32000
         assert duration_ms == 500
+
+
+class TestCachePathGuard:
+    """Low-тройка: путь модели обязан оставаться внутри кэша."""
+
+    def test_is_within_cache(self, tmp_path):
+        from lindoma.voices.registry import is_within_cache
+
+        assert is_within_cache(tmp_path, tmp_path / "a.onnx")
+        assert not is_within_cache(tmp_path, tmp_path.parent / "a.onnx")
+        assert not is_within_cache(tmp_path, tmp_path / ".." / "evil.onnx")
+
+    def test_model_path_rejects_escape(self, tmp_path):
+        from lindoma.tts.piper_engine import PiperEngine
+
+        eng = PiperEngine(cache_dir=tmp_path)
+        with pytest.raises(ValueError):
+            eng._model_path("../../evil")

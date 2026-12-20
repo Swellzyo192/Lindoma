@@ -274,10 +274,15 @@ def test_message_age_joined_by_message_id(tmp_path: Path):
         _event(ts=base, event="chat_message_received", platform="twitch",
                channel="c", user="u", text_hash="a" * 12, text_length=5,
                queue_size=1, message_id="s:1"),
+        _event(ts="2026-12-12T10:00:02.000Z", event="synthesis_started",
+               engine="edge", voice_id="v", message_id="s:1"),
         _event(ts="2026-12-12T10:00:02.500Z", event="synthesis_completed",
                engine="edge", voice_id="v", duration_ms=100, audio_bytes=10,
                message_id="s:1"),
     ]
     report = analyze_logs.summarize(events, 0)
-    assert report["message_age_ms"]["count"] == 1
-    assert report["message_age_ms"]["p95"] == 2500.0
+    # age_at_dequeue = started - received = 2.0s; total = completed - received = 2.5s
+    assert report["age_at_dequeue_ms"]["count"] == 1
+    assert report["age_at_dequeue_ms"]["p95"] == 2000.0
+    assert report["total_latency_ms"]["count"] == 1
+    assert report["total_latency_ms"]["p95"] == 2500.0

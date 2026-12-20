@@ -892,3 +892,18 @@ class APIServer:
         thread = threading.Thread(target=lambda: asyncio.run(_run()), daemon=True)
         thread.start()
         return thread
+
+
+if __name__ == "__main__":
+    # Dockerfile CMD runs `python -m lindoma.core.server` — without this block
+    # the module imports, defines APIServer and exits immediately.
+    import os
+    import time
+
+    from lindoma.voices.registry import VoiceRegistry
+
+    _port = int(os.environ.get("LINDOMA_PORT", "8080"))
+    _srv = APIServer(VoiceRegistry())
+    _thread = _srv.run_sync(port=_port)
+    while _thread.is_alive():
+        time.sleep(1)

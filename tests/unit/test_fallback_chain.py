@@ -102,3 +102,23 @@ def test_chain_events_carry_fallback_and_engine(paths: UserDataPaths):
     for ev in ("playback_started", "playback_completed", "playback_failed"):
         e = [x for x in events if x["event"] == ev][0]
         assert e["fallback"] is True
+
+def test_timeout_raises_timeout_error():
+    """D4: просроченный синтез бросает Timeout (в воркере это error_type)."""
+    import time
+
+    import pytest
+
+    from lindoma.core.runtime import Timeout, synthesize_with_fallback
+
+    class _SlowEngine:
+        name = "edge"
+
+        def speak(self, text, voice_id, **kwargs):
+            time.sleep(1.0)
+            return b"RIFF"
+
+    with pytest.raises(Timeout):
+        synthesize_with_fallback(
+            _SlowEngine(), None, "тест", "v", timeout_s=0.1
+        )

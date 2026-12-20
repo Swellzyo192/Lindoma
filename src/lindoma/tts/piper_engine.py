@@ -124,7 +124,13 @@ class PiperEngine(BaseEngine):
     # ------------------------------------------------------------------
 
     def _model_path(self, voice_id: str) -> Path:
-        return self._cache_dir / f"{voice_id}.onnx"
+        from lindoma.voices.registry import is_within_cache
+
+        model_path = self._cache_dir / f"{voice_id}.onnx"
+        # A malformed voice_id must never resolve outside the model cache.
+        if not is_within_cache(self._cache_dir, model_path):
+            raise ValueError(f"voice_id указывает вне кэша моделей: {voice_id!r}")
+        return model_path
 
     def _config_path(self, voice_id: str) -> Path:
         return self._cache_dir / f"{voice_id}.onnx.json"

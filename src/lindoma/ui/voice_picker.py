@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QLabel, QPushButton,
     QWidget as QtWidget,
 )
-from PyQt6.QtCore import Qt, QSize, pyqtSignal
+from PyQt6.QtCore import Qt, QSize, QThread, pyqtSignal
 from PyQt6.QtGui import QFont, QColor
 
 from lindoma.core import audio_devices
@@ -175,6 +175,22 @@ class VoiceCard(QtWidget):
 # ============================================
 # VoicePicker Widget
 # ============================================
+
+class _PreviewWorker(QThread):
+    """M5: runs engine.speak + playback off the GUI thread."""
+
+    finished_ok = pyqtSignal()
+
+    def __init__(self, fn):
+        super().__init__()
+        self._fn = fn
+
+    def run(self):
+        try:
+            self._fn()
+        finally:
+            self.finished_ok.emit()
+
 
 class VoicePicker(QWidget):
     """Main voice picker with search, filters, and card list."""
@@ -348,7 +364,8 @@ class VoicePicker(QWidget):
         self.selectionChanged.emit(self._current_voice_id)
 
     def _play_preview(self):
-        """Synthesize a short preview at the selected speed and play it."""
+        """Synthesize + play a preview in a QThread (M5): the GUI never blocks
+        on a slow network — same pattern as the voice-download worker."""
         if not self._current_voice_id:
             return
 
@@ -364,11 +381,23 @@ class VoicePicker(QWidget):
 
         sample = "Привет! Это тестовое прослушивание голоса."
         speed = self.preview_speed.value()
-        try:
-            audio = engine.speak(sample, self._current_voice_id, speed=speed)
-            self._play_wav(audio, device=audio_devices.resolve_playback_device())
-        except Exception as exc:
-            print(f"Preview error: {exc}")
+        voice_id = self._current_voice_id
+
+        def _run():
+            try:
+                audio = engine.speak(sample, voice_id, speed=speed)
+                self._play_wav(audio, device=audio_devices.resolve_playback_device())
+            except Exception as exc:
+                print(f"Preview error: {exc}")
+
+        worker = _PreviewWorker(_run)
+        worker.finished_ok.connect(self._preview_done)
+        self._preview_worker = worker  # keep a ref: QThread is GC-able otherwise
+        self.preview_btn.setEnabled(False)
+        worker.start()
+
+    def _preview_done(self):
+        self.preview_btn.setEnabled(True)
 
     @staticmethod
     def _play_wav(audio: bytes, device: str | int | None = None):
