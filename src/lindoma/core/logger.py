@@ -414,7 +414,11 @@ class EventLogger:
         )
 
     def synthesis_failed(
-        self, error_type: str, fallback_to: str | None = None, engine: str | None = None
+        self,
+        error_type: str,
+        fallback_to: str | None = None,
+        engine: str | None = None,
+        detail: str | None = None,
     ) -> None:
         self.log(
             "synthesis_failed",
@@ -422,6 +426,7 @@ class EventLogger:
             error_type=error_type,
             fallback_to=fallback_to,
             engine=engine,
+            detail=detail,
         )
 
     def playback_started(self, device: Any) -> None:
@@ -434,12 +439,36 @@ class EventLogger:
             device=_device_label(device),
         )
 
-    def playback_failed(self, error_type: str, device: Any = None) -> None:
+    def playback_failed(
+        self, error_type: str, device: Any = None, detail: str | None = None
+    ) -> None:
         self.log(
             "playback_failed",
             level="error",
             error_type=error_type,
             device=_device_label(device),
+            detail=detail,
+        )
+
+    def message_dropped(
+        self, reason: str, user: str, text: str, queue_size: int | None = None
+    ) -> None:
+        """One line per dropped message: ``reason`` is queue_full|filter|cooldown."""
+        self.log(
+            "message_dropped",
+            reason=reason,
+            user=user,
+            text=text,
+            queue_size=queue_size,
+        )
+
+    def chat_idle(self, channel: str, silent_s: float) -> None:
+        """Explains a gap in ``chat_message_received``: no messages for N seconds."""
+        self.log(
+            "chat_idle",
+            level="warning",
+            channel=channel,
+            silent_s=round(float(silent_s), 1),
         )
 
     def reconnect_attempt(
@@ -483,6 +512,7 @@ class EventLogger:
         queue_size: int,
         messages_processed: int,
         uptime_s: float,
+        dropped_by_reason: dict[str, int] | None = None,
     ) -> None:
         self.log(
             "system_health",
@@ -491,6 +521,7 @@ class EventLogger:
             queue_size=int(queue_size),
             messages_processed=int(messages_processed),
             uptime_s=round(float(uptime_s), 1),
+            dropped_by_reason=dropped_by_reason or {},
         )
 
     def session_started(

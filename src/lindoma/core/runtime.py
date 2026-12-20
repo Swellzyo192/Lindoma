@@ -307,6 +307,11 @@ class SimpleModeController:
         # Messages skipped because synthesis/playback failed; reported by
         # system_health and reset per session.
         self._dropped = 0
+        # Per-reason drop counters (queue_full|filter|cooldown) - D1: every drop
+        # is logged AND counted, so 'received' can be reconciled from the log.
+        self._dropped_by_reason: dict[str, int] = {}
+        self._last_message_at: float | None = None
+        self._idle_emitted = False
         # Queue control (slice 1): pause holds the worker BETWEEN messages,
         # skip drops the next queued message without interrupting playback.
         self._paused = threading.Event()
@@ -772,11 +777,28 @@ class SimpleModeController:
                 messages_processed=self._played + self._failure_count(),
                 uptime_s=monotonic_ms(self._run_started_at or time.perf_counter())
                 / 1000.0,
+                dropped_by_reason=dict(self._dropped_by_reason),
             )
+            # R1: a gap in chat_message_received must be explainable from the log.
+            if self._last_message_at is not None and not self._idle_emitted:
+                silent = time.perf_counter() - self._last_message_at
+                if silent >= 120.0:
+                    self._idle_emitted = True
+                    self._log.chat_idle(self._current_channel or "?", silent)
 
     def _failure_count(self) -> int:
         """Messages dropped by a synth/play failure — part of 'processed'."""
         return getattr(self, "_dropped", 0)
+
+    def _note_drop(self, reason: str, user: str, text: str, queue_size: int | None = None) -> None:
+        """D1: count and log one dropped message. Never raises."""
+        self._dropped_by_reason[reason] = self._dropped_by_reason.get(reason, 0) + 1
+        try:
+            self._log.message_dropped(
+                reason=reason, user=user, text=text, queue_size=queue_size
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     def _make_handler(self, queue: asyncio.Queue) -> Callable:
         def put(user: str, text: str) -> None:
@@ -786,6 +808,7 @@ class SimpleModeController:
                 except asyncio.QueueEmpty:
                     dropped = None
                 if dropped is not None:
+                    self._note_drop("queue_full", dropped[0], dropped[1], queue.qsize())
                     self._drop_pending(dropped[0], dropped[1])
             queue.put_nowait((user, text))
             with self._pending_lock:
@@ -800,6 +823,8 @@ class SimpleModeController:
                 text=text,
                 queue_size=queue.qsize(),
             )
+            self._last_message_at = time.perf_counter()
+            self._idle_emitted = False
 
         def handler(msg) -> None:
             text = clamp_text(msg.message, self._max_text)
@@ -810,6 +835,7 @@ class SimpleModeController:
             # and spam never reach the TTS worker.
             decision = self._filter.check(user, text)
             if decision.action == "skip":
+                self._note_drop("filter", user, text)
                 self._emit(f"отфильтровано ({decision.reason}): {user}: {text}", "info")
                 return
             self._filter.mark_seen(user)
@@ -877,6 +903,7 @@ class SimpleModeController:
                     error_type=type(exc).__name__,
                     fallback_to=getattr(self._fallback_engine, "name", None),
                     engine=self._engine_name,
+                    detail=f"{type(exc).__name__}: {exc}",
                 )
                 self._emit(f"Синтез не удался: {exc}", "error")
                 self._release_pending(pending)
@@ -900,7 +927,9 @@ class SimpleModeController:
                 # player already retries on the default device (step A1), so no
                 # second retry is added here — the failure just feeds the counter.
                 self._log.playback_failed(
-                    error_type=type(exc).__name__, device=self._device
+                    error_type=type(exc).__name__,
+                    device=self._device,
+                    detail=f"{type(exc).__name__}: {exc}",
                 )
                 self._emit(f"Воспроизведение не удалось: {exc}", "error")
                 self._release_pending(pending)
@@ -988,7 +1017,17 @@ class SimpleModeController:
             if fatal:
                 raise RuntimeError(fatal)
             self._emit("Соединение потеряно — переподключаюсь…", "error")
-            await asyncio.sleep(self._reconnect_delay)
+            # A mid-stream drop must be as visible as a failed first connect,
+            # otherwise the reconnect branch is untestable from the log alone.
+            attempt += 1
+            delay = min(self._reconnect_delay * 2 ** (attempt - 1), 30.0)
+            self._log.reconnect_attempt(
+                platform=self._platform,
+                attempt=attempt,
+                reason="disconnected",
+                backoff_s=delay,
+            )
+            await asyncio.sleep(delay)
 
 
 def _default_engine(name: str) -> Any:

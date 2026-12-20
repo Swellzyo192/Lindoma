@@ -189,3 +189,31 @@ def test_empty_log(tmp_path: Path):
     assert report["messages"] == 0
     assert report["synthesis_latency_ms"]["p50"] is None
     assert report["memory"]["leak_suspected"] is False
+
+
+# --- ч.3: D1 строка дропов и бухгалтерия ---------------------------------------
+
+
+def test_drops_and_accounting_in_report(tmp_path: Path):
+    write_log(
+        tmp_path,
+        [
+            _event(event="chat_message_received", platform="twitch", channel="c", user="a",
+                   text_hash="1" * 12, text_length=3, queue_size=1),
+            _event(event="chat_message_received", platform="twitch", channel="c", user="b",
+                   text_hash="2" * 12, text_length=4, queue_size=2),
+            _event(event="message_dropped", reason="queue_full", user="b",
+                   text_hash="2" * 12, text_length=4, queue_size=1),
+            _event(event="message_dropped", reason="filter", user="c",
+                   text_hash="3" * 12, text_length=2, queue_size=1),
+            _event(event="synthesis_completed", duration_ms=10, engine="edge", voice="v"),
+        ],
+    )
+    events, bad = analyze_logs.iter_events(analyze_logs.iter_log_files(tmp_path))
+    report = analyze_logs.summarize(events, bad)
+    assert report["dropped"] == 2
+    assert report["dropped_by_reason"] == {"filter": 1, "queue_full": 1}
+    assert report["synthesized"] == 1
+    text = analyze_logs.render_text(report)
+    assert "dropped: 2" in text
+    assert "accounting: received 2" in text

@@ -368,3 +368,55 @@ def test_reset_logging_drops_the_cached_logger(paths: UserDataPaths):
     evt.configure_logging(paths)
     log.session_started(channel="c", voice="v", platform="twitch")
     assert len(read_lines(paths)) == 2
+
+
+# --- ч.3: D1/D2/R1 наблюдение -------------------------------------------------
+
+
+def test_synthesis_failed_carries_detail(paths: UserDataPaths):
+    log = evt.get_logger("test", paths=paths)
+    log.synthesis_failed(
+        error_type="ModuleNotFoundError", engine="edge", detail="ModuleNotFoundError: No module named 'x'"
+    )
+    line = read_lines(paths)[0]
+    assert line["detail"] == "ModuleNotFoundError: No module named 'x'"
+    assert line["error_type"] == "ModuleNotFoundError"
+
+
+def test_playback_failed_carries_detail(paths: UserDataPaths):
+    log = evt.get_logger("test", paths=paths)
+    log.playback_failed(error_type="OSError", detail="OSError: device busy")
+    assert read_lines(paths)[0]["detail"] == "OSError: device busy"
+
+
+def test_message_dropped_hashes_text(paths: UserDataPaths):
+    log = evt.get_logger("test", paths=paths)
+    log.message_dropped(reason="queue_full", user="bob", text="привет мир", queue_size=100)
+    line = read_lines(paths)[0]
+    assert line["event"] == "message_dropped"
+    assert line["reason"] == "queue_full"
+    assert line["user"] == "bob"
+    assert line["text_length"] == len("привет мир")
+    assert "text" not in line  # plaintext never reaches the log
+
+
+def test_system_health_reports_dropped_by_reason(paths: UserDataPaths):
+    log = evt.get_logger("test", paths=paths)
+    log.system_health(
+        memory_mb=1.0,
+        cpu_percent=2.0,
+        queue_size=3,
+        messages_processed=4,
+        uptime_s=5.0,
+        dropped_by_reason={"queue_full": 2, "filter": 1},
+    )
+    assert read_lines(paths)[0]["dropped_by_reason"] == {"queue_full": 2, "filter": 1}
+
+
+def test_chat_idle_event(paths: UserDataPaths):
+    log = evt.get_logger("test", paths=paths)
+    log.chat_idle("aunkere", 137.44)
+    line = read_lines(paths)[0]
+    assert line["event"] == "chat_idle"
+    assert line["silent_s"] == 137.4
+    assert line["level"] == "warning"

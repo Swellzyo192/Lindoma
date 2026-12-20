@@ -203,6 +203,13 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         1 for e in events if e.get("event") == "synthesis_failed" and e.get("fallback_to")
     )
 
+    # D1: every drop is its own line; reconcile received = dropped + synthesized.
+    drops = [e for e in events if e.get("event") == "message_dropped"]
+    dropped_by_reason = Counter(str(e.get("reason") or "unknown") for e in drops)
+    synthesized = counts.get("synthesis_completed", 0)
+    failed_final = sum(
+        1 for e in events if e.get("event") in {"synthesis_failed", "playback_failed"}
+    )
     messages = counts.get("chat_message_received", 0)
     elapsed = _elapsed_minutes(events)
     # A span of a few milliseconds would extrapolate to an absurd rate
@@ -223,6 +230,10 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         "reconnects": len(reconnects),
         "reconnect_reasons": dict(sorted(reconnect_reasons.items())),
         "fallbacks": fallbacks,
+        "dropped": len(drops),
+        "dropped_by_reason": dict(sorted(dropped_by_reason.items())),
+        "synthesized": synthesized,
+        "failed_final": failed_final,
         "memory": _memory_trend(events),
     }
 
@@ -266,6 +277,14 @@ def render_text(report: dict[str, Any]) -> str:
         lines.append(f"  {kind}: {count}")
     lines.append(f"reconnects: {report['reconnects']} {report['reconnect_reasons'] or ''}".rstrip())
     lines.append(f"fallbacks: {report['fallbacks']}")
+    lines.append(
+        f"dropped: {report['dropped']} {report['dropped_by_reason'] or ''}".rstrip()
+    )
+    lines.append(
+        f"accounting: received {report['messages']} = dropped {report['dropped']}"
+        f" + synthesized {report['synthesized']} + failed_final {report['failed_final']}"
+        f" + in-flight/unprocessed {report['messages'] - report['dropped'] - report['synthesized'] - report['failed_final']}"
+    )
     mem = report["memory"]
     lines.append(
         "memory (MB): "
