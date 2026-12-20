@@ -9,6 +9,15 @@ automatic Piper fallback when the network drops).
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![CI](https://github.com/Swellzyo192/Lindoma/actions/workflows/ci.yml/badge.svg)
+![Release](https://img.shields.io/github/v/release/Swellzyo192/Lindoma?label=release)
+
+## Download
+
+Портативная сборка (bundled Python, без установки):
+[Lindoma-Portable-v0.2.0.zip — release v0.2.0-rerelease](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.2.0-rerelease).
+Версия публикуемого бандла: **v0.2.0** (production-релиз портативной версии;
+текущий код репозитория — 0.4.0). Системные требования: Windows 10/11 x64,
+интернет для Edge-движка; Piper/Kokoro работают офлайн.
 
 ## About the name
 
