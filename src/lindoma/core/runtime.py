@@ -215,9 +215,18 @@ def synthesize_with_fallback(
     except NETWORK_ERRORS:
         if fallback_engine is None or fallback_engine is engine:
             raise
-        if hasattr(fallback_engine, "ensure_voice"):
-            fallback_engine.ensure_voice(fallback_voice)
-        return fallback_engine.speak(text, fallback_voice, **speak_kwargs), True
+        try:
+            if hasattr(fallback_engine, "ensure_voice"):
+                fallback_engine.ensure_voice(fallback_voice)
+            return fallback_engine.speak(text, fallback_voice, **speak_kwargs), True
+        except ModuleNotFoundError as exc:
+            # Graceful degrade: the fallback engine's own dependency is missing
+            # (e.g. piper-tts not installed). Surface a clear, actionable error
+            # instead of a bare ModuleNotFoundError that hides which engine broke.
+            raise RuntimeError(
+                f"Piper fallback недоступен: {exc}. "
+                "Установите пакет piper-tts (pip install piper-tts)."
+            ) from exc
 
 
 @dataclass
@@ -895,7 +904,9 @@ class SimpleModeController:
             t0 = time.perf_counter()
             self._log.synthesis_started(engine=self._engine_name, voice_id=voice_id)
             try:
-                wav = await asyncio.to_thread(self._synthesize, text, voice_id)
+                wav, fell_back = await asyncio.to_thread(
+                    self._synthesize, text, voice_id
+                )
             except Exception as exc:
                 # G4: a synthesis error skips THIS message and the worker keeps
                 # going; only N consecutive failures stop the stream.
@@ -911,15 +922,17 @@ class SimpleModeController:
                     break
                 continue
             synth_ms = monotonic_ms(t0)
+            actual_engine = "piper" if fell_back else self._engine_name
             self._log.synthesis_completed(
-                engine=self._engine_name,
+                engine=actual_engine,
                 voice_id=voice_id,
                 duration_ms=synth_ms,
                 audio_bytes=len(wav),
+                fallback=fell_back,
             )
             self._emit(f"Синтез {synth_ms / 1000:.1f}s ({len(wav)} байт)", "info")
             t_play = time.perf_counter()
-            self._log.playback_started(device=self._device)
+            self._log.playback_started(device=self._device, fallback=fell_back)
             try:
                 await asyncio.to_thread(self._play_current, wav)
             except Exception as exc:
@@ -930,6 +943,7 @@ class SimpleModeController:
                     error_type=type(exc).__name__,
                     device=self._device,
                     detail=f"{type(exc).__name__}: {exc}",
+                    fallback=fell_back,
                 )
                 self._emit(f"Воспроизведение не удалось: {exc}", "error")
                 self._release_pending(pending)
@@ -937,7 +951,8 @@ class SimpleModeController:
                     break
                 continue
             self._log.playback_completed(
-                duration_ms=monotonic_ms(t_play), device=self._device
+                duration_ms=monotonic_ms(t_play), device=self._device,
+                fallback=fell_back,
             )
             played += 1
             # G4: a successful synth+play resets the consecutive-failure counter.
@@ -966,7 +981,7 @@ class SimpleModeController:
         )
         if fell_back:
             self._emit("Сеть недоступна — переключаюсь на Piper (fallback)", "error")
-        return wav
+        return wav, fell_back
 
     def _speak_kwargs(self, voice_id: str) -> dict:
         """Per-voice synthesis kwargs — ``speed`` only when a tuning is saved."""

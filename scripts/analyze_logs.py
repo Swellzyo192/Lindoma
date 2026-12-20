@@ -182,12 +182,29 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         float(e["duration_ms"])
         for e in events
         if e.get("event") == "synthesis_completed"
+        and not e.get("fallback")
+        and isinstance(e.get("duration_ms"), (int, float))
+    ]
+    synth_fb = [
+        float(e["duration_ms"])
+        for e in events
+        if e.get("event") == "synthesis_completed"
+        and e.get("fallback")
         and isinstance(e.get("duration_ms"), (int, float))
     ]
     play = [
         float(e["duration_ms"])
         for e in events
-        if e.get("event") == "playback_completed" and isinstance(e.get("duration_ms"), (int, float))
+        if e.get("event") == "playback_completed"
+        and not e.get("fallback")
+        and isinstance(e.get("duration_ms"), (int, float))
+    ]
+    play_fb = [
+        float(e["duration_ms"])
+        for e in events
+        if e.get("event") == "playback_completed"
+        and e.get("fallback")
+        and isinstance(e.get("duration_ms"), (int, float))
     ]
 
     errors: Counter[str] = Counter()
@@ -224,7 +241,9 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         "messages_per_minute": _round(rate),
         "elapsed_minutes": _round(elapsed),
         "synthesis_latency_ms": _latency_block(synth),
+        "synthesis_latency_fallback_ms": _latency_block(synth_fb),
         "playback_latency_ms": _latency_block(play),
+        "playback_latency_fallback_ms": _latency_block(play_fb),
         "errors": dict(sorted(errors.items())),
         "error_rate": _round(sum(errors.values()) / max(1, len(synth)) if synth else None),
         "reconnects": len(reconnects),
@@ -270,7 +289,20 @@ def render_text(report: dict[str, Any]) -> str:
         f"p95 {_fmt(report['playback_latency_ms']['p95'])}  "
         f"p99 {_fmt(report['playback_latency_ms']['p99'])}  "
         f"n={report['playback_latency_ms']['count']}",
-        "",
+    ]
+    if report["synthesis_latency_fallback_ms"]["count"]:
+        fb = report["synthesis_latency_fallback_ms"]
+        lines.append(
+            "synthesis latency FALLBACK (ms): "
+            f"p50 {_fmt(fb['p50'])}  p95 {_fmt(fb['p95'])}  n={fb['count']}"
+        )
+    if report["playback_latency_fallback_ms"]["count"]:
+        fb = report["playback_latency_fallback_ms"]
+        lines.append(
+            "playback latency FALLBACK (ms):  "
+            f"p50 {_fmt(fb['p50'])}  p95 {_fmt(fb['p95'])}  n={fb['count']}"
+        )
+    lines += [
         f"errors: {sum(report['errors'].values())} (rate {_fmt(report['error_rate'])})",
     ]
     for kind, count in report["errors"].items():

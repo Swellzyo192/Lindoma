@@ -403,7 +403,8 @@ class EventLogger:
         self.log("synthesis_started", engine=engine, voice_id=voice_id)
 
     def synthesis_completed(
-        self, engine: str, voice_id: str, duration_ms: float, audio_bytes: int
+        self, engine: str, voice_id: str, duration_ms: float, audio_bytes: int,
+        fallback: bool = False,
     ) -> None:
         self.log(
             "synthesis_completed",
@@ -411,6 +412,7 @@ class EventLogger:
             voice_id=voice_id,
             duration_ms=round(float(duration_ms), 2),
             audio_bytes=int(audio_bytes),
+            **({"fallback": True} if fallback else {}),
         )
 
     def synthesis_failed(
@@ -429,18 +431,26 @@ class EventLogger:
             detail=detail,
         )
 
-    def playback_started(self, device: Any) -> None:
-        self.log("playback_started", device=_device_label(device))
+    def playback_started(self, device: Any, fallback: bool = False) -> None:
+        self.log(
+            "playback_started",
+            device=_device_label(device),
+            **({"fallback": True} if fallback else {}),
+        )
 
-    def playback_completed(self, duration_ms: float, device: Any) -> None:
+    def playback_completed(
+        self, duration_ms: float, device: Any, fallback: bool = False
+    ) -> None:
         self.log(
             "playback_completed",
             duration_ms=round(float(duration_ms), 2),
             device=_device_label(device),
+            **({"fallback": True} if fallback else {}),
         )
 
     def playback_failed(
-        self, error_type: str, device: Any = None, detail: str | None = None
+        self, error_type: str, device: Any = None, detail: str | None = None,
+        fallback: bool = False,
     ) -> None:
         self.log(
             "playback_failed",
@@ -448,6 +458,7 @@ class EventLogger:
             error_type=error_type,
             device=_device_label(device),
             detail=detail,
+            **({"fallback": True} if fallback else {}),
         )
 
     def message_dropped(
