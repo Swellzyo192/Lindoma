@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Релизный гейт v0.4.0: сценарий A (portable-бандл) и B (source-режим).
+
+Запуск:  python scripts/release_gate.py --version 0.4.0
+Логи:    "=== СЦЕНАРИЙ A/B ===" + итог "GATE: PASS" / "GATE: FAIL".
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import struct
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BUNDLE = ROOT / "dist" / "Lindoma-Portable"
+
+
+def _scale_wav_volume(wav: bytes, volume: float) -> bytes:
+    """Уменьняет громкость 16-битного PCM в WAV-буфере (без зависимостей)."""
+    out = bytearray(wav)
+    i = wav.find(b"data")
+    if i < 0:
+        return wav
+    size = struct.unpack_from("<I", wav, i + 4)[0]
+    start = i + 8
+    for off in range(start, min(start + size, len(wav)) - 1, 2):
+        sample = struct.unpack_from("<h", wav, off)[0]
+        struct.pack_into("<h", out, off, int(sample * volume))
+    return bytes(out)
+
+
+def _http_code(url: str) -> int:
+    try:
+        with urllib.request.urlopen(url, timeout=10) as r:
+            return r.status
+    except Exception:
+        return 0
+
+
+def _smoke(python: str, src: str, port: int) -> bool:
+    """Смоук-синтез через edge (облако): громкость 0.01, буфер в tmp.
+
+    Громкость — параметр вызова, не сохраняется, поэтому «восстановить после»
+    нечего; всё равно пишем буфер и удаляем.
+    """
+    code = (
+        "import asyncio, sys, tempfile, pathlib;"
+        f"sys.path.insert(0, {src!r});"
+        "import lindoma.core; from lindoma.tts.edge_engine import EdgeTTSEngine;"
+        "wav = EdgeTTSEngine().speak('проверка связи', 'ru-RU-DmitryNeural');"
+        "import struct as _s; _d = bytearray(wav); _i = wav.find(b'data');"
+        "_sz = _s.unpack_from('<I', wav, _i + 4)[0];"
+        "[_s.pack_into('<h', _d, _o, int(_s.unpack_from('<h', wav, _o)[0] * 0.01))"
+        " for _o in range(_i + 8, min(_i + 8 + _sz, len(wav)) - 1, 2)];"
+        "wav = bytes(_d);\n"  # громкость 0.01; буфер временный, восстанавливать нечего
+        "p = pathlib.Path(tempfile.gettempdir()) / 'gate_smoke.wav';"
+        f"p.write_bytes(wav); print('smoke_bytes', len(wav)); p.unlink()"
+    )
+    r = subprocess.run([python, "-c", code], capture_output=True, text=True, timeout=60)
+    print("  smoke:", (r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr) else "нет вывода")
+    return r.returncode == 0
+
+
+def scenario_a(version: str) -> bool:
+    print("=== СЦЕНАРИЙ A: portable-бандл ===")
+    ok = True
+    py = BUNDLE / "python" / "python.exe"
+    src = str(BUNDLE / "src")
+    # Изолированный PATH: только bundled python + системные каталоги.
+    env = dict(os.environ)
+    env["PATH"] = f"{BUNDLE / 'python'};C:\\Windows\\System32"
+    env["PYTHONPATH"] = f"{src};{BUNDLE / 'vendor' / 'site-packages'}"
+    r = subprocess.run([str(py), "-m", "lindoma.cli", "--version"], capture_output=True,
+                       text=True, env=env, cwd=str(BUNDLE), timeout=60)
+    ver = (r.stdout + r.stderr).strip()
+    print(f"  CLI --version: {ver}")
+    ok &= version in ver
+    port = 18199
+    srv = subprocess.Popen([str(py), "-m", "lindoma.core.server"], env={**env, "LINDOMA_PORT": str(port)},
+                           cwd=str(BUNDLE), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    code = 0
+    for _ in range(20):
+        time.sleep(1)
+        code = _http_code(f"http://127.0.0.1:{port}/api/health")
+        if code == 200:
+            break
+    print(f"  /api/health: {code}")
+    ok &= code == 200
+    ok &= _smoke(str(py), src, port)
+    srv.terminate()
+    srv.wait(timeout=15)
+    print(f"  СЦЕНАРИЙ A: {'PASS' if ok else 'FAIL'}")
+    return ok
+
+
+def scenario_b(version: str) -> bool:
+    print("=== СЦЕНАРИЙ B: source-режим ===")
+    ok = True
+    py = sys.executable
+    r = subprocess.run([py, "-m", "lindoma.cli", "--version"], capture_output=True, text=True,
+                       cwd=str(ROOT), timeout=60)
+    ver = (r.stdout + r.stderr).strip()
+    print(f"  CLI --version: {ver}")
+    ok &= version in ver
+    port = 18198
+    srv = subprocess.Popen([py, "-m", "lindoma.core.server"], env={**os.environ, "LINDOMA_PORT": str(port)},
+                           cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    code = 0
+    for _ in range(20):
+        time.sleep(1)
+        code = _http_code(f"http://127.0.0.1:{port}/api/health")
+        if code == 200:
+            break
+    print(f"  /api/health: {code}")
+    ok &= code == 200
+    ok &= _smoke(py, str(ROOT / "src"), port)
+    srv.terminate()
+    srv.wait(timeout=15)
+    print(f"  СЦЕНАРИЙ B: {'PASS' if ok else 'FAIL'}")
+    return ok
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--version", required=True)
+    args = ap.parse_args()
+    a = scenario_a(args.version)
+    b = scenario_b(args.version)
+    print("GATE:", "PASS" if (a and b) else "FAIL")
+    return 0 if (a and b) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
