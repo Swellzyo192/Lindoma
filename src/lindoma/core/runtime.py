@@ -20,6 +20,7 @@ import inspect
 import io
 import threading
 import time
+import uuid
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -319,6 +320,11 @@ class SimpleModeController:
         # Per-reason drop counters (queue_full|filter|cooldown) - D1: every drop
         # is logged AND counted, so 'received' can be reconciled from the log.
         self._dropped_by_reason: dict[str, int] = {}
+        # message_id: monotonic per-session counter, joined through every
+        # synthesis_*/playback_*/message_dropped event so accounting can be
+        # per-message, not just per-count.
+        self._session_id = uuid.uuid4().hex[:8]
+        self._msg_seq = 0
         self._last_message_at: float | None = None
         self._idle_emitted = False
         # Queue control (slice 1): pause holds the worker BETWEEN messages,
@@ -799,27 +805,37 @@ class SimpleModeController:
         """Messages dropped by a synth/play failure — part of 'processed'."""
         return getattr(self, "_dropped", 0)
 
-    def _note_drop(self, reason: str, user: str, text: str, queue_size: int | None = None) -> None:
+    def _note_drop(
+        self, reason: str, user: str, text: str, queue_size: int | None = None,
+        message_id: str | None = None,
+    ) -> None:
         """D1: count and log one dropped message. Never raises."""
         self._dropped_by_reason[reason] = self._dropped_by_reason.get(reason, 0) + 1
         try:
             self._log.message_dropped(
-                reason=reason, user=user, text=text, queue_size=queue_size
+                reason=reason, user=user, text=text, queue_size=queue_size,
+                message_id=message_id,
             )
         except Exception:  # noqa: BLE001
             pass
 
     def _make_handler(self, queue: asyncio.Queue) -> Callable:
         def put(user: str, text: str) -> None:
+            self._msg_seq += 1
+            msg_id = f"{self._session_id}:{self._msg_seq}"
+            received_at = time.perf_counter()
             if queue.full():
                 try:
                     dropped = queue.get_nowait()  # drop oldest
                 except asyncio.QueueEmpty:
                     dropped = None
                 if dropped is not None:
-                    self._note_drop("queue_full", dropped[0], dropped[1], queue.qsize())
+                    self._note_drop(
+                        "queue_full", dropped[0], dropped[1], queue.qsize(),
+                        message_id=dropped[2],
+                    )
                     self._drop_pending(dropped[0], dropped[1])
-            queue.put_nowait((user, text))
+            queue.put_nowait((user, text, msg_id, received_at))
             with self._pending_lock:
                 self._pending.append(
                     PendingMessage(user=user, message=text, platform=self._platform)
@@ -831,6 +847,7 @@ class SimpleModeController:
                 user=user,
                 text=text,
                 queue_size=queue.qsize(),
+                message_id=msg_id,
             )
             self._last_message_at = time.perf_counter()
             self._idle_emitted = False
@@ -881,7 +898,20 @@ class SimpleModeController:
             item = await queue.get()
             if item is None:
                 break
-            user, text = item
+            user, text, msg_id, received_at = item
+            # Stale-skip policy: a message that waited in the queue longer than
+            # max_message_age_s is dropped (reason=stale) instead of synthesized,
+            # so the streamer hears FRESH chat; latency is bounded by policy,
+            # not by queue depth. queue_full drop-oldest stays the backstop.
+            age_s = time.perf_counter() - received_at
+            max_age = self._filter.settings.max_message_age_s
+            if age_s > max_age:
+                self._note_drop(
+                    "stale", user, text, queue.qsize(), message_id=msg_id
+                )
+                self._drop_pending(user, text)
+                self._emit(f"⏱ устарело ({age_s:.1f}s > {max_age:.0f}s): {user}", "info")
+                continue
             pending = self._track_pending(user, text)
             # Pause holds the worker BETWEEN messages: the message just
             # dequeued is not synthesized or played until resume() is called.
@@ -902,7 +932,9 @@ class SimpleModeController:
                 continue
             self._emit(f"{user}: {text}", "info")
             t0 = time.perf_counter()
-            self._log.synthesis_started(engine=self._engine_name, voice_id=voice_id)
+            self._log.synthesis_started(
+                engine=self._engine_name, voice_id=voice_id, message_id=msg_id
+            )
             try:
                 wav, fell_back = await asyncio.to_thread(
                     self._synthesize, text, voice_id
@@ -915,6 +947,7 @@ class SimpleModeController:
                     fallback_to=getattr(self._fallback_engine, "name", None),
                     engine=self._engine_name,
                     detail=f"{type(exc).__name__}: {exc}",
+                    message_id=msg_id,
                 )
                 self._emit(f"Синтез не удался: {exc}", "error")
                 self._release_pending(pending)
@@ -929,10 +962,13 @@ class SimpleModeController:
                 duration_ms=synth_ms,
                 audio_bytes=len(wav),
                 fallback=fell_back,
+                message_id=msg_id,
             )
             self._emit(f"Синтез {synth_ms / 1000:.1f}s ({len(wav)} байт)", "info")
             t_play = time.perf_counter()
-            self._log.playback_started(device=self._device, fallback=fell_back)
+            self._log.playback_started(
+                device=self._device, fallback=fell_back, message_id=msg_id
+            )
             try:
                 await asyncio.to_thread(self._play_current, wav)
             except Exception as exc:
@@ -944,6 +980,7 @@ class SimpleModeController:
                     device=self._device,
                     detail=f"{type(exc).__name__}: {exc}",
                     fallback=fell_back,
+                    message_id=msg_id,
                 )
                 self._emit(f"Воспроизведение не удалось: {exc}", "error")
                 self._release_pending(pending)
@@ -952,7 +989,7 @@ class SimpleModeController:
                 continue
             self._log.playback_completed(
                 duration_ms=monotonic_ms(t_play), device=self._device,
-                fallback=fell_back,
+                fallback=fell_back, message_id=msg_id,
             )
             played += 1
             # G4: a successful synth+play resets the consecutive-failure counter.

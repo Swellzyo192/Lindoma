@@ -36,6 +36,7 @@ from lindoma.user_paths import UserDataPaths
 SETTINGS_PATH = UserDataPaths().settings_file
 
 DEFAULT_COOLDOWN_SECONDS = 5.0
+DEFAULT_MAX_MESSAGE_AGE_S = 20.0
 LINK_MODE_SKIP = "skip"
 LINK_MODE_REPLACE = "replace"
 LINK_REPLACEMENT = "ссылка"
@@ -52,6 +53,9 @@ class FilterSettings:
     """Tunable message-hygiene settings (all under ``filters`` in settings.json)."""
 
     cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
+    # Stale-skip policy: a message older than this on dequeue is dropped
+    # (reason=stale) instead of synthesized, so the streamer hears FRESH chat.
+    max_message_age_s: float = DEFAULT_MAX_MESSAGE_AGE_S
     link_mode: str = LINK_MODE_SKIP  # "skip" | "replace"
     swear_words: list[str] = field(default_factory=list)  # default empty
     swear_mode: str = SWEAR_MODE_SKIP  # "skip" | "replace"
@@ -101,6 +105,12 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
     except (TypeError, ValueError):
         pass
 
+    try:
+        age = float(raw.get("max_message_age_s", DEFAULT_MAX_MESSAGE_AGE_S))
+        settings.max_message_age_s = age if age > 0 else DEFAULT_MAX_MESSAGE_AGE_S
+    except (TypeError, ValueError):
+        pass
+
     lm = str(raw.get("link_mode", LINK_MODE_SKIP)).strip().lower()
     if lm in (LINK_MODE_SKIP, LINK_MODE_REPLACE):
         settings.link_mode = lm
@@ -121,6 +131,7 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
     data = _read_settings(path)
     data["filters"] = {
         "cooldown_seconds": settings.cooldown_seconds,
+        "max_message_age_s": settings.max_message_age_s,
         "link_mode": settings.link_mode,
         "swear_words": list(settings.swear_words),
         "swear_mode": settings.swear_mode,

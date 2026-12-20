@@ -243,3 +243,37 @@ def test_accounting_ignores_filter_drops(tmp_path: Path):
     # in-flight = received - queue_full_drops - synthesized - failed = 10-2-5-0 = 3
     text = analyze_logs.render_text(report)
     assert "in-flight/unprocessed 3" in text
+
+
+def test_fallbacks_metric_counts_successful_fallbacks(tmp_path: Path):
+    # A successful fallback emits synthesis_completed{fallback:true} and NO
+    # synthesis_failed — it must still count towards `fallbacks`.
+    events = [
+        _event(event="synthesis_completed", engine="piper", voice_id="v",
+               duration_ms=100, audio_bytes=10, fallback=True),
+        _event(event="synthesis_completed", engine="edge", voice_id="v",
+               duration_ms=100, audio_bytes=10),
+    ]
+    report = analyze_logs.summarize(events, 0)
+    assert report["fallbacks"] == 1  # successful fallback, no synthesis_failed
+
+    # A final synthesis failure adds one more.
+    events.append(_event(event="synthesis_failed", error_type="OSError",
+                         engine="edge", detail="OSError: down"))
+    report = analyze_logs.summarize(events, 0)
+    assert report["fallbacks"] == 2
+
+
+def test_message_age_joined_by_message_id(tmp_path: Path):
+    base = "2026-12-12T10:00:00.000Z"
+    events = [
+        _event(ts=base, event="chat_message_received", platform="twitch",
+               channel="c", user="u", text_hash="a" * 12, text_length=5,
+               queue_size=1, message_id="s:1"),
+        _event(ts="2026-12-12T10:00:02.500Z", event="synthesis_completed",
+               engine="edge", voice_id="v", duration_ms=100, audio_bytes=10,
+               message_id="s:1"),
+    ]
+    report = analyze_logs.summarize(events, 0)
+    assert report["message_age_ms"]["count"] == 1
+    assert report["message_age_ms"]["p95"] == 2500.0

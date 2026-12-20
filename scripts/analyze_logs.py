@@ -216,8 +216,12 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
     reconnects = [e for e in events if e.get("event") == "reconnect_attempt"]
     reconnect_reasons = Counter(str(e.get("reason") or "unknown") for e in reconnects)
 
-    fallbacks = sum(
-        1 for e in events if e.get("event") == "synthesis_failed" and e.get("fallback_to")
+    # fallbacks = successful fallback synths (fallback:true on
+    # synthesis_completed) PLUS final synthesis failures. A successful fallback
+    # emits no synthesis_failed, so counting only failures missed every
+    # recovered message.
+    fallbacks = len(synth_fb) + sum(
+        1 for e in events if e.get("event") == "synthesis_failed"
     )
 
     # D1: every drop is its own line; reconcile received = dropped + synthesized.
@@ -232,6 +236,33 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
     # `filter`/`cooldown` drops happen BEFORE the queue, so they never appear in
     # `chat_message_received` and must not be subtracted from it.
     queued_drops = sum(1 for e in drops if e.get("reason") == "queue_full")
+    # Message age (received -> synthesis_completed) joined by message_id:
+    # proves the stale-skip policy bounds end-to-end latency.
+    from datetime import datetime
+
+    def _ts_ms(e: dict[str, Any]) -> float | None:
+        raw = e.get("ts")
+        if not isinstance(raw, str):
+            return None
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp() * 1000.0
+        except ValueError:
+            return None
+
+    received_at: dict[str, float] = {}
+    for e in events:
+        if e.get("event") == "chat_message_received" and e.get("message_id"):
+            t = _ts_ms(e)
+            if t is not None:
+                received_at[str(e["message_id"])] = t
+    ages = []
+    for e in events:
+        if e.get("event") == "synthesis_completed" and e.get("message_id"):
+            t0 = received_at.get(str(e["message_id"]))
+            t1 = _ts_ms(e)
+            if t0 is not None and t1 is not None:
+                ages.append(t1 - t0)
+
     elapsed = _elapsed_minutes(events)
     # A span of a few milliseconds would extrapolate to an absurd rate
     # (7 events in 0.0001 min = 60000/min); below a second, don't report one.
@@ -246,6 +277,7 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         "elapsed_minutes": _round(elapsed),
         "synthesis_latency_ms": _latency_block(synth),
         "synthesis_latency_fallback_ms": _latency_block(synth_fb),
+        "message_age_ms": _latency_block(ages),
         "playback_latency_ms": _latency_block(play),
         "playback_latency_fallback_ms": _latency_block(play_fb),
         "errors": dict(sorted(errors.items())),
@@ -288,6 +320,10 @@ def render_text(report: dict[str, Any]) -> str:
         f"p95 {_fmt(report['synthesis_latency_ms']['p95'])}  "
         f"p99 {_fmt(report['synthesis_latency_ms']['p99'])}  "
         f"n={report['synthesis_latency_ms']['count']}",
+        "message age (ms):     "
+        f"p50 {_fmt(report['message_age_ms']['p50'])}  "
+        f"p95 {_fmt(report['message_age_ms']['p95'])}  "
+        f"n={report['message_age_ms']['count']}",
         "playback latency (ms):  "
         f"p50 {_fmt(report['playback_latency_ms']['p50'])}  "
         f"p95 {_fmt(report['playback_latency_ms']['p95'])}  "

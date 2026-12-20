@@ -622,7 +622,7 @@ class TestHandler:
                 timestamp=datetime.now(UTC), platform="twitch",
             )
         )
-        user, text = queue.get_nowait()
+        user, text, _msg_id, _recv = queue.get_nowait()
         assert text == "а" * 10
         assert user == "u"
 
@@ -709,7 +709,7 @@ class TestHandlerFilters:
         _, queue, handler, _ = _handler_for(None)
         handler(_msg("u", "привет"))
         assert queue.qsize() == 1
-        user, text = queue.get_nowait()
+        user, text, _msg_id, _recv = queue.get_nowait()
         assert user == "u" and text == "привет"
 
     def test_link_skip_default(self):
@@ -721,7 +721,7 @@ class TestHandlerFilters:
     def test_link_replace_reaches_queue_censored(self):
         _, queue, handler, _ = _handler_for(None, link_mode="replace")
         handler(_msg("u", "смотри https://example.com ок"))
-        user, text = queue.get_nowait()
+        user, text, _msg_id, _recv = queue.get_nowait()
         assert text == "смотри ссылка ок"
 
     def test_cooldown_skips_repeat_and_logs(self):
@@ -747,7 +747,7 @@ class TestHandlerFilters:
     def test_swear_replace_in_controller(self):
         _, queue, handler, _ = _handler_for(None, swear_words=["крол"], swear_mode="replace")
         handler(_msg("u", "это крол тут"))
-        user, text = queue.get_nowait()
+        user, text, _msg_id, _recv = queue.get_nowait()
         assert text == "это *** тут"
 
     def test_empty_swear_list_blocks_nothing_in_controller(self):
@@ -1156,3 +1156,78 @@ class TestPerVoiceSettings:
         controller.stop()
         assert piper.speak_kwargs
         assert "speed" not in piper.speak_kwargs[0], "дефолтная скорость не передаётся"
+
+
+# --- Stability ch.5: stale-skip policy + message_id -------------------------
+
+
+class TestStaleSkipPolicy:
+    def test_stale_message_dropped_not_synthesized(self):
+        # max_message_age_s=0.0: any queue wait makes the message stale.
+        controller, played, _ = make_controller(
+            filter_settings=FilterSettings(cooldown_seconds=0.0, max_message_age_s=0.0)
+        )
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u1", "устаревшее сообщение")
+        assert wait_for(lambda: controller._dropped_by_reason.get("stale") == 1)
+        time.sleep(0.1)
+        assert played == []  # stale message is NOT synthesized
+        controller.stop()
+
+    def test_fresh_message_still_synthesized(self):
+        controller, played, _ = make_controller(
+            filter_settings=FilterSettings(cooldown_seconds=0.0, max_message_age_s=20.0)
+        )
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u1", "свежее сообщение")
+        assert wait_for(lambda: len(played) >= 1)
+        controller.stop()
+
+
+class TestMessageIdChain:
+    def test_message_id_flows_through_whole_chain(self, tmp_path):
+        import json
+
+        from lindoma.core import logger as evt
+        from lindoma.user_paths import UserDataPaths
+
+        p = UserDataPaths(root=tmp_path, portable=True)
+        evt.reset_logging()
+        evt.configure_logging(p)
+        try:
+            controller, played, _ = make_controller()
+            controller.start("chan", DEFAULT_VOICE)
+            listener = wait_listener(controller)
+            listener.push("u1", "привет мир")
+            assert wait_for(lambda: len(played) >= 1)
+            controller.stop()
+
+            log_path = p.log_dir / evt.LOG_FILENAME
+            events = [
+                json.loads(ln)
+                for ln in log_path.read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ]
+            by_event = {}
+            for e in events:
+                by_event.setdefault(e.get("event"), []).append(e)
+            for name in (
+                "chat_message_received",
+                "synthesis_started",
+                "synthesis_completed",
+                "playback_started",
+                "playback_completed",
+            ):
+                assert by_event.get(name), f"missing {name}"
+            ids = {e["message_id"] for name in (
+                "chat_message_received", "synthesis_started", "synthesis_completed",
+                "playback_started", "playback_completed") for e in by_event[name]
+                if e.get("message_id")}
+            assert len(ids) == 1, f"message_id not consistent across chain: {ids}"
+            mid = ids.pop()
+            assert mid, "empty message_id"
+            assert mid.split(":")[1].isdigit()  # session-id:monotonic-counter
+        finally:
+            evt.reset_logging()

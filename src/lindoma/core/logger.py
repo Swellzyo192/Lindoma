@@ -388,7 +388,8 @@ class EventLogger:
     # -- named events ------------------------------------------------------
 
     def chat_message_received(
-        self, platform: str, channel: str, user: str, text: str, queue_size: int
+        self, platform: str, channel: str, user: str, text: str, queue_size: int,
+        message_id: str | None = None,
     ) -> None:
         self.log(
             "chat_message_received",
@@ -397,14 +398,20 @@ class EventLogger:
             user=user,
             text=text,
             queue_size=queue_size,
+            **({"message_id": message_id} if message_id else {}),
         )
 
-    def synthesis_started(self, engine: str, voice_id: str) -> None:
-        self.log("synthesis_started", engine=engine, voice_id=voice_id)
+    def synthesis_started(
+        self, engine: str, voice_id: str, message_id: str | None = None
+    ) -> None:
+        self.log(
+            "synthesis_started", engine=engine, voice_id=voice_id,
+            **({"message_id": message_id} if message_id else {}),
+        )
 
     def synthesis_completed(
         self, engine: str, voice_id: str, duration_ms: float, audio_bytes: int,
-        fallback: bool = False,
+        fallback: bool = False, message_id: str | None = None,
     ) -> None:
         self.log(
             "synthesis_completed",
@@ -413,6 +420,7 @@ class EventLogger:
             duration_ms=round(float(duration_ms), 2),
             audio_bytes=int(audio_bytes),
             **({"fallback": True} if fallback else {}),
+            **({"message_id": message_id} if message_id else {}),
         )
 
     def synthesis_failed(
@@ -421,6 +429,7 @@ class EventLogger:
         fallback_to: str | None = None,
         engine: str | None = None,
         detail: str | None = None,
+        message_id: str | None = None,
     ) -> None:
         self.log(
             "synthesis_failed",
@@ -429,28 +438,34 @@ class EventLogger:
             fallback_to=fallback_to,
             engine=engine,
             detail=detail,
+            **({"message_id": message_id} if message_id else {}),
         )
 
-    def playback_started(self, device: Any, fallback: bool = False) -> None:
+    def playback_started(
+        self, device: Any, fallback: bool = False, message_id: str | None = None
+    ) -> None:
         self.log(
             "playback_started",
             device=_device_label(device),
             **({"fallback": True} if fallback else {}),
+            **({"message_id": message_id} if message_id else {}),
         )
 
     def playback_completed(
-        self, duration_ms: float, device: Any, fallback: bool = False
+        self, duration_ms: float, device: Any, fallback: bool = False,
+        message_id: str | None = None,
     ) -> None:
         self.log(
             "playback_completed",
             duration_ms=round(float(duration_ms), 2),
             device=_device_label(device),
             **({"fallback": True} if fallback else {}),
+            **({"message_id": message_id} if message_id else {}),
         )
 
     def playback_failed(
         self, error_type: str, device: Any = None, detail: str | None = None,
-        fallback: bool = False,
+        fallback: bool = False, message_id: str | None = None,
     ) -> None:
         self.log(
             "playback_failed",
@@ -459,18 +474,21 @@ class EventLogger:
             device=_device_label(device),
             detail=detail,
             **({"fallback": True} if fallback else {}),
+            **({"message_id": message_id} if message_id else {}),
         )
 
     def message_dropped(
-        self, reason: str, user: str, text: str, queue_size: int | None = None
+        self, reason: str, user: str, text: str, queue_size: int | None = None,
+        message_id: str | None = None,
     ) -> None:
-        """One line per dropped message: ``reason`` is queue_full|filter|cooldown."""
+        """One line per dropped message: ``reason`` is queue_full|filter|stale."""
         self.log(
             "message_dropped",
             reason=reason,
             user=user,
             text=text,
             queue_size=queue_size,
+            **({"message_id": message_id} if message_id else {}),
         )
 
     def chat_idle(self, channel: str, silent_s: float) -> None:
