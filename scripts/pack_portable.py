@@ -48,7 +48,7 @@ def _clean_record(data: bytes) -> bytes:
     (site-packages/bin/*.exe) описывают НЕпоставляемые файлы — вычищаем их,
     чтобы RECORD оставался честным и не хэшировал то, чего в архиве нет."""
     keep = [l for l in data.decode("utf-8", "replace").splitlines()
-            if not re.match(r"\.\./\.\./bin/.*\.exe$", l.strip())]
+            if not re.match(r"\.\./\.\./bin/[^,]+\.exe,", l.strip())]
     return ("\n".join(keep) + "\n").encode("utf-8")
 
 
