@@ -93,8 +93,9 @@ class PiperEngine(BaseEngine):
         return 200
 
     def _default_cache(self) -> Path:
-        """Default Piper cache dir (via the user-data paths object)."""
-        cache = UserDataPaths().piper_cache_dir
+        """Default Piper cache dir (via the active user-data paths object)."""
+        from lindoma.user_paths import current
+        cache = current().piper_cache_dir
         cache.mkdir(parents=True, exist_ok=True)
         return cache
 

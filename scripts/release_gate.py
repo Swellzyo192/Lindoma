@@ -120,6 +120,36 @@ def scenario_b(version: str) -> bool:
     ok &= _smoke(py, str(ROOT / "src"), port)
     srv.terminate()
     srv.wait(timeout=15)
+
+    # B2: portable root + изолированный HOME — каталог и ридер видят ОДНУ модель.
+    import tempfile
+    tmp = Path(tempfile.mkdtemp())
+    home = tmp / "home"
+    home.mkdir()
+    root = tmp / "root"
+    root.mkdir()
+    pre = {p.relative_to(home) for p in home.rglob("*")}
+    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home),
+           "APPDATA": str(home), "LOCALAPPDATA": str(home)}
+    code = (
+        "import sys; sys.path.insert(0, 'src');"
+        "from lindoma.user_paths import UserDataPaths, apply_user_paths;"
+        "from lindoma.core import voice_downloader as vd;"
+        "from lindoma.tts.piper_engine import PIPER_VOICES;"
+        "apply_user_paths(UserDataPaths(root=sys.argv[1], portable=True));"
+        "vid = PIPER_VOICES[0][0];"
+        "vd.download_voice(vid);"
+        "from lindoma.core.runtime import _default_engine;"
+        "eng = _default_engine('piper');"
+        "print('DOWNLOADED', eng._is_model_downloaded(vid));"
+        "print('MODEL_IN_ROOT', str(vd.model_path(vid)).startswith(sys.argv[1]));"
+    )
+    r2 = subprocess.run([py, "-c", code, str(root)], env=env, capture_output=True,
+                        text=True, cwd=str(ROOT), timeout=300)
+    post = {p.relative_to(home) for p in home.rglob("*")}
+    out = r2.stdout
+    print("  B2:", out.strip().replace("\n", " | "), r2.stderr.strip()[-200:])
+    ok &= "DOWNLOADED True" in out and "MODEL_IN_ROOT True" in out and post == pre
     print(f"  СЦЕНАРИЙ B: {'PASS' if ok else 'FAIL'}")
     return ok
 
@@ -162,10 +192,11 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", required=True)
     ap.add_argument("--zip", help="архив для сценария C (GUI из распаковки)")
+    ap.add_argument("--only", choices=["A", "B", "C"], help="только один сценарий")
     args = ap.parse_args()
-    a = scenario_a(args.version)
-    b = scenario_b(args.version)
-    c = scenario_c(args.zip) if args.zip else True
+    a = scenario_a(args.version) if args.only in (None, "A") else True
+    b = scenario_b(args.version) if args.only in (None, "B") else True
+    c = (scenario_c(args.zip) if args.zip else True) if args.only in (None, "C") else True
     print("GATE:", "PASS" if (a and b and c) else "FAIL")
     return 0 if (a and b and c) else 1
 

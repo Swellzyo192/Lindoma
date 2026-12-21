@@ -181,8 +181,9 @@ class KokoroEngine(BaseEngine):
     # Cache / model files
     # ------------------------------------------------------------------
     def _default_cache(self) -> Path:
-        # Default Kokoro cache dir (via the user-data paths object).
-        cache = UserDataPaths().kokoro_cache_dir
+        # Default Kokoro cache dir (via the active user-data paths object).
+        from lindoma.user_paths import current
+        cache = current().kokoro_cache_dir
         cache.mkdir(parents=True, exist_ok=True)
         return cache
 

@@ -25,7 +25,22 @@ from __future__ import annotations
 
 from pathlib import Path
 
-__all__ = ["UserDataPaths", "apply_user_paths"]
+__all__ = ["UserDataPaths", "apply_user_paths", "current"]
+
+_CURRENT: "UserDataPaths | None" = None
+
+
+def current() -> "UserDataPaths":
+    """The active :class:`UserDataPaths` for this run (last apply wins).
+
+    Components that must honour ``--portable`` without injection (engines,
+    catalog) resolve through this instead of building a fresh profile-mode
+    instance, which would silently ignore the flag.
+    """
+    global _CURRENT
+    if _CURRENT is None:
+        _CURRENT = UserDataPaths()
+    return _CURRENT
 
 
 class UserDataPaths:
@@ -156,6 +171,9 @@ def apply_user_paths(up: UserDataPaths) -> None:
     from lindoma.core import audio_devices, message_filters, voice_downloader
     from lindoma.core import voice_settings
     from lindoma.hardware import scanner
+
+    global _CURRENT
+    _CURRENT = up
 
     audio_devices.SETTINGS_PATH = up.settings_file
     voice_settings.SETTINGS_PATH = up.settings_file
