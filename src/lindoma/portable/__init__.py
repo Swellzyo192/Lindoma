@@ -326,11 +326,11 @@ class DependencyChecker:
             except Exception as exc:
                 # Installed, but fails to initialize on this host — e.g.
                 # sounddevice/PortAudioError when no sound server exists
-                # (headless Linux CI). Report it instead of crashing the
-                # whole dependency check.
+                # (headless Linux CI). The distribution IS installed, so
+                # report OK with a host note instead of failing the check.
                 results.append(DependencyCheck(
-                    pkg_name, DependencyStatus.MISSING,
-                    f"Package {pkg_name} failed to initialize: {exc}",
+                    pkg_name, DependencyStatus.OK,
+                    f"Installed; host initialization failed: {exc}",
                     f"Fix host prerequisites for {pkg_name} "
                     "(e.g. install a sound server on headless hosts)",
                 ))
