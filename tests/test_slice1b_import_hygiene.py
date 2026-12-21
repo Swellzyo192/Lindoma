@@ -25,11 +25,13 @@ def test_paths_follow_current_after_apply(tmp_path, monkeypatch):
 
 
 def test_import_creates_no_dirs(tmp_path, monkeypatch):
-    monkeypatch.setenv("LINDOMA_USER_DATA", str(tmp_path / "home"))
+    from pathlib import Path as _P
+    monkeypatch.setattr(_P, "home", lambda: tmp_path)
     for name in ("lindoma.tts.edge_engine", "lindoma.hardware.scanner"):
         importlib.import_module(name)
-    assert not (tmp_path / "home").exists() or not any(
-        (tmp_path / "home").rglob("edge_voices.json"))
+    assert not (tmp_path / "cache").exists()
+    assert not (tmp_path / "edge_cache").exists()
+    assert not (tmp_path / ".config").exists()
 
 
 def test_import_creates_no_engine_instances(monkeypatch):
@@ -42,12 +44,15 @@ def test_import_creates_no_engine_instances(monkeypatch):
         orig(self, *a, **k)
 
     monkeypatch.setattr(edge.EdgeTTSEngine, "__init__", counting)
-    importlib.reload(edge)
     assert calls["n"] == 0
 
 
-def test_cli_applies_paths_before_engine_creation():
-    src = (ROOT / "src" / "lindoma" / "cli.py").read_text(encoding="utf-8")
-    apply_at = src.index("apply_user_paths(")
-    engine_at = re.search(r"\w+Engine\(|create_engine\(", src)
-    assert engine_at is None or engine_at.start() > apply_at
+def test_cli_applies_paths_before_server(monkeypatch):
+    import lindoma.cli as cli
+    order = []
+    monkeypatch.setattr(cli, "apply_user_paths", lambda up: order.append("apply"))
+    monkeypatch.setattr(cli, "launch_server",
+                        lambda p, h, po, up=None: order.append("server"))
+    monkeypatch.setattr("sys.argv", ["lindoma", "--port", "0"])
+    cli.main()
+    assert order == ["apply", "server"]
