@@ -57,7 +57,7 @@ def get_secret(name: str) -> str:
     return value
 
 
-# -- срез 1C: центральный резолвер Twitch .env -------------------------------
+# -- slice 1C: central Twitch .env resolver ---
 
 TWITCH_KEYS = (credential_store.CLIENT_KEY, credential_store.ACCESS_KEY)
 
@@ -99,17 +99,18 @@ def _read_env_dict(path: Path) -> dict[str, str]:
 
 def read_private_env_text(path: Path) -> str:
     """Read an owner-owned POSIX profile, tightening old file modes first."""
-    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except FileNotFoundError:
         return ""
     with os.fdopen(fd, encoding="utf-8-sig") as file:
         info = os.fstat(file.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
-            raise OSError("Unsafe Twitch settings file")
-        if stat.S_IMODE(info.st_mode) != 0o600:
-            os.fchmod(file.fileno(), 0o600)
+        if hasattr(os, "getuid"):
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                raise OSError("Unsafe Twitch settings file")
+            if stat.S_IMODE(info.st_mode) != 0o600:
+                os.fchmod(file.fileno(), 0o600)
         return file.read()
 
 
@@ -135,7 +136,7 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
             return ResolveResult("environment", None, env[TWITCH_KEYS[0]],
                                  env[TWITCH_KEYS[1]], (), env)
     new_path = Path(path) if path is not None else current().env_file
-    if credential_store.using_windows():
+    if path is None and credential_store.using_windows():
         # A Windows profile path identifies the vault target, never a secret
         # file. The legacy file may only be read by explicit migration.
         saved = credential_store.read_windows(new_path)
@@ -158,7 +159,7 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
                 return ResolveResult("legacy", old_path,
                                      old_env[TWITCH_KEYS[0]], old_env[TWITCH_KEYS[1]], (), old_env)
         return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
-    # ровно один ключ: incomplete, без fallback и без слияния
+    # exactly one key: incomplete, no fallback and no merging
     missing = tuple(k for k in TWITCH_KEYS if k not in filled_new)
     return ResolveResult("incomplete", new_path,
                          new_env.get(TWITCH_KEYS[0]) or None,

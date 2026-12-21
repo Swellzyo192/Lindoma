@@ -12,6 +12,14 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _file_env(monkeypatch):
+    """These tests cover the plaintext .env contract; Windows vault is separate."""
+    if os.name == "nt":
+        from lindoma.core import twitch_credentials as cs
+        monkeypatch.setattr(cs, "using_windows", lambda: False)
+
+
 def _load(name: str, rel: str):
     spec = importlib.util.spec_from_file_location(name, REPO_ROOT / rel)
     mod = importlib.util.module_from_spec(spec)

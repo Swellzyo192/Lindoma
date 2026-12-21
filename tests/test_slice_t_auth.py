@@ -1,8 +1,19 @@
 """Twitch token lifecycle regressions (STEP T): refresh, rotation, reauth,
 one attempt per call."""
 import logging
+import os
+
+import pytest
 
 from lindoma.core.twitch_auth import get_valid_token
+
+
+@pytest.fixture(autouse=True)
+def _file_env(monkeypatch):
+    """These tests cover the plaintext .env contract; Windows vault is separate."""
+    if os.name == "nt":
+        from lindoma.core import twitch_credentials as cs
+        monkeypatch.setattr(cs, "using_windows", lambda: False)
 
 OLD_TOKEN = "tok_old"
 OLD_REFRESH = "ref_old"

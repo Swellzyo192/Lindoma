@@ -1,9 +1,20 @@
 """STEP T2 regressions: lock around refresh (one HTTP for two threads) and legacy branch
 without refresh."""
+import os
 import threading
 import time
 
+import pytest
+
 from lindoma.core.twitch_auth import get_valid_token
+
+
+@pytest.fixture(autouse=True)
+def _file_env(monkeypatch):
+    """These tests cover the plaintext .env contract; Windows vault is separate."""
+    if os.name == "nt":
+        from lindoma.core import twitch_credentials as cs
+        monkeypatch.setattr(cs, "using_windows", lambda: False)
 
 NEW_TOKEN = "tok_new"
 NEW_REFRESH = "ref_new"
