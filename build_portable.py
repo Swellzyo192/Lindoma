@@ -469,7 +469,9 @@ def create_zip():
     sys.path.insert(0, str(ROOT / "scripts"))
     import pack_portable
     pack_portable.write_build_info(BUILD_DIR)
-    pack_portable.pack(BUILD_DIR.parent, zip_path)
+    tmp_zip = ROOT / "pack_out.tmp.zip"  # вне dist: иначе rglob захватит сам выход
+    pack_portable.pack(BUILD_DIR.parent, tmp_zip)
+    tmp_zip.replace(zip_path)
     print(f"  zip: {zip_path} ({size_mb(zip_path):.1f} MB)")
     return zip_path
 
