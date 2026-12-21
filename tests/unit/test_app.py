@@ -29,11 +29,11 @@ class TestDownloadWorker:
 class TestModelManagerDialog:
     """Test ModelManagerDialog."""
 
-    def test_dialog_class_exists(self):
+    def test_dialog_class_exists(self, tmp_path):
         from lindoma.ui.app import ModelManagerDialog
         from lindoma.portable import LindomaPaths
 
-        paths = LindomaPaths()
+        paths = LindomaPaths(tmp_path)
         assert paths.models_dir.exists()
         # Dialog creation requires QApplication; just verify the class
         assert hasattr(ModelManagerDialog, "_load_models")
@@ -58,33 +58,33 @@ class TestLindomaApp:
 class TestAppIntegration:
     """Integration tests for the app module."""
 
-    def test_portable_paths_with_app(self):
+    def test_portable_paths_with_app(self, tmp_path):
         """Test that paths work correctly in app context."""
         from lindoma.portable import LindomaPaths
         from lindoma.ui.app import LindomaApp
 
-        paths = LindomaPaths()
+        paths = LindomaPaths(tmp_path)
         assert paths.models_dir.exists()
         assert paths.cache_dir.exists()
         assert paths.config_dir.exists()
 
-    def test_model_manager_dialog_has_core_models_method(self):
+    def test_model_manager_dialog_has_core_models_method(self, tmp_path):
         """Test that dialog class can load models."""
         from lindoma.ui.app import ModelManagerDialog
         from lindoma.portable import LindomaPaths, CORE_MODELS, register_core_models, ModelManager
 
-        paths = LindomaPaths()
+        paths = LindomaPaths(tmp_path)
         manager = ModelManager(paths)
         register_core_models(manager)
         models = manager.list_models()
         assert len(models) == len(CORE_MODELS)
 
-    def test_dialog_model_installation_status(self):
+    def test_dialog_model_installation_status(self, tmp_path):
         """Test that installed models are marked correctly."""
         from lindoma.ui.app import ModelManagerDialog
         from lindoma.portable import LindomaPaths, ModelManager, register_core_models
 
-        paths = LindomaPaths()
+        paths = LindomaPaths(tmp_path)
         manager = ModelManager(paths)
         register_core_models(manager)
 

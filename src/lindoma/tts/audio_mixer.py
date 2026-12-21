@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Callable, Optional
 
-from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
+from lindoma.tts.audio_utils import mix_audio_streams
 from lindoma.tts.types import AudioMixResult
 
 
@@ -89,7 +89,7 @@ class AudioMixer:
                 vol *= self.duck_factor
             audio_streams.append((slot.audio, vol))
 
-        mixed = _mix_pcm_streams(audio_streams) if audio_streams else b""
+        mixed = mix_audio_streams(audio_streams) if audio_streams else b""
 
         failed = [s.instance_id for s in active if len(s.audio) == 0]
         return AudioMixResult(

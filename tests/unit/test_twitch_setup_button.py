@@ -54,6 +54,7 @@ class FakeProcess:
         self.readyReadStandardOutput = _Signal()
         self.readyReadStandardError = _Signal()
         self.finished = _Signal()
+        self.errorOccurred = _Signal()
         FakeProcess.instances.append(self)
 
     def setProgram(self, program):
@@ -85,6 +86,7 @@ def fake_qprocess(monkeypatch):
 def window(app, fake_qprocess, monkeypatch):
     from lindoma.core import audio_devices
 
+    monkeypatch.setenv("LINDOMA_TWITCH_CLIENT_ID", "fake-public-app")
     monkeypatch.setattr(audio_devices, "load_output_device", lambda path=None: "")
     monkeypatch.setattr(audio_devices, "list_output_devices", lambda *a, **k: [])
     return SimpleModeWindow(MagicMock())
@@ -103,7 +105,7 @@ def test_dialog_shows_device_code(app):
 def test_button_launches_qprocess_with_gui_flag(window, fake_qprocess):
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
-    assert proc.args[:2] == [str(simple_mode.TWITCH_SETUP_SCRIPT), "--gui"]
+    assert proc.args[:3] == ["-m", simple_mode.TWITCH_SETUP_MODULE, "--gui"]
 
 
 def test_browser_failure_shows_manual_url(app, monkeypatch):
@@ -135,7 +137,7 @@ def test_full_flow_success_reloads_token(window, fake_qprocess, monkeypatch, tmp
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
     proc.stdout = (
-        b'{"type": "device_code", "code": "XYZ789", "url": "https://t/activate"}\n'
+        b'{"type": "device_code", "code": "XYZ789", "url": "https://www.twitch.tv/activate"}\n'
     )
     window._on_twitch_stdout()
     dialog = window._twitch_dialog
@@ -173,11 +175,49 @@ def test_error_line_shown_in_dialog(window, fake_qprocess):
     assert "Timeout" in status.text()
 
 
-def test_crash_shows_stderr(window, fake_qprocess):
+def test_crash_does_not_show_raw_stderr(window, fake_qprocess):
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
     proc.stderr = b"Traceback: boom\n"
     window._on_twitch_stderr()
     window._on_twitch_finished(1, 0)
     status = window._twitch_dialog.findChild(QLabel, "twitch_status")
-    assert "boom" in status.text()
+    assert "boom" not in status.text()
+    assert "1" in status.text()
+
+def test_json_line_split_inside_utf8(window, fake_qprocess):
+    window._twitch_button.click()
+    proc = fake_qprocess.instances[-1]
+    data = '{"type":"polling","message":"Ждём"}\n'.encode()
+    split = data.index("Ж".encode()) + 1
+    proc.stdout = data[:split]
+    window._on_twitch_stdout()
+    proc.stdout = data[split:]
+    window._on_twitch_stdout()
+    assert window._twitch_dialog._status_label.text() == "Ждём"
+
+
+def test_first_run_prompts_for_client_id(window, fake_qprocess, monkeypatch):
+    from lindoma.core import env
+
+    monkeypatch.delenv("LINDOMA_TWITCH_CLIENT_ID")
+    monkeypatch.setattr(env, "resolve_twitch_env", lambda: env.ResolveResult(
+        "missing", None, None, None, (), {}
+    ))
+    monkeypatch.setattr(simple_mode.QInputDialog, "getText", lambda *args: ("entered-id", True))
+    window._twitch_button.click()
+    proc = fake_qprocess.instances[-1]
+    assert proc.args[-2:] == ["--client-id", "entered-id"]
+
+
+def test_dialog_never_opens_unapproved_activation_url(app, monkeypatch):
+    attempted = []
+    monkeypatch.setattr(
+        simple_mode, "QDesktopServices",
+        type("DS", (), {"openUrl": staticmethod(lambda url: attempted.append(url))}),
+    )
+    dialog = TwitchSetupDialog()
+    dialog.show_code("ABC123", "https://not-twitch.example/activate")
+    assert not dialog.findChild(QPushButton, "twitch_open_browser").isEnabled()
+    dialog._open_browser()
+    assert attempted == []

@@ -272,35 +272,28 @@ class LindomaApp(QMainWindow):
         self.setWindowTitle("Lindoma")
         self.resize(960, 700)
 
-        # Create settings dialog
+        # Reuse the paths resolved by the CLI. A profile launch must never
+        # reinterpret the package location as a writable portable root.
         from lindoma.portable import LindomaPaths
-        if self.paths:
-            # self.paths is already LindomaPaths (injected from cli --portable);
-            # pass the root, not the object, else Path() fails with TypeError.
-            self._paths = LindomaPaths(app_root=self.paths.app_root)
-        else:
-            self._paths = LindomaPaths()
+        self._paths = self.paths if self.paths is not None else LindomaPaths(user_paths=self._user_paths)
 
         # Check dependencies
         from lindoma.portable import DependencyChecker
         checker = DependencyChecker(self._paths)
-        deps = checker.check_all()
+        deps = checker.check_python_packages(only=("PyQt6", "fastapi", "uvicorn"))
 
         # Find missing critical deps
-        missing = [d for d in deps if d.status.value == "missing" and d.name in ("PyQt6", "fastapi", "uvicorn")]
+        missing = [d for d in deps if d.status.value == "missing"]
         if missing:
             self._show_critical_error(missing)
             return
 
         # Create main window
         from lindoma.voices.registry import VoiceRegistry
-        from lindoma.user_paths import UserDataPaths
-        self._paths.cache_dir.mkdir(parents=True, exist_ok=True)
-        self._paths.config_dir.mkdir(parents=True, exist_ok=True)
 
         # G2: the registry resolves its cache (and every engine cache) through the
         # injected user-data paths object, so --portable relocates them too.
-        up = self._user_paths if self._user_paths is not None else UserDataPaths()
+        up = self._user_paths if self._user_paths is not None else self._paths.user_paths
         up.ensure_dirs()
         registry = VoiceRegistry(user_paths=up)
         self._main_window = MainWindow(registry)

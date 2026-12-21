@@ -1,40 +1,13 @@
-# ============================================
-# Lindoma — docker-compose
-# ============================================
-
 services:
   lindoma:
     build:
       context: .
-      dockerfile: Dockerfile
       target: runtime
-    container_name: lindoma
     restart: unless-stopped
-    ports:
-      - "${LINDOMA_PORT:-8080}:8080"
-    environment:
-      - LINDOMA_PORT=8080
-      - LINDOMA_HOST=0.0.0.0
-      - LINDOMA_LOG_LEVEL=${LINDOMA_LOG_LEVEL:-info}
-      - LINDOMA_CONFIG_DIR=/etc/lindoma
-      - LINDOMA_DATA_DIR=/var/lib/lindoma
+    # Experimental local API stays on this container's loopback only.
+    network_mode: none
     volumes:
-      # Persist voice registry, settings, logs
       - lindoma-data:/var/lib/lindoma
-      - lindoma-config:/etc/lindoma
-    healthcheck:
-      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8080/api/health')"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-    deploy:
-      resources:
-        limits:
-          memory: 2G
-        reservations:
-          memory: 512M
 
 volumes:
   lindoma-data:
-  lindoma-config:

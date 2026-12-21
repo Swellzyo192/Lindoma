@@ -1,0 +1,193 @@
+"""Small bounded HTTPS transport and cache helpers for trusted model assets."""
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+import stat
+import threading
+import time
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, build_opener
+
+MAX_MODEL_BYTES = 500 * 1024 * 1024
+READ_TIMEOUT = 15
+FILE_DEADLINE = 180
+CHUNK_SIZE = 64 * 1024
+_PUBLISH_LOCK = threading.RLock()
+_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
+    f"{device}{i}" for device in ("COM", "LPT") for i in range(1, 10)
+}
+
+PIPER_ORIGINS = frozenset({
+    "huggingface.co",
+    "cdn-lfs.huggingface.co",
+    "cdn-lfs.hf.co",
+    "cdn-lfs-us-1.hf.co",
+    "cdn-lfs-eu-1.hf.co",
+    "cas-bridge.xethub.hf.co",
+    "us.aws.cdn.hf.co",
+    "eu.aws.cdn.hf.co",
+})
+KOKORO_ORIGINS = frozenset({
+    "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com",
+})
+
+
+class DownloadError(RuntimeError):
+    """The upstream transfer or artifact did not pass validation."""
+
+
+def checked_cache_path(cache_dir: Path, filename: str) -> Path:
+    """Reject an unsafe filename or cache leaf; the caller owns the cache root.
+
+    Ancestors may contain OS profile redirects, but the selected cache directory
+    and its model files must not themselves be symlinks. Check existing files
+    with lstat so a dangling link is rejected as well.
+    """
+    if not _SEGMENT.fullmatch(filename) or filename.split(".")[0].upper() in _WINDOWS_RESERVED:
+        raise ValueError(f"Invalid model cache filename: {filename!r}")
+    if cache_dir.is_symlink():
+        raise ValueError("The model cache directory must not be a symlink")
+    path = cache_dir / filename
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(mode):
+            raise ValueError("A model cache entry must be a regular file")
+    if path.resolve().parent != cache_dir.resolve():
+        raise ValueError("A model cache entry must stay in the model directory")
+    return path
+
+
+def ensure_https_origin(url: str, origins: frozenset[str]) -> None:
+    try:
+        parts = urlsplit(url)
+        valid = (
+            parts.scheme == "https"
+            and parts.hostname in origins
+            and parts.port in (None, 443)
+            and parts.username is None
+            and parts.password is None
+            and not parts.fragment
+            and not any(ch.isspace() or ord(ch) < 32 for ch in url)
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        # Do not log full redirect URLs; signed CDNs may embed credentials.
+        raise DownloadError("Unexpected model download origin")
+
+
+class TrustedModelRedirect(HTTPRedirectHandler):
+    """Check all redirect hops before urllib follows them."""
+
+    max_redirections = 4
+    max_repeats = 2
+
+    def __init__(self, origins: frozenset[str]):
+        self.origins = origins
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        ensure_https_origin(newurl, self.origins)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_trusted(url: str, origins: frozenset[str]):
+    """Open HTTPS with timeout, trusted redirects, and default cert verification."""
+    try:
+        return build_opener(TrustedModelRedirect(origins)).open(url, timeout=READ_TIMEOUT)
+    except HTTPError as exc:
+        # HTTPError includes the URL, potentially a signed CDN link.
+        raise DownloadError(f"Model host returned HTTP {exc.code}") from None
+    except OSError:
+        raise DownloadError("Could not connect to the model host") from None
+
+
+def stream_artifact(
+    url: str,
+    destination: Path,
+    *,
+    origins: frozenset[str],
+    max_bytes: int = MAX_MODEL_BYTES,
+    expected_size: int | None = None,
+    expected_sha256: str | None = None,
+    on_progress=None,
+    url_opener=None,
+    check_cancelled=None,
+) -> int:
+    """Check length/deadline/digest before a private staged file may be published."""
+    ensure_https_origin(url, origins)
+    deadline = time.monotonic() + FILE_DEADLINE
+    digest = hashlib.sha256() if expected_sha256 is not None else None
+    if check_cancelled is not None:
+        check_cancelled()
+    opened = url_opener(url) if url_opener is not None else open_trusted(url, origins)
+    written = 0
+    with opened as response:
+        headers = getattr(response, "headers", {})
+        declared = headers.get("Content-Length")
+        if declared is not None:
+            try:
+                declared = int(declared)
+            except (TypeError, ValueError):
+                raise DownloadError("Invalid model download length") from None
+            if (not 0 < declared <= max_bytes
+                    or expected_size is not None and declared != expected_size):
+                raise DownloadError("Unexpected model download length")
+        total = expected_size or declared
+        # HTTPResponse.read1 returns after an underlying read instead of
+        # waiting indefinitely for a whole chunk from a slow trickle.
+        read = getattr(response, "read1", None) or response.read
+        with destination.open("xb") as handle:
+            while True:
+                if time.monotonic() >= deadline:
+                    raise DownloadError("Model download deadline exceeded")
+                if check_cancelled is not None:
+                    check_cancelled()
+                chunk = read(CHUNK_SIZE)
+                if check_cancelled is not None:
+                    check_cancelled()
+                if time.monotonic() >= deadline:
+                    raise DownloadError("Model download deadline exceeded")
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes or total and written > total:
+                    raise DownloadError("Model download exceeds its expected length")
+                if digest is not None:
+                    digest.update(chunk)
+                handle.write(chunk)
+                if on_progress is not None:
+                    mb = 1024 * 1024
+                    on_progress(100 * written / total if total else 0, written / mb,
+                                total / mb if total else 0)
+    if not written or total and written != total:
+        raise DownloadError("Incomplete model download")
+    if digest is not None and digest.hexdigest() != expected_sha256:
+        raise DownloadError("Model checksum does not match the pinned upstream asset")
+    return written
+
+
+def publish_pair(first: Path, second: Path, first_dest: Path, second_dest: Path) -> None:
+    """Publish a complete pair and restore the old first file on a write failure."""
+    with _PUBLISH_LOCK:
+        checked_cache_path(first_dest.parent, first_dest.name)
+        checked_cache_path(second_dest.parent, second_dest.name)
+        backup = first.parent / "previous-member"
+        if first_dest.is_file():
+            shutil.copyfile(first_dest, backup)
+        first.replace(first_dest)
+        try:
+            second.replace(second_dest)
+        except OSError:
+            if backup.exists():
+                backup.replace(first_dest)
+            else:
+                first_dest.unlink(missing_ok=True)
+            raise

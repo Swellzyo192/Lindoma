@@ -95,17 +95,30 @@ REDACTED = "[REDACTED]"
 
 
 def _redact_secrets(payload: dict[str, Any]) -> dict[str, Any]:
-    """Blank any field whose name looks like a secret.
+    """Redact secret fields recursively without mutating caller data."""
+    def clean(value: Any, *, depth: int) -> Any:
+        if depth > 12:
+            return REDACTED
+        if isinstance(value, dict):
+            safe = {}
+            for key, entry in value.items():
+                if not isinstance(key, str):
+                    continue
+                hint = key.lower().replace("-", "_")
+                sensitive = any(part in hint for part in SECRET_KEY_HINTS)
+                # The root text field already went through the debug opt-in
+                # policy. Do not retain nested text, raw error bodies or URLs.
+                raw_nested = hint in {"text", "message", "body", "detail", "url"}
+                safe[key] = (REDACTED if sensitive or (depth and raw_nested)
+                             else clean(entry, depth=depth + 1))
+            return safe
+        if isinstance(value, (tuple, list)):
+            return [clean(x, depth=depth + 1) for x in value]
+        if isinstance(value, BaseException):
+            return type(value).__name__
+        return value
 
-    The spec says tokens and ``.env`` values never reach a log. Callers should
-    not pass them at all, but a defensive pass here means one careless
-    ``log("connect", level="info", **cfg)`` cannot leak a token to disk.
-    """
-    for key in list(payload):
-        lowered = key.lower()
-        if any(hint in lowered for hint in SECRET_KEY_HINTS):
-            payload[key] = REDACTED
-    return payload
+    return clean(payload, depth=0)
 
 
 class _JsonFormatter(logging.Formatter):
@@ -120,7 +133,7 @@ class _JsonFormatter(logging.Formatter):
                 "session_id": _SESSION_ID,
                 "level": record.levelname.lower(),
                 "logger": record.name,
-                "message": record.getMessage(),
+                "message": REDACTED,
             }
         # default=str keeps the line alive when a caller passes something odd
         # (a Path, an exception, a numpy scalar): stringifying one field is
@@ -148,8 +161,8 @@ def hash_text(text: str) -> dict[str, Any]:
     """Reduce ``text`` to ``{"text_hash": <12 hex>, "text_length": <int>}``.
 
     This is what every text-bearing event stores. It is enough to correlate two
-    log lines that refer to the same message and to see how long it was, and it
-    cannot be reversed back into chat content.
+    log lines that refer to the same message and see how long it was.
+    Do not share the hash as if it were anonymized data.
     """
     raw = (text or "").encode("utf-8", "replace")
     return {
@@ -173,8 +186,8 @@ def _settings_allow_full_text(paths: UserDataPaths) -> bool:
             return False
         logging_section = data.get("logging")
         if isinstance(logging_section, dict):
-            return bool(logging_section.get("log_full_text", False))
-        return bool(data.get("log_full_text", False))
+            return logging_section.get("log_full_text") is True
+        return data.get("log_full_text") is True
     except Exception:  # noqa: BLE001 - logging must never raise
         return False
 
@@ -380,7 +393,7 @@ class EventLogger:
                     payload["text_full"] = True
 
             payload["level"] = level.lower()
-            _redact_secrets(payload)
+            payload = _redact_secrets(payload)
             logger.log(self._level_number(level), "", extra={"event_payload": payload})
         except Exception:  # noqa: BLE001 - logging must never break a stream
             pass
@@ -437,7 +450,6 @@ class EventLogger:
             error_type=error_type,
             fallback_to=fallback_to,
             engine=engine,
-            detail=detail,
             **({"message_id": message_id} if message_id else {}),
         )
 
@@ -472,7 +484,6 @@ class EventLogger:
             level="error",
             error_type=error_type,
             device=_device_label(device),
-            detail=detail,
             **({"fallback": True} if fallback else {}),
             **({"message_id": message_id} if message_id else {}),
         )

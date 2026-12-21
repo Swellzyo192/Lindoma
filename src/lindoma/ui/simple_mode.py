@@ -20,14 +20,14 @@ import os
 import sys
 import threading
 import time
-from pathlib import Path
 
-from PyQt6.QtCore import QObject, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QUrl, QTimer, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -42,7 +42,7 @@ from PyQt6.QtCore import QProcess
 
 from lindoma.user_paths import current
 
-from lindoma.core import audio_devices
+from lindoma.core import audio_devices, twitch_credentials
 from lindoma.core.runtime import (
     CURATED_VOICES,
     DEFAULT_VOICE,
@@ -71,13 +71,12 @@ class _CalibrateBridge(QObject):
     finished = pyqtSignal(str, str, str)
 
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-TWITCH_SETUP_SCRIPT = _REPO_ROOT / "scripts" / "setup_twitch.py"
+TWITCH_SETUP_MODULE = "lindoma.core.setup_twitch"
 
 
 def twitch_status_text(res) -> str:
     """Twitch status from the resolver result (slice 1D)."""
-    if res.source in ("primary", "legacy"):
+    if res.source in ("primary", "legacy", "environment", "windows_vault"):
         return "подключено"
     if res.source == "incomplete":
         return ".env неполный: запустите настройку Twitch"
@@ -86,13 +85,13 @@ def twitch_status_text(res) -> str:
 
 def twitch_reauth_needed(res) -> bool:
     """Token present but expires_at in the past — re-auth needed."""
-    if res.source not in ("primary", "legacy"):
+    if res.source not in ("primary", "legacy", "environment", "windows_vault"):
         return False
     try:
         exp = float(res.env.get("LINDOMA_TWITCH_EXPIRES_AT") or 0)
     except ValueError:
         return False
-    return bool(exp) and time.time() >= exp
+    return bool(exp) and time.time() >= exp and not res.env.get("LINDOMA_TWITCH_REFRESH_TOKEN")
 
 
 class TwitchSetupDialog(QDialog):
@@ -110,11 +109,13 @@ class TwitchSetupDialog(QDialog):
         layout = QVBoxLayout(self)
         self._code_label = QLabel("")
         self._code_label.setObjectName("twitch_code")
+        self._code_label.setTextFormat(Qt.TextFormat.PlainText)
         self._code_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         self._status_label = QLabel("Запускаю настройку Twitch…")
         self._status_label.setObjectName("twitch_status")
+        self._status_label.setTextFormat(Qt.TextFormat.PlainText)
         self._status_label.setWordWrap(True)
         self._browser_button = QPushButton("Открыть браузер")
         self._browser_button.setObjectName("twitch_open_browser")
@@ -126,13 +127,19 @@ class TwitchSetupDialog(QDialog):
         layout.addWidget(self._browser_button)
 
     def _open_browser(self) -> None:
-        if self._url:
+        if twitch_credentials.is_twitch_activation_url(self._url):
             if not QDesktopServices.openUrl(QUrl(self._url)):
                 self._status_label.setText(
                     f"Браузер не открылся — зайди вручную: {self._url}"
                 )
 
     def show_code(self, code: str, url: str) -> None:
+        if not twitch_credentials.is_twitch_activation_url(url):
+            self._url = ""
+            self._code_label.clear()
+            self._browser_button.setEnabled(False)
+            self.show_error("Неподдерживаемый адрес активации Twitch.")
+            return
         self._code_label.setText(f"Код: {code}\n{url}")
         self._url = url
         self._browser_button.setEnabled(True)
@@ -145,7 +152,7 @@ class TwitchSetupDialog(QDialog):
         self._status_label.setText(f"Ошибка: {message}")
 
     def mark_done(self) -> None:
-        self._status_label.setText("Готово — токен сохранён в .env")
+        self._status_label.setText("Готово — учётные данные сохранены.")
         self._browser_button.setEnabled(False)
 
 
@@ -155,6 +162,8 @@ class SimpleModeWindow(QMainWindow):
     def __init__(self, controller: SimpleModeController | None = None, *, parent=None) -> None:
         super().__init__(parent)
         self._running = False
+        self._closing_after_stop = False
+        self._run_number = 0
         self._bridge = _StatusBridge()
         self._bridge.status.connect(self._on_status)
         self._bridge_cal = _CalibrateBridge()
@@ -162,10 +171,10 @@ class SimpleModeWindow(QMainWindow):
         if controller is None:
             controller = SimpleModeController(
                 on_status=lambda text, kind: self._bridge.status.emit(text, kind),
-                listener_factory=self._make_listener,
             )
         self._controller = controller
         self._setup_ui()
+        self._on_volume_changed(self._volume_slider.value())
 
     @property
     def controller(self) -> SimpleModeController:
@@ -419,27 +428,69 @@ class SimpleModeWindow(QMainWindow):
     # -- Twitch setup button (GUI device-code flow) ---------------------------
 
     def _on_configure_twitch(self) -> None:
-        """Run scripts/setup_twitch.py --gui in the background, show its dialog."""
+        """Run the packaged Twitch setup module without blocking the GUI."""
+        if self._running:
+            self._on_status("Остановите чтение чата перед настройкой Twitch.", "info")
+            return
+        from lindoma.core.env import resolve_twitch_env
+
+        if not self._twitch_button.isEnabled():
+            return
+        try:
+            credentials = resolve_twitch_env()
+        except (OSError, UnicodeError):
+            self._on_status("Не удалось открыть хранилище Twitch.", "error")
+            return
+        if credentials.source == "environment":
+            self._on_status("Twitch настроен через переменные окружения. Уберите этот набор перед сменой способа входа.", "info")
+            return
+        client_id = credentials.client_id or os.environ.get("LINDOMA_TWITCH_CLIENT_ID", "")
+        if not client_id.strip():
+            client_id, accepted = QInputDialog.getText(
+                self, "Настройка Twitch",
+                "Client ID публичного приложения Twitch (dev.twitch.tv/console/apps):",
+            )
+            if not accepted or not client_id.strip():
+                return
+        self._twitch_button.setEnabled(False)
         self._twitch_dialog = TwitchSetupDialog(self)
         self._twitch_process = QProcess(self)
-        self._twitch_process.setProgram(sys.executable or "python")
-        self._twitch_process.setArguments([
-            str(TWITCH_SETUP_SCRIPT), "--gui",
+        process = self._twitch_process
+        process.setProgram(sys.executable or "python")
+        process.setArguments([
+            "-m", TWITCH_SETUP_MODULE, "--gui",
             "--env-file", str(current().env_file),
+            "--client-id", client_id.strip(),
         ])
-        self._twitch_stderr = ""
+        self._twitch_stdout_buffer = b""
         self._twitch_error_shown = False
-        self._twitch_process.readyReadStandardOutput.connect(self._on_twitch_stdout)
-        self._twitch_process.readyReadStandardError.connect(self._on_twitch_stderr)
-        self._twitch_process.finished.connect(self._on_twitch_finished)
-        self._twitch_process.start()
+        process.readyReadStandardOutput.connect(self._on_twitch_stdout)
+        process.readyReadStandardError.connect(self._on_twitch_stderr)
+        process.finished.connect(self._on_twitch_finished)
+        process.errorOccurred.connect(self._on_twitch_process_error)
+        self._twitch_dialog.rejected.connect(self._cancel_twitch_setup)
+        process.start()
         self._twitch_dialog.show()
 
+    def _cancel_twitch_setup(self) -> None:
+        process = self._twitch_process
+        if process.state() != QProcess.ProcessState.NotRunning:
+            self._twitch_error_shown = True
+            process.terminate()
+            QTimer.singleShot(1000, process.kill)
+
+    def _on_twitch_process_error(self, error) -> None:
+        if error == QProcess.ProcessError.FailedToStart:
+            self._twitch_error_shown = True
+            self._twitch_dialog.show_error("Не удалось запустить настройку Twitch.")
+            self._twitch_button.setEnabled(True)
+
     def _on_twitch_stdout(self) -> None:
-        data = bytes(self._twitch_process.readAllStandardOutput()).decode(
-            "utf-8", errors="replace"
-        )
-        for line in data.splitlines():
+        self._twitch_stdout_buffer += bytes(self._twitch_process.readAllStandardOutput())
+        lines = self._twitch_stdout_buffer.split(b"\n")
+        self._twitch_stdout_buffer = lines.pop()
+        for raw in lines:
+            line = raw.decode("utf-8", errors="replace")
             line = line.strip()
             if not line:
                 continue
@@ -447,29 +498,35 @@ class SimpleModeWindow(QMainWindow):
                 event = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(event, dict):
+                continue
             kind = event.get("type")
             if kind == "device_code":
                 self._twitch_dialog.show_code(str(event.get("code", "")), str(event.get("url", "")))
             elif kind == "polling":
                 self._twitch_dialog.show_status(str(event.get("message", "")))
             elif kind == "success":
-                self._reload_twitch_token()
-                self._refresh_twitch_status()
+                try:
+                    self._reload_twitch_token()
+                    self._refresh_twitch_status()
+                except (OSError, UnicodeError):
+                    self._twitch_dialog.show_error("Не удалось перечитать хранилище Twitch.")
+                    continue
                 self._twitch_dialog.mark_done()
             elif kind == "error":
                 self._twitch_error_shown = True
                 self._twitch_dialog.show_error(str(event.get("message", "")))
 
     def _on_twitch_stderr(self) -> None:
-        data = bytes(self._twitch_process.readAllStandardError()).decode(
-            "utf-8", errors="replace"
-        )
-        self._twitch_stderr += data
+        # Child exceptions can contain request data; never display raw stderr.
+        self._twitch_process.readAllStandardError()
 
     def _on_twitch_finished(self, exit_code: int, _status) -> None:
+        self._on_twitch_stdout()
+        self._on_twitch_stderr()
+        self._twitch_button.setEnabled(True)
         if exit_code != 0 and not self._twitch_error_shown:
-            msg = self._twitch_stderr.strip() or f"процесс завершился с кодом {exit_code}"
-            self._twitch_dialog.show_error(msg)
+            self._twitch_dialog.show_error(f"Настройка завершилась с кодом {exit_code}.")
 
     def _reload_twitch_token(self) -> str | None:
         """Token from the resolver (same file the resolver chose); not from os.environ."""
@@ -481,7 +538,11 @@ class SimpleModeWindow(QMainWindow):
         """Status line: connected / incomplete / not set up / reauth."""
         from lindoma.core.env import resolve_twitch_env
 
-        res = resolve_twitch_env()
+        try:
+            res = resolve_twitch_env()
+        except (OSError, UnicodeError):
+            self._status_label.setText("Хранилище Twitch недоступно.")
+            return
         if twitch_reauth_needed(res):
             self._status_label.setText("Требуется повторная авторизация Twitch")
         else:
@@ -496,6 +557,14 @@ class SimpleModeWindow(QMainWindow):
             if voice_id:
                 return str(voice_id)
         return DEFAULT_VOICE
+
+    def reflect_master_volume(self, value: int) -> None:
+        """Mirror an external change after the queue panel updated the controller."""
+        previous = self._volume_slider.blockSignals(True)
+        try:
+            self._volume_slider.setValue(value)
+        finally:
+            self._volume_slider.blockSignals(previous)
 
     def _on_volume_changed(self, value: int) -> None:
         self._controller.set_volume(value / 100.0)
@@ -534,12 +603,6 @@ class SimpleModeWindow(QMainWindow):
         except Exception:  # noqa: BLE001 — test doubles lack the method
             pass
 
-    def _make_listener(self):
-        """Build the chat listener for the currently selected platform."""
-        from lindoma.core.runtime import build_listener
-
-        return build_listener(self._platform_combo.currentData())
-
     def _on_platform_changed(self, index: int) -> None:
         is_youtube = self._platform_combo.currentData() == "youtube"
         self._channel_edit.setEnabled(not is_youtube)
@@ -547,19 +610,21 @@ class SimpleModeWindow(QMainWindow):
 
     def _on_start_stop(self) -> None:
         if not self._running:
-            if self._platform_combo.currentData() == "youtube":
+            platform = self._platform_combo.currentData()
+            if platform == "youtube":
                 target = self._video_id_edit.text().strip()
             else:
                 target = self._channel_edit.text().strip()
             voice_id = self._selected_voice_id()
             device = self._selected_device()
             try:
-                self._controller.start(target, voice_id, device=device)
+                self._controller.start(target, voice_id, device=device, platform=platform)
             except Exception as exc:
                 self._on_status(f"Не удалось запустить: {exc}", "error")
                 return
             audio_devices.save_output_device(device or "")
             self._running = True
+            self._run_number += 1
             self._start_button.setText("Стоп")
             self._channel_edit.setEnabled(False)
             self._video_id_edit.setEnabled(False)
@@ -567,31 +632,47 @@ class SimpleModeWindow(QMainWindow):
             self._voice_list.setEnabled(False)
             self._device_combo.setEnabled(False)
         else:
-            self._controller.stop()
-            self._running = False
-            self._start_button.setText("Старт")
-            self._platform_combo.setEnabled(True)
-            self._on_platform_changed(self._platform_combo.currentIndex())
-            self._voice_list.setEnabled(True)
-            self._device_combo.setEnabled(True)
+            self._stop_without_blocking_ui()
+
+    def _stop_without_blocking_ui(self) -> None:
+        self._start_button.setEnabled(False)
+        self._start_button.setText("Остановка…")
+        self._controller.stop(timeout=0)
+        self._finish_after_stop(self._run_number)
+
+    def _finish_after_stop(self, run_number: int) -> None:
+        if not self._running or run_number != self._run_number:
+            return
+        if self._controller.running:
+            QTimer.singleShot(50, lambda: self._finish_after_stop(run_number))
+            return
+        self._running = False
+        self._start_button.setEnabled(True)
+        self._start_button.setText("Старт")
+        self._platform_combo.setEnabled(True)
+        self._on_platform_changed(self._platform_combo.currentIndex())
+        self._voice_list.setEnabled(True)
+        self._device_combo.setEnabled(True)
+        if self._closing_after_stop:
+            self._closing_after_stop = False
+            QTimer.singleShot(0, self.close)
 
     def _on_status(self, text: str, kind: str) -> None:
         self._status_label.setText(text)
         color = _STATUS_COLORS.get(kind)
         self._status_label.setStyleSheet(f"color: {color};" if color else "")
         if kind == "stopped" and self._running:
-            # The controller finished or failed on its own — reset the button.
-            self._running = False
-            self._start_button.setText("Старт")
-            self._platform_combo.setEnabled(True)
-            self._on_platform_changed(self._platform_combo.currentIndex())
-            self._voice_list.setEnabled(True)
-            self._device_combo.setEnabled(True)
+            self._finish_after_stop(self._run_number)
 
     # -- lifecycle ------------------------------------------------------------
 
     def closeEvent(self, event) -> None:  # noqa: N802 — Qt naming
+        if hasattr(self, "_twitch_process"):
+            self._cancel_twitch_setup()
         if self._running:
-            self._controller.stop()
-            self._running = False
+            self._closing_after_stop = True
+            self._stop_without_blocking_ui()
+            if self._running:
+                event.ignore()
+                return
         super().closeEvent(event)

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import threading
 import wave
 from pathlib import Path
 from typing import Optional
@@ -45,6 +46,7 @@ class EdgeTTSEngine(BaseEngine):
 
     def __init__(self, cache_dir: Path | str | None = None) -> None:
         self._voice_cache: list[Voice] | None = None
+        self._voice_cache_lock = threading.Lock()
         # Portable override; None means "use the module-level profile default".
         self._cache_dir = Path(cache_dir) if cache_dir else None
 
@@ -78,29 +80,33 @@ class EdgeTTSEngine(BaseEngine):
     def ram_impact_mb(self) -> int:
         return 10
 
+    def cached_voices(self) -> list[Voice] | None:
+        """Return the memory/disk snapshot; never contact the network."""
+        with self._voice_cache_lock:
+            if self._voice_cache is None:
+                self._voice_cache = self._load_disk_cache()
+            voices = self._voice_cache
+            return list(voices) if voices else None
+
     def list_voices(self) -> list[Voice]:
-        """Return the real Edge TTS voice catalog.
+        """Get the live Edge catalog, reusing a snapshot when available."""
+        return self.cached_voices() or self.refresh_voices()
 
-        Resolution order: memory -> disk cache -> network
-        (``edge_tts.list_voices()``, 300+ voices). Network errors
-        propagate to the caller; ``VoiceRegistry`` tolerates them.
-        """
-        if self._voice_cache is not None:
-            return list(self._voice_cache)
-
-        cached = self._load_disk_cache()
-        if cached is not None:
-            self._voice_cache = cached
-            return list(cached)
-
+    def refresh_voices(self) -> list[Voice]:
+        """Refresh from Edge; keep the last good cache on failure or empty output."""
         voices = [v for v in (self._map_voice(item) for item in self._fetch_raw_voices()) if v]
-        self._voice_cache = voices
-        self._save_disk_cache(voices)
+        if voices:
+            with self._voice_cache_lock:
+                self._voice_cache = voices
+            self._save_disk_cache(voices)
         return list(voices)
 
     def _fetch_raw_voices(self) -> list[dict]:
-        """Single seam for tests: the real ``edge_tts.list_voices()`` call."""
-        return asyncio.run(edge_tts.list_voices())
+        """Bound the request; this synchronous API belongs off the GUI thread."""
+        async def fetch() -> list[dict]:
+            return await asyncio.wait_for(edge_tts.list_voices(), timeout=8.0)
+
+        return asyncio.run(fetch())
 
     @staticmethod
     def _map_voice(item: dict) -> Optional[Voice]:
@@ -139,6 +145,8 @@ class EdgeTTSEngine(BaseEngine):
             return None
         voices: list[Voice] = []
         for entry in entries:
+            if not isinstance(entry, dict):
+                continue
             try:
                 gender = VoiceGender.from_string(entry["gender"]) if entry.get("gender") else None
                 voices.append(Voice(

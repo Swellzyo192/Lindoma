@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Release gate v0.4.0: scenario A (portable bundle) and B (source mode).
-
-Run:  python scripts/release_gate.py --version X --zip Y"""
+"""Release checks for the portable build tree, source mode, and a relocated ZIP."""
 from __future__ import annotations
 
 import argparse
@@ -76,7 +74,8 @@ def scenario_a(version: str) -> bool:
     print(f"  CLI --version: {ver}")
     ok &= version in ver
     port = 18199
-    srv = subprocess.Popen([str(py), "-m", "lindoma.core.server"], env={**env, "LINDOMA_PORT": str(port)},
+    srv = subprocess.Popen([str(py), "-m", "lindoma.cli", "--headless", "--portable", str(BUNDLE),
+                             "--port", str(port)], env=env,
                            cwd=str(BUNDLE), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     code = 0
     for _ in range(20):
@@ -103,7 +102,7 @@ def scenario_b(version: str) -> bool:
     print(f"  CLI --version: {ver}")
     ok &= version in ver
     port = 18198
-    srv = subprocess.Popen([py, "-m", "lindoma.core.server"], env={**os.environ, "LINDOMA_PORT": str(port)},
+    srv = subprocess.Popen([py, "-m", "lindoma.cli", "--headless", "--port", str(port)], env=os.environ.copy(),
                            cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     code = 0
     for _ in range(20):
@@ -150,48 +149,133 @@ def scenario_b(version: str) -> bool:
     return ok
 
 
-def scenario_c(zip_path: str) -> bool:
-    """GUI from the UNPACKED archive (offscreen): process starts, window
-is created (survives to timeout), exit 0."""
-    import shutil
+def _verify_archive(zip_path: Path, expected_sha256: str) -> str:
+    """Return a checked SHA-256 without loading the entire archive into RAM."""
+    import hashlib
+
+    with zip_path.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if actual != expected_sha256.lower():
+        raise ValueError(f"SHA-256 mismatch (got {actual})")
+    return actual
+
+
+def _run_launcher(bundle: Path, launcher: str, *args: str, env: dict[str, str]):
+    # Use a relative filename in cwd instead of putting the user-supplied path
+    # on cmd.exe's command line. The BAT still sees the full non-ASCII path.
+    system32 = Path(env["SYSTEMROOT"]) / "System32"
+    return subprocess.run(
+        [str(system32 / "cmd.exe"), "/d", "/c", launcher, *args],
+        cwd=bundle,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+        errors="replace",
+        timeout=90,
+    )
+
+
+def scenario_c(zip_path: Path, version: str) -> bool:
+    """Run both user launchers from a relocated release ZIP on Windows."""
+    import json
     import tempfile
-    print("=== СЦЕНАРИЙ C: GUI из распакованного архива ===")
-    tmp = Path(tempfile.mkdtemp(prefix="gate_gui_"))
-    try:
-        import zipfile
-        with zipfile.ZipFile(zip_path) as z:
-            z.extractall(tmp)
-        root = next(tmp.rglob("lindoma.bat"), None)
-        bundle = root.parent if root else tmp
-        py = bundle / "python" / "python.exe"
-        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", LINDOMA_GUI_SMOKE="1")
+    import zipfile
+    from pack_portable import source_digest
+
+    if os.name != "nt":
+        print("Scenario C requires Windows.")
+        return False
+
+    print("=== Scenario C: Windows release archive ===")
+    with tempfile.TemporaryDirectory(prefix="Lindoma проверка ") as name:
+        tmp = Path(name)
         try:
-            r = subprocess.run(
-                [str(py), "-m", "lindoma.cli", "--gui", "--portable", str(bundle)],
-                capture_output=True, text=True, timeout=60, env=env, cwd=str(bundle),
+            with zipfile.ZipFile(zip_path) as archive:
+                archive.extractall(tmp)
+            launchers = list(tmp.rglob("lindoma.bat"))
+            if len(launchers) != 1:
+                raise ValueError("archive must contain exactly one lindoma.bat")
+            bundle = launchers[0].parent
+            for entry in (
+                "python/python.exe",
+                "setup_twitch.bat",
+                "LICENSE",
+                "src/lindoma/voices/voice_index.json",
+                "src/lindoma/voices/voice_index_schema.json",
+                "src/lindoma/ui/static/mobile-panel.html",
+            ):
+                if not (bundle / entry).is_file():
+                    raise ValueError(f"{entry} is missing from the release")
+            info = json.loads((bundle / "BUILD_INFO.json").read_text(encoding="utf-8"))
+            if (not isinstance(info, dict) or info.get("version") != version
+                    or info.get("source_sha256") != source_digest(bundle / "src" / "lindoma")):
+                raise ValueError("Build info does not match the shipped application source")
+            home = tmp / "clean user"
+            env = {
+                k: v
+                for k, v in os.environ.items()
+                if not k.upper().startswith(("LINDOMA_", "PYTHON"))
+            }
+            env.update(
+                PATH=str(Path(env["SYSTEMROOT"]) / "System32"),
+                USERPROFILE=str(home),
+                HOME=str(home),
+                APPDATA=str(home / "AppData" / "Roaming"),
+                LOCALAPPDATA=str(home / "AppData" / "Local"),
+                QT_QPA_PLATFORM="offscreen",
+                LINDOMA_GUI_SMOKE="1",
+                LINDOMA_LAUNCHER_SMOKE="1",
+                LINDOMA_EDGE_CATALOG_REFRESH="0",
             )
-            out, err = r.stdout, r.stderr
-            bad = [m for m in ("Traceback", "ImportError", "DLL load failed", "TypeError") if m in err]
-            print(f"  exit={r.returncode} GUI_READY={'GUI_READY' in out} bad={bad or 'нет'}")
-            ok = r.returncode == 0 and "GUI_READY" in out and not bad
-        except subprocess.TimeoutExpired:
-            print("  таймаут 60с — FAIL (окно не вышло)")
-            ok = False
-        print(f"  СЦЕНАРИЙ C: {'PASS' if ok else 'FAIL'}")
-        return ok
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+            version_run = _run_launcher(bundle, "lindoma.bat", "--version", env=env)
+            deps_run = _run_launcher(bundle, "lindoma.bat", "--check-deps", env=env)
+            gui_run = _run_launcher(bundle, "lindoma.bat", env=env)
+            setup_run = _run_launcher(bundle, "setup_twitch.bat", "--help", env=env)
+            checks = (
+                ("version", version_run, f"Lindoma {version}" in version_run.stdout.splitlines()),
+                ("dependencies", deps_run, "0 missing" in deps_run.stdout),
+                ("GUI", gui_run, "GUI_READY" in gui_run.stdout and "visible=True" in gui_run.stdout),
+                ("Twitch setup CLI", setup_run, "--client-id" in setup_run.stdout),
+            )
+            ok = True
+            for label, result, marker in checks:
+                passed = result.returncode == 0 and marker
+                print(f"  {label}: {'PASS' if passed else 'FAIL'} (exit {result.returncode})")
+                if not passed:
+                    print((result.stderr or result.stdout)[-1200:])
+                ok &= passed
+            return ok
+        except (OSError, ValueError, zipfile.BadZipFile, subprocess.TimeoutExpired) as exc:
+            print(f"Scenario C failed: {exc}")
+            return False
 
 
 def main() -> int:
+    import re
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", required=True)
-    ap.add_argument("--zip", help="архив для сценария C (GUI из распаковки)")
-    ap.add_argument("--only", choices=["A", "B", "C"], help="только один сценарий")
+    ap.add_argument("--zip", type=Path, help="release ZIP for scenario C")
+    ap.add_argument("--sha256", help="expected SHA-256 of the release ZIP")
+    ap.add_argument("--only", choices=["A", "B", "C"], help="run a single scenario")
     args = ap.parse_args()
+    run_c = args.only in (None, "C")
+    if run_c:
+        if not args.zip or not args.zip.is_file():
+            ap.error("scenario C requires an existing --zip")
+        if not args.sha256 or not re.fullmatch(r"[a-fA-F0-9]{64}", args.sha256):
+            ap.error("scenario C requires an expected --sha256 (64 hexadecimal digits)")
+        try:
+            actual = _verify_archive(args.zip, args.sha256)
+        except (OSError, ValueError) as exc:
+            print(f"GATE: FAIL ({exc})")
+            return 1
+        print(f"Archive SHA-256: {actual}; size: {args.zip.stat().st_size} bytes")
     a = scenario_a(args.version) if args.only in (None, "A") else True
     b = scenario_b(args.version) if args.only in (None, "B") else True
-    c = (scenario_c(args.zip) if args.zip else True) if args.only in (None, "C") else True
+    c = scenario_c(args.zip, args.version) if run_c else True
     print("GATE:", "PASS" if (a and b and c) else "FAIL")
     return 0 if (a and b and c) else 1
 

@@ -21,16 +21,20 @@ API facts (read from the installed ``kokoro_onnx``, not guessed):
 from __future__ import annotations
 
 import io
+import tempfile
 import threading
 import time
-import urllib.request
 import wave
+import zipfile
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
 from lindoma.core.logger import get_logger
+from lindoma.core.model_transport import (
+    DownloadError, KOKORO_ORIGINS, checked_cache_path, publish_pair, stream_artifact,
+)
 
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
@@ -53,6 +57,10 @@ MODEL_FILENAME = "kokoro-v1.0.onnx"
 VOICES_FILENAME = "voices-v1.0.bin"
 MODEL_BYTES = 325_532_387
 VOICES_BYTES = 28_214_398
+# Published asset sizes from github.com/thewh1teagle/kokoro-onnx,
+# release model-files-v1.0; upstream metadata does not publish digests.
+_DOWNLOAD_LOCK = threading.Lock()
+
 LICENSE = "Apache-2.0"
 
 # Kokoro-82M output sample rate (kokoro_onnx.SAMPLE_RATE).
@@ -146,6 +154,23 @@ def _build_kokoro_voice(voice_id: str, is_local: bool) -> Voice:
 KOKORO_VOICES: list[Voice] = [_build_kokoro_voice(vid, False) for vid in KOKORO_VOICE_IDS]
 
 
+def _check_styles_archive(path: Path) -> None:
+    """Check that the styles archive contains bounded NumPy data members."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+            expected = {f"{voice}.npy" for voice in KOKORO_VOICE_IDS}
+            names = {member.filename for member in members}
+            if (not expected.issubset(names) or len(members) != len(names)
+                    or len(members) > 128
+                    or any("/" in name or "\\" in name or not name.endswith(".npy")
+                           for name in names)
+                    or sum(member.file_size for member in members) > 64 * 1024 * 1024):
+                raise DownloadError("Kokoro voice styles contain unexpected NumPy members")
+    except (zipfile.BadZipFile, OSError):
+        raise DownloadError("Kokoro voice styles are not a valid NumPy archive") from None
+
+
 class KokoroEngine(BaseEngine):
     """Adapter for Kokoro-82M TTS (local ONNX inference via ``kokoro-onnx``)."""
 
@@ -188,72 +213,61 @@ class KokoroEngine(BaseEngine):
         return cache
 
     def _model_path(self) -> Path:
-        return self._cache_dir / MODEL_FILENAME
+        return checked_cache_path(self._cache_dir, MODEL_FILENAME)
 
     def _voices_path(self) -> Path:
-        return self._cache_dir / VOICES_FILENAME
+        return checked_cache_path(self._cache_dir, VOICES_FILENAME)
 
     def _is_model_downloaded(self, voice_id: Optional[str] = None) -> bool:
-        """True when both the ONNX model and the voices file are present.
-
-        The model is shared across all voices, so ``voice_id`` is accepted for
-        API compatibility but does not change the result.
-        """
-        return self._model_path().exists() and self._voices_path().exists()
-
-    @staticmethod
-    def _download(url: str, dest: Path) -> None:
-        """Download ``url`` to ``dest`` atomically (via a ``.part`` file).
-
-        Logged as a voice_download_* trio so a stalled Kokoro model fetch shows
-        up in the same place as a Piper voice fetch.
-        """
-        log = get_logger("kokoro")
-        voice_id = dest.name
-        log.voice_download_started(voice_id=voice_id)
-        started = time.perf_counter()
-        written = 0
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".part")
+        """True only for a complete, size-matching model and styles pair."""
         try:
-            with urllib.request.urlopen(url) as resp, open(tmp, "wb") as fh:
-                while True:
-                    chunk = resp.read(1 << 16)
-                    if not chunk:
-                        break
-                    fh.write(chunk)
-                    written += len(chunk)
-            tmp.replace(dest)
-        except Exception as exc:
-            tmp.unlink(missing_ok=True)
-            log.voice_download_failed(
-                voice_id=voice_id, error_type=type(exc).__name__, bytes_written=written
-            )
-            raise
-        log.voice_download_completed(
-            voice_id=voice_id,
-            bytes_written=written,
-            duration_ms=(time.perf_counter() - started) * 1000.0,
-        )
+            return (self._model_path().stat().st_size == MODEL_BYTES
+                    and self._voices_path().stat().st_size == VOICES_BYTES)
+        except (OSError, ValueError):
+            return False
 
     def ensure_model(self) -> tuple[Path, Path]:
-        """Download the ONNX model + voices file if missing; return both paths."""
-        model_path = self._model_path()
-        voices_path = self._voices_path()
-        if not model_path.exists():
-            self._download(MODEL_URL, model_path)
-        if not voices_path.exists():
-            self._download(VOICES_URL, voices_path)
+        """Download the trusted ONNX/styling pair before changing the cache."""
+        model_path, voices_path = self._model_path(), self._voices_path()
+        with _DOWNLOAD_LOCK:
+            if self._is_model_downloaded():
+                return model_path, voices_path
+
+            log = get_logger("kokoro")
+            voice_id = MODEL_FILENAME
+            log.voice_download_started(voice_id=voice_id)
+            started = time.perf_counter()
+            written = 0
+            self._cache_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                with tempfile.TemporaryDirectory(
+                    prefix=".kokoro-download-", dir=self._cache_dir,
+                ) as work:
+                    model = Path(work) / MODEL_FILENAME
+                    voices = Path(work) / VOICES_FILENAME
+                    written += stream_artifact(
+                        MODEL_URL, model, origins=KOKORO_ORIGINS, expected_size=MODEL_BYTES,
+                    )
+                    written += stream_artifact(
+                        VOICES_URL, voices, origins=KOKORO_ORIGINS, expected_size=VOICES_BYTES,
+                    )
+                    _check_styles_archive(voices)
+                    publish_pair(voices, model, voices_path, model_path)
+            except Exception as exc:
+                log.voice_download_failed(
+                    voice_id=voice_id, error_type=type(exc).__name__, bytes_written=written
+                )
+                raise
+            log.voice_download_completed(
+                voice_id=voice_id, bytes_written=written,
+                duration_ms=(time.perf_counter() - started) * 1000.0,
+            )
         return model_path, voices_path
 
     def ensure_voice(self, voice_id: Optional[str] = None) -> None:
-        """Ensure the shared model + voices file are present.
-
-        Kokoro uses one shared ONNX model for every voice, so ``voice_id`` is
-        accepted for API compatibility with the Piper/Edge engines (the runtime
-        calls ``engine.ensure_voice(voice_id)``) but does not change what gets
-        downloaded.
-        """
+        """Ensure the shared assets, rejecting unknown voice IDs before a fetch."""
+        if voice_id is not None and voice_id not in KOKORO_VOICE_IDS:
+            raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
         self.ensure_model()
 
     def _ensure_engine(self):
@@ -284,6 +298,8 @@ class KokoroEngine(BaseEngine):
         if speed <= 0:
             raise ValueError(f"speed must be positive, got {speed}")
         speed = max(MIN_SPEED, min(MAX_SPEED, speed))
+        if voice_id not in KOKORO_VOICE_IDS:
+            raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
 
         engine = self._ensure_engine()
         available = engine.get_voices()

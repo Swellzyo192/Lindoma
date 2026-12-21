@@ -4,6 +4,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<!-- Keep the inline hashes in sync; see test_mobile_panel_policy.py. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'self'; script-src 'sha256-Ojhl/MXDJ8odOSuxed5rBMrApNwgzOWgKap4ZEEfDw0='; style-src 'sha256-KCC6u/mlaccvFuJ3fXYz6Ijo2KyNLs6nH1j90zNsbtg='">
 <title>Lindoma Mobile</title>
 <style>
   :root {
@@ -256,6 +258,13 @@
     font-size: 14px;
   }
   input:focus { outline: none; border-color: var(--accent); }
+  .volume-range { width: 100%; }
+  .action-gap { margin-top: 12px; }
+  .about-detail { font-size: 13px; color: var(--muted); line-height: 1.6; }
+  .health-status { color: var(--success); margin-bottom: 8px; }
+  .health-detail { font-size: 12px; color: var(--muted); }
+  .health-error { color: var(--accent); }
+  [data-queue-action="clear"] { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -277,6 +286,7 @@
 
 <!-- SPEAK TAB -->
 <div class="tab-content active" id="tab-speak">
+  <p>Experimental API queue. Messages do not play on the desktop.</p>
   <div class="card">
     <div class="card-title">Send to Queue</div>
     <textarea class="speak-input" id="speakText" placeholder="Type message here..."></textarea>
@@ -287,8 +297,8 @@
       <option value="">— loading voices —</option>
     </select>
     <label>Volume <span id="volDisplay">100%</span></label>
-    <input type="range" id="volumeSlider" min="0" max="100" value="100" style="width:100%">
-    <div style="margin-top: 12px;">
+    <input type="range" id="volumeSlider" min="0" max="100" value="100" class="volume-range">
+    <div class="action-gap">
       <button class="btn btn-primary" id="speakBtn">🎙️ Queue Message</button>
     </div>
   </div>
@@ -307,11 +317,11 @@
     <div id="queueList">
       <div class="queue-empty">Queue is empty</div>
     </div>
-    <div class="btn-row" style="margin-top: 12px;">
-      <button class="btn btn-secondary btn-sm" onclick="doAction('pause')">⏸ Pause</button>
-      <button class="btn btn-secondary btn-sm" onclick="doAction('resume')">▶ Resume</button>
-      <button class="btn btn-secondary btn-sm" onclick="doAction('skip')">⏭ Skip</button>
-      <button class="btn btn-secondary btn-sm" onclick="doAction('clear')" style="color: var(--accent);">🗑 Clear</button>
+    <div class="btn-row action-gap">
+      <button class="btn btn-secondary btn-sm" data-queue-action="pause">⏸ Pause</button>
+      <button class="btn btn-secondary btn-sm" data-queue-action="resume">▶ Resume</button>
+      <button class="btn btn-secondary btn-sm" data-queue-action="skip">⏭ Skip</button>
+      <button class="btn btn-secondary btn-sm" data-queue-action="clear">🗑 Clear</button>
     </div>
   </div>
 </div>
@@ -320,24 +330,18 @@
 <div class="tab-content" id="tab-settings">
   <div class="card">
     <div class="card-title">Connection</div>
-    <label>API Host</label>
-    <input type="text" id="apiHost" placeholder="127.0.0.1">
-    <label style="margin-top: 10px;">API Port</label>
-    <div class="conn-row">
-      <input type="number" id="apiPort" placeholder="8080" min="1" max="65535">
-      <button class="btn btn-secondary btn-sm" style="width: auto; padding: 10px 16px;" onclick="saveConnection()">Save</button>
-    </div>
+    <p class="about-detail">This panel only connects to the server that served this page.</p>
   </div>
   <div class="card">
     <div class="card-title">Server Info</div>
-    <div id="serverInfo" class="queue-empty">Click "Save" to fetch info</div>
+    <div id="serverInfo" class="queue-empty">Check health to fetch server info.</div>
+    <button class="btn btn-secondary btn-sm action-gap" id="healthCheck">Check health</button>
   </div>
   <div class="card">
     <div class="card-title">About</div>
-    <div style="font-size: 13px; color: var(--muted); line-height: 1.6;">
+    <div class="about-detail">
       Lindoma Mobile Panel v0.1<br>
-      Controls your local TTS queue via HTTP API.<br>
-      <a href="#" id="healthLink" style="color: var(--accent);">Check health</a>
+      Shows the experimental local HTTP API queue.
     </div>
   </div>
 </div>
@@ -346,246 +350,238 @@
 <div class="toast" id="toast"></div>
 
 <script>
-(function() {
-  // State
-  let apiHost = '127.0.0.1';
-  let apiPort = '8080';
-  let allVoices = [];
-  let queueInterval = null;
-
-  // DOM refs
+(function () {
+  'use strict';
   const $ = id => document.getElementById(id);
+  const el = (tag, className = '', text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = String(text);
+    return node;
+  };
   const speakText = $('speakText');
   const voiceSelect = $('voiceSelect');
   const volumeSlider = $('volumeSlider');
-  const volDisplay = $('volDisplay');
   const speakBtn = $('speakBtn');
   const queueList = $('queueList');
   const queueCount = $('queueCount');
   const currentSpeaking = $('currentSpeaking');
   const statusDot = $('statusDot');
   const statusText = $('statusText');
-
-  // Init connection from saved config
-  const saved = localStorage.getItem('lindoma-conn');
-  if (saved) {
-    const c = JSON.parse(saved);
-    apiHost = c.host || apiHost;
-    apiPort = c.port || apiPort;
-  }
-  $('apiHost').value = apiHost;
-  $('apiPort').value = apiPort;
-
-  // Tab switching
-  document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
-      btn.classList.add('active');
-      $('tab-' + btn.dataset.tab).classList.add('active');
-    });
-  });
-
-  // Volume slider
-  volumeSlider.addEventListener('input', () => {
-    volDisplay.textContent = volumeSlider.value + '%';
-  });
-
-  // Language tabs
   const LANGS = ['all', 'en', 'ru', 'de', 'fr', 'es', 'ja', 'zh', 'ko'];
-  const langTabsEl = $('langTabs');
-  LANGS.forEach(lang => {
-    const tab = document.createElement('button');
-    tab.className = 'lang-tab' + (lang === 'all' ? ' active' : '');
-    tab.textContent = lang.toUpperCase();
-    tab.dataset.lang = lang;
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.lang-tab').forEach(t => t.classList.remove('active'));
-      tab.classList.add('active');
-      loadVoices(lang);
+  const actions = new Set(['pause', 'resume', 'skip', 'clear']);
+  let queuePending = false;
+  let voiceRequest = 0;
+
+  async function request(path, options = {}) {
+    // All callers use fixed, root-relative paths (or a language/action from an
+    // allowlist). Never follow redirects or send requests to other origins.
+    const response = await fetch(path, {
+      ...options,
+      mode: 'same-origin',
+      credentials: 'same-origin',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(6000),
     });
-    langTabsEl.appendChild(tab);
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        throw new Error('Access denied');
+      }
+      throw new Error('HTTP ' + response.status);
+    }
+    return response.json();
+  }
+
+  document.querySelectorAll('.tab-btn').forEach(button => {
+    button.addEventListener('click', () => {
+      document.querySelectorAll('.tab-btn').forEach(node => node.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(node => node.classList.remove('active'));
+      button.classList.add('active');
+      $('tab-' + button.dataset.tab).classList.add('active');
+    });
   });
 
-  // Fetch voices
+  volumeSlider.addEventListener('input', () => {
+    $('volDisplay').textContent = volumeSlider.value + '%';
+  });
+
+  LANGS.forEach(lang => {
+    const tab = el('button', 'lang-tab' + (lang === 'all' ? ' active' : ''), lang.toUpperCase());
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.lang-tab').forEach(node => node.classList.remove('active'));
+      tab.classList.add('active');
+      void loadVoices(lang);
+    });
+    $('langTabs').append(tab);
+  });
+
+  function showVoicePlaceholder(message) {
+    const option = el('option', '', message);
+    option.value = '';
+    voiceSelect.replaceChildren(option);
+  }
+
   async function loadVoices(lang = 'all') {
+    if (!LANGS.includes(lang)) return;
+    const generation = ++voiceRequest;
+    showVoicePlaceholder('Loading voices…');
     try {
-      const url = lang === 'all'
-        ? `http://${apiHost}:${apiPort}/api/voices`
-        : `http://${apiHost}:${apiPort}/api/voices/${lang}`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Failed to fetch voices');
-      allVoices = await res.json();
-      voiceSelect.innerHTML = '';
-      if (allVoices.length === 0) {
-        voiceSelect.innerHTML = '<option value="">No voices found</option>';
-        return;
+      const voices = await request(lang === 'all' ? '/api/voices' : '/api/voices/' + lang);
+      if (generation !== voiceRequest) return;
+      if (!Array.isArray(voices)) throw new Error('Invalid voice list');
+      const groups = new Map();
+      for (const voice of voices) {
+        if (!voice || typeof voice.id !== 'string') continue;
+        const group = String(voice.source || 'other').toUpperCase();
+        if (!groups.has(group)) {
+          const holder = el('optgroup');
+          holder.label = group;
+          groups.set(group, holder);
+        }
+        const label = (voice.is_favorite ? '★ ' : '') +
+          String(voice.name || voice.id) + ' [' + String(voice.language || '?') + ']';
+        const option = el('option', '', label);
+        option.value = voice.id;
+        groups.get(group).append(option);
       }
-      // Group by source
-      const groups = {};
-      allVoices.forEach(v => {
-        const g = (v.source || 'other').toUpperCase();
-        if (!groups[g]) groups[g] = [];
-        groups[g].push(v);
-      });
-      Object.entries(groups).forEach(([group, voices]) => {
-        const optgroup = document.createElement('optgroup');
-        optgroup.label = group;
-        voices.forEach(v => {
-          const opt = document.createElement('option');
-          opt.value = v.id;
-          opt.textContent = v.name + ' [' + (v.language || '?') + ']';
-          if (v.is_favorite) opt.textContent = '★ ' + opt.textContent;
-          optgroup.appendChild(opt);
-        });
-        voiceSelect.appendChild(optgroup);
-      });
-    } catch(e) {
-      voiceSelect.innerHTML = '<option value="">Error loading voices</option>';
+      if (groups.size === 0) showVoicePlaceholder('No voices found');
+      else voiceSelect.replaceChildren(...groups.values());
+    } catch (error) {
+      if (generation === voiceRequest) showVoicePlaceholder('Cannot load voices: ' + error.message);
     }
   }
 
-  // Fetch queue
-  async function fetchQueue() {
-    try {
-      const [queueRes, currentRes] = await Promise.all([
-        fetch(`http://${apiHost}:${apiPort}/api/queue`),
-        fetch(`http://${apiHost}:${apiPort}/api/queue/current`)
-      ]);
-      const queue = await queueRes.json();
-      const current = await currentRes.json();
+  function queueDetails(item, showPriority) {
+    const node = el('div');
+    const voice = String(item.voice ?? 'Unknown voice');
+    const label = showPriority ? voice + ' · ' + String(item.priority ?? 'normal') : voice;
+    const length = item.text_length;
+    const summary = Number.isSafeInteger(length) && length >= 0
+      ? 'Text omitted (' + length + ' characters)'
+      : 'Text omitted';
+    node.append(el('div', '', summary), el('div', 'q-voice', label));
+    return node;
+  }
 
-      queueCount.textContent = queue.length;
+  async function fetchQueue() {
+    if (queuePending) return;
+    queuePending = true;
+    try {
+      const [queue, current] = await Promise.all([
+        request('/api/queue'),
+        request('/api/queue/current'),
+      ]);
+      if (!Array.isArray(queue) || !queue.every(item => item && typeof item === 'object')) {
+        throw new Error('Invalid queue');
+      }
+      queueCount.textContent = String(queue.length);
       statusDot.classList.add('connected');
       statusText.textContent = 'Connected — queue: ' + queue.length;
-
-      // Current
-      if (current && current.text) {
+      if (current && typeof current === 'object' && !Array.isArray(current)) {
         currentSpeaking.className = 'queue-item current';
-        currentSpeaking.innerHTML = `
-          <span>🔊</span>
-          <div>
-            <div>${esc(current.text)}</div>
-            <div class="q-voice">${esc(current.voice)}</div>
-          </div>
-        `;
+        currentSpeaking.replaceChildren(el('span', '', '🔊'), queueDetails(current, false));
       } else {
         currentSpeaking.className = 'queue-empty';
         currentSpeaking.textContent = 'Nothing speaking';
       }
 
-      // Queue
       if (queue.length === 0) {
-        queueList.innerHTML = '<div class="queue-empty">Queue is empty</div>';
+        queueList.replaceChildren(el('div', 'queue-empty', 'Queue is empty'));
       } else {
-        queueList.innerHTML = queue.map((item, i) => `
-          <div class="queue-item">
-            <span>${i + 1}.</span>
-            <div>
-              <div>${esc(item.text)}</div>
-              <div class="q-voice">${esc(item.voice)} · ${esc(item.priority)}</div>
-            </div>
-          </div>
-        `).join('');
+        const list = document.createDocumentFragment();
+        queue.forEach((item, index) => {
+          const row = el('div', 'queue-item');
+          row.append(el('span', '', (index + 1) + '.'), queueDetails(item, true));
+          list.append(row);
+        });
+        queueList.replaceChildren(list);
       }
-    } catch(e) {
+    } catch (error) {
       statusDot.classList.remove('connected');
-      statusText.textContent = 'Disconnected — ' + e.message;
+      statusText.textContent = 'Disconnected — ' + error.message;
+      queueCount.textContent = '—';
+      currentSpeaking.className = 'queue-empty';
+      currentSpeaking.textContent = 'Current item unavailable';
+      queueList.replaceChildren(el('div', 'queue-empty', 'Queue unavailable'));
+    } finally {
+      queuePending = false;
     }
   }
 
-  // Speak
   speakBtn.addEventListener('click', async () => {
     const voice = voiceSelect.value;
-    if (!voice) { showToast('Select a voice first'); return; }
     const text = speakText.value.trim();
+    if (!voice) { showToast('Select a voice first'); return; }
     if (!text) { showToast('Enter some text'); return; }
-    speakBtn.innerHTML = '<span class="spinner"></span> Queueing...';
+    speakBtn.replaceChildren(el('span', 'spinner'), document.createTextNode(' Queueing…'));
     speakBtn.disabled = true;
     try {
-      const res = await fetch(`http://${apiHost}:${apiPort}/api/speak`, {
+      const data = await request('/api/speak', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: text,
-          voice: voice,
-          volume: volumeSlider.value / 100
-        })
+        body: JSON.stringify({ text, voice, volume: Number(volumeSlider.value) / 100 }),
       });
-      if (!res.ok) throw new Error(await res.text());
-      const data = await res.json();
-      showToast('Queued: ' + data.message);
+      showToast(data.message ?? 'Request accepted');
       speakText.value = '';
-      fetchQueue();
-    } catch(e) {
-      showToast('Error: ' + e.message);
-    }
-    speakBtn.innerHTML = '🎙️ Queue Message';
-    speakBtn.disabled = false;
-  });
-
-  // Queue actions
-  window.doAction = async function(action) {
-    try {
-      const res = await fetch(`http://${apiHost}:${apiPort}/api/queue/${action}`, { method: 'POST' });
-      if (!res.ok) throw new Error(await res.text());
-      showToast('Queue ' + action + 'ed');
-      fetchQueue();
-    } catch(e) {
-      showToast('Error: ' + e.message);
-    }
-  };
-
-  // Connection save
-  window.saveConnection = async function() {
-    apiHost = $('apiHost').value.trim() || '127.0.0.1';
-    apiPort = $('apiPort').value.trim() || '8080';
-    localStorage.setItem('lindoma-conn', JSON.stringify({ host: apiHost, port: apiPort }));
-    $('healthLink').href = 'http://' + apiHost + ':' + apiPort + '/api/health';
-    await fetchQueue();
-    loadVoices('all');
-    showToast('Connected to ' + apiHost + ':' + apiPort);
-  };
-
-  // Health check
-  $('healthLink').addEventListener('click', async (e) => {
-    e.preventDefault();
-    try {
-      const res = await fetch(`http://${apiHost}:${apiPort}/api/health`);
-      const data = await res.json();
-      $('serverInfo').innerHTML = `
-        <div style="color: var(--success); margin-bottom: 8px;">● ${data.status}</div>
-        <div style="font-size: 12px; color: var(--muted);">
-          Version: ${data.version}<br>
-          Queue size: ${data.queue_size}
-        </div>
-      `;
-    } catch(e) {
-      $('serverInfo').innerHTML = '<div style="color: var(--accent);">Server unreachable</div>';
+      void fetchQueue();
+    } catch (error) {
+      showToast('Could not queue message: ' + error.message);
+    } finally {
+      speakBtn.textContent = '🎙️ Queue Message';
+      speakBtn.disabled = false;
     }
   });
 
-  // Toast
-  function showToast(msg) {
+  document.querySelectorAll('[data-queue-action]').forEach(button => {
+    const action = button.dataset.queueAction;
+    if (!actions.has(action)) return;
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        const data = await request('/api/queue/' + action, { method: 'POST' });
+        showToast(data.message ?? 'Request accepted');
+        void fetchQueue();
+      } catch (error) {
+        showToast('Queue action failed: ' + error.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
+
+  $('healthCheck').addEventListener('click', async () => {
+    const info = $('serverInfo');
+    const button = $('healthCheck');
+    info.textContent = 'Checking server…';
+    button.disabled = true;
+    try {
+      const data = await request('/api/health');
+      if (!data || typeof data !== 'object') throw new Error('Invalid health response');
+      info.replaceChildren(
+        el('div', 'health-status', '● ' + String(data.status ?? 'unknown')),
+        el('div', 'health-detail', 'Version: ' + String(data.version ?? '—')),
+        el('div', 'health-detail', 'Queue size: ' + String(data.queue_size ?? '—')),
+      );
+    } catch (error) {
+      info.replaceChildren(el('div', 'health-error', 'Health check failed: ' + error.message));
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  let toastTimer;
+  function showToast(message) {
     const toast = $('toast');
-    toast.textContent = msg;
+    toast.textContent = String(message);
     toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 3000);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 3000);
   }
 
-  // Esc HTML
-  function esc(s) {
-    const d = document.createElement('div');
-    d.textContent = s;
-    return d.innerHTML;
-  }
-
-  // Auto-fetch queue every 2s
-  fetchQueue();
-  queueInterval = setInterval(fetchQueue, 2000);
-
-  // Load voices
-  loadVoices('all');
+  void fetchQueue();
+  setInterval(fetchQueue, 2000);
+  void loadVoices();
 })();
 </script>
 </body>

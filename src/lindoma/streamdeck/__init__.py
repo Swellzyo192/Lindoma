@@ -19,6 +19,9 @@ from __future__ import annotations
 import json
 import asyncio
 import logging
+import os
+import re
+import stat
 import time
 from enum import Enum, auto
 from dataclasses import dataclass, field
@@ -43,6 +46,65 @@ TOTAL_KEYS = DEFAULT_ROWS * DEFAULT_COLS  # 15
 
 KEY_IMAGE_WIDTH = 280
 KEY_IMAGE_HEIGHT = 280
+MAX_KEY_IMAGE_BYTES = 512 * 1024
+_PNG_FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\.png", re.IGNORECASE)
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _read_key_image(root: Path, filename: str) -> tuple[bytes, int, int]:
+    """Read a named PNG from an administrator-chosen, private asset directory."""
+    if not isinstance(filename, str) or not _PNG_FILENAME.fullmatch(filename):
+        raise ValueError("expected a simple PNG asset name")
+    if root.resolve(strict=True) != root:
+        raise ValueError("image asset directory changed")
+    path = root / filename
+    metadata = path.lstat()
+    if not stat.S_ISREG(metadata.st_mode) or (
+        getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise ValueError("expected a regular PNG file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as file:
+        opened = os.fstat(file.fileno())
+        if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(metadata, opened):
+            raise ValueError("image asset changed")
+        if not 0 < opened.st_size <= MAX_KEY_IMAGE_BYTES:
+            raise ValueError("image asset size out of bounds")
+        original = file.read(MAX_KEY_IMAGE_BYTES + 1)
+    if len(original) > MAX_KEY_IMAGE_BYTES or not original.startswith(_PNG_SIGNATURE):
+        raise ValueError("expected a bounded PNG image")
+
+    # Qt is already a runtime dependency. Decode a bounded PNG and send only
+    # freshly encoded pixels; never pass through original file bytes/metadata.
+    from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
+    from PyQt6.QtGui import QImage, QImageReader
+
+    source = QBuffer()
+    source.setData(QByteArray(original))
+    if not source.open(QIODevice.OpenModeFlag.ReadOnly):
+        raise ValueError("could not read image")
+    reader = QImageReader(source, b"png")
+    dimensions = reader.size()
+    width, height = dimensions.width(), dimensions.height()
+    if not (1 <= width <= KEY_IMAGE_WIDTH and 1 <= height <= KEY_IMAGE_HEIGHT):
+        raise ValueError("image dimensions out of bounds")
+    image = reader.read()
+    if image.isNull() or image.size() != dimensions or reader.imageCount() > 1:
+        raise ValueError("expected one valid PNG image")
+
+    pixels = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    clean = QImage(
+        pixels.constBits().asstring(pixels.sizeInBytes()), width, height,
+        pixels.bytesPerLine(), QImage.Format.Format_RGBA8888,
+    ).copy()
+    output = QBuffer()
+    if not output.open(QIODevice.OpenModeFlag.WriteOnly) or not clean.save(output, "PNG"):
+        raise ValueError("could not encode image")
+    encoded = bytes(output.data())
+    if not 0 < len(encoded) <= MAX_KEY_IMAGE_BYTES:
+        raise ValueError("encoded image size out of bounds")
+    return encoded, width, height
 
 
 # ─── Preset key layouts ────────────────────────────────────────
@@ -194,11 +256,21 @@ class StreamDeckManager:
         port: int = STREAM_DECK_TCP_PORT,
         layout: DeckLayout = DeckLayout.MIXED,
         key_color: str = "white",
+        *,
+        image_asset_root: str | Path | None = None,
     ):
         self.host = host
         self.port = port
         self._ws_url = f"ws://{host}:{port}"
         self._key_color = key_color
+        # Not set from an HTTP request. This directory must be a dedicated,
+        # trusted local directory, not writable by untrusted users.
+        self._image_asset_root: Path | None = None
+        if image_asset_root is not None:
+            root = Path(image_asset_root)
+            if not root.is_absolute() or root.is_symlink() or not root.is_dir():
+                raise ValueError("image_asset_root must be an absolute directory")
+            self._image_asset_root = root.resolve(strict=True)
         self._ws: Optional[aiohttp.ClientWebSocketResponse] = None
         self._session: Optional[aiohttp.ClientSession] = None
         self._connected = False
@@ -308,15 +380,24 @@ class StreamDeckManager:
         while len(self._key_states) < TOTAL_KEYS:
             self._key_states.append(DeckKeyState(key_index=len(self._key_states)))
 
-    def set_key_image(self, key_index: int, image_path: str) -> bool:
-        """Set a key's display image and send it to the device."""
-        if key_index < 0 or key_index >= TOTAL_KEYS:
+    def set_key_image(self, key_index: int, asset_name: str) -> bool:
+        """Queue a trusted, named PNG asset; disabled without a configured root."""
+        if (
+            self._image_asset_root is None
+            or type(key_index) is not int
+            or not 0 <= key_index < len(self._key_states)
+            or not self._connected
+            or not self._context
+        ):
             return False
-        if not self._connected or not self._context:
+        try:
+            loop = asyncio.get_running_loop()
+            image, width, height = _read_key_image(self._image_asset_root, asset_name)
+        except (ImportError, OSError, RuntimeError, ValueError):
             return False
 
-        self._key_states[key_index].image_path = image_path
-        asyncio.ensure_future(self._send_key_image(key_index, image_path))
+        self._key_states[key_index].image_path = asset_name
+        loop.create_task(self._send_key_image(key_index, image, width, height))
         return True
 
     def set_key_label(self, key_index: int, label: str) -> None:
@@ -450,22 +531,23 @@ class StreamDeckManager:
                     except Exception as e:
                         logger.error("Key release callback error: %s", e)
 
-    async def _send_key_image(self, key_index: int, image_path: str) -> None:
-        """Send an image to a specific key."""
+    async def _send_key_image(
+        self, key_index: int, image: bytes, width: int, height: int,
+    ) -> None:
+        """Send pixels decoded from a trusted asset, not a local path."""
         if not self._connected or not self._context:
             return
         try:
-            loop = asyncio.get_event_loop()
-            with open(image_path, "rb") as f:
-                image_bytes = await loop.run_in_executor(None, f.read)
-
             import base64
-            encoded = base64.b64encode(image_bytes).decode("ascii")
 
             await self._send({
                 "event": "com.elgato.streamDeck.setImage",
                 "target": {"uuid": self._context, "index": key_index},
-                "payload": {"image": encoded, "width": KEY_IMAGE_WIDTH, "height": KEY_IMAGE_HEIGHT},
+                "payload": {
+                    "image": base64.b64encode(image).decode("ascii"),
+                    "width": width,
+                    "height": height,
+                },
             })
         except Exception as e:
             logger.error("Failed to set key image for key %d: %s", key_index, e)

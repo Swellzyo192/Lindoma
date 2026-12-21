@@ -24,7 +24,7 @@ def server(test_cache):
 @pytest.fixture
 def client(server):
     """Create a test client for the API server."""
-    return TestClient(server.app)
+    return TestClient(server.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 50000))
 
 
 # ─── /obs/status ───────────────────────────────────────────────

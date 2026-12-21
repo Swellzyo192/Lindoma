@@ -44,7 +44,7 @@ elevenlabs = ["elevenlabs>=1.0.0"]
 azure = ["azure-cognitiveservices-speech>=1.37.0"]
 
 [project.scripts]
-lindoma = "lindoma.core.app:main"
+lindoma = "lindoma.cli:desktop_main"
 
 [project.urls]
 Repository = "https://github.com/Swellzyo192/Lindoma"
@@ -66,4 +66,4 @@ markers = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-lindoma = ["ui/*.qss", "assets/*"]
+lindoma = ["ui/*.qss", "assets/*", "ui/static/*.html", "voices/*.json"]

@@ -60,3 +60,19 @@ def test_build_info_commit_matches_head(tmp_path):
                           capture_output=True, text=True).stdout.strip()
     assert info["commit"] == head
     assert info["version"] == "0.4.2"
+
+def test_pack_ignores_other_dist_artifacts_and_preserves_bundle_root(tmp_path):
+    import zipfile
+    import pack_portable
+
+    dist = tmp_path / "dist"
+    bundle = dist / "Lindoma-Portable"
+    bundle.mkdir(parents=True)
+    (bundle / "lindoma.bat").write_text("echo portable")
+    (dist / "old.zip").write_bytes(b"unrelated previous release")
+    output = dist / "new.zip"
+
+    pack_portable.pack(bundle, output, prefix=bundle.name)
+
+    with zipfile.ZipFile(output) as archive:
+        assert archive.namelist() == ["Lindoma-Portable/lindoma.bat"]

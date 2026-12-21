@@ -4,6 +4,7 @@ import sys
 import asyncio
 from pathlib import Path
 from unittest.mock import patch, MagicMock, AsyncMock
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
@@ -492,19 +493,12 @@ def test_manager_speak_specific_instance():
 
 
 def test_manager_speak_specific_instance_not_found():
-    """Test speak with non-existent instance_id creates new."""
+    """An explicit instance is never silently replaced."""
     manager = InstanceManager()
-    initial_count = len(manager.instance_ids)
-
-    async def mock_speak(*args, **kwargs):
-        return b"audio"
-
-    with patch.object(TTSInstance, 'speak', mock_speak):
-        async def _speak():
-            return await manager.speak("hello", "en-US-AriaNeural", VoiceSource.EDGE, instance_id="nonexistent")
-        result = asyncio.run(_speak())
-
-    assert len(manager.instance_ids) == initial_count + 1  # New instance created
+    with pytest.raises(ValueError, match="Unknown TTS instance"):
+        asyncio.run(manager.speak("hello", "en-US-AriaNeural", VoiceSource.EDGE,
+                                  instance_id="nonexistent"))
+    assert not manager.instance_ids
 
 
 def test_manager_speak_creates_new_when_all_busy():

@@ -51,6 +51,6 @@ def test_cli_applies_paths_before_server(monkeypatch):
     monkeypatch.setattr(cli, "apply_user_paths", lambda up: order.append("apply"))
     monkeypatch.setattr(cli, "launch_server",
                         lambda p, h, po, up=None: order.append("server"))
-    monkeypatch.setattr("sys.argv", ["lindoma", "--port", "0"])
+    monkeypatch.setattr("sys.argv", ["lindoma", "--headless", "--port", "0"])
     cli.main()
     assert order == ["apply", "server"]

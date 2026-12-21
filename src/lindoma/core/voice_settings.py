@@ -10,12 +10,12 @@ unit tests point it at a temp file (or patch ``SETTINGS_PATH``).
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from lindoma.core.audio_devices import SETTINGS_PATH
+from lindoma.core.settings_store import read_settings, update_settings
 
 #: Allowed range for the per-voice volume multiplier.
 MIN_VOLUME = 0.0
@@ -49,26 +49,9 @@ def _clamp(value: Any, low: float, high: float, default: float) -> float:
     return max(low, min(high, num))
 
 
-def _read_settings(path: Path | None = None) -> dict:
-    """Return the merged settings dict (``{}`` when missing/corrupt)."""
-    target = path or SETTINGS_PATH
-    try:
-        data = json.loads(target.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _write_settings(data: dict, path: Path | None = None) -> None:
-    """Atomically-ish write the merged settings dict back to disk."""
-    target = path or SETTINGS_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-
-
 def load_voice_settings(path: Path | None = None) -> dict[str, VoiceTuning]:
     """Return every saved per-voice tuning (empty dict when none saved)."""
-    raw = _read_settings(path).get(_KEY)
+    raw = read_settings(path or SETTINGS_PATH).get(_KEY)
     if not isinstance(raw, dict):
         return {}
     result: dict[str, VoiceTuning] = {}
@@ -105,10 +88,12 @@ def save_voice_tuning(
         volume=_clamp(volume, MIN_VOLUME, MAX_VOLUME, DEFAULT_VOLUME),
         speed=_clamp(speed, MIN_SPEED, MAX_SPEED, DEFAULT_SPEED),
     )
-    data = _read_settings(path)
-    raw = data.get(_KEY)
-    entries: dict[str, Any] = dict(raw) if isinstance(raw, dict) else {}
-    entries[voice_id] = {"volume": tuning.volume, "speed": tuning.speed}
-    data[_KEY] = entries
-    _write_settings(data, path)
+
+    def apply(data: dict[str, Any]) -> None:
+        raw = data.get(_KEY)
+        entries = dict(raw) if isinstance(raw, dict) else {}
+        entries[voice_id] = {"volume": tuning.volume, "speed": tuning.speed}
+        data[_KEY] = entries
+
+    update_settings(path or SETTINGS_PATH, apply)
     return tuning

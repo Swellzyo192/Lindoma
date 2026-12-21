@@ -53,7 +53,7 @@ def test_rotation_keeps_new_refresh(tmp_path):
     assert OLD_REFRESH not in txt
 
 
-def test_failure_reauth_env_untouched(tmp_path):
+def test_transport_failure_env_untouched(tmp_path):
     p = tmp_path / ".env"
     _env(p)
     before = p.read_bytes()
@@ -62,7 +62,7 @@ def test_failure_reauth_env_untouched(tmp_path):
         raise RuntimeError("net down")
 
     res = get_valid_token(p, post=boom, now=lambda: 2000.0)
-    assert not res.ok and res.status == "reauth_required"
+    assert not res.ok and res.status == "temporary"
     assert p.read_bytes() == before
 
 

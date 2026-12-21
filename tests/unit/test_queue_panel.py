@@ -481,9 +481,19 @@ class TestQueuePanelControllerBinding:
         assert "1" in bound_panel.status_label.text()
 
     def test_playing_status_text(self, bound_panel):
-        ctrl = FakeController(pending=[FakeMessage(user="a", message="x")], paused=False)
+        msg = FakeMessage(user="a", message="x")
+        msg.message_id = "current"
+        ctrl = FakeController(pending=[msg], paused=False)
         bound_panel.set_controller(ctrl)
+        assert "Ожидание" in bound_panel.status_label.text()
+        assert bound_panel._current_index == -1
+        ctrl.active_message_id = msg.message_id
+        bound_panel._sync_from_controller()
         assert "Играет" in bound_panel.status_label.text()
+        assert bound_panel._current_index == 0
+        ctrl.set_volume = MagicMock()
+        bound_panel.volume_slider.setValue(42)
+        ctrl.set_volume.assert_called_once_with(0.42)
 
     def test_empty_controller_status(self, bound_panel):
         ctrl = FakeController(pending=[])

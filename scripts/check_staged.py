@@ -8,20 +8,24 @@ import re
 import subprocess
 import sys
 
-SECRET_RE = re.compile(r"^\s*(LINDOMA_TWITCH_TOKEN|TOKEN|CLIENT_ID)\s*=\s*\S+")
+SECRET_RE = re.compile(
+    r"^\s*(LINDOMA_TWITCH_(?:TOKEN|REFRESH_TOKEN)|TOKEN|OBS_PASSWORD|"
+    r"CLIENT_SECRET|API_KEY|CLIENT_ID)\s*=\s*\S+",
+    re.IGNORECASE,
+)
 ALLOWED = {".env.example"}
 
 
 def staged_files() -> list[str]:
-    out = subprocess.run(["git", "diff", "--cached", "--name-only"],
+    out = subprocess.run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
                          capture_output=True, text=True, check=True).stdout
-    return [l for l in out.splitlines() if l.strip()]
+    return [name for name in out.split("\0") if name]
 
 
 def main() -> int:
     bad = []
     for f in staged_files():
-        base = f.rsplit("/", 1)[-1]
+        base = f.rsplit("/", 1)[-1].lower()
         if base.startswith(".env") and base not in ALLOWED:
             bad.append(f"file {f}")
             continue

@@ -72,3 +72,68 @@ jobs:
             tests/unit/test_toast.py \
             tests/unit/test_voice_picker.py \
             tests/unit/test_simple_mode_window.py
+
+      - name: Smoke-test an installed, read-only wheel from the sdist
+        shell: bash
+        env:
+          LINDOMA_GUI_SMOKE: "1"
+          LINDOMA_EDGE_CATALOG_REFRESH: "0"
+        run: |
+          python -m pip install build
+          smoke="$(mktemp -d)"
+          mkdir -p "$smoke/sdist" "$smoke/source" "$smoke/wheel" "$smoke/home"
+          python -m build --sdist --outdir "$smoke/sdist"
+          tar -xzf "$smoke"/sdist/*.tar.gz -C "$smoke/source" --strip-components=1
+          python -m build --wheel --outdir "$smoke/wheel" "$smoke/source"
+          python -m venv "$smoke/venv"
+          "$smoke/venv/bin/python" -m pip install "$smoke"/wheel/*.whl
+          cp scripts/check_installed_wheel.py "$smoke/"
+          cd "$smoke"
+          export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/home/config"
+          export XDG_DATA_HOME="$smoke/home/data" XDG_CACHE_HOME="$smoke/home/cache"
+          package="$("$smoke/venv/bin/python" -I -c 'from pathlib import Path; import lindoma; print(Path(lindoma.__file__).parent)')"
+          chmod -R a-w "$package"
+          test ! -w "$package"
+          "$smoke/venv/bin/python" -I check_installed_wheel.py
+          timeout 30 "$smoke/venv/bin/lindoma" --check-deps | tee dependencies.log
+          grep -F '0 missing' dependencies.log
+          timeout 30 "$smoke/venv/bin/lindoma" --gui | tee gui.log
+          grep -E '^GUI_READY .*visible=True' gui.log
+
+  windows-portable:
+    name: Windows portable launcher smoke
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.11"
+          architecture: x64
+      - name: Build Windows ZIP
+        run: |
+          python build_portable.py
+      - name: Verify the relocated ZIP and its launchers
+        shell: pwsh
+        run: |
+          $version = python -c "import re; from pathlib import Path; print(re.search(r'^__version__ = .([0-9.]+).', Path('src/lindoma/__init__.py').read_text(encoding='UTF-8'), re.M).group(1))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = "dist/Lindoma-Portable-v$version.zip"
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash
+          python scripts/release_gate.py --only C --version $version --zip $zip --sha256 $hash
+
+  docker-api:
+    name: Experimental container health smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, start and check health
+        run: |
+          docker compose up --wait --wait-timeout 60 --build
+          docker compose exec -T lindoma python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5).read().decode())"
+      - name: Show logs and clean up
+        if: always()
+        run: |
+          docker compose logs
+          docker compose down -v

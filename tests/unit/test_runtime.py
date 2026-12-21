@@ -955,7 +955,7 @@ class _BlockingPlayer:
         return False
 
 
-def make_blocking_controller():
+def make_blocking_controller(**kwargs):
     """Controller with a blocking player, statuses list and listener holder."""
     player = _BlockingPlayer()
     statuses: list[tuple[str, str]] = []
@@ -974,6 +974,7 @@ def make_blocking_controller():
         join_timeout=5.0,
         reconnect_delay=0.05,
         filter_settings=FilterSettings(cooldown_seconds=0.0),
+        **kwargs,
     )
     controller._listener_holder = listener_holder  # type: ignore[attr-defined]
     return controller, player, statuses
@@ -1066,6 +1067,48 @@ class TestQueuePauseResumeSkip:
         time.sleep(0.3)
         controller.stop()
         assert player.played == ["одно"], "clear должен оставить только текущее сообщение"
+
+    def test_clear_while_paused_discards_prefetched_item(self):
+        controller, played, _ = make_controller(max_messages=1)
+        controller.start("chan", DEFAULT_VOICE)
+        try:
+            listener = wait_listener(controller)
+            controller.pause()
+            listener.push("u", "remove me")
+            # Pending is nonempty but the asyncio queue is empty: the worker
+            # already holds this item while paused.
+            assert wait_for(
+                lambda: len(controller.pending_messages) == 1
+                and controller._queue.qsize() == 0
+            )
+            controller.clear()
+            assert wait_for(lambda: not controller.pending_messages)
+            controller.resume()
+            listener.push("u", "keep me")
+            assert wait_for(lambda: bool(played))
+            assert played[0][0].endswith(":keep me")
+        finally:
+            controller.stop()
+
+    def test_queue_overflow_removes_duplicate_by_id(self):
+        controller, player, _ = make_blocking_controller(queue_size=1)
+        controller.start("chan", DEFAULT_VOICE)
+        try:
+            listener = wait_listener(controller)
+            listener.push("same", "repeat")
+            assert player.wait_entered()
+            listener.push("same", "repeat")
+            assert wait_for(lambda: len(controller.pending_messages) == 2)
+            active, buffered = [m.message_id for m in controller.pending_messages]
+            assert active and buffered and active != buffered
+            listener.push("other", "newest")
+            assert wait_for(lambda: _pending_texts(controller) == ["repeat", "newest"])
+            surviving = [m.message_id for m in controller.pending_messages]
+            assert surviving[0] == active
+            assert buffered not in surviving
+        finally:
+            player.release()
+            controller.stop()
 
     def test_pending_messages_snapshot_and_order(self):
         controller, player, _ = make_blocking_controller()
@@ -1174,6 +1217,27 @@ class TestStaleSkipPolicy:
         time.sleep(0.1)
         assert played == []  # stale message is NOT synthesized
         controller.stop()
+
+    def test_age_is_rechecked_after_pause(self):
+        settings = FilterSettings(cooldown_seconds=0.0, max_message_age_s=5.0)
+        controller, played, _ = make_controller(filter_settings=settings, max_messages=1)
+        controller.start("chan", DEFAULT_VOICE)
+        try:
+            listener = wait_listener(controller)
+            controller.pause()
+            listener.push("u", "old after pause")
+            assert wait_for(
+                lambda: len(controller.pending_messages) == 1
+                and controller._queue.qsize() == 0
+            )
+            # Tighten the age budget after dequeue to make the age change
+            # deterministic, without relying on a narrowly timed sleep.
+            settings.max_message_age_s = 0.0
+            controller.resume()
+            assert wait_for(lambda: controller._dropped_by_reason.get("stale") == 1)
+            assert played == []
+        finally:
+            controller.stop()
 
     def test_fresh_message_still_synthesized(self):
         controller, played, _ = make_controller(
@@ -1290,7 +1354,10 @@ class TestSynthesisDeadline:
         assert wait_for(lambda: controller._consecutive_failures == 1)
         assert controller.error is None, "воркер умер на таймауте"
         assert any("Синтез не удался" in t for t, _ in statuses)
-        # Skip+continue: the next message is synthesized and resets the counter.
+        # Do not call the same engine concurrently with an abandoned attempt.
+        # Once the engine really finishes, a fresh message can recover normally.
+        from lindoma.core import runtime
+        assert wait_for(lambda: id(slow) not in runtime._ACTIVE_ENGINES)
         listener.push("u", "короткое")
         assert wait_for(lambda: len(played) >= 1)
         assert controller._consecutive_failures == 0
@@ -1299,6 +1366,125 @@ class TestSynthesisDeadline:
             ("короткое", FALLBACK_VOICE),  # следующее сообщение прошло
         ]
         controller.stop()
+
+
+    def test_hung_primary_call_keeps_slot_but_fallback_still_works(self, monkeypatch):
+        from lindoma.core import runtime
+
+        # Force one slot: an expired call must not release it before the worker exits.
+        monkeypatch.setattr(runtime, "_PRIMARY_SLOTS", threading.BoundedSemaphore(1))
+        entered = threading.Event()
+        unblock = threading.Event()
+        workers = []
+
+        class Hung:
+            def speak(self, *_args, **_kwargs):
+                workers.append(threading.current_thread())
+                entered.set()
+                unblock.wait(5)
+                return b"primary"
+
+        hanging = Hung()
+        other = FakeEngine()
+        fallback = FakeEngine()
+        try:
+            assert synthesize_with_fallback(
+                hanging, fallback, "first", "voice", timeout_s=0.1,
+            )[1]
+            assert entered.is_set() and workers[0].is_alive() and workers[0].daemon
+            for primary in (hanging, other, hanging):
+                assert synthesize_with_fallback(
+                    primary, fallback, "next", "voice", timeout_s=0.1,
+                )[1]
+            assert len(workers) == 1
+            assert not other.speak_attempts
+        finally:
+            unblock.set()
+            for worker in workers:
+                worker.join(1)
+        assert synthesize_with_fallback(other, None, "recovered", "voice")[1] is False
+
+    def test_stop_releases_controller_during_model_preparation(self):
+        entered = threading.Event()
+        unblock = threading.Event()
+        workers = []
+
+        class HangingPreparation(FakeEngine):
+            def ensure_voice(self, voice_id):
+                workers.append(threading.current_thread())
+                entered.set()
+                unblock.wait(5)
+
+        controller, played, _ = make_controller(
+            engines={"piper": HangingPreparation(), "edge": FakeEngine()},
+        )
+        controller.start("chan", FALLBACK_VOICE)
+        try:
+            assert entered.wait(1)
+            controller.stop(timeout=1)
+            assert not controller.running and controller.error is None
+            assert not played and workers[0].is_alive()
+        finally:
+            unblock.set()
+            controller.stop()
+            for worker in workers:
+                worker.join(1)
+
+    def test_initial_model_preparation_has_a_deadline(self):
+        from lindoma.core.runtime import Timeout
+
+        entered = threading.Event()
+        unblock = threading.Event()
+        workers = []
+
+        class HangingPreparation(FakeEngine):
+            def ensure_voice(self, voice_id):
+                workers.append(threading.current_thread())
+                entered.set()
+                unblock.wait(5)
+
+        engine = HangingPreparation()
+        controller, played, _ = make_controller(
+            engines={"piper": engine, "edge": FakeEngine()},
+            model_prepare_timeout_s=0.1,
+        )
+        controller.start("chan", FALLBACK_VOICE)
+        try:
+            assert entered.wait(1)
+            assert wait_for(lambda: not controller.running, timeout=1.5)
+            assert isinstance(controller.error, Timeout)
+            assert workers[0].is_alive() and workers[0].daemon
+            assert not played and not engine.speak_attempts
+        finally:
+            unblock.set()
+            controller.stop()
+            for worker in workers:
+                worker.join(1)
+
+    def test_fallback_model_preparation_cannot_stall_forever(self):
+        from lindoma.core.runtime import Timeout
+
+        unblock = threading.Event()
+        workers = []
+
+        class HangingPreparation(FakeEngine):
+            def ensure_voice(self, voice_id):
+                workers.append(threading.current_thread())
+                unblock.wait(5)
+
+        fallback = HangingPreparation()
+        try:
+            with pytest.raises(Timeout, match="подготовка резервного голоса"):
+                synthesize_with_fallback(
+                    FakeEngine(fail_with=OSError("network down")), fallback, "text", "voice",
+                    model_prepare_timeout_s=0.1,
+                )
+            assert workers[0].is_alive() and workers[0].daemon
+            assert not fallback.speak_attempts
+        finally:
+            unblock.set()
+            for worker in workers:
+                worker.join(1)
 
 
 @pytest.mark.asyncio
@@ -1322,3 +1508,114 @@ async def test_youtube_stops_after_3_attempts() -> None:
     with pytest.raises(RuntimeError, match="3 попытки"):
         await ctl._supervise(listener, "chan", asyncio.Event())
     assert listener.connects == 3
+
+
+def test_offline_voice_dropdown_includes_catalogued_kokoro_voices():
+    from lindoma.voices.index import load_voice_index
+
+    controller, _, _ = make_controller()
+    expected = {meta.voice_id for meta in load_voice_index() if meta.engine == "kokoro"}
+    offered = {option.id for option in controller.list_voices() if option.engine == "kokoro"}
+    assert expected and offered == expected
+    assert all(controller._resolve_engine(voice_id) == "kokoro" for voice_id in offered)
+
+
+def test_stop_owns_legacy_playback_until_it_returns_and_clears_session():
+    controller, player, statuses = make_blocking_controller()
+    controller.start("video", DEFAULT_VOICE, platform="youtube")
+    listener = wait_listener(controller)
+    try:
+        listener.push("first", "playing now")
+        assert player.wait_entered()
+        listener.push("second", "waiting")
+        assert wait_for(lambda: len(controller.pending_messages) == 2)
+        assert all(m.platform == "youtube" for m in controller.pending_messages)
+        assert controller.active_message_id == controller.pending_messages[0].message_id
+        controller.stop(timeout=0.05)
+        assert controller.running
+        assert not any(kind == "stopped" for _, kind in statuses)
+        with pytest.raises(RuntimeError, match="already running"):
+            controller.start("another")
+    finally:
+        player.release()
+        controller.stop()
+    assert not controller.running
+    assert controller.pending_messages == []
+    assert controller.active_message_id is None
+    # An obsolete transport callback cannot repopulate a closed queue, even
+    # after another session clears its stop flag and takes ownership.
+    controller.start("other")
+    try:
+        listener.push("late", "obsolete")
+        assert controller.pending_messages == []
+    finally:
+        controller.stop()
+
+
+def test_completed_clip_count_is_live_before_session_finishes():
+    controller, played, _ = make_controller()
+    controller.start("chan")
+    try:
+        wait_listener(controller).push("a", "completed")
+        assert wait_for(lambda: controller.played == 1)
+        assert controller.running
+        assert len(played) == 1
+        assert controller.active_message_id is None
+    finally:
+        controller.stop()
+
+
+def test_cancelled_output_discards_buffer_without_reopening_default():
+    from types import SimpleNamespace
+    from lindoma.core.runtime import _StageStopped, _write_to_device
+
+    stopped = threading.Event()
+    wrote, opened, aborted = [], [], []
+
+    class Stream:
+        def __init__(self, **options):
+            opened.append(options["device"])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def write(self, block):
+            wrote.extend(block)
+            stopped.set()
+
+        def abort(self):
+            aborted.append(True)
+
+    with pytest.raises(_StageStopped):
+        _write_to_device(SimpleNamespace(OutputStream=Stream), range(3000), 1000,
+                         "usb", cancel=stopped)
+    assert wrote == list(range(20))
+    assert opened == ["usb"]
+    assert aborted == [True]
+
+
+def test_output_applies_master_volume_changes_to_current_clip():
+    import numpy as np
+    from types import SimpleNamespace
+    from lindoma.core.runtime import _write_to_device
+
+    blocks = []
+    volume = [1.0]
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def write(self, block):
+            blocks.append(list(block))
+            volume[0] = 0.25
+
+    _write_to_device(SimpleNamespace(OutputStream=lambda **kwargs: Stream()),
+                     np.ones(40), 1000, None, live_volume=lambda: volume[0])
+    assert blocks == [[1.0] * 20, [0.25] * 20]

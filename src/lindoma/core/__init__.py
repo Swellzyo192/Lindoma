@@ -1,10 +1,12 @@
 """Lindoma core application."""
 
-from lindoma.core.server import APIServer
-
 
 def __getattr__(name):
-    """Lazy import to avoid pulling in PyQt6 for tests that don't need it."""
+    """Load entry points on demand without creating a core/TTS import cycle."""
+    if name == "APIServer":
+        from lindoma.core.server import APIServer
+
+        return APIServer
     if name == "main":
         from lindoma.core.app import main
         return main

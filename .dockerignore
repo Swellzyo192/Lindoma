@@ -43,3 +43,9 @@ tests/
 # ── Cache ──────────────────────────────────
 .hermes/
 .cache/
+
+# Readme and license are needed by the wheel builder. Local secrets are not.
+!README.md
+!LICENSE
+.env*
+**/.env*

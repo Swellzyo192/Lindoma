@@ -107,23 +107,22 @@ class TestTwitchListener:
         )
         mock_client.fetch_users = AsyncMock(return_value=[MagicMock(id="bcast1")])
         mock_client.subscribe_websocket = AsyncMock()
+        monkeypatch.setattr(TwitchListener, "_validate_access",
+                            staticmethod(mock_client.http.validate_token))
         ftwitchio = type(sys)("twitchio")
         ftwitchio.Client = MagicMock(return_value=mock_client)
         feventsub = type(sys)("twitchio.eventsub")
         feventsub.ChatMessageSubscription = MagicMock()
-        sys.modules["twitchio"] = ftwitchio
-        sys.modules["twitchio.eventsub"] = feventsub
-        try:
-            l = TwitchListener()
-            await l.connect("testchannel")
-            assert l._connected is True
-            assert l._channel == "testchannel"
-            ftwitchio.Client.assert_called_once_with(client_id="test_id")
-            mock_client.login.assert_awaited_once()
-            mock_client.subscribe_websocket.assert_awaited_once()
-        finally:
-            sys.modules.pop("twitchio", None)
-            sys.modules.pop("twitchio.eventsub", None)
+        monkeypatch.setitem(sys.modules, "twitchio", ftwitchio)
+        monkeypatch.setitem(sys.modules, "twitchio.eventsub", feventsub)
+        l = TwitchListener()
+        await l.connect("testchannel")
+        assert l._connected is True
+        assert l._channel == "testchannel"
+        ftwitchio.Client.assert_called_once_with(client_id="test_id")
+        mock_client.login.assert_awaited_once()
+        mock_client.subscribe_websocket.assert_awaited_once()
+        await l.disconnect()
 
     @pytest.mark.asyncio
     async def test_send_message_noop(self):
@@ -155,12 +154,12 @@ class TestTwitchListener:
         monkeypatch.setenv("LINDOMA_TWITCH_TOKEN", "test_value")
         mock_client.listen = MagicMock(side_effect=lambda name=None: (lambda fn: fn))
         mock_client.login = AsyncMock()
+        monkeypatch.setattr(TwitchListener, "_validate_access",
+                            staticmethod(mock_client.http.validate_token))
         ftwitchio = type(sys)("twitchio")
         ftwitchio.Client = MagicMock(return_value=mock_client)
         feventsub = type(sys)("twitchio.eventsub")
         feventsub.ChatMessageSubscription = MagicMock()
-        sys.modules["twitchio"] = ftwitchio
-        sys.modules["twitchio.eventsub"] = feventsub
         monkeypatch.setitem(sys.modules, "twitchio", ftwitchio)
         monkeypatch.setitem(sys.modules, "twitchio.eventsub", feventsub)
 
@@ -205,7 +204,7 @@ class TestTwitchListener:
         mock_client.http.validate_token = AsyncMock(side_effect=_FakeHTTPError(503))
         self._patch_twitchio(monkeypatch, mock_client)
         l = TwitchListener()
-        with pytest.raises(_FakeHTTPError):
+        with pytest.raises(ConnectionError, match="временно"):
             await l.connect("testchannel")
 
     @pytest.mark.asyncio
@@ -239,6 +238,7 @@ class TestTwitchListener:
         assert l.fatal_disconnect_reason is not None
         assert "отозвана" in l.fatal_disconnect_reason
         assert l._disconnected.is_set()
+        await l.disconnect()
 
 
 class TestYouTubeListener:
@@ -355,7 +355,7 @@ class TestYouTubeListener:
         fake = MagicMock()
         chat = self._fake_chat([self._fake_item("Вася", "привет мир")])
         fake.create.return_value = chat
-        monkeypatch.setitem(sys.modules, "pytchat", fake)
+        monkeypatch.setattr("pytchat.create", fake.create)
 
         l = YouTubeListener()
         received = []
@@ -384,7 +384,7 @@ class TestYouTubeListener:
         fake = MagicMock()
         chat = self._fake_chat([])
         fake.create.return_value = chat
-        monkeypatch.setitem(sys.modules, "pytchat", fake)
+        monkeypatch.setattr("pytchat.create", fake.create)
 
         l = YouTubeListener()
         await l.connect("jfKfPfyJRdk")
@@ -397,7 +397,7 @@ class TestYouTubeListener:
         fake = MagicMock()
         chat = self._fake_chat([])
         fake.create.return_value = chat
-        monkeypatch.setitem(sys.modules, "pytchat", fake)
+        monkeypatch.setattr("pytchat.create", fake.create)
 
         l = YouTubeListener()
         await l.connect("jfKfPfyJRdk")

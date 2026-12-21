@@ -253,6 +253,10 @@ class QueuePanel(QWidget):
 
     # -- Controller binding (slice 1) ----------------------------------------
 
+    def set_controls_enabled(self, enabled: bool) -> None:
+        for control in (self.pause_btn, self.skip_btn, self.clear_btn, self.volume_slider):
+            control.setEnabled(enabled)
+
     def set_controller(self, controller):
         """Bind a SimpleModeController: the buttons act on the worker,
         the list shows its queue of pending messages."""
@@ -275,12 +279,22 @@ class QueuePanel(QWidget):
             return
         pending = list(self._controller.pending_messages)
         paused = bool(self._controller.paused)
-        sig = ([(m.user, m.message) for m in pending], paused)
+        active_id = getattr(self._controller, "active_message_id", None)
+        volume = getattr(self._controller, "volume", self._volume)
+        if isinstance(volume, (float, int)):
+            self._volume = volume
+            previous = self.volume_slider.blockSignals(True)
+            try:
+                self.volume_slider.setValue(round(volume * 100))
+            finally:
+                self.volume_slider.blockSignals(previous)
+        sig = ([(getattr(m, "message_id", ""), m.user, m.message) for m in pending], paused, active_id)
         if sig == self._controller_sig:
             return
         self._controller_sig = sig
         self._messages = pending
-        self._current_index = 0
+        self._current_index = next((i for i, msg in enumerate(pending)
+                                    if active_id and getattr(msg, 'message_id', None) == active_id), -1)
         self._is_playing = paused
         self.pause_btn.setText("▶ Играть" if paused else "⏸ Пауза")
         self._render_queue()
@@ -324,11 +338,15 @@ class QueuePanel(QWidget):
 
     def _set_volume(self, value):
         self._volume = value / 100.0
+        if self._controller is not None:
+            self._controller.set_volume(self._volume)
 
     def _update_status(self):
         if not self._messages:
             self.status_label.setText("Очередь пуста")
         elif self._is_playing:
             self.status_label.setText(f"Пауза ({len(self._messages)} в очереди)")
+        elif self._controller is not None and self._current_index < 0:
+            self.status_label.setText(f"Ожидание ({len(self._messages)} в очереди)")
         else:
             self.status_label.setText(f"Играет ({len(self._messages)} в очереди)")

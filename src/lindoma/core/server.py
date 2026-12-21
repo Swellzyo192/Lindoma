@@ -10,11 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-import io
-import json
-import socket
+import re
+import time
 import uuid
-from dataclasses import asdict
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -22,6 +20,8 @@ import logging
 logger = logging.getLogger(__name__)
 
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from starlette.datastructures import Headers
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
@@ -36,6 +36,7 @@ from lindoma.streamdeck import (
     DeckLayout,
     StreamDeckActionHandler,
 )
+from lindoma.tts.piper_engine import PiperModelNotReady
 from lindoma.tts import (
     InstanceManager,
     InstanceConfig,
@@ -49,116 +50,185 @@ from lindoma.tts import (
 # Origin / Host guard (G6 / M1)
 # ============================================
 
-# Methods that mutate server state; a present Origin must be trusted for these.
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-
-# Hosts trusted regardless of bind mode. ``testserver`` is Starlette's TestClient
-# default host (keeps the suite working); ``localhost`` is the canonical loopback
-# name. Explicitly configured names are merged in per-instance via ``allowed_hosts``.
-_DEFAULT_ALLOWED_HOSTS = frozenset({"localhost", "testserver"})
-
-
-def _split_host_port(host_header: str) -> tuple[str, "int | None"]:
-    """Split a Host header into ``(host, port)``.
-
-    Handles ``host:port``, ``[ipv6]:port`` and bare ``host``. Host is lowercased;
-    port is ``None`` when absent or unparseable.
-    """
-    h = (host_header or "").strip()
-    if not h:
-        return "", None
-    if h.startswith("["):
-        end = h.find("]")
-        if end != -1:
-            ip = h[1:end]
-            rest = h[end + 1:]
-            port = None
-            if rest.startswith(":"):
-                try:
-                    port = int(rest[1:])
-                except ValueError:
-                    port = None
-            return ip.lower(), port
-        return h.lower(), None
-    if ":" in h:
-        if h.count(":") > 1:
-            # Bare IPv6 literal without brackets/port (e.g. "::1").
-            return h.lower(), None
-        host, _, port = h.rpartition(":")
-        try:
-            return host.lower(), int(port)
-        except ValueError:
-            return host.lower(), None
-    return h.lower(), None
+_DEFAULT_ALLOWED_HOSTS = frozenset({"localhost"})
+_MAX_BODY = 24 * 1024
+_BODY_SECONDS = 5
+_ROUTE_SECONDS = 20
+_MAX_REQUESTS = 16
+_SYNTH_SECONDS = 15
+_MAX_SYNTH = 2
+_MAX_AUDIO_BYTES = 16 * 1024 * 1024
+_QUEUE_SECONDS = 300
+_MAX_TRIGGERS = 32
+# Restricted strings are used as model identifiers or labels, not paths.
+_VOICE_ID = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
 
 
-def _host_allowed(host_header: str, allowed_names: set, local_ips: set) -> bool:
-    """Host-allowlist gate.
-
-    Only IP literals that are loopback/private/local, ``localhost``,
-    ``testserver`` or an explicitly configured name are trusted. Any other
-    domain (``evil.com``, ``localhost.evil.example``, a public IP) → False.
-
-    Applied to EVERY request, including 0.0.0.0 mode: matching Origin and Host
-    does NOT protect against DNS rebinding, so the Host itself must be trusted.
-    """
-    host, _ = _split_host_port(host_header)
-    if not host:
-        return False
-    if host in allowed_names:
-        return True
+def _loopback_ip(value: str) -> bool:
     try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return False  # arbitrary domain
-    if ip.is_loopback or ip.is_private or host in local_ips:
-        return True
-    return False
+        # Only numeric IP addresses. Never resolve hostnames or trust their DNS.
+        return "%" not in value and ipaddress.ip_address(value).is_loopback
+    except (ValueError, TypeError):
+        return False
+
+
+def require_loopback_bind(host: str) -> None:
+    if host not in ("127.0.0.1", "::1"):
+        raise ValueError("The experimental API binds only to 127.0.0.1 or ::1")
+
+
+def _split_host_port(host_header: str) -> tuple[str, int | None]:
+    match = re.fullmatch(r"(\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.]+)(?::([0-9]{1,5}))?", host_header)
+    if not match:
+        return "", None
+    hostname = match[1].strip("[]").lower()
+    port = int(match[2]) if match[2] is not None else None
+    if port is not None and not 1 <= port <= 65535:
+        return "", None
+    return hostname, port
+
+
+def _host_allowed(host_header: str) -> bool:
+    host, _ = _split_host_port(host_header)
+    return host in _DEFAULT_ALLOWED_HOSTS or _loopback_ip(host)
 
 
 def _origin_trusted(origin: str, host_header: str) -> bool:
-    """True when ``origin`` equals the server's own scheme+host+port.
-
-    The server is plain HTTP, so only ``http`` origins are considered. The
-    origin's host:port must match the request's Host header (default ports
-    normalised). A ``null`` or empty origin is never trusted.
-    """
-    if not origin or origin == "null":
-        return False
     try:
         parsed = urlparse(origin)
+        if (parsed.scheme != "http" or parsed.path or parsed.params or parsed.query
+                or parsed.fragment or parsed.username is not None or not parsed.hostname):
+            return False
+        host, port = _split_host_port(host_header)
+        return parsed.hostname.lower() == host and (parsed.port or 80) == (port or 80)
     except ValueError:
         return False
-    if parsed.scheme != "http":
-        return False
-    origin_host = (parsed.hostname or "").lower()
-    origin_port = parsed.port  # None when the port is the default (80)
-    host, port = _split_host_port(host_header)
-    if origin_port is None:
-        origin_port = 80
-    if port is None:
-        port = 80
-    return origin_host == host and origin_port == port
 
 
-def _local_ip_addresses() -> set:
-    """Best-effort set of this machine's local IP literals (Host allowlist)."""
-    ips: set = set()
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+class _LocalAPI:
+    """Defense in depth for the unauthenticated, direct-loopback-only API."""
+
+    def __init__(self, app):
+        self.app = app
+        self._active = 0
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def send_private(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+                fields = [(k, v) for k, v in message.get("headers", [])
+                          if k.lower() not in (b"cache-control", b"x-content-type-options")]
+                fields.extend([(b"cache-control", b"no-store"),
+                               (b"x-content-type-options", b"nosniff")])
+                message = {**message, "headers": fields}
+            await send(message)
+
+        async def reject(status, detail):
+            await JSONResponse({"detail": detail}, status_code=status)(scope, receive, send_private)
+
+        peer = scope.get("client")
+        headers = Headers(scope=scope)
+        hosts = headers.getlist("host")
+        if (not peer or not _loopback_ip(peer[0]) or len(hosts) != 1
+                or not _host_allowed(hosts[0])):
+            await reject(403, "Direct local connections only")
+            return
+        if any(name in {"forwarded", "via"} or name.startswith("x-forwarded-")
+               for name in headers.keys()):
+            await reject(403, "Forwarded connections are not supported")
+            return
+        origins = headers.getlist("origin")
+        if (len(origins) > 1 or (origins and not _origin_trusted(origins[0], hosts[0]))
+                or headers.get("sec-fetch-site") not in (None, "same-origin", "none")):
+            await reject(403, "Same-origin requests only")
+            return
+
+        async def dispatch(forward):
+            try:
+                async with asyncio.timeout(_ROUTE_SECONDS):
+                    await self.app(scope, forward, send_private)
+            except TimeoutError:
+                if response_started:
+                    raise
+                await reject(504, "Local API operation timed out")
+
+        if self._active >= _MAX_REQUESTS:
+            await reject(503, "Local API is busy")
+            return
+        self._active += 1
         try:
-            s.connect(("8.8.8.8", 80))  # sends no packets; just picks the route
-            ips.add(s.getsockname()[0])
+            if scope["method"] in _MUTATING_METHODS:
+                if headers.get("content-encoding", "identity") != "identity":
+                    await reject(415, "Encoded request bodies are not supported")
+                    return
+                declared = headers.get("content-length")
+                if declared is not None:
+                    if not re.fullmatch(r"[0-9]{1,10}", declared):
+                        await reject(400, "Invalid content length")
+                        return
+                    if int(declared) > _MAX_BODY:
+                        await reject(413, "Request body is too large")
+                        return
+                body = bytearray()
+                over_limit = False
+                try:
+                    async with asyncio.timeout(_BODY_SECONDS):
+                        while True:
+                            chunk = await receive()
+                            if chunk["type"] == "http.disconnect":
+                                return
+                            payload = chunk.get("body", b"")
+                            if len(body) + len(payload) > _MAX_BODY:
+                                over_limit = True
+                                break
+                            body.extend(payload)
+                            if not chunk.get("more_body", False):
+                                break
+                except TimeoutError:
+                    await reject(408, "Request body timed out")
+                    return
+                if over_limit:
+                    await reject(413, "Request body is too large")
+                    return
+                if body and headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+                    await reject(415, "Expected application/json")
+                    return
+
+                sent_body = False
+
+                async def replay():
+                    nonlocal sent_body
+                    if not sent_body:
+                        sent_body = True
+                        return {"type": "http.request", "body": bytes(body), "more_body": False}
+                    return await receive()
+
+                await dispatch(replay)
+            else:
+                await dispatch(receive)
         finally:
-            s.close()
-    except OSError:
-        pass
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None):
-            ips.add(info[4][0])
-    except OSError:
-        pass
-    return ips
+            self._active -= 1
+
+
+def local_uvicorn_config(app, host: str, port: int, *, log_level: str = "warning"):
+    require_loopback_bind(host)
+    import uvicorn
+
+    return uvicorn.Config(
+        app, host=host, port=port, log_level=log_level, proxy_headers=False,
+        ws="none", access_log=False, timeout_keep_alive=3, limit_concurrency=24,
+    )
 
 
 # ============================================
@@ -168,11 +238,11 @@ def _local_ip_addresses() -> set:
 class SpeakRequest(BaseModel):
     """Request to speak a text."""
     text: str = Field(..., min_length=1, max_length=5000)
-    voice: str = Field(..., min_length=1)
+    voice: str = Field(..., pattern=_VOICE_ID)
     volume: float = Field(default=1.0, ge=0.0, le=1.0)
     priority: str = Field(default="normal", pattern="^(low|normal|high)$")
-    instance_id: Optional[str] = None
-    source: Optional[str] = None
+    instance_id: Optional[str] = Field(default=None, max_length=64)
+    source: Optional[str] = Field(default=None, max_length=16)
 
 
 class SpeakResponse(BaseModel):
@@ -184,7 +254,7 @@ class SpeakResponse(BaseModel):
 class QueueItem(BaseModel):
     request_id: str
     voice: str
-    text: str
+    text_length: int
     volume: float
     status: str
     priority: str
@@ -201,27 +271,52 @@ class VoiceResponse(BaseModel):
 
 class SettingsRequest(BaseModel):
     default_volume: float = Field(default=1.0, ge=0.0, le=1.0)
-    language: Optional[str] = None
-    source: Optional[str] = None
+    language: Optional[str] = Field(default=None, max_length=64)
+    source: Optional[str] = Field(default=None, max_length=16)
 
 
 class InstanceCreateRequest(BaseModel):
     """Request to create a new TTS instance."""
     name: str = Field(..., min_length=1, max_length=64)
-    voice_id: str = Field(..., min_length=1)
+    voice_id: str = Field(..., pattern=_VOICE_ID)
     source: str = Field(default="edge", pattern="^(edge|piper|kokoro)$")
     volume: float = Field(default=1.0, ge=0.0, le=1.0)
     speed: float = Field(default=1.0, ge=0.25, le=4.0)
     priority: str = Field(default="normal", pattern="^(low|normal|high)$")
-    language: Optional[str] = None
+    language: Optional[str] = Field(default=None, max_length=64)
 
 
 class InstanceUpdateRequest(BaseModel):
     """Request to update an existing TTS instance."""
-    voice_id: Optional[str] = None
+    voice_id: Optional[str] = Field(default=None, pattern=_VOICE_ID)
     volume: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     speed: Optional[float] = Field(default=None, ge=0.25, le=4.0)
     enabled: Optional[bool] = None
+
+
+class DeckFlashRequest(BaseModel):
+    key: int = Field(default=0, ge=0, le=31)
+    times: int = Field(default=2, ge=1, le=3)
+
+
+class DeckLabelRequest(BaseModel):
+    key: int = Field(default=0, ge=0, le=31)
+    label: str = Field(default="", max_length=64)
+
+
+class TriggerActionRequest(BaseModel):
+    action: TriggerAction
+    params: dict = Field(default_factory=dict, max_length=12)
+
+
+class TriggerRequest(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=96)
+    event: OBSEvent
+    actions: list[TriggerActionRequest] = Field(min_length=1, max_length=8)
+    enabled: bool = True
+    cooldown: float = Field(default=0.0, ge=0, le=3600)
+    condition: Optional[str] = Field(default=None, max_length=96)
 
 
 # ============================================
@@ -231,8 +326,7 @@ class InstanceUpdateRequest(BaseModel):
 class APIServer:
     """HTTP API server for OBS/Stream Deck."""
 
-    def __init__(self, registry, obs_config: dict = None, deck_config: dict = None,
-                 allowed_hosts: list[str] | None = None):
+    def __init__(self, registry, obs_config: dict = None, deck_config: dict = None):
         self.registry = registry
         self.obs_config = obs_config or {}
         self.deck_config = deck_config or {}
@@ -257,17 +351,24 @@ class APIServer:
         self.app = FastAPI(
             title="Lindoma API",
             version=__version__,
-            description="HTTP API for TTS chat reader — OBS/Stream Deck ready.",
+            description="Experimental TTS API; the desktop playback queue is not connected.",
+            docs_url=None, redoc_url=None, openapi_url=None,
         )
+        self.app.add_middleware(_LocalAPI)
 
-        # --- Origin / Host guard (G6 / M1) ----------------------
-        self._allowed_hosts = set(allowed_hosts or [])
-        self._local_ips = _local_ip_addresses()
-        self._setup_security_middleware()
+        @self.app.exception_handler(RequestValidationError)
+        async def invalid_request(_request, _error):
+            # Pydantic's default errors include input values; never echo text.
+            return JSONResponse({"detail": "Invalid request"}, status_code=422)
 
         self._setup_routes()
         self._queue: list[QueueItem] = []
         self._current: Optional[QueueItem] = None
+        self._queue_paused = False
+        self._deck_flash_ready = 0.0
+        self._api_queue_limit = 50
+        self._queue_expiry: dict[str, float] = {}
+        self._synthesis: set[asyncio.Task] = set()
         self._settings = {
             "default_volume": 1.0,
             "default_language": None,
@@ -306,51 +407,36 @@ class APIServer:
         )
         logger.info("Stream Deck action handler initialized")
 
-    def _setup_security_middleware(self):
-        """Register the Origin/Host guard (G6 / M1).
+    def _prune_queue(self):
+        now = time.monotonic()
+        self._queue[:] = [item for item in self._queue if self._queue_expiry[item.request_id] > now]
+        self._queue_expiry = {item.request_id: self._queue_expiry[item.request_id] for item in self._queue}
 
-        Security model
-        --------------
-        - The Host allowlist is applied to EVERY request, including when the
-          server is bound to 0.0.0.0. Matching Origin and Host does NOT protect
-          against DNS rebinding, so the Host itself must be a trusted literal
-          (loopback/private/local IP), ``localhost``, ``testserver`` or an
-          explicitly configured name; any other domain is rejected with 403.
-        - On mutating methods (POST/PUT/PATCH/DELETE) a present ``Origin`` must
-          equal the server's own scheme+host+port; a ``null`` or foreign origin
-          is rejected with 403. A missing ``Origin`` (curl, the mobile panel's
-          same-origin fetches, the OBS browser source) is allowed as long as the
-          Host is trusted.
-        - GET requests are never state-mutating here (audited: no mutating GET),
-          so they are subject only to the Host allowlist.
+    def _queue_summary(self, request: SpeakRequest) -> QueueItem:
+        self._prune_queue()
+        if len(self._queue) >= self._api_queue_limit:
+            raise HTTPException(status_code=409, detail="Experimental API queue is full")
+        item = QueueItem(
+            request_id=str(uuid.uuid4())[:8], voice=request.voice, text_length=len(request.text),
+            volume=request.volume, status="queued", priority=request.priority,
+        )
+        self._queue.append(item)
+        self._queue_expiry[item.request_id] = time.monotonic() + _QUEUE_SECONDS
+        return item
 
-        NOTE (0.0.0.0 mode): the server is NOT intended for untrusted networks
-        and is NOT authenticated - any local client that passes the Host
-        allowlist can drive it. A real auth token is deferred to v0.3.2.
-        """
-        allowed = self._allowed_hosts | _DEFAULT_ALLOWED_HOSTS
-        local_ips = self._local_ips
+    @staticmethod
+    def _public_instance(status: dict) -> dict:
+        return {key: value for key, value in status.items() if key != "current_text"}
 
-        @self.app.middleware("http")
-        async def origin_host_guard(request, call_next):
-            host_header = request.headers.get("host", "")
-            if not _host_allowed(host_header, allowed, local_ips):
-                return JSONResponse(
-                    status_code=403,
-                    content={"detail": f"Host not allowed: {host_header!r}"},
-                )
-            if request.method in _MUTATING_METHODS:
-                origin = request.headers.get("origin")
-                if origin is not None and not _origin_trusted(origin, host_header):
-                    return JSONResponse(
-                        status_code=403,
-                        content={"detail": f"Origin not allowed: {origin!r}"},
-                    )
-            return await call_next(request)
+    def _finish_synthesis(self, job: asyncio.Task):
+        self._synthesis.discard(job)
+        if not job.cancelled():
+            job.exception()  # A timed-out client no longer awaits the exception.
 
     def _setup_routes(self):
         @self.app.get("/api/health")
         async def health():
+            self._prune_queue()
             return {"status": "ok", "version": __version__, "queue_size": len(self._queue)}
 
         @self.app.get("/api/voices", response_model=list[VoiceResponse])
@@ -382,24 +468,17 @@ class APIServer:
 
         @self.app.post("/api/speak", response_model=SpeakResponse)
         async def speak(req: SpeakRequest):
-            request_id = str(uuid.uuid4())[:8]
-            item = QueueItem(
-                request_id=request_id,
-                voice=req.voice,
-                text=req.text,
-                volume=req.volume,
-                status="queued",
-                priority=req.priority,
-            )
-            self._queue.append(item)
+            item = self._queue_summary(req)
+            request_id = item.request_id
             return SpeakResponse(
                 request_id=request_id,
                 status="queued",
-                message=f"Message queued (id={request_id}). Queue size: {len(self._queue)}",
+                message="Added to the experimental API queue; desktop playback is not connected.",
             )
 
         @self.app.get("/api/queue", response_model=list[QueueItem])
         async def get_queue():
+            self._prune_queue()
             return self._queue
 
         @self.app.get("/api/queue/current", response_model=Optional[QueueItem])
@@ -408,23 +487,28 @@ class APIServer:
 
         @self.app.post("/api/queue/pause")
         async def pause_queue():
-            return {"status": "paused", "message": "Queue paused"}
+            self._queue_paused = True
+            return {"status": "paused", "message": "Experimental API queue marked paused; desktop playback is unchanged."}
 
         @self.app.post("/api/queue/resume")
         async def resume_queue():
-            return {"status": "resumed", "message": "Queue resumed"}
+            self._queue_paused = False
+            return {"status": "resumed", "message": "Experimental API queue marked resumed; desktop playback is unchanged."}
 
         @self.app.post("/api/queue/clear")
         async def clear_queue():
             self._queue.clear()
+            self._queue_expiry.clear()
             return {"status": "cleared", "message": "Queue cleared"}
 
         @self.app.post("/api/queue/skip")
         async def skip_queue():
             if self._current:
-                return {"status": "skipped", "message": "Current speaking skipped"}
+                return {"status": "unsupported", "message": "The API cannot interrupt current playback."}
+            self._prune_queue()
             if self._queue:
-                self._queue.pop(0)
+                removed = self._queue.pop(0)
+                self._queue_expiry.pop(removed.request_id, None)
                 return {"status": "skipped", "message": "Next item removed"}
             return {"status": "idle", "message": "Nothing to skip"}
 
@@ -448,15 +532,18 @@ class APIServer:
             return {
                 "voice_id": req.voice,
                 "status": "preview",
-                "text": req.text,
+                "text_length": len(req.text),
             }
 
         @self.app.get("/api/stats")
         async def get_stats():
+            self._prune_queue()
             return {
                 "queue_size": len(self._queue),
                 "current": self._current.request_id if self._current else None,
                 "settings": self._settings,
+                "queue_paused": self._queue_paused,
+                "playback_connected": False,
                 "registered_voices": len(self.registry.get_all_voices()),
             }
 
@@ -477,7 +564,10 @@ class APIServer:
             """Mobile-friendly queue control panel."""
             from pathlib import Path
             panel_path = Path(__file__).resolve().parents[1] / "ui" / "static" / "mobile-panel.html"
-            return HTMLResponse(content=panel_path.read_text(encoding="utf-8"))
+            return HTMLResponse(content=panel_path.read_text(encoding="utf-8"), headers={
+                "Content-Security-Policy": "frame-ancestors 'none'",
+                "Referrer-Policy": "no-referrer",
+            })
 
         @self.app.get("/obs/status/json")
         async def obs_status_json():
@@ -509,20 +599,12 @@ class APIServer:
         @self.app.post("/obs/speak", response_model=SpeakResponse)
         async def obs_speak(req: SpeakRequest):
             """Speak from OBS browser source or Stream Deck."""
-            request_id = str(uuid.uuid4())[:8]
-            item = QueueItem(
-                request_id=request_id,
-                voice=req.voice,
-                text=req.text,
-                volume=req.volume,
-                status="queued",
-                priority=req.priority,
-            )
-            self._queue.append(item)
+            item = self._queue_summary(req)
+            request_id = item.request_id
             return SpeakResponse(
                 request_id=request_id,
                 status="queued",
-                message=f"OBS speak queued (id={request_id}). Queue size: {len(self._queue)}",
+                message="OBS speak queued in the experimental API queue; desktop playback is not connected.",
             )
 
         @self.app.post("/obs/hotkey")
@@ -639,29 +721,27 @@ class APIServer:
 
         @self.app.get("/obs/trigger-list")
         async def obs_trigger_list():
-            """List all registered triggers."""
-            return {"triggers": self.trigger_engine.list_triggers()}
+            """List trigger metadata without echoing action inputs."""
+            return {"triggers": [
+                {"id": trigger.id, "name": trigger.name, "event": trigger.event.value,
+                 "actions": [{"action": action.action.value} for action in trigger.actions],
+                 "enabled": trigger.enabled, "cooldown": trigger.cooldown}
+                for trigger in self.trigger_engine.triggers.values()
+            ]}
 
         @self.app.post("/obs/trigger/add")
-        async def obs_trigger_add(req: dict):
-            """Add a trigger."""
-            try:
-                trigger = OBSTrigger(
-                    id=req["id"],
-                    name=req["name"],
-                    event=OBSEvent(req["event"]),
-                    actions=[
-                        OBSAction(TriggerAction(a["action"]), a.get("params", {}))
-                        for a in req["actions"]
-                    ],
-                    enabled=req.get("enabled", True),
-                    cooldown=req.get("cooldown", 0.0),
-                    condition=req.get("condition"),
-                )
-                ok = self.trigger_engine.add_trigger(trigger)
-                return {"ok": ok}
-            except Exception as e:
-                raise HTTPException(status_code=400, detail=str(e))
+        async def obs_trigger_add(req: TriggerRequest):
+            """Add a bounded trigger definition."""
+            if req.id in self.trigger_engine.triggers:
+                raise HTTPException(status_code=409, detail="A trigger with this ID already exists")
+            if len(self.trigger_engine.triggers) >= _MAX_TRIGGERS:
+                raise HTTPException(status_code=409, detail="Too many OBS triggers")
+            trigger = OBSTrigger(
+                id=req.id, name=req.name, event=req.event,
+                actions=[OBSAction(action.action, action.params) for action in req.actions],
+                enabled=req.enabled, cooldown=req.cooldown, condition=req.condition,
+            )
+            return {"ok": self.trigger_engine.add_trigger(trigger)}
 
         @self.app.post("/obs/trigger/remove")
         async def obs_trigger_remove(req: dict):
@@ -677,12 +757,13 @@ class APIServer:
         @self.app.get("/instances", response_model=list[dict])
         async def list_instances():
             """List all TTS instances and their status."""
-            return self.instance_manager.get_all_statuses()
+            return [self._public_instance(status) for status in self.instance_manager.get_all_statuses()]
 
         @self.app.get("/instances/available")
         async def available_instances():
             """List instances that can speak (idle)."""
-            available = [s for s in self.instance_manager.get_all_statuses() if s["enabled"]]
+            available = [self._public_instance(s) for s in self.instance_manager.get_all_statuses()
+                         if s["enabled"] and s["state"] == "idle"]
             return {"count": len(available), "instances": available}
 
         @self.app.post("/instances/create", response_model=dict)
@@ -708,7 +789,7 @@ class APIServer:
                     priority=priority_map[req.priority],
                     language=req.language,
                 )
-                return inst.get_status()
+                return self._public_instance(inst.get_status())
             except RuntimeError as e:
                 raise HTTPException(status_code=409, detail=str(e))
 
@@ -718,7 +799,7 @@ class APIServer:
             inst = self.instance_manager.get_instance(instance_id)
             if not inst:
                 raise HTTPException(status_code=404, detail="Instance not found")
-            return inst.get_status()
+            return self._public_instance(inst.get_status())
 
         @self.app.put("/instances/{instance_id}", response_model=dict)
         async def update_instance(instance_id: str, req: InstanceUpdateRequest):
@@ -736,7 +817,7 @@ class APIServer:
                 inst.config.enabled = req.enabled
                 if not req.enabled:
                     inst.stop()
-            return inst.get_status()
+            return self._public_instance(inst.get_status())
 
         @self.app.delete("/instances/{instance_id}", response_model=dict)
         async def delete_instance(instance_id: str):
@@ -746,38 +827,54 @@ class APIServer:
                 raise HTTPException(status_code=404, detail="Instance not found")
             return {"ok": True, "instance_id": instance_id}
 
-        @self.app.post("/instances/speak", response_model=SpeakResponse)
+        @self.app.post(
+            "/instances/speak", response_class=Response,
+            responses={200: {"content": {"audio/wav": {}}, "description": "Synthesized WAV"}},
+        )
         async def speak_with_instance(req: SpeakRequest):
-            """Speak using a specific instance, or auto-create one."""
+            """Synthesize and return audio. Does not play it on the desktop."""
             request_id = str(uuid.uuid4())[:8]
             source_map = {
                 "edge": VoiceSource.EDGE,
                 "piper": VoiceSource.PIPER,
                 "kokoro": VoiceSource.KOKORO,
             }
-            instance_id = req.instance_id
-            voice_source = VoiceSource.EDGE
-            if req.source:
-                voice_source = source_map.get(req.source, VoiceSource.EDGE)
+            source = source_map.get(req.source if req.source is not None else "piper")
+            if source is None:
+                raise HTTPException(status_code=422, detail="Unknown TTS engine")
+            if len(self._synthesis) >= _MAX_SYNTH:
+                raise HTTPException(status_code=503, detail="Local synthesis is busy")
+            job = asyncio.create_task(self.instance_manager.speak(
+                text=req.text, voice_id=req.voice, source=source, volume=req.volume,
+                priority=InstancePriority(req.priority), instance_id=req.instance_id, temporary=True,
+            ))
+            self._synthesis.add(job)
+            job.add_done_callback(self._finish_synthesis)
             try:
-                await self.instance_manager.speak(
-                    text=req.text,
-                    voice_id=req.voice,
-                    source=voice_source,
-                    volume=req.volume,
-                    instance_id=instance_id,
-                )
-                return SpeakResponse(
-                    request_id=request_id,
-                    status="spoke",
-                    message=f"Text spoken (instance_id={instance_id or 'auto'}). Request id={request_id}",
-                )
-            except RuntimeError as e:
-                return SpeakResponse(
-                    request_id=request_id,
-                    status="error",
-                    message=str(e),
-                )
+                # A timed-out request retains the slot until the running job exits.
+                audio = await asyncio.wait_for(asyncio.shield(job), timeout=_SYNTH_SECONDS)
+            except TimeoutError:
+                raise HTTPException(status_code=504, detail="Local synthesis timed out") from None
+            except PiperModelNotReady:
+                raise HTTPException(status_code=409, detail={
+                    "code": "piper_model_not_ready",
+                    "message": "Install or repair the selected Piper voice in the desktop voice catalog, then retry.",
+                }) from None
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="Invalid TTS engine, voice or instance") from exc
+            except Exception:
+                logger.warning("Instance synthesis failed (id=%s)", request_id)
+                raise HTTPException(status_code=502, detail="TTS synthesis failed") from None
+            if audio is None:
+                raise HTTPException(status_code=409, detail="Requested TTS instance is busy or no capacity remains")
+            if len(audio) > _MAX_AUDIO_BYTES:
+                raise HTTPException(status_code=502, detail="Audio output is too large")
+            if audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
+                raise HTTPException(status_code=502, detail="TTS did not return WAV audio")
+            return Response(content=audio, media_type="audio/wav", headers={
+                "X-Request-ID": request_id,
+                "Cache-Control": "no-store",
+            })
 
         # ─── Stream Deck endpoints ────────────────────────────────
 
@@ -788,7 +885,6 @@ class APIServer:
                 "connected": self.deck.connected,
                 "device": {
                     "type": self.deck.device_state.device_type,
-                    "serial": self.deck.device_state.serial,
                     "keys": self.deck.device_state.total_keys,
                 },
             }
@@ -832,28 +928,28 @@ class APIServer:
                 raise HTTPException(status_code=400, detail=f"Unknown layout: {layout_name}")
 
         @self.app.post("/deck/flash")
-        async def deck_flash(req: dict):
-            """Flash a key for feedback."""
-            key = req.get("key", 0)
-            times = req.get("times", 2)
-            ok = self.deck.flash_key(key, times)
+        async def deck_flash(req: DeckFlashRequest):
+            """Flash a key for feedback, without overlapping HTTP jobs."""
+            if req.key >= len(self.deck.key_states):
+                raise HTTPException(status_code=422, detail="Unknown key")
+            now = time.monotonic()
+            if now < self._deck_flash_ready:
+                raise HTTPException(status_code=409, detail="Key feedback is busy")
+            ok = self.deck.flash_key(req.key, req.times)
+            if ok:
+                self._deck_flash_ready = now + 0.4 * req.times
             return {"ok": ok}
 
-        @self.app.post("/deck/key-image")
-        async def deck_key_image(req: dict):
-            """Set an image on a key."""
-            key = req.get("key", 0)
-            image_path = req.get("image_path", "")
-            ok = self.deck.set_key_image(key, image_path)
-            return {"ok": ok}
+        @self.app.post("/deck/key-image", include_in_schema=False)
+        async def deck_key_image():
+            raise HTTPException(status_code=501, detail="Setting key images over HTTP is unavailable")
 
         @self.app.post("/deck/key-label")
-        async def deck_key_label(req: dict):
-            """Update a key label."""
-            key = req.get("key", 0)
-            label = req.get("label", "")
-            self.deck.set_key_label(key, label)
-            return {"ok": True, "key": key, "label": label}
+        async def deck_key_label(req: DeckLabelRequest):
+            if req.key >= len(self.deck.key_states):
+                raise HTTPException(status_code=422, detail="Unknown key")
+            self.deck.set_key_label(req.key, req.label)
+            return {"ok": True, "key": req.key, "label": req.label}
 
         @self.app.get("/deck/keys")
         async def deck_keys():
@@ -864,7 +960,7 @@ class APIServer:
                         "key": k.key_index,
                         "label": k.label,
                         "action": k.action.value if k.action else None,
-                        "image_path": k.image_path,
+                        "has_image": k.image_path is not None,
                         "color": k.color,
                     }
                     for k in self.deck.key_states
@@ -874,17 +970,14 @@ class APIServer:
     async def run(self, host: str = "127.0.0.1", port: int = 8080):
         """Run the API server (blocking)."""
         import uvicorn
-        config = uvicorn.Config(
-            self.app, host=host, port=port,
-            log_level="warning",
-        )
+        config = local_uvicorn_config(self.app, host, port)
         server = uvicorn.Server(config)
         await server.serve()
 
     def run_sync(self, host: str = "127.0.0.1", port: int = 8080):
         """Run the API server (non-blocking via thread)."""
         import threading
-        loop = asyncio.new_event_loop()
+        require_loopback_bind(host)
 
         async def _run():
             await self.run(host, port)
@@ -895,15 +988,4 @@ class APIServer:
 
 
 if __name__ == "__main__":
-    # Dockerfile CMD runs `python -m lindoma.core.server` — without this block
-    # the module imports, defines APIServer and exits immediately.
-    import os
-    import time
-
-    from lindoma.voices.registry import VoiceRegistry
-
-    _port = int(os.environ.get("LINDOMA_PORT", "8080"))
-    _srv = APIServer(VoiceRegistry())
-    _thread = _srv.run_sync(port=_port)
-    while _thread.is_alive():
-        time.sleep(1)
+    raise SystemExit("Start the experimental loopback API with: python -m lindoma.cli --headless")

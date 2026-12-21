@@ -59,11 +59,12 @@ Every claim below is backed by a slice script or the test suite:
   and speed (0.5–2.0×), saved to `settings.json` and applied at synthesis and
   playback.
 - **Device Code Flow authorization** — `scripts/setup_twitch.py`: browser
-  activation code → token in `.env`, no manual OAuth wrangling.
-- **HTTP API Origin/Host allowlist** — the server rejects cross-site and
-  DNS-rebinding requests: the Host is always checked (even in `0.0.0.0` mode)
-  and a present `Origin` on mutating calls must match the server itself.
-  Covered by 50 regression tests.
+  activation code → credential storage, no manual OAuth wrangling.
+- **Experimental HTTP API, local only** — desktop mode does not start a
+  listener. Use `python -m lindoma.cli --headless` only for local testing.
+  Direct loopback, Host and Origin checks do not authenticate a caller; do
+  not publish the port, forward it, or put it behind a reverse proxy. See
+  [security boundaries and release checks](docs/security-hardening.md).
 
 ## Not ready yet
 
@@ -117,31 +118,41 @@ token with the `user:read:chat` scope is required.
 **Recommended: automatic setup via Device Code Flow** (`scripts/setup_twitch.py`):
 
 1. Register an application at <https://dev.twitch.tv/console/apps>
-   (name it something like **Lindoma**; the Client ID is not a secret).
+   (use Client Type **Public**, name it something like **Lindoma**; the Client ID is not a secret).
 2. Run the setup script:
 
    ```bash
    python scripts/setup_twitch.py --client-id <your-client-id>
    ```
 
-   The script prints an activation URL and a user code — open it in your
-   browser and click «Authorize». It then fetches the token by itself, writes
-   `LINDOMA_TWITCH_CLIENT_ID` and `LINDOMA_TWITCH_TOKEN` into `.env` and
-   validates the result. The token is never printed to the screen.
+   Open the activation URL and approve access in your browser. Lindoma
+   checks authorization before saving the tokens and expiry together.
+   On Windows it uses Windows Credential Manager for the current Windows
+   user and machine, without a plaintext fallback. On POSIX it uses the
+   active profile’s private `.env` (mode 0600). The tokens are never printed. The chat listener uses the stored refresh token when
+   access expires or Twitch rejects the current access token.
 
-   **In the GUI (Simple Mode) the same flow is one button — «Настроить Twitch»:**
-   it runs `scripts/setup_twitch.py --gui` in the background, shows the device
-   code and URL in a dialog (with «Открыть браузер»), and after authorization
-   reloads the token from `.env` automatically.
-   Without `--client-id`, the script reads `LINDOMA_TWITCH_CLIENT_ID` from
-   the environment or asks once interactively. Existing `.env` values are
-   never overwritten without confirmation (`--yes` forces replacement).
+   **In Simple Mode, use «Настроить Twitch».** On first setup, enter the
+   public app's Client ID, then open the authorization page. The dialog
+   confirms success only when validation and saving have completed.
+   Command-line setup keeps the previous credentials unless you confirm
+   replacement (`--yes` approves replacing the whole credential set).
 
-**Manual alternative:** obtain a user access token with the `user:read:chat`
-scope (e.g. via <https://twitchtokengenerator.com> or a manual OAuth flow)
-and put both values into `.env` (copy `.env.example` → `.env`). The `oauth:`
-prefix is stripped automatically if present. Never commit `.env`; real
-environment variables take precedence over the file.
+**Manual alternative:** supply a complete pair of process environment
+variables, `LINDOMA_TWITCH_CLIENT_ID` and `LINDOMA_TWITCH_TOKEN` (user token
+with `user:read:chat`). Those credentials override persisted credentials
+and are not rewritten or automatically renewed. Do not commit credentials.
+On POSIX a user-owned private `.env` is also supported.
+
+**Existing Windows plaintext profile:** sign in again using «Настроить Twitch»,
+or explicitly import the previous local file with
+`python -m lindoma.core.setup_twitch --migrate-legacy PATH_TO_OLD_ENV`.
+For a portable profile launch `setup_twitch.bat --migrate-legacy PATH_TO_OLD_ENV`
+from that bundle. The command leaves the old file untouched; after confirming
+the new sign-in, remove or secure the old copy yourself. If it was shared,
+revoke it in Twitch and authorize again. A portable Windows folder does not
+carry Twitch credentials to another user, machine, or folder; configure Twitch
+there rather than copying the old plaintext file.
 
 Run the vertical slice (chat → Piper → audio):
 

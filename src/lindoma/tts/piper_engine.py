@@ -9,7 +9,6 @@ used by ``piper_tts.download_voices``: ``<cache_dir>/<voice_id>.onnx`` plus
 from __future__ import annotations
 
 import io
-import logging
 import threading
 import wave
 from pathlib import Path
@@ -19,9 +18,6 @@ from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
     Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
 )
-
-logger = logging.getLogger(__name__)
-
 
 # Real Piper voices (rhasspy/piper-voices on HuggingFace, medium/high quality).
 # voice_id is the canonical download name accepted by piper_tts.download_voices.
@@ -62,6 +58,10 @@ PIPER_VOICES = [
     ("pt_BR-cadu-medium", "Cadu (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
     ("pt_BR-faber-medium", "Faber (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
 ]
+
+
+class PiperModelNotReady(FileNotFoundError):
+    """Synthesis requires an explicitly installed, intact Piper model."""
 
 
 class PiperEngine(BaseEngine):
@@ -125,22 +125,19 @@ class PiperEngine(BaseEngine):
     # ------------------------------------------------------------------
 
     def _model_path(self, voice_id: str) -> Path:
-        from lindoma.voices.registry import is_within_cache
+        from lindoma.core.voice_downloader import model_path
 
-        model_path = self._cache_dir / f"{voice_id}.onnx"
-        # A malformed voice_id must never resolve outside the model cache.
-        if not is_within_cache(self._cache_dir, model_path):
-            raise ValueError(f"voice_id указывает вне кэша моделей: {voice_id!r}")
-        return model_path
+        return model_path(voice_id, self._cache_dir)
 
     def _config_path(self, voice_id: str) -> Path:
-        return self._cache_dir / f"{voice_id}.onnx.json"
+        from lindoma.core.voice_downloader import config_path
+
+        return config_path(voice_id, self._cache_dir)
 
     def _is_model_downloaded(self, voice_id: str) -> bool:
-        """Check if Piper model files exist."""
-        model_path = self._model_path(voice_id)
-        config_path = self._config_path(voice_id)
-        return model_path.exists() and config_path.exists()
+        from lindoma.core.voice_downloader import is_voice_installed
+
+        return is_voice_installed(voice_id, self._cache_dir)
 
     def ensure_voice(self, voice_id: str) -> Path:
         """Download the voice model into the cache if missing; return model path.
@@ -157,6 +154,9 @@ class PiperEngine(BaseEngine):
         if vd.is_voice_installed(voice_id, self._cache_dir):
             return model_path
 
+        if voice_id not in vd.PINNED_VOICES and (model_path.exists() or self._config_path(voice_id).exists()):
+            raise PiperModelNotReady("Incomplete custom Piper pair; restore both files manually")
+
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         vd.download_voice(voice_id, cache_dir=self._cache_dir)
         self._loaded_voices.pop(voice_id, None)
@@ -168,6 +168,8 @@ class PiperEngine(BaseEngine):
         Thread-safe: the slow ONNX load runs under ``self._load_lock`` with a
         double-check, so concurrent callers share a single loaded model.
         """
+        model_path = self._model_path(voice_id)
+        config_path = self._config_path(voice_id)
         voice = self._loaded_voices.get(voice_id)
         if voice is not None:
             return voice
@@ -178,30 +180,17 @@ class PiperEngine(BaseEngine):
             if voice is not None:
                 return voice
 
-            model_path = self._model_path(voice_id)
-            config_path = self._config_path(voice_id)
-            if not model_path.exists() or not config_path.exists():
-                raise FileNotFoundError(
+            if not self._is_model_downloaded(voice_id):
+                raise PiperModelNotReady(
                     f"Piper model '{voice_id}' not found in {self._cache_dir}. "
                     f"Download it first via PiperEngine.ensure_voice('{voice_id}')."
                 )
 
             from piper_tts.voice import PiperVoice
 
-            try:
-                voice = PiperVoice.load(model_path, config_path)
-            except Exception as exc:
-                # G3-lite: model initialisation failed -> .onnx is corrupt. Delete
-                # ONLY the unambiguously identified corrupt model+config
-                # and retry the download once. A text/audio error later does
-                # not touch the model.
-                logger.warning(
-                    "Piper model init failed for %s, deleting corrupt model and retrying once: %s",
-                    voice_id, exc,
-                )
-                model_path.unlink(missing_ok=True)
-                config_path.unlink(missing_ok=True)
-                voice = PiperVoice.load(model_path, config_path)
+            # Do not delete the live pair merely because its backend failed
+            # to initialize; the failure may be an unavailable local runtime.
+            voice = PiperVoice.load(model_path, config_path)
             self._loaded_voices[voice_id] = voice
             return voice
 

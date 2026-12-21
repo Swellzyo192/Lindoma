@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import os
+
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
     QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QLabel, QPushButton,
     QWidget as QtWidget,
 )
-from PyQt6.QtCore import Qt, QSize, QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QSize, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QColor
 
 from lindoma.core import audio_devices
 from lindoma.ui.safe_text import plain
+from lindoma.voices.registry import VoiceRegistry
 
 
 # ============================================
@@ -202,6 +205,33 @@ class VoicePicker(QWidget):
         self._registry = registry
         self._current_voice_id = None
         self._setup_ui()
+        if isinstance(registry, VoiceRegistry) and os.environ.get(
+            "LINDOMA_EDGE_CATALOG_REFRESH", "1"
+        ) != "0":
+            # Use a normal Python daemon thread for I/O; no widget owns
+            # a running QThread. Only this GUI timer updates widgets.
+            self._edge_refresh_done = registry.start_edge_refresh()
+            self._catalog_timer = QTimer(self)
+            self._catalog_timer.timeout.connect(self._apply_edge_refresh)
+            self._catalog_timer.start(150)
+
+    def _apply_edge_refresh(self):
+        if not self._edge_refresh_done.is_set():
+            return
+        self._catalog_timer.stop()
+        if not self._registry.edge_catalog_refreshed:
+            return
+        for combo, options in (
+            (self.lang_combo, self._registry.languages),
+            (self.source_combo, [source.value for source in self._registry.available_sources]),
+        ):
+            previous = combo.currentText()
+            blocked = combo.blockSignals(True)
+            combo.clear()
+            combo.addItems(["Все", *options])
+            combo.setCurrentText(previous)
+            combo.blockSignals(blocked)
+        self._filter_voices()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -330,6 +360,9 @@ class VoicePicker(QWidget):
             item.setSizeHint(QSize(0, 56))
             self._list_widget.addItem(item)
             self._list_widget.setItemWidget(item, card)
+            if voice.id == self._current_voice_id:
+                self._list_widget.setCurrentItem(item)
+                card.set_selected(True)
 
         # Update empty state
         if not voices:
@@ -348,7 +381,10 @@ class VoicePicker(QWidget):
 
     def _select_voice(self, item):
         """Handle voice selection."""
-        self._current_voice_id = item.data(Qt.ItemDataRole.UserRole)
+        voice_id = item.data(Qt.ItemDataRole.UserRole)
+        if voice_id is None:
+            return
+        self._current_voice_id = voice_id
         
         # Update selection visual
         for i in range(self._list_widget.count()):
@@ -356,10 +392,9 @@ class VoicePicker(QWidget):
             if widget and hasattr(widget, 'set_selected'):
                 widget.set_selected(False)
         
-        if item and item.widget():
-            card = item.widget()
-            if hasattr(card, 'set_selected'):
-                card.set_selected(True)
+        card = self._list_widget.itemWidget(item)
+        if card is not None:
+            card.set_selected(True)
         
         self.selectionChanged.emit(self._current_voice_id)
 

@@ -12,71 +12,46 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from dataclasses import dataclass, field, asdict
 from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+from lindoma.user_paths import UserDataPaths
+
 
 # ─── Portable directory layout ─────────────────────────────────
 
 class LindomaPaths:
-    """Standard paths for a portable Lindoma installation."""
+    """Resolve bundle paths and editable user data without writing into a wheel."""
 
-    def __init__(self, app_root: Path | None = None):
-        """Initialize paths.
-
-        app_root — root of the portable app directory.
-        If None, auto-detect from the script location.
-        """
-        if app_root is None:
-            app_root = self._detect_root()
-        self.app_root = Path(app_root).resolve()
+    def __init__(self, app_root: Path | None = None, *, user_paths: UserDataPaths | None = None):
+        if app_root is not None:
+            app_root = Path(app_root).resolve()
+        if user_paths is None:
+            user_paths = UserDataPaths(app_root, portable=app_root is not None)
+        self.user_paths = user_paths
+        self.app_root = app_root if app_root is not None else user_paths.root
         self.python_bin = self.app_root / "python" / "python.exe"  # Windows
         self.vendor_dir = self.app_root / "vendor"
         self.bin_dir = self.app_root / "bin"  # piper, kokoro CLI binaries
-        self.models_dir = self.app_root / "models"  # bundled TTS models
-        self.cache_dir = self.app_root / "cache"  # runtime cache (queue, temp audio)
-        self.config_dir = self.app_root / "config"  # user settings
-        self.log_dir = self.app_root / "logs"
+        self.models_dir = (self.app_root if self.portable else user_paths.cache_dir) / "models"
+        self.cache_dir = user_paths.cache_dir
+        self.config_dir = user_paths.config_dir
+        self.log_dir = user_paths.log_dir
 
-        # Create dirs if missing
-        for d in (self.vendor_dir, self.bin_dir, self.models_dir,
-                   self.cache_dir, self.config_dir, self.log_dir):
-            d.mkdir(parents=True, exist_ok=True)
-
-    @staticmethod
-    def _detect_root() -> Path:
-        """Detect portable root from script location.
-
-        Works when:
-        - Run as bundle: Lindoma.exe in root
-        - Run as script: lindoma/ launcher in root
-        """
-        # Check if running from PyInstaller bundle
-        if getattr(sys, "frozen", False):
-            return Path(sys.executable).parent
-
-        # Check if we're inside a lindoma/ subdirectory
-        current = Path(__file__).resolve().parent
-        for parent in current.parents:
-            if (parent / "Lindoma.exe").exists():
-                return parent
-            if (parent / "lindoma.bat").exists():
-                return parent
-            if (parent / "pyproject.toml").exists() and (parent / "src").is_dir():
-                return parent / "dist" / "Lindoma-portable"
-        return current  # fallback
+        if self.portable:
+            self.user_paths.ensure_dirs()
+            self.models_dir.mkdir(parents=True, exist_ok=True)
 
     @property
     def portable(self) -> bool:
         """Whether this is a portable install (not system-wide)."""
-        return "Portable" in str(self.app_root) or "lindoma_portable" in str(self.app_root).lower()
+        return self.user_paths.portable
 
     @property
     def config_file(self) -> Path:
-        return self.config_dir / "settings.json"
+        return self.user_paths.settings_file
 
     @property
     def models_manifest(self) -> Path:
@@ -120,20 +95,17 @@ class LindomaSettings:
     @classmethod
     def load(cls, path: Path | str) -> LindomaSettings:
         """Load settings from JSON file."""
-        p = Path(path)
-        if p.exists():
-            data = json.loads(p.read_text(encoding="utf-8"))
-            # Map JSON keys to dataclass fields
-            valid_fields = {f.name for f in cls.__dataclass_fields__.values()}
-            filtered = {k: v for k, v in data.items() if k in valid_fields}
-            return cls(**filtered)
-        return cls()
+        from lindoma.core.settings_store import read_settings
+
+        data = read_settings(path)
+        fields = cls.__dataclass_fields__
+        return cls(**{key: value for key, value in data.items() if key in fields})
 
     def save(self, path: Path | str) -> None:
-        """Save settings to JSON file."""
-        p = Path(path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(asdict(self), indent=2, ensure_ascii=False), encoding="utf-8")
+        """Save known fields without overwriting other settings."""
+        from lindoma.core.settings_store import update_settings
+
+        update_settings(path, lambda data: data.update(asdict(self)))
 
 
 # ─── Model manager ─────────────────────────────────────────────
@@ -171,6 +143,7 @@ class ModelManager:
         return {"models": {}, "last_check": None}
 
     def _save_manifest(self):
+        self.paths.models_manifest.parent.mkdir(parents=True, exist_ok=True)
         self.paths.models_manifest.write_text(
             json.dumps(self._manifest, indent=2, ensure_ascii=False),
             encoding="utf-8",
@@ -309,19 +282,25 @@ class DependencyChecker:
     def check_all(self) -> list[DependencyCheck]:
         results = []
         results.extend(self.check_python_packages())
-        results.extend(self.check_binary_dependencies())
         results.extend(self.check_portable_paths())
         return results
 
-    def check_python_packages(self) -> list[DependencyCheck]:
+    def check_python_packages(self, *, only: tuple[str, ...] | None = None) -> list[DependencyCheck]:
         """Check that Python packages are importable."""
         results = []
         packages = {
             "edge-tts": "edge_tts",
-            "PyQt6": "PyQt6",
+            "piper-tts": "piper_tts.voice",
+            "kokoro-onnx": "kokoro_onnx",
+            "twitchio": "twitchio",
+            "pytchat": "pytchat",
+            "PyQt6": "PyQt6.QtWidgets",
             "fastapi": "fastapi",
             "uvicorn": "uvicorn",
             "pydantic": "pydantic",
+            "pydantic-settings": "pydantic_settings",
+            "jsonschema": "jsonschema",
+            "pyyaml": "yaml",
             "psutil": "psutil",
             "requests": "requests",
             "httpx": "httpx",
@@ -329,14 +308,20 @@ class DependencyChecker:
             "soundfile": "soundfile",
         }
         for pkg_name, import_name in packages.items():
+            if only is not None and pkg_name not in only:
+                continue
             try:
                 __import__(import_name)
                 results.append(DependencyCheck(pkg_name, DependencyStatus.OK))
-            except ImportError:
+            except ModuleNotFoundError as exc:
+                # A missing transitive dependency is not the same as a
+                # missing top-level distribution.
+                package_missing = exc.name in (import_name, import_name.partition(".")[0])
                 results.append(DependencyCheck(
                     pkg_name, DependencyStatus.MISSING,
-                    f"Package {pkg_name} not installed",
-                    f"pip install {pkg_name}  (or add to vendor/)",
+                    (f"Package {pkg_name} not installed" if package_missing
+                     else f"Package {pkg_name} cannot import dependency {exc.name}"),
+                    f"Reinstall {pkg_name} and its dependencies",
                 ))
             except Exception as exc:
                 # Installed, but fails to initialize on this host — e.g.
@@ -351,38 +336,17 @@ class DependencyChecker:
                 ))
         return results
 
-    def check_binary_dependencies(self) -> list[DependencyCheck]:
-        """Check that external binaries are available."""
-        results = []
-        # Check bundled binaries first, then system PATH
-        for binary in ("piper", "kokoro"):
-            bundled = self.paths.bin_dir / binary
-            bundled_exes = self.paths.bin_dir / f"{binary}.exe"
-            bundled_found = bundled.exists() or bundled_exes.exists()
-
-            if bundled_found:
-                results.append(DependencyCheck(
-                    binary, DependencyStatus.OK, "bundled in portable/"
-                ))
-            else:
-                results.append(DependencyCheck(
-                    binary, DependencyStatus.MISSING,
-                    f"{binary} not found in bin/ or PATH",
-                    f"Download {binary} from official releases",
-                ))
-        return results
-
     def check_portable_paths(self) -> list[DependencyCheck]:
-        """Check that all portable dirs exist."""
+        """Only runtime directories are required; the engines use Python APIs."""
+        if not self.paths.portable:
+            return []
         results = []
         for name, path in [
-            ("vendor", self.paths.vendor_dir),
-            ("bin", self.paths.bin_dir),
-            ("models", self.paths.models_dir),
             ("config", self.paths.config_dir),
             ("cache", self.paths.cache_dir),
+            ("logs", self.paths.log_dir),
         ]:
-            if path.exists():
+            if path.is_dir():
                 results.append(DependencyCheck(name, DependencyStatus.OK, str(path)))
             else:
                 results.append(DependencyCheck(
@@ -402,33 +366,26 @@ class PortableAPIServer:
         self.paths = paths
         # G2: the injected user-data paths object (portable or profile). Used for
         # the voice registry so every cache resolves under it.
-        self._user_paths = user_paths
+        self._user_paths = user_paths if user_paths is not None else paths.user_paths
         self.settings = LindomaSettings.load(paths.config_file)
 
     def start(self, host: str = "127.0.0.1", port: int = 8080):
-        """Start the Lindoma HTTP + WebSocket server."""
+        """Start the experimental loopback-only HTTP server."""
         import uvicorn
-        from lindoma.core.server import APIServer
+        from lindoma.core.server import APIServer, local_uvicorn_config, require_loopback_bind
         from lindoma.voices.registry import VoiceRegistry
 
-        # Ensure paths
-        self.paths.cache_dir.mkdir(parents=True, exist_ok=True)
-        self.paths.config_dir.mkdir(parents=True, exist_ok=True)
+        require_loopback_bind(host)
 
         # Create API server with portable paths
-        from lindoma.user_paths import UserDataPaths
-        up = self._user_paths if self._user_paths is not None else UserDataPaths()
+        up = self._user_paths
         up.ensure_dirs()
         registry = VoiceRegistry(user_paths=up)
         api_server = APIServer(registry)
 
-        config = uvicorn.Config(
-            api_server.app,
-            host=host,
-            port=port,
-            log_level="info",
-        )
+        config = local_uvicorn_config(api_server.app, host, port)
         server = uvicorn.Server(config)
-        print(f"Lindoma portable: http://{host}:{port}")
-        print(f"OBS Browser Source: http://{host}:{port}/obs/status")
+        authority = f"[{host}]" if ":" in host else host
+        print(f"Lindoma experimental local API: http://{authority}:{port}")
+        print(f"OBS Browser Source: http://{authority}:{port}/obs/status")
         server.run()

@@ -213,22 +213,18 @@ class TestVoicePickerSelection:
     def test_select_voice_sets_current(self, mock_registry):
         from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
-        picker._current_voice_id = None
-        emitted = []
-        picker.selectionChanged = type('Sig', (), {'emit': lambda s, v: emitted.append(v)})()
-        mock_item = type('M', (), {'data': lambda s, r: "vid", 'widget': lambda s: True})()
-        picker._select_voice(mock_item)
-        assert picker._current_voice_id == "vid"
+        item = picker._list_widget.item(0)
+        picker._select_voice(item)
+        assert picker._current_voice_id == "v1"
+        assert picker._list_widget.itemWidget(item)._selected is True
 
     def test_select_voice_emits_signal(self, mock_registry):
         from lindoma.ui.voice_picker import VoicePicker
         picker = VoicePicker(mock_registry)
         emitted = []
-        picker.selectionChanged = type('Sig', (), {'emit': lambda s, v: emitted.append(v)})()
-        mock_item = type('M', (), {'data': lambda s, r: "vid-123", 'widget': lambda s: True})()
-        picker._select_voice(mock_item)
-        assert len(emitted) == 1
-        assert emitted[0] == "vid-123"
+        picker.selectionChanged.connect(emitted.append)
+        picker._select_voice(picker._list_widget.item(0))
+        assert emitted == ["v1"]
 
     def test_current_voice_id_starts_none(self, mock_registry):
         from lindoma.ui.voice_picker import VoicePicker

@@ -27,15 +27,16 @@ class TestMain:
 
     @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_defaults(self, mock_parse):
-        """Default args: no portable, no check-deps, no gui, version=False."""
+        """Without --headless the CLI launches the desktop."""
         mock_parse.return_value = MagicMock(
             portable=None, check_deps=False, gui=False,
             host="127.0.0.1", port=8080, version=False,
         )
-        with patch("lindoma.cli.launch_server") as mock_server:
+        with patch("lindoma.cli.launch_gui") as mock_gui, patch("lindoma.cli.launch_server") as mock_server:
             from lindoma.cli import main
             main()
-            mock_server.assert_called_once()
+            mock_gui.assert_called_once()
+            mock_server.assert_not_called()
 
     @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_check_deps_delegates(self, mock_parse):
@@ -104,8 +105,8 @@ class TestLaunchFunctions:
         paths = MagicMock()
         server = MagicMock()
         mock_server_cls.return_value = server
-        launch_server(paths, "0.0.0.0", 9090)
-        server.start.assert_called_once_with("0.0.0.0", 9090)
+        launch_server(paths, "127.0.0.1", 9090)
+        server.start.assert_called_once_with("127.0.0.1", 9090)
 
     def test_portable_server_start_passes_no_cache_dir(self, tmp_path):
         """Regression: PortableAPIServer.start must not pass cache_dir to APIServer.
@@ -158,7 +159,7 @@ class TestPortabilityDetection:
             mock_Path_cls.return_value = fake_cli_py
 
             with patch("lindoma.cli.LindomaPaths") as mock_paths:
-                with patch("lindoma.cli.launch_server"):
+                with patch("lindoma.cli.launch_gui"):
                     from lindoma.cli import main
                     main()
                     mock_paths.assert_called_once_with(app_root=tmp_path)

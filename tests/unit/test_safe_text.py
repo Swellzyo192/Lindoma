@@ -164,10 +164,6 @@ def _toast(message, title="title"):
 
 
 class TestToastPlainText:
-    def _toast(self, message, title="title"):
-        from lindoma.ui.toast import ToastWidget
-        return ToastWidget(title, message, duration=1000, parent=_toast_parent())
-
     @pytest.mark.parametrize("payload", PAYLOADS)
     def test_message_label_is_plain(self, qapp, payload):
         toast = _toast(payload)

@@ -1,60 +1,23 @@
-# Lindoma — Docker Deployment
+# Lindoma — experimental, isolated Docker smoke profile
 
-## Quick Start
-
-```bash
-# 1. Copy env and optionally customize
-cp .env.example .env
-
-# 2. Build and start
-docker compose up -d --build
-
-# 3. Verify
-curl http://localhost:8080/api/health
-```
-
-## Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LINDOMA_PORT` | `8080` | API port |
-| `LINDOMA_HOST` | `0.0.0.0` | Bind address |
-| `LINDOMA_LOG_LEVEL` | `info` | Log level (debug/info/warning/error) |
-
-## Volumes
-
-| Volume | Purpose |
-|--------|---------|
-| `lindoma-data` | Voice registry, ratings, cache |
-| `lindoma-config` | Settings, log files |
-
-## Commands
+This is an isolated headless development profile, not a way to run the Windows
+desktop overlay, external chat, audio hardware, or a full stream. The API has
+no remote authentication: the container listens on its own loopback, Compose
+disables external container networking, and it publishes no host port.
 
 ```bash
-# View logs
-docker compose logs -f lindoma
-
-# Stop
-docker compose down
-
-# Restart
-docker compose restart
-
-# Rebuild
-docker compose up -d --build
-
-# Remove volumes
-docker compose down -v
+docker compose up -d --wait --build
+docker compose exec -T lindoma python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5).read().decode())"
+docker compose logs lindoma
 ```
 
-## Multi-stage Build
+The `lindoma-data` volume holds the portable profile including configuration,
+cache, and logs; no project `.env` file is copied into the image. Keep the
+image and Compose defaults; don't attach a host network or publish this API.
 
-- **builder**: installs Python deps from pyproject.toml
-- **runtime**: slim image (~150MB), non-root user, healthcheck
+`docker compose down` stops the service and keeps its volume. Adding `-v`
+deletes the volume and its stored data.
 
-## Building Manually
-
-```bash
-docker build -t lindoma:latest .
-docker run -p 8080:8080 lindoma:latest
-```
+The builder produces normal wheels, and runtime installs those wheels without
+network access. Runtime is non-root and reports a failed health check when the
+HTTP request fails.

@@ -16,7 +16,7 @@ from lindoma.core.server import APIServer
 
 
 @pytest.fixture(autouse=True)
-def _hermetic_env(tmp_path_factory, monkeypatch):
+def _hermetic_env(tmp_path_factory, monkeypatch, request):
     """Isolate every test from the real .env and shell credentials.
 
     ``load_env_file()`` searches the cwd and the repository root, so both
@@ -30,11 +30,16 @@ def _hermetic_env(tmp_path_factory, monkeypatch):
     """
     from lindoma.core import env as env_mod
 
+    from lindoma import user_paths
+
     empty_root = tmp_path_factory.mktemp("no-env-here")
+    monkeypatch.setattr(user_paths, "_CURRENT", user_paths.UserDataPaths(root=empty_root, portable=True))
     monkeypatch.setattr(env_mod, "_repo_root", lambda: empty_root)
     monkeypatch.chdir(empty_root)
     for key in [k for k in os.environ if k.startswith("LINDOMA_")]:
         monkeypatch.delenv(key, raising=False)
+    if not (request.node.get_closest_marker("network") and request.config.getoption("--run-network")):
+        monkeypatch.setenv("LINDOMA_EDGE_CATALOG_REFRESH", "0")
 
 
 @pytest.fixture
@@ -126,7 +131,7 @@ def api_server(test_cache):
 def client(api_server):
     """Create a FastAPI test client for the API server."""
     from fastapi.testclient import TestClient
-    return TestClient(api_server.app)
+    return TestClient(api_server.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 50000))
 
 
 def pytest_addoption(parser):

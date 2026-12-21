@@ -15,6 +15,7 @@ from lindoma.voices.model import Voice, VoiceSource
 from lindoma.tts.edge_engine import EdgeTTSEngine
 from lindoma.tts.piper_engine import PiperEngine
 from lindoma.tts.kokoro_engine import KokoroEngine
+from lindoma.tts.audio_utils import apply_audio_volume, mix_audio_streams
 from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
 from lindoma.tts.audio_pipeline import AudioPipeline
 from lindoma.tts.types import (
@@ -113,8 +114,8 @@ class TTSInstance:
                 speed=self.config.speed,
             )
 
-            # Apply volume scaling to PCM bytes
-            audio = _apply_volume(audio, self.config.volume)
+            # Scale the decoded frames, not the WAV header.
+            audio = apply_audio_volume(audio, self.config.volume)
 
             self.state = InstanceState.IDLE
             self._current_text = None
@@ -255,7 +256,8 @@ class InstanceManager:
         """Get existing instance or create new one."""
         # Try to find matching instance
         for inst in self._instances.values():
-            if inst.config.name == name and inst.config.source == source:
+            if (inst.config.name == name and inst.config.source == source
+                    and inst.config.voice_id == voice_id):
                 return inst
 
         return self.create_instance(name, voice_id, source)
@@ -320,113 +322,117 @@ class InstanceManager:
         volume: float = 1.0,
         speed: float = 1.0,
         priority: InstancePriority = InstancePriority.NORMAL,
-        instance_id: str = None,
-        on_error: Callable = None,
-    ) -> bytes:
-        """Speak text using the best available instance.
+        instance_id: str | None = None,
+        on_error: Callable | None = None,
+        *,
+        temporary: bool = False,
+    ) -> bytes | None:
+        """Synthesize with the requested engine/voice or report no capacity.
 
-        Routing logic:
-        1. If instance_id specified, use that instance if available.
-        2. Otherwise, select instance by priority (HIGH > NORMAL > LOW).
-        3. If no instance available, create a new one (up to max).
+        Explicit IDs never fall back to another instance.
         """
-        target = None
-
-        # 1. Try specified instance
+        created = False
         if instance_id:
-            target = self._instances.get(instance_id)
-            if target and target.can_speak:
-                return await target.speak(text, on_error=on_error)
+            target = self.get_instance(instance_id)
+            if target is None:
+                raise ValueError(f"Unknown TTS instance: {instance_id}")
+            if (target.config.source != source or target.config.voice_id != voice_id):
+                raise ValueError("Selected instance does not match the requested engine and voice")
+            if not target.can_speak:
+                return None
+        else:
+            matching = [
+                candidate for candidate in self._instances.values()
+                if candidate.can_speak
+                and candidate.config.source == source
+                and candidate.config.voice_id == voice_id
+                and candidate.config.speed == speed
+                and _PRIORITY_ORDER[candidate.config.priority] >= _PRIORITY_ORDER[priority]
+            ]
+            target = max(matching, key=lambda i: _PRIORITY_ORDER[i.config.priority], default=None)
+            if target is None:
+                if len(self._instances) >= self._max_instances:
+                    return None
+                target = self.create_instance(
+                    name=f"Instance {len(self._instances) + 1}",
+                    voice_id=voice_id,
+                    source=source,
+                    speed=speed,
+                    priority=priority,
+                )
+                created = True
 
-        # 2. Try to find best available instance by priority
-        target = self.get_available_instance_by_priority(min_priority=priority)
-        if target:
-            return await target.speak(text, on_error=on_error)
+        try:
+            audio = await target.speak(text, on_error=on_error)
+            return apply_audio_volume(audio, volume)
+        finally:
+            if created and temporary:
+                self.remove_instance(target.id)
 
-        # 3. No available instance — create a new one (up to max)
-        if len(self._instances) < self._max_instances:
-            new = self.create_instance(
-                name=f"Instance {len(self._instances) + 1}",
-                voice_id=voice_id,
-                source=source,
-                volume=volume,
-                speed=speed,
-                priority=priority,
-            )
-            return await new.speak(text, on_error=on_error)
+    async def mix_routes(
+        self, routes: list[AudioRoute], *, max_concurrent: int = 1,
+    ) -> AudioMixResult:
+        """Keep a result for every route; new batch instances are temporary."""
+        if not routes:
+            return AudioMixResult(mixed_audio=b"", active_count=0, failed=[])
+        capacity = max(1, self._max_instances - len(self._instances))
+        gate = asyncio.Semaphore(max(1, min(max_concurrent, capacity)))
 
-        # 4. All instances busy and max reached — return None to signal fallback
-        return None
+        async def synthesize(route: AudioRoute) -> bytes | None:
+            async with gate:
+                return await self.speak(
+                    text=route.text,
+                    voice_id=route.voice_id,
+                    source=route.source,
+                    volume=route.volume,
+                    speed=route.speed,
+                    priority=route.priority,
+                    instance_id=route.instance_id,
+                    temporary=True,
+                )
+
+        # Within a batch, don't run two requests on the same explicit ID at
+        # once, and don't let automatic selection occupy an explicitly named
+        # instance ahead of its own work.
+        results: list[bytes | None | Exception] = [None] * len(routes)
+        explicit: dict[str, list[int]] = {}
+        automatic = []
+        for i, route in enumerate(routes):
+            if route.instance_id:
+                explicit.setdefault(route.instance_id, []).append(i)
+            else:
+                automatic.append(i)
+
+        async def group(indices: list[int]) -> None:
+            for i in indices:
+                try:
+                    results[i] = await synthesize(routes[i])
+                except Exception as exc:
+                    results[i] = exc
+
+        await asyncio.gather(*(group(indices) for indices in explicit.values()))
+        await asyncio.gather(*(group([i]) for i in automatic))
+        audio = []
+        failed = []
+        for i, result in enumerate(results):
+            if isinstance(result, bytes) and result:
+                audio.append((result, 1.0))
+            else:
+                failed.append(routes[i].instance_id or f"route:{i}")
+        return AudioMixResult(mix_audio_streams(audio), len(audio), failed)
 
     async def speak_many(
         self,
         requests: list[tuple[str, str, VoiceSource]],
-        volumes: list[float] = None,
+        volumes: list[float] | None = None,
     ) -> AudioMixResult:
-        """Speak multiple texts concurrently and mix the audio.
-
-        Args:
-            requests: list of (text, voice_id, source) tuples
-            volumes: optional per-request volume overrides
-
-        Returns:
-            AudioMixResult with mixed audio, active count, and any failures.
-        """
-        if not requests:
-            return AudioMixResult(mixed_audio=b"", active_count=0, failed=[])
-
-        volumes = volumes or [1.0] * len(requests)
-
-        # Create instances for each request
-        instances = []
-        for i, (text, voice_id, source) in enumerate(requests):
-            inst = self.create_instance(
-                name=f"MixInst-{i}",
-                voice_id=voice_id,
-                source=source,
-                volume=volumes[i] if i < len(volumes) else 1.0,
-            )
-            instances.append(inst)
-
-        # Speak all concurrently
-        async def _speak_one(inst: TTSInstance, text: str, voice_id: str, source: VoiceSource, vol: float):
-            try:
-                # Override volume temporarily
-                orig_vol = inst.config.volume
-                inst.config.volume = vol
-                audio = await inst.speak(text, on_error=None)
-                inst.config.volume = orig_vol
-                return audio
-            except Exception:
-                return None
-
-        tasks = [
-            _speak_one(inst, text, vid, src, vol)
-            for inst, (text, vid, src), vol in zip(
-                instances, requests, volumes
-            )
+        """Synthesize and mix all requests with per-request volume."""
+        volumes = volumes or []
+        routes = [
+            AudioRoute(text, voice_id, source, volume=volumes[i] if i < len(volumes) else 1.0)
+            for i, (text, voice_id, source) in enumerate(requests)
         ]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        # Separate successful audio from failures
-        audio_streams = []
-        failed = []
-        active = 0
-        for i, result in enumerate(results):
-            if isinstance(result, Exception) or result is None:
-                failed.append(instances[i].id)
-            elif result:
-                audio_streams.append((result, volumes[i] if i < len(volumes) else 1.0))
-                active += 1
-
-        # Mix all successful audio
-        mixed = _mix_pcm_streams(audio_streams) if audio_streams else b""
-
-        return AudioMixResult(
-            mixed_audio=mixed,
-            active_count=active,
-            failed=failed,
-        )
+        return await self.mix_routes(routes)
 
     async def process_queue(self, max_processes: int = 5) -> list[bytes]:
         """Process the routing queue, speaking items one at a time."""

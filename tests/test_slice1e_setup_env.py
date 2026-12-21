@@ -90,8 +90,5 @@ def build_dir_tmp(tmp_path):
 
 def test_guard_lowercase_key_env_file_rejected_by_name():
     cs = _load("cs1e", "scripts/check_staged.py")
-    # .env with a lowercase key is rejected by FILE NAME
-    import subprocess
-    # emulate: file in the index
-    assert cs.SECRET_RE.search("token=abc") is None  # нижний регистр не секрет по регекспу
-    assert cs.SECRET_RE.search("TOKEN=abc") is not None
+    assert cs.SECRET_RE.search("token=synthetic") is not None
+    assert cs.SECRET_RE.search("TOKEN=synthetic") is not None

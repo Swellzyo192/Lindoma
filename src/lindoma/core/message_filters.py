@@ -22,13 +22,13 @@ clock, and settings can be loaded from / saved to an explicit path.
 
 from __future__ import annotations
 
-import json
 import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
 
 # Profile-mode default via the user-data paths object; portable mode overrides
@@ -73,28 +73,13 @@ class FilterDecision:
 # -- settings storage (merge; other keys preserved) -------------------------
 
 
-def _read_settings(path: Path | None = None) -> dict:
-    target = path or SETTINGS_PATH
-    try:
-        data = json.loads(target.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _write_settings(data: dict, path: Path | None = None) -> None:
-    target = path or SETTINGS_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-
-
 def load_filter_settings(path: Path | None = None) -> FilterSettings:
     """Read filter settings from settings.json, falling back to defaults.
 
     Unknown / malformed values fall back to the documented defaults so a bad
     config never crashes the controller.
     """
-    raw = _read_settings(path).get("filters", {})
+    raw = read_settings(path or SETTINGS_PATH).get("filters", {})
     if not isinstance(raw, dict):
         raw = {}
     settings = FilterSettings()
@@ -128,15 +113,14 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
 
 def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> None:
     """Persist filter settings under ``filters`` (merged; other keys preserved)."""
-    data = _read_settings(path)
-    data["filters"] = {
+    filters = {
         "cooldown_seconds": settings.cooldown_seconds,
         "max_message_age_s": settings.max_message_age_s,
         "link_mode": settings.link_mode,
         "swear_words": list(settings.swear_words),
         "swear_mode": settings.swear_mode,
     }
-    _write_settings(data, path)
+    update_settings(path or SETTINGS_PATH, lambda data: data.update(filters=filters))
 
 
 # -- the filter --------------------------------------------------------------
@@ -212,7 +196,7 @@ class MessageFilter:
 def load_synthesis_timeout_s(path: Path | None = None) -> float:
     """D4: top-level ``synthesis_timeout_s`` from settings.json (default 10 s)."""
     default = 10.0  # keep in sync with runtime.DEFAULT_SYNTHESIS_TIMEOUT_S
-    raw = _read_settings(path).get("synthesis_timeout_s")
+    raw = read_settings(path or SETTINGS_PATH).get("synthesis_timeout_s")
     try:
         val = float(raw)
     except (TypeError, ValueError):

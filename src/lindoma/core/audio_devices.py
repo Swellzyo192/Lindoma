@@ -12,10 +12,10 @@ a ``query`` callable (defaults to ``sounddevice.query_devices``) and a
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
 
 #: First entry of the device dropdown — play on whatever the OS uses.
@@ -221,32 +221,15 @@ def list_output_devices(
     return _dedup_by_name(devices)
 
 
-def _read_settings(path: Path | None = None) -> dict:
-    target = path or SETTINGS_PATH
-    try:
-        data = json.loads(target.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _write_settings(data: dict, path: Path | None = None) -> None:
-    target = path or SETTINGS_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-
-
 def load_output_device(path: Path | None = None) -> str:
     """Return the persisted output-device name, or "" for system default."""
-    value = _read_settings(path).get("output_device", "")
+    value = read_settings(path or SETTINGS_PATH).get("output_device", "")
     return str(value) if value else ""
 
 
 def save_output_device(name: str, path: Path | None = None) -> None:
     """Persist the output-device name ("" clears it -> system default)."""
-    data = _read_settings(path)
-    data["output_device"] = name or ""
-    _write_settings(data, path)
+    update_settings(path or SETTINGS_PATH, lambda data: data.update(output_device=name or ""))
 
 
 def resolve_device(saved: str, available: list[str]) -> tuple[str | None, bool]:

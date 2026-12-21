@@ -330,7 +330,7 @@ class TestSpeakRouting:
     def test_speak_with_instance_id(self, manager):
         inst_ids = list(manager.instances.keys())
         result = asyncio.run(
-            manager.speak("hi", inst_ids[0], VoiceSource.EDGE, instance_id=inst_ids[0])
+            manager.speak("hi", "en-US-JennyNeural", VoiceSource.EDGE, instance_id=inst_ids[0])
         )
         assert result is not None
 

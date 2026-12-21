@@ -1,63 +1,23 @@
-# ============================================
-# Lindoma — Docker multi-stage build
-# ============================================
-
-# ── Stage 1: Build ──────────────────────────
+# Build an ordinary wheel and its dependencies; no editable install crosses
+# stages. Keep the base Python/OS identical for binary dependency wheels.
 FROM python:3.12-slim AS builder
-
 WORKDIR /build
+COPY pyproject.toml README.md LICENSE ./
+COPY src/ src/
+RUN python -m pip wheel --no-cache-dir --wheel-dir /wheels .
 
-# Install build deps
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        gcc g++ git && \
-    rm -rf /var/lib/apt/lists/*
-
-COPY pyproject.toml ./
-COPY src/ lindoma/
-
-# Install deps (cached layer)
-RUN pip install --no-cache-dir --prefix=/install -e .
-
-# ── Stage 2: Runtime ────────────────────────
 FROM python:3.12-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends libportaudio2 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --shell /usr/sbin/nologin lindoma \
+    && install -d -o lindoma -g lindoma /var/lib/lindoma
+RUN --mount=type=bind,from=builder,source=/wheels,target=/wheels \
+    python -m pip install --no-cache-dir --no-index --find-links=/wheels lindoma
 
-# Runtime deps: alsa for audio, libgl1 for optional PyQt
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        alsa-utils \
-        libgl1 \
-        libxkbcommon0 \
-        fonts-liberation \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy installed packages from builder
-COPY --from=builder /install /usr/local
-
-# Create non-root user
-RUN useradd -m -s /bin/bash lindoma
-
-# Config dir
-RUN mkdir -p /etc/lindoma /var/lib/lindoma
-RUN chown -R lindoma:lindoma /etc/lindoma /var/lib/lindoma
-
-WORKDIR /home/lindoma
-
-# Default env
-ENV LINDOMA_PORT=8080 \
-    LINDOMA_HOST=0.0.0.0 \
-    LINDOMA_LOG_LEVEL=info \
-    LINDOMA_CONFIG_DIR=/etc/lindoma \
-    LINDOMA_DATA_DIR=/var/lib/lindoma \
-    PYTHONUNBUFFERED=1
-
-# Healthcheck
-HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
-    CMD python -c "import httpx; httpx.get('http://localhost:${LINDOMA_PORT}/api/health')" || exit 1
-
-# Switch to non-root
+ENV PYTHONUNBUFFERED=1
 USER lindoma
-
-# Expose API
-EXPOSE ${LINDOMA_PORT}
-
-# Run the server
-CMD ["python", "-m", "lindoma.core.server"]
+WORKDIR /var/lib/lindoma
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5).close()"]
+ENTRYPOINT ["python", "-m", "lindoma.cli", "--headless", "--portable", "/var/lib/lindoma"]
+CMD ["--host", "127.0.0.1", "--port", "8080"]

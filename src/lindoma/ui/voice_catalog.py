@@ -1,7 +1,7 @@
 """VoiceCatalogWindow - LM Studio-style voice catalog (step 8).
 
 A separate window opened from the main window's "Voice catalog" button. It
-lists every voice from ``voice_index.json`` (Piper + Edge) as a grid of cards,
+lists every voice from ``voice_index.json`` (Piper, Kokoro, and Edge) as a grid of cards,
 each with name, flags (language / engine / gender / quality), a Preview button,
 a Download button (Piper) or a Cloud badge (Edge), an installed indicator and
 the model size. Filters on top: name search, engine, language, gender, quality.
@@ -17,10 +17,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Event, Thread
 from typing import Callable, Optional
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal, QThread
 from PyQt6.QtWidgets import (
+    QApplication,
     QComboBox,
     QFrame,
     QGridLayout,
@@ -78,7 +80,7 @@ class CatalogVoice:
 
     id: str
     name: str
-    engine: str  # "piper" | "edge"
+    engine: str  # "piper" | "kokoro" | "edge"
     language: str
     gender: str  # "male" | "female" | "neutral" | ""
     quality: str
@@ -108,6 +110,8 @@ def display_name(voice_id: str, engine: str) -> str:
         if parsed:
             return parsed[2].replace("_", " ").title() or voice_id
         return voice_id
+    if engine == "kokoro":
+        return voice_id.split("_", 1)[-1].replace("_", " ").title() or voice_id
     # Edge ids look like ru-RU-SvetlanaNeural / en-US-JennyMultilingualNeural.
     core = voice_id.split("-")[-1] if "-" in voice_id else voice_id
     for suffix in ("MultilingualNeural", "ExpressiveNeural", "Neural", "HDEnable"):
@@ -144,13 +148,18 @@ def catalog_voice_from_metadata(meta) -> CatalogVoice:
 
 def build_catalog_entries() -> list[CatalogVoice]:
     """Load the bundled index and mark which Piper voices are installed."""
+    from lindoma.tts.kokoro_engine import KokoroEngine
+    from lindoma.user_paths import current
     from lindoma.voices.index import load_voice_index
 
+    kokoro_ready = KokoroEngine(current().kokoro_cache_dir)._is_model_downloaded()
     entries: list[CatalogVoice] = []
     for meta in load_voice_index():
         entry = catalog_voice_from_metadata(meta)
         if entry.engine == "piper":
             entry.is_local = is_voice_installed(entry.id)
+        if entry.engine == "kokoro":
+            entry.is_local = kokoro_ready
         entries.append(entry)
     return entries
 
@@ -167,35 +176,201 @@ def _default_player(audio: bytes) -> None:
 # ============================================
 
 class _DownloadThread(QThread):
-    """Runs the blocking streaming download off the UI thread."""
+    """Cancellable, blocking transfer. Owned by the application, never by a card."""
 
-    progress = pyqtSignal(float, float, float)  # percent, downloaded_mb, total_mb
-    succeeded = pyqtSignal()
-    failed = pyqtSignal(str)
+    progress = pyqtSignal(object, float, float, float)  # key, percent, downloaded, total
 
-    def __init__(
-        self,
-        voice_id: str,
-        cache_dir: Optional[Path],
-        download_url: Optional[str],
-        parent: Optional[QObject] = None,
-    ) -> None:
+    def __init__(self, key, download_url: str | None, parent: QObject) -> None:
         super().__init__(parent)
-        self._voice_id = voice_id
-        self._cache_dir = cache_dir
-        self._download_url = download_url
+        self.key = key
+        self.download_url = download_url
+        self.error: str | None = None
 
-    def run(self) -> None:  # pragma: no cover - exercised via the card tests
+    def _check_interrupted(self) -> None:
+        if self.isInterruptionRequested():
+            raise InterruptedError("загрузка отменена")
+
+    def run(self) -> None:
+        directory, voice_id = self.key
         try:
             voice_downloader.download_voice(
-                self._voice_id,
-                self._cache_dir,
-                self._download_url,
-                on_progress=lambda p, d, t: self.progress.emit(p, d, t),
+                voice_id,
+                directory,
+                self.download_url,
+                on_progress=lambda p, d, t: self.progress.emit(self.key, p, d, t),
+                check_cancelled=self._check_interrupted,
             )
-            self.succeeded.emit()
+            if not is_voice_installed(voice_id, directory):
+                raise OSError("загрузка не сохранила модель и конфигурацию")
         except Exception as exc:  # noqa: BLE001 - surfaced to the card
-            self.failed.emit(str(exc))
+            self.error = str(exc)
+
+
+class _CatalogDownloads(QObject):
+    """Keep downloads alive across filters and catalog-window instances.
+
+    All bookkeeping and widget notifications happen on the application thread.
+    A transfer is keyed by both its destination and the voice id.
+    """
+
+    progress = pyqtSignal(object, float, float, float)
+    completed = pyqtSignal(object, object)  # key, optional error
+
+    def __init__(self, app: QApplication) -> None:
+        super().__init__(app)
+        self._jobs: dict[tuple[Path, str], _DownloadThread] = {}
+        self._progress: dict[tuple[Path, str], tuple[float, float, float]] = {}
+        self._closing = False
+        app.aboutToQuit.connect(self._shutdown)
+
+    @staticmethod
+    def key(cache_dir: Path | None, voice_id: str) -> tuple[Path, str]:
+        target = cache_dir if cache_dir is not None else voice_downloader.PIPER_CACHE_DIR
+        return Path(target).resolve(), voice_id
+
+    def start(self, key: tuple[Path, str], url: str | None) -> bool:
+        if self._closing or key in self._jobs:
+            return False
+        thread = _DownloadThread(key, url, self)
+        self._jobs[key] = thread
+        self._progress[key] = (0, 0, 0)
+        thread.progress.connect(self._on_progress)
+        thread.finished.connect(self._on_finished)
+        thread.start()
+        return True
+
+    def snapshot(self, key: tuple[Path, str]) -> tuple[float, float, float] | None:
+        return self._progress.get(key)
+
+    def _on_progress(self, key, percent: float, downloaded: float, total: float) -> None:
+        if key in self._jobs:
+            self._progress[key] = (percent, downloaded, total)
+            self.progress.emit(key, percent, downloaded, total)
+
+    def _on_finished(self) -> None:
+        thread = self.sender()
+        key = thread.key
+        self._jobs.pop(key, None)
+        self._progress.pop(key, None)
+        if not self._closing:
+            self.completed.emit(key, thread.error)
+            if thread.error is None:
+                catalog_signals.voice_installed.emit(key[1])
+        thread.deleteLater()
+
+    def _shutdown(self) -> None:
+        self._closing = True
+        threads = list(self._jobs.values())
+        for thread in threads:
+            thread.requestInterruption()
+        # Socket operations have a timeout and each chunk checks interruption.
+        # Let the workers finish cleanup before Qt destroys application children.
+        for thread in threads:
+            thread.wait()
+
+
+def _catalog_downloads() -> _CatalogDownloads:
+    app = QApplication.instance()
+    downloads = getattr(app, "_lindoma_catalog_downloads", None)
+    if downloads is None:
+        downloads = app._lindoma_catalog_downloads = _CatalogDownloads(app)
+    return downloads
+
+
+def _preview_audio(
+    voice: CatalogVoice, previews_dir: Path | None, engine: Callable[[], object],
+) -> bytes:
+    cache = preview_path(voice.id, previews_dir)
+    if cache.is_file():
+        return cache.read_bytes()
+    audio = engine().speak(preview_text(voice.language), voice.id)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    from tempfile import NamedTemporaryFile
+
+    with NamedTemporaryFile(dir=cache.parent, prefix=cache.stem + ".", delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write(audio)
+        except Exception:
+            handle.close()
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        temporary.replace(cache)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return audio
+
+
+class _CatalogPreviews(QObject):
+    """Run a single preview off the Qt thread, independent of card lifetime."""
+
+    completed = pyqtSignal(object, object)
+    _result = pyqtSignal(object, object)
+
+    def __init__(self, app: QApplication) -> None:
+        super().__init__(app)
+        self.active: Path | None = None
+        self._closing = Event()
+        self._result.connect(self._finish)
+        app.aboutToQuit.connect(self._closing.set)
+
+    def start(
+        self, key: Path, voice: CatalogVoice, previews_dir: Path | None,
+        engine: Callable[[], object], player: Callable[[bytes], None],
+    ) -> bool:
+        if self.active is not None or self._closing.is_set():
+            return False
+        self.active = key
+
+        def run() -> None:
+            error = None
+            try:
+                audio = _preview_audio(voice, previews_dir, engine)
+                if not self._closing.is_set():
+                    player(audio)
+            except Exception as exc:  # noqa: BLE001 - delivered to the Qt thread
+                error = str(exc)
+            if not self._closing.is_set():
+                try:
+                    self._result.emit(key, error)
+                except RuntimeError:
+                    # Qt application was destroyed while closing.
+                    pass
+
+        # SDK synthesis or audio playback may be non-cancellable; don't hold
+        # application shutdown open. The worker captures no widget reference.
+        Thread(target=run, daemon=True, name="lindoma-catalog-preview").start()
+        return True
+
+    def _finish(self, key: Path, error: str | None) -> None:
+        self.active = None
+        self.completed.emit(key, error)
+
+
+def _catalog_previews() -> _CatalogPreviews:
+    app = QApplication.instance()
+    previews = getattr(app, "_lindoma_catalog_previews", None)
+    if previews is None:
+        previews = app._lindoma_catalog_previews = _CatalogPreviews(app)
+    return previews
+
+
+def _build_preview_engine(engine: str, cache_dir: Path | None):
+    if engine == "piper":
+        from lindoma.tts.piper_engine import PiperEngine
+
+        return PiperEngine(cache_dir)
+    if engine == "kokoro":
+        from lindoma.tts.kokoro_engine import KokoroEngine
+
+        # Kokoro uses its own shared model cache, never the Piper cache.
+        return KokoroEngine()
+    if engine == "edge":
+        from lindoma.tts.edge_engine import EdgeTTSEngine
+
+        return EdgeTTSEngine()
+    raise ValueError(f"неподдерживаемый движок: {engine}")
 
 
 # ============================================
@@ -214,24 +389,37 @@ class VoiceCatalogCard(QFrame):
         *,
         piper_engine=None,
         edge_engine=None,
+        kokoro_engine=None,
         player: Optional[Callable[[bytes], None]] = None,
         cache_dir: Optional[Path] = None,
         previews_dir: Optional[Path] = None,
         on_installed: Optional[Callable[[str], None]] = None,
         parent: Optional[QWidget] = None,
+        notify_download: bool = True,
     ) -> None:
         super().__init__(parent)
         self._voice = voice
         self._piper_engine = piper_engine
         self._edge_engine = edge_engine
+        self._kokoro_engine = kokoro_engine
         self._player = player or _default_player
         self._cache_dir = cache_dir
         self._previews_dir = previews_dir
         self._on_installed = on_installed
-        self._thread: Optional[_DownloadThread] = None
+        self._downloads = _catalog_downloads()
+        self._notify_download = notify_download
+        self._previews = _catalog_previews()
         self.setObjectName("voice_catalog_card")
         self._build()
         self._refresh_installed()
+        self._previews.completed.connect(self._on_preview_completed)
+        if self._previews.active == self._preview_key():
+            self._preview_btn.setEnabled(False)
+            self._status_label.setText("подготовка превью…")
+        if self._voice.engine == "piper":
+            self._downloads.progress.connect(self._on_job_progress)
+            self._downloads.completed.connect(self._on_job_completed)
+            self._restore_download()
 
     # -- construction ------------------------------------------------------
 
@@ -345,8 +533,12 @@ class VoiceCatalogCard(QFrame):
             self._cloud_badge.show()
         else:
             self._cloud_badge.hide()
-        # Edge voices are always selectable; Piper voices once installed.
-        self._select_btn.setVisible(self._voice.engine == "edge" or self._voice.is_local)
+        if self._voice.engine != "piper":
+            self._download_btn.hide()
+        # Kokoro prepares its shared model on first use; no per-voice download.
+        self._select_btn.setVisible(
+            self._voice.engine in ("edge", "kokoro") or self._voice.is_local
+        )
 
     def _badge(self, text: str, color: Optional[str] = None) -> QLabel:
         label = plain(QLabel(text))
@@ -375,50 +567,75 @@ class VoiceCatalogCard(QFrame):
 
     # -- preview -----------------------------------------------------------
 
+    def _engine_factory(self) -> Callable[[], object]:
+        injected = {
+            "piper": self._piper_engine,
+            "kokoro": self._kokoro_engine,
+            "edge": self._edge_engine,
+        }.get(self._voice.engine)
+        if injected is not None:
+            return lambda: injected
+        kind, cache_dir = self._voice.engine, self._cache_dir
+        return lambda: _build_preview_engine(kind, cache_dir)
+
     def _engine_for(self):
-        if self._voice.engine == "piper":
-            if self._piper_engine is None:
-                from lindoma.tts.piper_engine import PiperEngine
-
-                self._piper_engine = PiperEngine(self._cache_dir)
-            return self._piper_engine
-        if self._edge_engine is None:
-            from lindoma.tts.edge_engine import EdgeTTSEngine
-
-            self._edge_engine = EdgeTTSEngine()
-        return self._edge_engine
+        return self._engine_factory()()
 
     def ensure_preview_audio(self) -> bytes:
-        """Return cached preview WAV, generating + caching it on first use."""
-        cache = preview_path(self._voice.id, self._previews_dir)
-        if cache.is_file():
-            return cache.read_bytes()
-        engine = self._engine_for()
-        audio = engine.speak(preview_text(self._voice.language), self._voice.id)
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_bytes(audio)
-        return audio
+        """Return cached preview WAV or generate it, without playing."""
+        return _preview_audio(self._voice, self._previews_dir, self._engine_factory())
+
+    def _preview_key(self) -> Path:
+        return preview_path(self._voice.id, self._previews_dir).resolve()
 
     def _on_preview(self) -> None:
-        try:
-            audio = self.ensure_preview_audio()
-            self._player(audio)
-            self._status_label.setText("превью")
-        except Exception as exc:  # noqa: BLE001 - surfaced on the card
-            self._status_label.setText(f"превью: {exc}")
+        if not self._previews.start(
+            self._preview_key(), self._voice, self._previews_dir,
+            self._engine_factory(), self._player,
+        ):
+            self._status_label.setText("другое превью уже выполняется")
+            return
+        self._preview_btn.setEnabled(False)
+        self._status_label.setText("подготовка превью…")
+
+    def _on_preview_completed(self, key: Path, error: str | None) -> None:
+        if key != self._preview_key():
+            return
+        self._preview_btn.setEnabled(True)
+        self._status_label.setText("превью" if error is None else f"превью: {error}")
 
     # -- download ----------------------------------------------------------
 
+    def _download_key(self) -> tuple[Path, str]:
+        return self._downloads.key(self._cache_dir, self._voice.id)
+
     def _on_download(self) -> None:
+        if self._voice.engine != "piper" or self._voice.is_local:
+            return
+        self._downloads.start(self._download_key(), self._voice.download_url)
+        self._restore_download()
+
+    def _restore_download(self) -> None:
+        progress = self._downloads.snapshot(self._download_key())
+        if progress is None:
+            return
         self._download_btn.setEnabled(False)
-        self._progress.setValue(0)
         self._progress.show()
         self._status_label.setText("загрузка…")
-        self._thread = _DownloadThread(self._voice.id, self._cache_dir, self._voice.download_url, self)
-        self._thread.progress.connect(self._on_progress)
-        self._thread.succeeded.connect(self._on_downloaded)
-        self._thread.failed.connect(self._on_download_failed)
-        self._thread.start()
+        if any(progress):
+            self._on_progress(*progress)
+
+    def _on_job_progress(self, key, percent: float, downloaded: float, total: float) -> None:
+        if key == self._download_key():
+            self._restore_download()
+
+    def _on_job_completed(self, key, error: str | None) -> None:
+        if key != self._download_key():
+            return
+        if error is not None:
+            self._on_download_failed(error)
+        else:
+            self._on_downloaded(notify=self._notify_download)
 
     def _on_progress(self, percent: float, downloaded_mb: float, total_mb: float) -> None:
         self._progress.setValue(int(percent))
@@ -427,16 +644,17 @@ class VoiceCatalogCard(QFrame):
         else:
             self._status_label.setText(f"{downloaded_mb:.1f} МБ")
 
-    def _on_downloaded(self) -> None:
+    def _on_downloaded(self, *, notify: bool = True) -> None:
         self._voice.is_local = True
         self._installed_label.setText("✅")
         self._download_btn.hide()
         self._progress.hide()
         self._select_btn.show()
         self._status_label.setText("установлен")
-        if self._on_installed is not None:
-            self._on_installed(self._voice.id)
-        self.voice_installed.emit(self._voice.id)
+        if notify:
+            if self._on_installed is not None:
+                self._on_installed(self._voice.id)
+            self.voice_installed.emit(self._voice.id)
 
     def _on_download_failed(self, message: str) -> None:
         self._download_btn.setEnabled(True)
@@ -464,6 +682,7 @@ class VoiceCatalogWindow(QMainWindow):
         entries: Optional[list[CatalogVoice]] = None,
         piper_engine=None,
         edge_engine=None,
+        kokoro_engine=None,
         player: Optional[Callable[[bytes], None]] = None,
         cache_dir: Optional[Path] = None,
         previews_dir: Optional[Path] = None,
@@ -473,10 +692,13 @@ class VoiceCatalogWindow(QMainWindow):
         self._entries = entries if entries is not None else build_catalog_entries()
         self._piper_engine = piper_engine
         self._edge_engine = edge_engine
+        self._kokoro_engine = kokoro_engine
         self._player = player
         self._cache_dir = cache_dir
         self._previews_dir = previews_dir
         self._cards: list[VoiceCatalogCard] = []
+        self._downloads = _catalog_downloads()
+        self._downloads.completed.connect(self._on_catalog_download_completed)
 
         self.setWindowTitle("Lindoma — каталог голосов")
         self.resize(980, 640)
@@ -527,7 +749,7 @@ class VoiceCatalogWindow(QMainWindow):
 
         self._engine_combo = QComboBox()
         self._engine_combo.setObjectName("voice_catalog_engine")
-        self._fill_combo(self._engine_combo, [("Piper", "piper"), ("Edge", "edge")])
+        self._fill_combo(self._engine_combo, [("Piper", "piper"), ("Edge", "edge"), ("Kokoro", "kokoro")])
         self._engine_combo.currentIndexChanged.connect(lambda _i: self._apply_filters())
         bar.addWidget(self._engine_combo)
 
@@ -613,9 +835,12 @@ class VoiceCatalogWindow(QMainWindow):
                 entry,
                 piper_engine=self._piper_engine,
                 edge_engine=self._edge_engine,
+                kokoro_engine=self._kokoro_engine,
                 player=self._player,
                 cache_dir=self._cache_dir,
                 previews_dir=self._previews_dir,
+                parent=self._grid_container,
+                notify_download=False,
             )
             card.voice_installed.connect(self._on_voice_installed)
             card.voice_selected.connect(self._on_voice_selected)
@@ -625,11 +850,21 @@ class VoiceCatalogWindow(QMainWindow):
 
     # -- installed callback ------------------------------------------------
 
-    def _on_voice_installed(self, voice_id: str) -> None:
+    def _on_catalog_download_completed(self, key, error: str | None) -> None:
+        voice_id = key[1]
+        if (
+            error is None
+            and key == self._downloads.key(self._cache_dir, voice_id)
+            and any(entry.id == voice_id and entry.engine == "piper" for entry in self._entries)
+        ):
+            self._on_voice_installed(voice_id, announce=False)
+
+    def _on_voice_installed(self, voice_id: str, *, announce: bool = True) -> None:
         for entry in self._entries:
             if entry.id == voice_id:
                 entry.is_local = True
-        catalog_signals.voice_installed.emit(voice_id)
+        if announce:
+            catalog_signals.voice_installed.emit(voice_id)
         self.voice_installed.emit(voice_id)
 
     def _on_voice_selected(self, voice_id: str) -> None:

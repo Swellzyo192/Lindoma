@@ -163,6 +163,7 @@ class TestVoiceCatalogCard:
             player=lambda audio: None,
         )
         card._on_preview()
+        _wait_for(qapp, card._preview_btn.isEnabled)
         assert engine.calls == [("Привет, это тест голоса", "ru_RU-irina-medium")]
         cache = previews / "ru_RU-irina-medium.wav"
         assert cache.is_file()
@@ -178,7 +179,9 @@ class TestVoiceCatalogCard:
             player=lambda audio: None,
         )
         card._on_preview()
+        _wait_for(qapp, card._preview_btn.isEnabled)
         card._on_preview()
+        _wait_for(qapp, card._preview_btn.isEnabled)
         # Engine invoked only once; the second call reads from cache.
         assert len(engine.calls) == 1
 
@@ -192,6 +195,7 @@ class TestVoiceCatalogCard:
             player=lambda audio: played.append(audio),
         )
         card._on_preview()
+        _wait_for(qapp, card._preview_btn.isEnabled)
         assert played == [b"AUDIO"]
         assert engine.calls == [("Привет, это тест голоса", "ru-RU-SvetlanaNeural")]
 
@@ -597,3 +601,137 @@ class TestCatalogSimpleModeIntegration:
             assert current.data(Qt.ItemDataRole.UserRole) == "ru-RU-SvetlanaNeural"
         finally:
             simple.close()
+
+def _wait_for(qapp, condition, timeout=3.0):
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.005)
+    assert condition()
+
+
+def test_download_survives_filter_and_window_destruction(qapp, monkeypatch, tmp_path, fake_index_copy):
+    import threading
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    from PyQt6 import sip
+
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def download(voice_id, target, _url, *, on_progress, check_cancelled):
+        check_cancelled()
+        calls.append(voice_id)
+        on_progress(40, 4, 10)
+        started.set()
+        if not release.wait(3):
+            raise TimeoutError("test did not release download")
+        target.mkdir(parents=True, exist_ok=True)
+        for ending in (".onnx", ".onnx.json"):
+            (target / (voice_id + ending)).write_bytes(b"test")
+
+    monkeypatch.setattr(vc.voice_downloader, "download_voice", download)
+    voice_id = "en_US-catalogfixture-medium"
+    window = VoiceCatalogWindow(entries=[_cv(voice_id)], cache_dir=tmp_path)
+    window.show()
+    old_card = window.cards()[0]
+    key = window._downloads.key(tmp_path, voice_id)
+    try:
+        old_card._on_download()
+        _wait_for(qapp, started.is_set)
+        _wait_for(qapp, lambda: old_card._progress.value() == 40)
+        window._search.setText("non-matching")
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert sip.isdeleted(old_card)
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert sip.isdeleted(window)
+
+        reopened = VoiceCatalogWindow(entries=[_cv(voice_id)], cache_dir=tmp_path)
+        installed = []
+        reopened.voice_installed.connect(installed.append)
+        card = reopened.cards()[0]
+        assert card._progress.value() == 40
+        assert not card._download_btn.isEnabled()
+        card._on_download()  # even a duplicate request cannot spawn another worker
+        release.set()
+        _wait_for(qapp, lambda: installed == [voice_id])
+        assert calls == [voice_id]
+        assert card.voice.is_local
+        assert card._download_btn.isHidden()
+        assert reopened._downloads.snapshot(key) is None
+        reopened.close()
+    finally:
+        release.set()
+        _wait_for(qapp, lambda: vc._catalog_downloads().snapshot(key) is None)
+
+
+def test_failed_download_is_retryable_and_not_installed(qapp, monkeypatch, tmp_path, fake_index_copy):
+    def download(*_args, **_kwargs):
+        raise OSError("connection lost")
+
+    monkeypatch.setattr(vc.voice_downloader, "download_voice", download)
+    voice_id = "ru_RU-irina-medium"
+    window = VoiceCatalogWindow(entries=[_cv(voice_id)], cache_dir=tmp_path)
+    installed = []
+    window.voice_installed.connect(installed.append)
+    card = window.cards()[0]
+    card._on_download()
+    _wait_for(qapp, card._download_btn.isEnabled)
+    assert "connection lost" in card._status_label.text()
+    assert not card.voice.is_local
+    assert installed == []
+
+
+def test_kokoro_preview_routes_locally_off_ui_thread(qapp, fake_index_copy, tmp_path):
+    import threading
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    from PyQt6 import sip
+
+    calls = []
+    release = threading.Event()
+    started = threading.Event()
+
+    class SlowLocalEngine:
+        def speak(self, text, voice_id):
+            calls.append((voice_id, threading.current_thread()))
+            started.set()
+            if not release.wait(3):
+                raise TimeoutError("test did not release preview")
+            return b"LOCAL"
+
+    edge = _FakeEngine()
+    played = []
+    window = VoiceCatalogWindow(
+        entries=[_cv("af_heart", engine="kokoro")],
+        kokoro_engine=SlowLocalEngine(),
+        edge_engine=edge,
+        previews_dir=tmp_path,
+        player=played.append,
+    )
+    window._engine_combo.setCurrentIndex(window._engine_combo.findData("kokoro"))
+    old = window.cards()[0]
+    assert old._download_btn.isHidden()
+    assert old._cloud_badge.isHidden()
+    assert not old._select_btn.isHidden()
+    try:
+        old._on_preview()
+        _wait_for(qapp, started.is_set)
+        assert not old._preview_btn.isEnabled()
+        assert calls[0][1] is not threading.current_thread()
+        window._search.setText("non-matching")
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert sip.isdeleted(old)
+        window._search.clear()
+        recreated = window.cards()[0]
+        assert not recreated._preview_btn.isEnabled()
+        release.set()
+        _wait_for(qapp, recreated._preview_btn.isEnabled)
+        assert played == [b"LOCAL"]
+        assert edge.calls == []
+    finally:
+        release.set()
+        _wait_for(qapp, lambda: vc._catalog_previews().active is None)

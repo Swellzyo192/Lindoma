@@ -5,21 +5,22 @@ Provides:
 - OBS WebSocket client for hotkey/scene control
 - /obs/* endpoints on the HTTP API
 
-Status: EXPERIMENTAL / not proven end-to-end. The code is real (OBS WebSocket
-v5 client, browser source, trigger engine), but the test suite only exercises
-it against a mocked OBS connection — no live OBS run has proven it yet. Treat
-the /obs/* endpoints and the trigger engine as work in progress.
+Status: EXPERIMENTAL / not proven end-to-end. The legacy control transport
+is limited to direct loopback connections and has no supported OBS
+authentication. Leave authentication enabled in OBS; use audio capture instead
+until a supported and tested authenticated control client is integrated. The
+test suite exercises mock connections, not a live OBS installation.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
+import socket
 import time
 import uuid
-import websockets
-import websockets.client
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
@@ -39,8 +40,7 @@ OBS_PROTOCOL_VERSION = 5
 
 # ─── Browser Source HTML ──────────────────────────────────────
 
-# Note: innerHTML in this HTML is safe — the content comes from the local
-# Lindoma HTTP API (127.0.0.1:8080), which is trusted, not external user input.
+# Treat chat and API fields as text; loopback does not make their contents trusted.
 BROWSER_SOURCE_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -169,17 +169,20 @@ BROWSER_SOURCE_HTML = """<!DOCTYPE html>
   </div>
 </div>
 <script>
-const API = 'http://127.0.0.1:8080';
 const REFRESH_MS = 3000;
-let prevQueue = '';
-let prevCurrent = '';
+function hiddenText(length) {
+  return Number.isInteger(length) && length >= 0
+    ? `Text omitted (${length} characters)`
+    : 'Text omitted';
+}
 
 async function update() {
   try {
     const [qRes, cRes] = await Promise.all([
-      fetch(API + '/api/queue'),
-      fetch(API + '/api/queue/current')
+      fetch('/api/queue'),
+      fetch('/api/queue/current')
     ]);
+    if (!qRes.ok || !cRes.ok) throw new Error('Queue metadata unavailable');
     const queue = await qRes.json();
     const current = await cRes.json();
 
@@ -187,7 +190,7 @@ async function update() {
     const currentEl = document.getElementById('current');
     if (current && current.request_id) {
       currentEl.style.display = 'block';
-      document.getElementById('current-text').textContent = current.text;
+      document.getElementById('current-text').textContent = hiddenText(current.text_length);
       document.getElementById('current-voice').textContent = current.voice;
     } else {
       currentEl.style.display = 'none';
@@ -196,11 +199,16 @@ async function update() {
     // Queue
     document.getElementById('queue-count').textContent = queue.length;
     const listEl = document.getElementById('queue-list');
-    listEl.innerHTML = '';
+    listEl.replaceChildren();
     queue.forEach((item, i) => {
       const div = document.createElement('div');
       div.className = 'queue-item';
-      div.innerHTML = `<div>${item.text}</div><div class="voice">#${i+1}: ${item.voice}</div>`;
+      const text = document.createElement('div');
+      text.textContent = hiddenText(item.text_length);
+      const voice = document.createElement('div');
+      voice.className = 'voice';
+      voice.textContent = `#${i+1}: ${item.voice}`;
+      div.append(text, voice);
       listEl.appendChild(div);
     });
 
@@ -214,7 +222,8 @@ async function update() {
 
   // Voice count
   try {
-    const vRes = await fetch(API + '/api/voices');
+    const vRes = await fetch('/api/voices');
+    if (!vRes.ok) return;
     const voices = await vRes.json();
     document.getElementById('voice-count').textContent = voices.length + ' voices';
   } catch {}
@@ -230,13 +239,61 @@ setInterval(update, REFRESH_MS);
 
 # ─── OBS WebSocket Client ─────────────────────────────────────
 
+def _loopback_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Return a literal loopback address, without resolving any network name."""
+    if not isinstance(host, str):
+        return None
+    value = host.strip()
+    if value.lower() == "localhost":
+        return ipaddress.IPv4Address("127.0.0.1")
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    if "%" in value:  # no zone/scope in a loopback WebSocket URI
+        return None
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    return address if address.is_loopback else None
+
+
+async def _open_loopback_websocket(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address, port: int
+):
+    """Use a pre-connected literal socket: no proxy, DNS, or redirect hops."""
+    from websockets.asyncio.client import connect
+
+    if not address.is_loopback:
+        raise ValueError("OBS transport requires loopback")
+    ipv6 = isinstance(address, ipaddress.IPv6Address)
+    uri_host = f"[{address}]" if ipv6 else str(address)
+    sock = socket.socket(socket.AF_INET6 if ipv6 else socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setblocking(False)
+        endpoint = (str(address), port, 0, 0) if ipv6 else (str(address), port)
+        await asyncio.wait_for(asyncio.get_running_loop().sock_connect(sock, endpoint), 5.0)
+        # With a pre-connected socket the client uses that connection directly
+        # and rejects redirects instead of dialing another host.
+        return await connect(
+            f"ws://{uri_host}:{port}",
+            sock=sock,
+            open_timeout=5.0,
+            close_timeout=2.0,
+            ping_interval=20,
+            ping_timeout=10,
+        )
+    except BaseException:
+        sock.close()
+        raise
+
+
 @dataclass
 class OBSConnection:
-    """Async OBS WebSocket client (protocol v5)."""
+    """Experimental legacy control adapter, restricted to local loopback."""
 
     host: str = "127.0.0.1"
     port: int = OBS_DEFAULT_PORT
-    password: str = ""
+    password: str = field(default="", repr=False)
     auto_reconnect: bool = False
     reconnect_delay: float = 5.0
 
@@ -253,81 +310,110 @@ class OBSConnection:
     _event_handlers: dict[str, list[Callable]] = field(default_factory=dict)
     _request_futures: dict[str, asyncio.Future] = field(default_factory=dict)
     _request_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _connect_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     async def connect(self) -> bool:
-        """Connect to OBS WebSocket and subscribe to events."""
-        try:
-            url = f"ws://{self.host}:{self.port}"
-            headers = {"Authorization": self.password} if self.password else {}
-            self._ws = await websockets.client.connect(
-                url,
-                additional_headers=headers,
-                ping_interval=20,
-                ping_timeout=10,
-            )
-            self._connected = True
-            self._closed = False
-            self._reconnect_attempts = 0
-            logger.info("OBS connected: %s:%d", self.host, self.port)
-
-            await self.subscribe_all_events()
-            self._listener_task = asyncio.create_task(self._listener())
-            return True
-        except Exception as exc:
-            logger.warning("OBS connect failed (%s:%d): %s", self.host, self.port, exc)
-            self._connected = False
+        """Open legacy local control only; never send credentials."""
+        if self.password:
+            logger.warning("Authenticated OBS control is unsupported; keep OBS authentication enabled")
+            return False
+        address = _loopback_address(self.host)
+        if address is None or type(self.port) is not int or not 1 <= self.port <= 65535:
+            logger.warning("OBS control requires a loopback address and a valid port")
             return False
 
+        async with self._connect_lock:
+            if self._connected:
+                return True
+            if self._ws is not None:
+                await self.disconnect()
+            self._closed = False
+            try:
+                ws = await _open_loopback_websocket(address, self.port)
+                if self._closed:
+                    await ws.close()
+                    return False
+                self._ws = ws
+                self._listener_task = asyncio.create_task(self._listener(ws))
+                # A WebSocket upgrade alone does not establish OBS control.
+                if not await self.subscribe_all_events() or self._closed:
+                    await self.disconnect()
+                    return False
+                self._connected = True
+                self._reconnect_attempts = 0
+                logger.info("OBS legacy connection ready on loopback")
+                return True
+            except asyncio.CancelledError:
+                await self.disconnect()
+                raise
+            except Exception:
+                # Do not log request content, names supplied by remote peers, or secrets.
+                logger.warning("Could not establish OBS legacy loopback control")
+                await self.disconnect()
+                return False
+
     async def disconnect(self):
-        """Close connection."""
+        """Close the current connection and cancel pending requests."""
         self._closed = True
-        if self._listener_task:
-            self._listener_task.cancel()
-        if self._reconnect_task:
-            self._reconnect_task.cancel()
-        if self._ws:
-            await self._ws.close()
-            self._ws = None
         self._connected = False
-
-        async with self._request_lock:
-            for future in self._request_futures.values():
-                if not future.done():
-                    future.cancel("Connection closed")
-            self._request_futures.clear()
-
-    async def _listener(self):
-        """Background listener for incoming WebSocket messages."""
+        listener, self._listener_task = self._listener_task, None
+        reconnect, self._reconnect_task = self._reconnect_task, None
+        ws, self._ws = self._ws, None
+        current = asyncio.current_task()
+        tasks = [task for task in (listener, reconnect) if task is not None and task is not current]
+        for task in tasks:
+            task.cancel()
         try:
-            async for msg in self._ws:
+            if ws is not None:
+                await ws.close()
+        except Exception:
+            logger.warning("Could not close OBS loopback socket cleanly")
+        finally:
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            async with self._request_lock:
+                for future in self._request_futures.values():
+                    if not future.done():
+                        future.cancel("Connection closed")
+                self._request_futures.clear()
+            self._subscribed_events.clear()
+
+    async def _listener(self, ws):
+        """Background listener for incoming legacy messages."""
+        try:
+            async for msg in ws:
                 try:
                     data = json.loads(msg)
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, UnicodeDecodeError):
                     continue
-
+                if not isinstance(data, dict):
+                    continue
                 msg_type = data.get("request_type") or data.get("op")
                 request_id = data.get("request_id", "")
-
-                # Response to our request
-                if request_id and request_id in self._request_futures:
+                if isinstance(request_id, str) and request_id:
                     future = self._request_futures.pop(request_id, None)
-                    if future and not future.done():
+                    if future is not None and not future.done():
                         if "error" in data or "error_code" in data:
-                            future.set_exception(
-                                RuntimeError(f"OBS error: {data.get('error', data.get('error_code'))}")
-                            )
+                            future.set_exception(RuntimeError("OBS rejected the legacy request"))
                         else:
                             future.set_result(data.get("data", data))
                     continue
-
-                # Event notification
-                if msg_type and msg_type in self._event_handlers:
+                if isinstance(msg_type, str) and msg_type in self._event_handlers:
                     await self._dispatch_event(msg_type, data)
         except asyncio.CancelledError:
             pass
-        except Exception as exc:
+        except Exception:
             if not self._closed:
-                logger.error("OBS listener error: %s", exc)
+                logger.warning("OBS loopback listener stopped")
+        finally:
+            if self._ws is ws:
+                self._connected = False
+                self._closed = True
+                self._subscribed_events.clear()
+                # Wake a request immediately when its transport is gone.
+                for future in self._request_futures.values():
+                    if not future.done():
+                        future.set_exception(ConnectionError("OBS connection closed"))
 
     async def _dispatch_event(self, event_type: str, data: dict):
         """Dispatch event to all registered handlers."""
@@ -347,8 +433,8 @@ class OBSConnection:
 
     async def subscribe_all_events(self) -> bool:
         all_events = [e.value for e in OBSEvent]
-        result = await self.send_request("SubscribeToOBSEvents", {"eventSubscriptions": all_events})
-        if result:
+        result = await self._send_request("SubscribeToOBSEvents", {"eventSubscriptions": all_events})
+        if result is not None:
             self._subscribed_events = set(all_events)
         return result is not None
 
@@ -370,7 +456,13 @@ class OBSConnection:
 
     async def send_request(self, request_type: str, data: dict = None) -> Optional[dict]:
         """Send a request and await the response. Returns None on error."""
-        if not self._connected or not self._ws:
+        if not self._connected:
+            return None
+        return await self._send_request(request_type, data)
+
+    async def _send_request(self, request_type: str, data: dict | None = None) -> Optional[dict]:
+        ws = self._ws
+        if ws is None or self._closed:
             return None
 
         request_id = str(uuid.uuid4())[:8]
@@ -388,14 +480,14 @@ class OBSConnection:
             self._request_futures[request_id] = future
 
         try:
-            await self._ws.send(json.dumps(payload))
+            await ws.send(json.dumps(payload))
             result = await asyncio.wait_for(future, timeout=5.0)
             return result
         except asyncio.TimeoutError:
             logger.warning("OBS request timeout: %s", request_type)
             return None
-        except Exception as exc:
-            logger.warning("OBS request failed: %s — %s", request_type, exc)
+        except Exception:
+            logger.warning("OBS request failed: %s", request_type)
             return None
         finally:
             async with self._request_lock:
@@ -809,6 +901,7 @@ class OBSTriggerEngine:
         self.obs = obs
         self.settings = settings or {}
         self.triggers: dict[str, OBSTrigger] = {}
+        self._trigger_callbacks: dict[str, Callable] = {}
         self._last_fired: dict[str, float] = {}
         self._enabled = True
         self._action_handlers: dict[TriggerAction, Callable] = {}
@@ -822,15 +915,21 @@ class OBSTriggerEngine:
         if not ok:
             logger.warning("Invalid trigger '%s': %s", trigger.name, err)
             return False
+        if trigger.id in self.triggers:
+            return False
+        callback = partial(self._on_event, trigger)
+        self.obs.on(trigger.event, callback)
         self.triggers[trigger.id] = trigger
-        self.obs.on(trigger.event, partial(self._on_event, trigger))
+        self._trigger_callbacks[trigger.id] = callback
         return True
 
     def remove_trigger(self, trigger_id: str) -> bool:
-        t = self.triggers.pop(trigger_id, None)
-        if t:
-            self.obs.off(t.event, partial(self._on_event, t))
-        return t is not None
+        trigger = self.triggers.pop(trigger_id, None)
+        callback = self._trigger_callbacks.pop(trigger_id, None)
+        self._last_fired.pop(trigger_id, None)
+        if trigger is not None and callback is not None:
+            self.obs.off(trigger.event, callback)
+        return trigger is not None
 
     def get_trigger(self, trigger_id: str) -> Optional[OBSTrigger]:
         return self.triggers.get(trigger_id)
@@ -850,7 +949,7 @@ class OBSTriggerEngine:
         ]
 
     async def _on_event(self, trigger: OBSTrigger, data: dict):
-        if not self._enabled or not trigger.enabled:
+        if not self._enabled or not trigger.enabled or self.triggers.get(trigger.id) is not trigger:
             return
 
         now = time.time()
@@ -865,9 +964,12 @@ class OBSTriggerEngine:
 
         logger.info("Trigger '%s' fired on %s", trigger.name, trigger.event.value)
         for action in trigger.actions:
+            if self.triggers.get(trigger.id) is not trigger:
+                return
             await self._execute_action(trigger, action)
 
-        self._last_fired[trigger.id] = time.time()
+        if self.triggers.get(trigger.id) is trigger:
+            self._last_fired[trigger.id] = time.time()
 
     async def _execute_action(self, trigger: OBSTrigger, action: OBSAction):
         params = action.params
@@ -880,18 +982,18 @@ class OBSTriggerEngine:
         if action.action == TriggerAction.SPEAK:
             text = params.get("text", "")
             voice = params.get("voice", "")
-            volume = params.get("volume", 1.0)
-            if text and voice:
-                logger.info("[trigger:%s] speak: %s (voice=%s)", trigger.name, text[:50], voice)
+            if isinstance(text, str) and text and voice:
+                logger.info("OBS trigger speak requested (%d characters)", len(text))
         elif action.action == TriggerAction.SPEAK_TEXT:
             text = params.get("text", "")
             voice = params.get("voice", "")
-            volume = params.get("volume", 1.0)
+            if not isinstance(text, str):
+                return
             if "{scene_name}" in text:
                 scene = await self.obs.get_current_scene() or "unknown"
                 text = text.replace("{scene_name}", scene)
             if text and voice:
-                logger.info("[trigger:%s] speak_text: %s (voice=%s, vol=%.1f)", trigger.name, text[:50], voice, volume)
+                logger.info("OBS trigger speak_text requested (%d characters)", len(text))
         elif action.action == TriggerAction.SWITCH_SCENE:
             scene = params.get("scene")
             if scene:

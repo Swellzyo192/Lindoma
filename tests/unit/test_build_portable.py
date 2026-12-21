@@ -57,6 +57,8 @@ def test_build_does_not_abort_without_env(tmp_path, monkeypatch):
     monkeypatch.setattr(bp, "BUILD_DIR", tmp_path / "dist" / "Lindoma-Portable")
     monkeypatch.setattr(sys, "argv", ["build_portable.py"])
 
+    monkeypatch.setattr(bp, "supports_build_host", lambda: True)
+
     class _Sentinel(Exception):
         pass
 
@@ -100,7 +102,7 @@ def test_launcher_works_from_path_with_spaces(tmp_path, monkeypatch):
 
     bat = (spaced / "lindoma.bat").read_text(encoding="utf-8")
     # Every %APP_DIR% expansion that reaches a command is wrapped in quotes.
-    assert 'set PYTHONPATH="%APP_DIR%src;' in bat or "set PYTHONPATH=%APP_DIR%src;" in bat
+    assert 'set "PYTHONPATH=%APP_DIR%src;' in bat
     assert '--portable "%APP_ROOT%"' in bat
 
 
@@ -132,3 +134,15 @@ def test_bundle_setup_twitch_copies_script(tmp_path, monkeypatch):
     copied = tmp_path / "dist" / "Lindoma-Portable" / "scripts" / "setup_twitch.py"
     assert copied.exists()
     assert copied.read_text(encoding="utf-8") == "# setup\n"
+
+def test_launchers_quote_interpreter_propagate_exit_and_support_unattended_smoke(tmp_path, monkeypatch):
+    monkeypatch.setattr(bp, "BUILD_DIR", tmp_path)
+    bp.create_launcher()
+    bp.create_setup_twitch_launcher()
+    gui = (tmp_path / "lindoma.bat").read_text(encoding="utf-8")
+    setup = (tmp_path / "setup_twitch.bat").read_text(encoding="utf-8")
+    for launcher in (gui, setup):
+        assert '"%PYTHON%" ' in launcher
+        assert 'if not defined LINDOMA_LAUNCHER_SMOKE pause' in launcher
+        assert 'exit /b %RESULT%' in launcher
+    assert '--env-file "%APP_DIR%.env"' in setup

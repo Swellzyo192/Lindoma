@@ -389,8 +389,12 @@ class TestKokoroEngineHeadless:
         cache.mkdir(parents=True, exist_ok=True)
         engine = KokoroEngine(cache_dir=cache)
         # Pre-create the model + voices files so ensure_model() skips download.
-        engine._model_path().write_bytes(b"")
-        engine._voices_path().write_bytes(b"")
+        from lindoma.tts import kokoro_engine as kokoro_mod
+
+        monkeypatch.setattr(kokoro_mod, "MODEL_BYTES", 1)
+        monkeypatch.setattr(kokoro_mod, "VOICES_BYTES", 1)
+        engine._model_path().write_bytes(b"x")
+        engine._voices_path().write_bytes(b"x")
         return engine
 
     def test_speak_returns_pcm_wav_24khz(self, fake_engine):

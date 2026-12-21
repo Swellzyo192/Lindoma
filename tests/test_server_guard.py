@@ -1,197 +1,136 @@
-"""G6 / M1 - Origin/Host allowlist guard regression tests.
+"""Regression tests for the intended direct-loopback HTTP behavior."""
+import asyncio
 
-Covers the plan's regression set:
-  - Origin with a non-standard port            -> 4xx
-  - Origin: null                               -> 4xx
-  - Host: localhost.evil.example               -> 4xx
-  - 0.0.0.0 mode with matching Origin+Host     -> 4xx (DNS rebinding)
-  - no Origin + Host localhost                 -> 200 (curl/panel not broken)
-  - IPv6 [::1]                                 -> ok
-Plus the pure helper unit tests for the allowlist/origin logic.
-"""
 import pytest
+from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
+from lindoma.core import server
 from lindoma.core.server import (
-    APIServer,
-    _DEFAULT_ALLOWED_HOSTS,
-    _MUTATING_METHODS,
     _host_allowed,
     _origin_trusted,
     _split_host_port,
+    local_uvicorn_config,
+    require_loopback_bind,
 )
 
 
-# ---------------------------------------------------------------------------
-# Pure helper unit tests
-# ---------------------------------------------------------------------------
-
-class TestSplitHostPort:
-    def test_host_port(self):
-        assert _split_host_port("localhost:8080") == ("localhost", 8080)
-
-    def test_ipv6_with_port(self):
-        assert _split_host_port("[::1]:8080") == ("::1", 8080)
-
-    def test_ipv6_bare(self):
-        assert _split_host_port("[::1]") == ("::1", None)
-
-    def test_bare_host(self):
-        assert _split_host_port("localhost") == ("localhost", None)
-
-    def test_empty(self):
-        assert _split_host_port("") == ("", None)
-
-    def test_bad_port_falls_back_to_none(self):
-        assert _split_host_port("localhost:abc") == ("localhost", None)
+@pytest.mark.parametrize(("authority", "expected"), [
+    ("localhost:8080", ("localhost", 8080)),
+    ("[::1]:8080", ("::1", 8080)),
+    ("localhost", ("localhost", None)),
+    ("localhost:abc", ("", None)),
+])
+def test_split_host_port(authority, expected):
+    assert _split_host_port(authority) == expected
 
 
-class TestHostAllowed:
-    ALLOWED = {"localhost", "testserver"}
-    LOCAL = set()
-
-    @pytest.mark.parametrize("host", [
-        "127.0.0.1", "127.0.0.1:8080",
-        "[::1]", "[::1]:8080", "::1",
-        "localhost", "localhost:8080", "testserver",
-        "192.168.0.13", "192.168.0.13:8080",
-        "10.0.0.5", "172.16.1.1", "169.254.1.1",
-    ])
-    def test_allowed(self, host):
-        assert _host_allowed(host, self.ALLOWED, self.LOCAL) is True
-
-    @pytest.mark.parametrize("host", [
-        "evil.com", "evil.com:8080",
-        "localhost.evil.example", "sub.localhost.evil.example",
-        "example.org", "",
-        "8.8.8.8",  # public IP: not loopback/private/local
-    ])
-    def test_rejected(self, host):
-        assert _host_allowed(host, self.ALLOWED, self.LOCAL) is False
-
-    def test_configured_name_allowed(self):
-        assert _host_allowed("panel.lan", {"panel.lan"}, set()) is True
-
-    def test_local_ip_membership_allowed(self):
-        # A public-looking IP explicitly listed as local is still trusted.
-        assert _host_allowed("203.0.113.9:8080", set(), {"203.0.113.9"}) is True
+@pytest.mark.parametrize("host", ["127.0.0.1", "[::1]", "localhost:8080"])
+def test_accept_loopback_host_literals(host):
+    assert _host_allowed(host)
 
 
-class TestOriginTrusted:
-    def test_matching_host_port(self):
-        assert _origin_trusted("http://localhost:8080", "localhost:8080") is True
-
-    def test_different_port(self):
-        assert _origin_trusted("http://localhost:9999", "localhost:8080") is False
-
-    def test_null_origin(self):
-        assert _origin_trusted("null", "localhost:8080") is False
-
-    def test_empty_origin(self):
-        assert _origin_trusted("", "localhost:8080") is False
-
-    def test_https_not_trusted(self):
-        # Server is plain HTTP; an https origin is foreign.
-        assert _origin_trusted("https://localhost:8080", "localhost:8080") is False
-
-    def test_foreign_host(self):
-        assert _origin_trusted("http://evil.com:8080", "localhost:8080") is False
-
-    def test_default_port_normalisation(self):
-        # Origin without an explicit port (80) matches a Host without a port.
-        assert _origin_trusted("http://localhost", "localhost") is True
+@pytest.mark.parametrize("host", ["192.168.0.12", "panel.lan", "testserver"])
+def test_reject_other_hostnames_and_local_network_addresses(host):
+    assert not _host_allowed(host)
 
 
-# ---------------------------------------------------------------------------
-# End-to-end guard behaviour through the FastAPI app
-# ---------------------------------------------------------------------------
-
-class TestGuardEndpoints:
-    def test_get_localhost_ok(self, client):
-        r = client.get("/api/health", headers={"Host": "localhost:8080"})
-        assert r.status_code == 200
-
-    def test_get_ipv6_loopback_ok(self, client):
-        r = client.get("/api/health", headers={"Host": "[::1]:8080"})
-        assert r.status_code == 200
-
-    def test_get_foreign_host_403(self, client):
-        r = client.get("/api/health", headers={"Host": "evil.com"})
-        assert r.status_code == 403
-
-    def test_get_localhost_evil_subdomain_403(self, client):
-        r = client.get("/api/health", headers={"Host": "localhost.evil.example"})
-        assert r.status_code == 403
-
-    def test_post_no_origin_localhost_ok(self, client):
-        # curl / same-origin panel: no Origin, trusted Host -> allowed.
-        r = client.post("/api/speak",
-                        json={"text": "hi", "voice": "v"},
-                        headers={"Host": "localhost:8080"})
-        assert r.status_code == 200
-
-    def test_post_matching_origin_ok(self, client):
-        r = client.post("/api/speak",
-                        json={"text": "hi", "voice": "v"},
-                        headers={"Host": "localhost:8080",
-                                 "Origin": "http://localhost:8080"})
-        assert r.status_code == 200
-
-    def test_post_foreign_origin_403(self, client):
-        r = client.post("/api/speak",
-                        json={"text": "hi", "voice": "v"},
-                        headers={"Host": "localhost:8080",
-                                 "Origin": "http://evil.com"})
-        assert r.status_code == 403
-
-    def test_post_origin_nonstandard_port_403(self, client):
-        r = client.post("/api/speak",
-                        json={"text": "hi", "voice": "v"},
-                        headers={"Host": "localhost:8080",
-                                 "Origin": "http://localhost:9999"})
-        assert r.status_code == 403
-
-    def test_post_null_origin_403(self, client):
-        r = client.post("/api/speak",
-                        json={"text": "hi", "voice": "v"},
-                        headers={"Host": "localhost:8080", "Origin": "null"})
-        assert r.status_code == 403
-
-    def test_put_foreign_origin_403(self, client):
-        # PUT is mutating too — the guard rejects before the route runs.
-        r = client.put("/instances/none",
-                       json={"volume": 0.5},
-                       headers={"Host": "localhost:8080",
-                                "Origin": "http://evil.com"})
-        assert r.status_code == 403
-
-    def test_delete_foreign_origin_403(self, client):
-        r = client.delete("/instances/none",
-                          headers={"Host": "localhost:8080",
-                                   "Origin": "http://evil.com"})
-        assert r.status_code == 403
-
-    def test_get_foreign_origin_still_ok(self, client):
-        # GET is not mutating: a foreign Origin does not block it (Host does).
-        r = client.get("/api/health",
-                       headers={"Host": "localhost:8080",
-                                "Origin": "http://evil.com"})
-        assert r.status_code == 200
-
-    def test_dns_rebinding_matching_origin_host_403(self, client):
-        # 0.0.0.0 mode / DNS rebinding: attacker domain resolves to the server,
-        # browser sends Host and Origin both = evil.com. Origin matches Host, but
-        # the Host allowlist still rejects it (matching Origin+Host is not enough).
-        r = client.post("/api/speak",
-                        json={"text": "hi", "voice": "v"},
-                        headers={"Host": "evil.com:8080",
-                                 "Origin": "http://evil.com:8080"})
-        assert r.status_code == 403
+def test_same_origin_considers_host_port_and_scheme():
+    assert _origin_trusted("http://localhost:8080", "localhost:8080")
+    assert _origin_trusted("http://localhost", "localhost")
+    assert not _origin_trusted("http://localhost:9999", "localhost:8080")
+    assert not _origin_trusted("https://localhost:8080", "localhost:8080")
+    assert not _origin_trusted("null", "localhost:8080")
 
 
-class TestGuardConstants:
-    def test_mutating_methods(self):
-        assert _MUTATING_METHODS == {"POST", "PUT", "PATCH", "DELETE"}
+def test_lan_bind_is_disabled_and_no_proxy_headers(api_server):
+    with pytest.raises(ValueError, match="only"):
+        require_loopback_bind("0.0.0.0")
+    config = local_uvicorn_config(api_server.app, "127.0.0.1", 8080)
+    assert config.host == "127.0.0.1"
+    assert config.proxy_headers is False
+    assert config.ws == "none"
 
-    def test_default_allowed_hosts(self):
-        assert "localhost" in _DEFAULT_ALLOWED_HOSTS
-        assert "testserver" in _DEFAULT_ALLOWED_HOSTS
+
+def test_normal_local_health_and_private_headers(client):
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert client.get("/docs").status_code == 404
+
+
+def test_nonloopback_peer_is_refused(api_server):
+    # A transport-level peer fixture, not a network request.
+    with TestClient(api_server.app, base_url="http://127.0.0.1:8080", client=("192.168.1.2", 50000)) as c:
+        assert c.get("/api/health").status_code == 403
+
+
+def test_local_peer_with_proxy_headers_is_refused(client):
+    response = client.get("/api/health", headers={"Via": "1.1 development-proxy"})
+    assert response.status_code == 403
+
+
+def test_same_origin_local_json_is_accepted(client):
+    response = client.post("/api/speak", json={"text": "evening", "voice": "voice"},
+                           headers={"Origin": "http://127.0.0.1:8080"})
+    assert response.status_code == 200
+
+
+def test_unrelated_origin_is_refused_for_read_and_write(client):
+    headers = {"Origin": "http://localhost:8081"}
+    assert client.get("/api/health", headers=headers).status_code == 403
+    assert client.post("/api/queue/clear", headers=headers).status_code == 403
+
+
+def test_non_json_submission_is_not_accepted(client):
+    response = client.post("/api/speak", content="hello", headers={"Content-Type": "text/plain"})
+    assert response.status_code == 415
+
+
+def test_ordinary_over_limit_json_never_enters_queue(client, monkeypatch):
+    monkeypatch.setattr(server, "_MAX_BODY", 80)
+    response = client.post("/api/speak", json={"text": "x" * 100, "voice": "voice"})
+    assert response.status_code == 413
+    assert client.get("/api/queue").json() == []
+
+
+def test_queue_metadata_only_and_expiry(client, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(server.time, "monotonic", lambda: now[0])
+    assert client.post("/api/speak", json={"text": "ordinary note", "voice": "voice"}).status_code == 200
+    first, = client.get("/api/queue").json()
+    assert first["text_length"] == len("ordinary note")
+    assert "text" not in first
+    now[0] = server._QUEUE_SECONDS + 1
+    assert client.get("/api/queue").json() == []
+
+
+def test_key_image_is_unavailable_without_calling_the_device(client, api_server, monkeypatch):
+    def unexpected(*args):
+        pytest.fail("HTTP should not reach the image setter")
+    monkeypatch.setattr(api_server.deck, "set_key_image", unexpected)
+    assert client.post("/deck/key-image", json={}).status_code == 501
+
+
+@pytest.mark.asyncio
+async def test_synthesis_timeout_retains_capacity_until_running_work_exits(api_server, monkeypatch):
+    monkeypatch.setattr(server, "_MAX_SYNTH", 1)
+    monkeypatch.setattr(server, "_SYNTH_SECONDS", 0.02)
+    release = asyncio.Event()
+
+    async def delayed(**kwargs):
+        await release.wait()
+
+    monkeypatch.setattr(api_server.instance_manager, "speak", delayed)
+    transport = ASGITransport(app=api_server.app, client=("127.0.0.1", 50000))
+    async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as c:
+        body = {"voice": "voice", "text": "ordinary note"}
+        try:
+            assert (await c.post("/instances/speak", json=body)).status_code == 504
+            assert (await c.post("/instances/speak", json=body)).status_code == 503
+        finally:
+            release.set()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+        assert not api_server._synthesis

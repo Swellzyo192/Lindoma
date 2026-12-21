@@ -1,6 +1,6 @@
 """Release-path determinism regressions (STEP R-FINISH, items 4 and 6)."""
 import hashlib
-import tempfile
+import runpy
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -13,10 +13,15 @@ def test_release_path_uses_deterministic_packer():
     assert "make_archive(" not in SRC
 
 
-def test_bat_quotes_script_path():
+def test_bat_quotes_script_path(tmp_path):
     # Bat passes arguments through %*; the script path is quoted —
     # spaces in path/arguments do not break the call line.
-    assert r'\"%APP_DIR%scripts\\setup_twitch.py\" %*' in SRC
+    launcher = runpy.run_path(str(REPO / "build_portable.py"))["create_setup_twitch_launcher"]
+    launcher.__globals__["BUILD_DIR"] = tmp_path
+    launcher()
+    result = (tmp_path / "setup_twitch.bat").read_text(encoding="utf-8")
+    assert r'"%PYTHON%" -X utf8 "%APP_DIR%scripts\setup_twitch.py"' in result
+    assert '--env-file "%APP_DIR%.env" %*' in result
 
 
 def test_pack_double_run_same_sha(tmp_path):

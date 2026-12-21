@@ -198,6 +198,9 @@ class MainWindow(QMainWindow):
         right_layout.addWidget(right_title)
         
         self.queue_panel = QueuePanel(self._registry)
+        if hasattr(self.queue_panel, "set_controls_enabled"):
+            self.queue_panel.set_controls_enabled(False)
+        self.queue_panel.setToolTip("Откройте простой режим для управления очередью")
         right_layout.addWidget(self.queue_panel, 1)
         splitter.addWidget(right)
 
@@ -257,6 +260,12 @@ class MainWindow(QMainWindow):
             # widget without set_controller - then the binding is simply skipped.
             if hasattr(self.queue_panel, "set_controller"):
                 self.queue_panel.set_controller(self._simple_window.controller)
+                # Reflect queue-side gain edits in the simple window as well.
+                self.queue_panel.volume_slider.valueChanged.connect(
+                    self._simple_window.reflect_master_volume
+                )
+                self.queue_panel.set_controls_enabled(True)
+                self.queue_panel.setToolTip("")
         self._simple_window.show()
         self._simple_window.raise_()
         self._simple_window.activateWindow()

@@ -37,3 +37,10 @@ def test_guard_rejects_secret_line(tmp_path, monkeypatch):
     subprocess.run(["git", "add", "conf.txt"], cwd=tmp_path, check=True)
     monkeypatch.chdir(tmp_path)
     assert cg.main() == 1
+
+def test_guard_checks_refresh_token_assignment(tmp_path, monkeypatch):
+    _repo(tmp_path)
+    (tmp_path / "example.txt").write_text("lindoma_twitch_refresh_token=synthetic-check\n")
+    subprocess.run(["git", "add", "example.txt"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    assert cg.main() == 1

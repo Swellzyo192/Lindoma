@@ -7,25 +7,26 @@ import os
 import sys
 from pathlib import Path
 
-from lindoma.portable import LindomaPaths, LindomaSettings, DependencyChecker
-from lindoma.user_paths import UserDataPaths, apply_user_paths
+from lindoma.portable import DependencyChecker, LindomaPaths
+from lindoma.user_paths import apply_user_paths
 
 
-def main():
+def main(argv: list[str] | None = None, *, default_gui: bool = True):
     parser = argparse.ArgumentParser(description="Lindoma — Text-to-Speech queue")
     parser.add_argument("--portable", type=str, nargs="?", const="auto",
                         help="Run in portable mode. Optional path to app root.")
     parser.add_argument("--check-deps", action="store_true",
                         help="Check dependencies and exit.")
     parser.add_argument("--host", default="127.0.0.1",
-                        help="API server host (default: 127.0.0.1)")
+                        choices=("127.0.0.1", "::1"), help="Loopback bind for --headless")
     parser.add_argument("--port", type=int, default=8080,
                         help="API server port (default: 8080)")
-    parser.add_argument("--gui", action="store_true",
-                        help="Launch PyQt GUI instead of API server")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--gui", action="store_true", help="Launch the desktop GUI")
+    mode.add_argument("--headless", action="store_true", help="Launch the experimental local API")
     parser.add_argument("--version", action="store_true",
                         help="Show version")
-    args = parser.parse_args()
+    args = parser.parse_args() if argv is None else parser.parse_args(argv)
 
     if args.version:
         from lindoma import __version__
@@ -42,14 +43,11 @@ def main():
     elif args.portable and args.portable != "auto":
         app_root = Path(args.portable)
 
-    paths = LindomaPaths(app_root=app_root) if app_root else LindomaPaths()
-
     # G2: create the user-data paths object ONCE and inject it everywhere, so a
     # single --portable flag relocates the whole application (settings, cache,
     # models, previews, logs) — not just the bundle.
-    user_paths = (
-        UserDataPaths(root=app_root, portable=True) if app_root else UserDataPaths()
-    )
+    paths = LindomaPaths(app_root=app_root)
+    user_paths = paths.user_paths
     apply_user_paths(user_paths)
 
     if args.check_deps:
@@ -70,10 +68,9 @@ def main():
         print(f"\n{ok} OK, {missing} missing")
         return 1 if missing else 0
 
-    if args.gui:
-        launch_gui(paths, user_paths)
-    else:
-        launch_server(paths, args.host, args.port, user_paths)
+    if getattr(args, "headless", False) is True:
+        return launch_server(paths, args.host, args.port, user_paths)
+    return launch_gui(paths, user_paths)
 
 
 def launch_gui(paths, user_paths=None):
@@ -82,7 +79,7 @@ def launch_gui(paths, user_paths=None):
         from lindoma.ui.app import LindomaApp
     except ImportError:
         print("Error: PyQt6 not found. Install with: pip install PyQt6", file=sys.stderr)
-        return
+        return 1
 
     from PyQt6.QtWidgets import QApplication
     import sys as _sys
@@ -100,10 +97,17 @@ def launch_gui(paths, user_paths=None):
 
 def launch_server(paths, host, port, user_paths=None):
     """Launch the HTTP API server."""
+    from lindoma.core.server import require_loopback_bind
     from lindoma.portable import PortableAPIServer
+    require_loopback_bind(host)
     server = PortableAPIServer(paths, user_paths=user_paths)
     server.start(host, port)
 
 
+def desktop_main():
+    """Package entry point; desktop by default, same flags as the module."""
+    return main()
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

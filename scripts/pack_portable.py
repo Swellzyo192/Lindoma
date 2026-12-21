@@ -4,6 +4,7 @@
 Fixed mtime, sorted entries, fixed compression; BUILD_INFO.json with the commit."""
 from __future__ import annotations
 
+import hashlib
 import json
 import pathlib
 import re
@@ -45,7 +46,7 @@ def _clean_record(data: bytes) -> bytes:
     return ("\n".join(keep) + "\n").encode("utf-8")
 
 
-def pack(root: pathlib.Path, out: pathlib.Path) -> None:
+def pack(root: pathlib.Path, out: pathlib.Path, *, prefix: str = "") -> None:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(root.rglob("*")):
             if p.is_file() and not _skip(p):
@@ -53,19 +54,49 @@ def pack(root: pathlib.Path, out: pathlib.Path) -> None:
                 data = p.read_bytes()
                 if rel.endswith("RECORD"):
                     data = _clean_record(data)
-                zi = zipfile.ZipInfo(rel, date_time=FIXED_MTIME)
+                zi = zipfile.ZipInfo(f"{prefix}/{rel}" if prefix else rel, date_time=FIXED_MTIME)
                 zi.compress_type = zipfile.ZIP_DEFLATED
                 z.writestr(zi, data)
 
 
-def write_build_info(root: Path) -> None:
-    """BUILD_INFO.json at the bundle root: build commit + version (no timestamp)."""
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root.parents[1],
-                            capture_output=True, text=True).stdout.strip()
-    pyproject = (root.parents[1] / "pyproject.toml").read_text(encoding="utf-8")
-    m = re.search(r'version = "([^"]+)"', pyproject)
+def source_digest(root: pathlib.Path) -> str:
+    """Fingerprint the bundled application tree, independently of Git."""
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root).as_posix()):
+        rel = path.relative_to(root)
+        if path.is_file() and not _skip(rel) and path.suffix not in {".pyc", ".pyo"}:
+            digest.update(rel.as_posix().encode("utf-8") + b"\0")
+            with path.open("rb") as stream:
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
+    return digest.hexdigest()
+
+
+def write_build_info(root: pathlib.Path, *, source_root: pathlib.Path | None = None) -> None:
+    """Record the bundled source fingerprint even when Git is unavailable."""
+    source_root = source_root if source_root is not None else root.resolve().parents[1]
+    commit = None
+    if (source_root / ".git").exists():
+        try:
+            result = subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=source_root,
+                capture_output=True, text=True, timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        else:
+            value = result.stdout.strip()
+            if result.returncode == 0 and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", value):
+                commit = value
+    pyproject = (source_root / "pyproject.toml").read_text(encoding="utf-8")
+    m = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
+    if m is None:
+        raise ValueError("Missing version in pyproject.toml")
     (root / "BUILD_INFO.json").write_text(
-        json.dumps({"commit": commit, "version": m.group(1) if m else "?"}) + "\n",
+        json.dumps({
+            "commit": commit,
+            "version": m.group(1),
+            "source_sha256": source_digest(root / "src" / "lindoma"),
+        }) + "\n",
         encoding="utf-8")
 
 

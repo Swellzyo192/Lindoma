@@ -171,7 +171,7 @@ class TestSimpleModeWindow:
         start = _widgets(window)["start_stop"]
         _widgets(window)["channel"].setText("testchan")
         start.click()
-        controller.start.assert_called_once_with("testchan", DEFAULT_VOICE, device=None)
+        controller.start.assert_called_once_with("testchan", DEFAULT_VOICE, device=None, platform="twitch")
         assert start.text() == "Стоп"
 
     def test_platform_switch_enables_video_id_field(self, window):
@@ -188,7 +188,7 @@ class TestSimpleModeWindow:
         w["platform"].setCurrentIndex(1)  # YouTube
         w["video_id"].setText("jfKfPfyJRdk")
         w["start_stop"].click()
-        controller.start.assert_called_once_with("jfKfPfyJRdk", DEFAULT_VOICE, device=None)
+        controller.start.assert_called_once_with("jfKfPfyJRdk", DEFAULT_VOICE, device=None, platform="youtube")
 
     def test_output_device_dropdown_defaults_to_system_default(self, window):
         combo = _widgets(window)["output_device"]
@@ -205,7 +205,7 @@ class TestSimpleModeWindow:
         _widgets(window)["channel"].setText("testchan")
         _widgets(window)["start_stop"].click()
         controller.start.assert_called_once_with(
-            "testchan", DEFAULT_VOICE, device="CABLE Input"
+            "testchan", DEFAULT_VOICE, device="CABLE Input", platform="twitch"
         )
 
     def test_device_selection_persisted_on_start(self, window, monkeypatch):
@@ -234,7 +234,7 @@ class TestSimpleModeWindow:
         start.click()
         controller.start.assert_called_once()
         start.click()
-        controller.stop.assert_called_once_with()
+        controller.stop.assert_called_once_with(timeout=0)
         assert start.text() == "Старт"
 
     def test_volume_slider_forwards_to_controller(self, window):
@@ -300,7 +300,7 @@ class TestSimpleModeWindow:
         start.click()  # start
         controller.stop.reset_mock()
         window.close()
-        controller.stop.assert_called_once_with()
+        controller.stop.assert_called_once_with(timeout=0)
 
     # -- per-voice tuning (slice 1) --
 
@@ -328,3 +328,115 @@ class TestSimpleModeWindow:
         QApplication.processEvents()
         assert w["voice_volume"].value() == 40
         assert w["voice_speed"].value() == 150
+
+
+def test_delayed_stop_keeps_start_disabled_until_worker_releases_device(window, app):
+    controller = window._test_controller
+    button = _widgets(window)["start_stop"]
+    _widgets(window)["channel"].setText("example")
+    button.click()
+    controller.running = True
+    button.click()
+    assert not button.isEnabled()
+    assert not _widgets(window)["platform"].isEnabled()
+    button.click()
+    controller.start.assert_called_once()
+    controller.running = False
+    assert _wait_for(lambda: button.isEnabled() and button.text() == "Старт", app)
+
+
+def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
+    """Actual window, controller and WAV playback path; no account or sound device."""
+    import asyncio
+    import io
+    import sys
+    import threading
+    import wave
+    from types import SimpleNamespace
+    from lindoma.core import runtime
+    from lindoma.ui.queue_panel import QueuePanel
+
+    selected = []
+    connected = threading.Event()
+    entered = threading.Event()
+    release = threading.Event()
+    aborted = threading.Event()
+
+    class Listener:
+        def set_event_listener(self, listener):
+            self.events = listener
+
+        async def connect(self, channel):
+            selected.append(channel)
+            connected.set()
+
+        async def wait_disconnected(self):
+            await asyncio.Event().wait()
+
+        async def disconnect(self):
+            pass
+
+    listener = Listener()
+
+    def create_listener(platform):
+        selected.append(platform)
+        assert threading.current_thread() is not threading.main_thread()
+        return listener
+
+    def speak(text, voice, **kwargs):
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            w.writeframes(bytes(16000))
+        return buf.getvalue()
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def write(self, block):
+            entered.set()
+            assert release.wait(5)
+
+        def abort(self):
+            aborted.set()
+
+    monkeypatch.setattr(runtime, "build_listener", create_listener)
+    monkeypatch.setattr(runtime, "_default_engine", lambda name: SimpleNamespace(speak=speak))
+    monkeypatch.setattr(audio_devices, "list_output_devices", lambda *a, **k: [])
+    monkeypatch.setattr(audio_devices, "load_output_device", lambda *a, **k: "")
+    monkeypatch.setattr(audio_devices, "save_output_device", lambda *a, **k: None)
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(OutputStream=lambda **kw: Stream()))
+    win = SimpleModeWindow()
+    panel = QueuePanel(None)
+    try:
+        panel.set_controller(win.controller)
+        w = _widgets(win)
+        w["platform"].setCurrentIndex(1)
+        w["video_id"].setText("test-video")
+        w["start_stop"].click()
+        assert _wait_for(connected.is_set, app)
+        assert selected == ["youtube", "test-video"]
+        listener.events.on_message(SimpleNamespace(user="viewer", message="hello"))
+        assert _wait_for(entered.is_set, app)
+        panel._sync_from_controller()
+        assert panel._current_index == 0
+        assert win.controller.pending_messages[0].platform == "youtube"
+        panel.volume_slider.setValue(39)
+        assert win.controller.volume == 0.39
+        w["start_stop"].click()
+        assert not w["start_stop"].isEnabled()
+        release.set()
+        assert _wait_for(lambda: aborted.is_set() and not win.controller.running, app)
+        assert _wait_for(lambda: w["start_stop"].isEnabled(), app)
+        panel._sync_from_controller()
+        assert not panel._messages
+        assert win.controller.played == 0
+    finally:
+        release.set()
+        win.controller.stop()
+        panel.close()
+        win.close()

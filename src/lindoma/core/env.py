@@ -1,17 +1,12 @@
-"""Minimal .env loader — no external dependencies.
-
-Reads simple assignments from a ``.env`` file into ``os.environ`` WITHOUT
-overriding already-set variables (real environment wins over the file).
-
-Search order when no explicit path is given:
-1. ``.env`` in the current working directory;
-2. ``.env`` in the repository root (the directory containing ``src/``).
-"""
+"""Resolve Twitch credentials without exporting local files to subprocesses."""
 
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
+
+from . import twitch_credentials as credential_store
 
 
 def _repo_root() -> Path:
@@ -23,21 +18,12 @@ _LOADED_KEYS: set[str] = set()
 
 
 def load_env_file(path: str | Path | None = None) -> Path | None:
-    """Load a ``.env`` file into ``os.environ``.
-
-Without an argument the path comes FROM THE RESOLVER (:func:`resolve_twitch_env`);
-the standalone cwd/.env and <repo>/.env lookup is removed. Before writing, keys
-loaded by the previous call are removed from ``os.environ`` (protection against
-sticking when the source changes). On ``missing`` nothing is loaded and no
-old values are kept. Returns the loaded path or ``None``."""
+    """Legacy explicit importer. A default call resolves only, with no export."""
     for key in _LOADED_KEYS:
         os.environ.pop(key, None)
     _LOADED_KEYS.clear()
     if path is None:
-        res = resolve_twitch_env()
-        path = res.path
-        if path is None:
-            return None
+        return resolve_twitch_env().path
     candidate = Path(path)
     if not candidate.is_file():
         return None
@@ -52,7 +38,7 @@ old values are kept. Returns the loaded path or ``None``."""
             value = value[1:-1]
         if key and key not in os.environ:
             os.environ[key] = value
-        _LOADED_KEYS.add(key)
+            _LOADED_KEYS.add(key)
     return candidate
 
 
@@ -61,19 +47,19 @@ def get_secret(name: str) -> str:
 
     Raises ``RuntimeError`` with a pointer to ``.env.example`` if missing.
     """
-    load_env_file()
     value = os.environ.get(name, "").strip()
+    if not value and name in credential_store.STORED_KEYS:
+        value = resolve_twitch_env().env.get(name, "").strip()
     if not value:
         raise RuntimeError(
-            f"{name} is not set. Copy .env.example to .env and fill it in "
-            "(see README — 'Twitch credentials')."
+            f"{name} is not configured (see README — 'Twitch credentials')."
         )
     return value
 
 
 # -- срез 1C: центральный резолвер Twitch .env -------------------------------
 
-TWITCH_KEYS = ("LINDOMA_TWITCH_CLIENT_ID", "LINDOMA_TWITCH_TOKEN")
+TWITCH_KEYS = (credential_store.CLIENT_KEY, credential_store.ACCESS_KEY)
 
 
 class ResolveResult:
@@ -90,12 +76,9 @@ class ResolveResult:
         self.env = env
 
 
-def _read_env_dict(path: Path) -> dict:
-    """Low-level file parse into a dict WITHOUT writing to os.environ."""
-    out: dict = {}
-    if not path.is_file():
-        return out
-    for raw_line in path.read_text(encoding="utf-8-sig").splitlines():
+def _parse_env(text: str) -> dict[str, str]:
+    out = {}
+    for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -109,37 +92,71 @@ def _read_env_dict(path: Path) -> dict:
     return out
 
 
+def _read_env_dict(path: Path) -> dict[str, str]:
+    """Explicit legacy import; never modifies or propagates the original file."""
+    return _parse_env(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
+
+
+def read_private_env_text(path: Path) -> str:
+    """Read an owner-owned POSIX profile, tightening old file modes first."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return ""
+    with os.fdopen(fd, encoding="utf-8-sig") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise OSError("Unsafe Twitch settings file")
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            os.fchmod(file.fileno(), 0o600)
+        return file.read()
+
+
 def _filled(env: dict) -> list[str]:
     return [k for k in TWITCH_KEYS if env.get(k, "").strip()]
 
 
 def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
-    """Pick the Twitch .env: the new file (current().env_file) or legacy.
+    """Resolve complete manual environment, then platform-specific profile storage.
 
-Normal mode: new = ~/.env, legacy = <repo>/.env; per-file, no
-key merging. Portable: new file only, legacy forbidden."""
+    Windows consults the vault only. POSIX can read a private legacy file when
+    running outside portable mode and the selected profile has no Twitch keys.
+    Credential sets never mix across sources.
+    """
     from lindoma.user_paths import current
 
+    if path is None:
+        # Only settings provided by the caller, not stale values exported from
+        # a file by load_env_file(). Never combine credential halves.
+        env = {key: os.environ[key] for key in TWITCH_KEYS
+               if key not in _LOADED_KEYS and os.environ.get(key, "").strip()}
+        if len(env) == len(TWITCH_KEYS):
+            return ResolveResult("environment", None, env[TWITCH_KEYS[0]],
+                                 env[TWITCH_KEYS[1]], (), env)
     new_path = Path(path) if path is not None else current().env_file
-    new_env = _read_env_dict(new_path)
+    if credential_store.using_windows():
+        # A Windows profile path identifies the vault target, never a secret
+        # file. The legacy file may only be read by explicit migration.
+        saved = credential_store.read_windows(new_path)
+        if saved:
+            return ResolveResult("windows_vault", new_path, saved[TWITCH_KEYS[0]],
+                                 saved[TWITCH_KEYS[1]], (), saved)
+        return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
+    new_env = _parse_env(read_private_env_text(new_path))
     filled_new = _filled(new_env)
     portable = current().portable
-
-    old_env: dict = {}
-    old_path: Path | None = None
-    if not portable:
-        legacy = _repo_root() / ".env"
-        if legacy.is_file():
-            old_path = legacy
-            old_env = _read_env_dict(legacy)
 
     if len(filled_new) == 2:
         return ResolveResult("primary", new_path,
                              new_env[TWITCH_KEYS[0]], new_env[TWITCH_KEYS[1]], (), new_env)
     if len(filled_new) == 0:
-        if old_path is not None and len(_filled(old_env)) == 2:
-            return ResolveResult("legacy", old_path,
-                                 old_env[TWITCH_KEYS[0]], old_env[TWITCH_KEYS[1]], (), old_env)
+        if path is None and not portable:
+            old_path = _repo_root() / ".env"
+            old_env = _parse_env(read_private_env_text(old_path))
+            if len(_filled(old_env)) == 2:
+                return ResolveResult("legacy", old_path,
+                                     old_env[TWITCH_KEYS[0]], old_env[TWITCH_KEYS[1]], (), old_env)
         return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
     # ровно один ключ: incomplete, без fallback и без слияния
     missing = tuple(k for k in TWITCH_KEYS if k not in filled_new)

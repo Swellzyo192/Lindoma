@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
-from typing import Optional, TYPE_CHECKING
+from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
+from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
-from lindoma.voices.model import Voice, VoiceFilter, VoiceSource, VoiceQuality, VoiceGender
+from lindoma.voices.index import load_voice_index
+from lindoma.voices.model import Voice, VoiceFilter, VoiceSource
 
 if TYPE_CHECKING:
     from lindoma.tts.edge_engine import EdgeTTSEngine
-    from lindoma.tts.piper_engine import PiperEngine
-    from lindoma.tts.kokoro_engine import KokoroEngine
 
 
 # Engines whose voices are NOT listed in the catalog / simple mode because the
@@ -44,6 +46,11 @@ class VoiceRegistry:
 
         # Engine instances (lazily created)
         self._engines: dict[str, object] = {}
+        self._edge_seed: list[Voice] | None = None
+        self._refresh_lock = threading.Lock()
+        self._refresh_started = False
+        self._refresh_done = threading.Event()
+        self._refresh_changed = False
 
         # User preferences (persisted)
         self._favorites: list[str] = []  # voice_ids
@@ -79,20 +86,27 @@ class VoiceRegistry:
 
     def _load_cache(self):
         """Load user preferences from cache file."""
-        if self._cache_file.exists():
-            import json
-            data = json.loads(self._cache_file.read_text())
-            self._favorites = data.get("favorites", [])
-            self._ratings = {k: float(v) for k, v in data.get("ratings", {}).items()}
+        data = read_settings(self._cache_file)
+        favorites = data.get("favorites")
+        if isinstance(favorites, list):
+            self._favorites = list(dict.fromkeys(v for v in favorites if isinstance(v, str) and v))
+        ratings = data.get("ratings")
+        if isinstance(ratings, dict):
+            for voice_id, value in ratings.items():
+                if not voice_id or type(value) not in (int, float, str):
+                    continue
+                try:
+                    score = float(value)
+                except (ValueError, OverflowError):
+                    continue
+                if 1 <= score <= 5:
+                    self._ratings[voice_id] = score
 
     def _save_cache(self):
-        """Save user preferences to cache file."""
-        import json
-        data = {
-            "favorites": self._favorites,
-            "ratings": {k: float(v) for k, v in self._ratings.items()},
-        }
-        self._cache_file.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+        """Publish atomically; preserve any unrelated fields in the settings file."""
+        update_settings(self._cache_file, lambda data: data.update(
+            favorites=list(self._favorites), ratings=dict(self._ratings),
+        ))
 
     @property
     def engines(self) -> dict[str, object]:
@@ -102,28 +116,67 @@ class VoiceRegistry:
             "kokoro": self._get_engine("kokoro"),
         }
 
-    @property
-    def available_sources(self) -> list[VoiceSource]:
-        """Which voice sources are available (experimental engines excluded)."""
-        sources = []
-        for name, engine in self.engines.items():
-            if name in _EXPERIMENTAL_SOURCES:
-                continue
-            if engine.list_voices():
-                sources.append(VoiceSource(name))
-        return sources
+    def _local_edge_voices(self, engine: EdgeTTSEngine) -> list[Voice]:
+        cached = engine.cached_voices()
+        if cached is not None:
+            return cached
+        if self._edge_seed is None:
+            self._edge_seed = [
+                voice
+                for entry in load_voice_index()
+                if entry.engine == "edge"
+                if (voice := engine._map_voice(
+                    {"ShortName": entry.voice_id, "Gender": entry.gender}
+                )) is not None
+            ]
+        return list(self._edge_seed)
 
-    def get_all_voices(self) -> list[Voice]:
-        """Get all voices from all non-experimental engines."""
-        voices = []
-        for name, engine in self.engines.items():
+    def _catalog_by_source(self) -> Iterator[tuple[VoiceSource, list[Voice]]]:
+        for name in ("edge", "piper", "kokoro"):
             if name in _EXPERIMENTAL_SOURCES:
                 continue
             try:
-                voices.extend(engine.list_voices())
+                engine = self._get_engine(name)
+                voices = self._local_edge_voices(engine) if name == "edge" else engine.list_voices()
             except Exception:
-                pass
-        return voices
+                # A missing optional engine/cache must not block other sources.
+                continue
+            if voices:
+                yield VoiceSource(name), voices
+
+    @property
+    def available_sources(self) -> list[VoiceSource]:
+        """Sources discoverable without a network request."""
+        return [source for source, _ in self._catalog_by_source()]
+
+    def get_all_voices(self) -> list[Voice]:
+        """Return the latest local catalog snapshot, never blocking on network."""
+        return [voice for _, voices in self._catalog_by_source() for voice in voices]
+
+    def start_edge_refresh(self) -> threading.Event:
+        """Start one best-effort refresh; the event reports terminal completion."""
+        with self._refresh_lock:
+            if self._refresh_started:
+                return self._refresh_done
+            self._refresh_started = True
+
+            def refresh() -> None:
+                try:
+                    engine = self._get_engine("edge")
+                    self._refresh_changed = bool(engine.refresh_voices())
+                except Exception:
+                    # Keep the previous snapshot, including the bundled seed.
+                    self._refresh_changed = False
+                finally:
+                    self._refresh_done.set()
+
+            threading.Thread(target=refresh, name="edge-catalog-refresh", daemon=True).start()
+            return self._refresh_done
+
+    @property
+    def edge_catalog_refreshed(self) -> bool:
+        """True only after a background refresh produced a nonempty snapshot."""
+        return self._refresh_done.is_set() and self._refresh_changed
 
     def filter_voices(self, filter_: VoiceFilter | None = None) -> list[Voice]:
         """Filter and sort the voice library."""

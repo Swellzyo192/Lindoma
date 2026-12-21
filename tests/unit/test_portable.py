@@ -21,11 +21,13 @@ from lindoma.portable import (
 
 
 class TestLindomaPaths:
-    def test_creates_all_dirs(self, tmp_path):
+    def test_creates_runtime_dirs_not_bundle_payload(self, tmp_path):
         root = tmp_path / "Lindoma-Portable"
         paths = LindomaPaths(app_root=root)
-        for d in ("vendor", "bin", "models", "cache", "config", "logs"):
+        for d in ("models", "cache", "config", "logs"):
             assert (root / d).is_dir()
+        for d in ("vendor", "bin"):
+            assert not (root / d).exists()
 
     def test_config_file_path(self, tmp_path):
         paths = LindomaPaths(app_root=tmp_path / "Vf")
@@ -36,12 +38,16 @@ class TestLindomaPaths:
         assert "manifest.json" in paths.models_manifest.name
 
     def test_portable_detection(self, tmp_path):
-        paths = LindomaPaths(app_root=tmp_path / "Lindoma-Portable")
+        paths = LindomaPaths(app_root=tmp_path / "arbitrary folder")
         assert paths.portable is True
 
-    def test_non_portable_detection(self, tmp_path):
-        paths = LindomaPaths(app_root=tmp_path / "usr" / "local" / "Lindoma")
+    def test_non_portable_detection(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        paths = LindomaPaths()
         assert paths.portable is False
+        assert paths.cache_dir == tmp_path / ".cache" / "lindoma"
+        assert paths.config_dir == tmp_path / ".config" / "lindoma"
+        assert not list(tmp_path.iterdir())
 
 
 # ─── LindomaSettings ──────────────────────────────────────────
@@ -220,11 +226,10 @@ class TestDependencyChecker:
         (root / "bin").mkdir()
         # cache/config/logs not created yet
         paths = LindomaPaths(app_root=root)
-        # LindomaPaths auto-creates all dirs, checker should see them all OK
+        paths.cache_dir.rmdir()
         checker = DependencyChecker(paths)
         results = checker.check_portable_paths()
-        for r in results:
-            assert r.status == DependencyStatus.OK
+        assert {r.name for r in results if r.status == DependencyStatus.MISSING} == {"cache"}
 
 
 # ─── ModelInfo / ModelType ─────────────────────────────────────

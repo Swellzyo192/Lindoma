@@ -236,7 +236,8 @@ class TestPreviewEndpoint:
         data = response.json()
         assert data["status"] == "preview"
         assert data["voice_id"] == "en-US-AriaNeural"
-        assert data["text"] == "Preview text"
+        assert data["text_length"] == len("Preview text")
+        assert "text" not in data
 
 
 class TestStatsEndpoint:
@@ -371,14 +372,16 @@ class TestDeckKeyEndpoints:
     """Tests for /deck/key-* endpoints."""
 
     def test_flash_key(self, client):
-        """Flash key should return ok."""
+        """Flash returns the result for a key in the configured layout."""
+        assert client.post("/deck/layout/switch", json={"layout": "mixed"}).status_code == 200
         response = client.post("/deck/flash", json={"key": 0, "times": 1})
         assert response.status_code == 200
         data = response.json()
         assert "ok" in data
 
     def test_key_label(self, client, api_server):
-        """Set key label should succeed."""
+        """Set a label on a configured key."""
+        assert client.post("/deck/layout/switch", json={"layout": "mixed"}).status_code == 200
         with patch.object(api_server.deck, 'set_key_label') as mock:
             response = client.post("/deck/key-label", json={"key": 0, "label": "Test"})
             assert response.status_code == 200

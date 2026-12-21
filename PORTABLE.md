@@ -19,53 +19,22 @@ Python 3.14 x64 в `python/`), поэтому **системный Python не �
 - **Без OBS / Stream Deck** для базового приложения — это опциональные
   интеграции.
 
-`lindoma.bat` предпочитает забандленный `python\python.exe`; на системный
-`python` из `PATH` он падает только если бандла нет. Visual C++ runtime DLL,
-которые нужны PyQt6 / onnxruntime / numpy, копируются в `python/`, поэтому
-отдельная установка VC redist не требуется.
+Системный Python не нужен. Если на чистой Windows отсутствуют DLL Microsoft
+Visual C++ для Qt/ONNX Runtime, установите [официальный Visual C++ Redistributable x64](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist).
+Сборка не копирует DLL с компьютера сборщика.
 
-## 📦 Что реально собирает build
+## 📦 Состав ZIP
 
-`python build_portable.py` создаёт `dist/Lindoma-Portable/`:
+- `lindoma.bat` и `setup_twitch.bat` запускают поставляемый Python;
+- `python/` содержит официальный CPython 3.14.11 x64;
+- `src/lindoma/` и `vendor/site-packages/` содержат приложение и зависимости;
+- `DEPENDENCIES.json` содержит версии пакетов, имя и SHA-256 каждого колеса,
+  SHA-256 lock-файла, а также версию, URL и SHA-256 интерпретатора;
+- `config/`, `models/`, `cache/` и `logs/` используются портативным профилем.
 
-```
-Lindoma-Portable/
-├── lindoma.bat            # лаунчер (ставит PYTHONPATH, запускает python -m lindoma.cli)
-├── python/                # забандленный embeddable Python 3.14 x64:
-│                          #   python.exe, python314.zip (stdlib), python314._pth,
-│                          #   C-extension .pyd файлы, VC runtime DLL
-├── src/
-│   └── lindoma/           # полный исходник приложения (копия пакета)
-├── vendor/
-│   └── site-packages/     # все pip-зависимости, установлены --no-deps --target
-├── config/
-│   └── settings.json      # портативные настройки (пути внутрь этой папки)
-├── models/
-│   └── manifest.json      # реестр моделей (голоса piper, kokoro)
-├── bin/                   # пусто — см. «CLI-бинарники» ниже
-├── cache/                 # сюда в рантайме падают скачанные модели/голоса
-└── logs/
-```
-
-Сборка тянет **core**-набор зависимостей плюс **optional**-набор
-(piper-tts, kokoro-onnx, twitchio, pytchat и их зависимости). Лишние
-скачанные колёса вычищаются перед упаковкой в zip, поэтому `vendor/` несёт
-только установленный `site-packages/`.
-
-### CLI-бинарники
-
-`build_portable.py` также пытается скачать отдельные CLI-бинарники `piper.exe`
-и `kokoro.exe` в `bin/`. На текущий момент оба URL отдают **404**, поэтому
-`bin/` остаётся пустым. Это не блокирует локальный TTS: **Python-пакеты**
-`piper-tts` и `kokoro-onnx` vendored, и движки Piper / Kokoro работают через
-них. Отдельные CLI-бинарники не нужны.
-
-### PyInstaller exe
-
-`build_portable.py` пишет PyInstaller-spec (`Lindoma.spec`), но никогда не
-запускает сам PyInstaller, поэтому **`Lindoma.exe` не собирается**.
-Поддерживаемый артефакт — это папка плюс `lindoma.bat`. Собрать exe можно
-отдельно, прогнав PyInstaller по этому spec.
+Непроверенные сторонние CLI-бинарники и модели не вкладываются в ZIP. Python
+движки Piper и Kokoro устанавливаются из lock-файла; для локального синтеза
+нужны совместимые модели. Standalone PyInstaller EXE не собирается.
 
 ## 🎭 Модели (скачиваются по требованию)
 
@@ -80,8 +49,8 @@ Lindoma-Portable/
 - **Piper: Lessac** (28 MB) — английский male
 - И другие — полный список в `models/manifest.json`
 
-Kokoro-82M помечен как **экспериментальный** движок (нет in-process инференса,
-делегирование внешнему `kokoro` CLI) и в каталог голосов не входит.
+Для загрузки модели требуется сеть. Уже установленные локальные движки могут
+использоваться без Edge, если их модели и данные находятся в этом профиле.
 
 ## 🔧 Команды
 
@@ -96,7 +65,7 @@ python -m lindoma.cli --portable
 python -m lindoma.cli --portable --gui
 
 # Запустить только сервер
-python -m lindoma.cli --portable --host 0.0.0.0 --port 9000
+python -m lindoma.cli --portable --headless --host 127.0.0.1 --port 9000
 
 # Версия
 python -m lindoma.cli --version
@@ -104,29 +73,32 @@ python -m lindoma.cli --version
 
 ## 🛠 Сборка портативной версии
 
-```bash
-# Полная сборка (core + optional пакеты)
-python build_portable.py
+На Windows x64 установите обычный (не free-threaded) CPython **3.14.11**.
+Запустите `python build_portable.py`. Сборщик проверяет SHA-256 официального
+архива CPython [по данным Python.org](https://www.python.org/downloads/release/python-31411/)
+до распаковки. Он скачивает только колёса из фиксированного PyPI-индекса с
+`--require-hashes`, затем устанавливает из локальной папки без сети. Сборка
+завершится ошибкой, если lock-файл отсутствует либо разрешённое колесо
+недоступно или не совпадает. Итог: `dist/Lindoma-Portable-v<version>.zip`.
+Устанавливать Lindoma в Python сборщика заранее не требуется. В ZIP
+включены `LICENSE` и `BUILD_INFO.json` с версией и SHA-256 дерева исходников
+приложения. Если исходники распакованы без Git-метаданных, поле commit имеет
+значение `null`; хеш исходников при этом вычисляется по фактическому содержимому.
 
-# Только папка (не писать PyInstaller spec)
-python build_portable.py --no-exe
+### Обновление lock-файла
 
-# Core + скачивание моделей
-python build_portable.py --with-models
-
-# Только core, без optional-пакетов
-python build_portable.py --core-only
-
-# Пропустить скачивание piper/kokoro CLI
-python build_portable.py --no-binaries
-
-# Пересборка с нуля
-python build_portable.py --clean
-```
-
-Сборка также вычищает `__pycache__`, `*.pyc`, `tests/` и лишние `vendor/*.whl`,
-затем сама пишет `dist/Lindoma-Portable-v<version>.zip` — это и есть релизный
-артефакт.
+1. Обновите источники в `requirements/portable-win.in`. На целевой Windows x64
+   с точной версией CPython разрешите зависимости командой
+   `uv --no-config pip compile --generate-hashes --only-binary=:all: --default-index https://pypi.org/simple requirements/portable-win.in -o candidate.lock`.
+2. В пустую папку скачайте колёса командой
+   `python -m pip download --only-binary=:all: --require-hashes --index-url https://pypi.org/simple -r candidate.lock -d wheelhouse`.
+   Проверьте происхождение зависимостей и лицензии. В проверяемый
+   `requirements/portable-win.lock` запишите точное имя, версию и SHA-256
+   выбранного колеса для каждой зависимости (включая транзитивные). Нижние
+   границы версий из `.in` не заменяют lock.
+3. Проверьте результат штатной сборкой и ZIP-гейтом на Windows. Обновляйте
+   интерпретатор отдельным изменением: версия в сборщике и CI, SHA-256 из
+   публикации Python.org, затем повторное разрешение всех зависимостей.
 
 ## 📝 Настройки
 
@@ -146,11 +118,16 @@ python build_portable.py --clean
 }
 ```
 
-**Twitch**: основной способ настройки — кнопка «Настроить Twitch» в Simple
-Mode: она запускает `scripts/setup_twitch.py --gui` в фоне, показывает
-device-code и URL в диалоге и после авторизации сама перечитывает токен из
-`.env`. CLI-скрипт (`scripts/setup_twitch.py`) остаётся для продвинутых
-пользователей и CI.
+**Twitch**: кнопка «Настроить Twitch» показывает официальный адрес активации
+и сохраняет проверенные данные в диспетчере учётных данных Windows для
+текущего пользователя и этого пути распаковки. Обычная работа не создаёт
+и не читает файл с парой токенов. Копирование или перенос папки не переносит
+вход Twitch; на другой машине, у другого пользователя или по другому пути
+выполните настройку снова. Для явного переноса из старой версии можно
+запустить `setup_twitch.bat --migrate-legacy PATH_TO_OLD_ENV`. Исходный
+файл останется без изменений; после проверки входа уберите или защитите его
+самостоятельно. Если файл уже был передан кому-либо, отзовите доступ в
+Twitch и выполните вход заново.
 
 ## 📌 Особенности портативной версии
 
@@ -183,3 +160,17 @@ http://127.0.0.1:9000/obs/status
 - PyQt6: GPL v3
 - Kokoro: Apache 2.0
 - Piper: Mozilla Public License 2.0
+### Проверка готового ZIP
+
+На Windows запустите сценарий C с версией и ожидаемой SHA-256 именно того
+архива, который будет опубликован:
+
+```powershell
+python scripts/release_gate.py --only C --version <версия> --zip <архив.zip> --sha256 <ожидаемый-хеш>
+```
+
+Гейт сравнивает хеш, распаковывает архив во временную папку с пробелами и
+кириллицей, отключает системный Python в PATH и запускает оба
+пользовательских BAT-файла. Проверяются точная версия, открытие главного окна
+и запуск команды справки Twitch без учётных данных. Реальную авторизацию
+Twitch и воспроизведение на устройстве проверяйте отдельно.
