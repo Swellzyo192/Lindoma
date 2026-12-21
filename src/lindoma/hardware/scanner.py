@@ -55,8 +55,8 @@ CALIBRATION_EDGE_VOICE = "ru-RU-SvetlanaNeural"
 #: it can keep up with a live chat; above that it falls behind and Edge wins.
 RTF_GOOD = 1.0
 
-#: Where calibration results are persisted. ЛЕНИВО: current() на вызов,
-#: импорт модуля не фиксирует путь и не создаёт каталогов.
+#: Where calibration results are persisted. LAZY: current() per call,
+#: module import does not fix the path and creates no directories.
 def calibration_path() -> Path:
     from lindoma.user_paths import current
     return current().calibration_file

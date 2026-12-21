@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Релизный гейт v0.4.0: сценарий A (portable-бандл) и B (source-режим).
+"""Release gate v0.4.0: scenario A (portable bundle) and B (source mode).
 
-Запуск:  python scripts/release_gate.py --version 0.4.0
-Логи:    "=== СЦЕНАРИЙ A/B ===" + итог "GATE: PASS" / "GATE: FAIL".
-"""
+Run:  python scripts/release_gate.py --version X --zip Y"""
 from __future__ import annotations
 
 import argparse
@@ -20,7 +18,7 @@ BUNDLE = ROOT / "dist" / "Lindoma-Portable"
 
 
 def _scale_wav_volume(wav: bytes, volume: float) -> bytes:
-    """Уменьняет громкость 16-битного PCM в WAV-буфере (без зависимостей)."""
+    """Lower the volume of 16-bit PCM in a WAV buffer (no dependencies)."""
     out = bytearray(wav)
     i = wav.find(b"data")
     if i < 0:
@@ -42,11 +40,9 @@ def _http_code(url: str) -> int:
 
 
 def _smoke(python: str, src: str, port: int) -> bool:
-    """Смоук-синтез через edge (облако): громкость 0.01, буфер в tmp.
+    """Smoke synthesis via edge (cloud): volume 0.01, buffer in tmp.
 
-    Громкость — параметр вызова, не сохраняется, поэтому «восстановить после»
-    нечего; всё равно пишем буфер и удаляем.
-    """
+Volume is a call parameter."""
     code = (
         "import asyncio, sys, tempfile, pathlib;"
         f"sys.path.insert(0, {src!r});"
@@ -70,7 +66,7 @@ def scenario_a(version: str) -> bool:
     ok = True
     py = BUNDLE / "python" / "python.exe"
     src = str(BUNDLE / "src")
-    # Изолированный PATH: только bundled python + системные каталоги.
+    # Isolated PATH: bundled python + system directories only.
     env = dict(os.environ)
     env["PATH"] = f"{BUNDLE / 'python'};C:\\Windows\\System32"
     env["PYTHONPATH"] = f"{src};{BUNDLE / 'vendor' / 'site-packages'}"
@@ -121,7 +117,7 @@ def scenario_b(version: str) -> bool:
     srv.terminate()
     srv.wait(timeout=15)
 
-    # B2: portable root + изолированный HOME — каталог и ридер видят ОДНУ модель.
+    # B2: portable root + isolated HOME — catalog and reader see ONE model.
     import tempfile
     tmp = Path(tempfile.mkdtemp())
     home = tmp / "home"
@@ -155,9 +151,8 @@ def scenario_b(version: str) -> bool:
 
 
 def scenario_c(zip_path: str) -> bool:
-    """GUI из РАСПАКОВАННОГО архива (offscreen): процесс стартует, окно
-    создано (доживает до таймаута в exec-цикле), нет ImportError /
-    DLL load failed / TypeError. Смоук edge не заменяет эту проверку."""
+    """GUI from the UNPACKED archive (offscreen): process starts, window
+is created (survives to timeout), exit 0."""
     import shutil
     import tempfile
     print("=== СЦЕНАРИЙ C: GUI из распакованного архива ===")

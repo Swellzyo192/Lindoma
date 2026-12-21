@@ -1,4 +1,4 @@
-"""Регресс commit-guard: отказ на .env* и секретах в индексе."""
+"""Commit-guard regression: refuse on .env* and secrets in the index."""
 from __future__ import annotations
 
 import subprocess

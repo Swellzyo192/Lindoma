@@ -44,8 +44,8 @@ def main() -> int:
     root = Path(args.root)
     paths = UserDataPaths(root=root, portable=True)
     apply_user_paths(paths)
-    # Служебный скрипт: явный путь к репо-.env осознанно — независимый поиск
-    # в резолвере ему не нужен (резолвер смотрит на ~/.env и портативный root).
+    # Service script: explicit path to repo-.env on purpose — the resolver's
+    # independent lookup is not needed here (resolver watches ~/.env and portable root).
     load_env_file(REPO / ".env")
     os.environ.setdefault("LINDOMA_LOG_LEVEL", "INFO")
 

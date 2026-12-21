@@ -1,4 +1,4 @@
-"""Регресс среза 1C: резолвер Twitch .env (core/env.resolve_twitch_env)."""
+"""Slice 1C regression: Twitch .env resolver (core/env.resolve_twitch_env)."""
 from __future__ import annotations
 
 from pathlib import Path

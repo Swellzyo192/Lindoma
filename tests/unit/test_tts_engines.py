@@ -531,7 +531,7 @@ class TestVoicePreview:
 
 
 class TestCachePathGuard:
-    """Low-тройка: путь модели обязан оставаться внутри кэша."""
+    """Low-trio: the model path must stay inside the cache."""
 
     def test_is_within_cache(self, tmp_path):
         from lindoma.voices.registry import is_within_cache

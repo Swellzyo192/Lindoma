@@ -1,4 +1,4 @@
-"""Регресс среза 1D: все читатели .env через резолвер."""
+"""Slice 1D regression: all .env readers go through the resolver."""
 from __future__ import annotations
 
 import re

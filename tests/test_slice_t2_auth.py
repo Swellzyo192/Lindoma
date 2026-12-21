@@ -1,5 +1,5 @@
-"""Регрессы ШАГА T2: лок вокруг refresh (один HTTP на два потока) и legacy-ветка
-без refresh/expires_at → reauth_required без вызова HTTP."""
+"""STEP T2 regressions: lock around refresh (one HTTP for two threads) and legacy branch
+without refresh."""
 import threading
 import time
 

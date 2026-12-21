@@ -1,5 +1,5 @@
-"""Жизненный цикл Twitch-токена: refresh при истечении/401, не более ОДНОЙ
-попытки на вызов. Значения токенов в логи не попадают (контракт приватности)."""
+"""Twitch token lifecycle: refresh on expiry/401, at most ONE
+attempt per call. On success both tokens are rewritten atomically."""
 from __future__ import annotations
 
 import os
@@ -27,7 +27,7 @@ class AuthResult:
 
 
 def _write_env_merge(path: Path, updates: dict[str, str]) -> None:
-    """Атомарная merge-запись: посторонние ключи и порядок строк целы."""
+    """Atomic merge write: foreign keys and line order intact."""
     existing = path.read_text(encoding="utf-8") if path.is_file() else ""
     lines = existing.splitlines()
     seen: set[str] = set()
@@ -61,7 +61,7 @@ def get_valid_token(
     validate: Callable[[str], bool] | None = None,
     now: Callable[[], float] | None = None,
 ) -> AuthResult:
-    """Валидный токен или статус reauth_required/missing. Без исключений наружу."""
+    """Valid token or reauth_required/missing status. No exceptions outward."""
     clock = now or time.time
     res = resolve_twitch_env(env_path)
     if res.source not in ("primary", "legacy") or not res.token:

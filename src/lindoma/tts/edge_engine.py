@@ -28,9 +28,9 @@ from lindoma.voices.model import (
 
 
 # Disk cache for the real Edge TTS voice catalog (offline-friendly).
-# ЛЕНИВО: каталог берётся из активного UserDataPaths (current()), а не
-# фиксируется на import-time — импорт модуля не создаёт каталогов и не
-# привязывает путь к профилю до apply_user_paths.
+# LAZY: the directory comes from the active UserDataPaths (current()), not
+# fixed at import-time — module import creates no directories and does not
+# bind the path to a profile before apply_user_paths.
 def _edge_cache_dir() -> Path:
     from lindoma.user_paths import current
     return current().edge_cache_dir

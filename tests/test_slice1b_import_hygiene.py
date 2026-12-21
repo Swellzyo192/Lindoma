@@ -1,8 +1,6 @@
-"""Срез 1B: import-time гигиена путей и порядка в cli.main.
+"""Slice 1B: import-time path hygiene and order in cli.main.
 
-Красный на родителе (до среза): пути фиксировались на import-time, поэтому
-после apply_user_paths(portable) они НЕ следовали за current().
-"""
+Red on the parent (pre-slice)."""
 from __future__ import annotations
 
 import importlib
@@ -20,7 +18,7 @@ def test_paths_follow_current_after_apply(tmp_path, monkeypatch):
     scanner = importlib.import_module("lindoma.hardware.scanner")
     assert edge._edge_cache_dir() == tmp_path / "cache"
     assert scanner.calibration_path() == tmp_path / "config" / "calibration.json"
-    # движок без override берёт каталог из current(), а не из import-time
+    # engine without override takes the directory from current(), not import-time
     assert edge.EdgeTTSEngine()._cache_root() == tmp_path / "cache"
 
 

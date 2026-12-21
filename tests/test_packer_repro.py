@@ -1,4 +1,4 @@
-"""Регрессы воспроизводимости пакера (красный на 172fd0e: битый regex RECORD)."""
+"""Packer reproducibility regressions (red at 172fd0e: broken RECORD regex)."""
 from __future__ import annotations
 
 import json

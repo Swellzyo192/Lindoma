@@ -1,4 +1,4 @@
-"""Регрессии ШАГА 0A: правило исключения пакера и старт GUI с --portable."""
+"""STEP 0A regressions: packer exclusion rule and GUI start with --portable."""
 from __future__ import annotations
 
 import os
@@ -33,8 +33,8 @@ def test_packer_keeps_package_logs_dir():
 
 
 def test_gui_portable_starts_without_typeerror():
-    """Окно должно создаться: процесс доживает до таймаута (exec-цикл),
-    а не падает с TypeError на старте."""
+    """The window must be created: the process survives to timeout (exec loop),
+not crashes with TypeError."""
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
     try:
         r = subprocess.run(

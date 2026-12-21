@@ -104,7 +104,7 @@ def test_chain_events_carry_fallback_and_engine(paths: UserDataPaths):
         assert e["fallback"] is True
 
 def test_timeout_raises_timeout_error():
-    """D4: просроченный синтез бросает Timeout (в воркере это error_type)."""
+    """D4: expired synthesis raises Timeout (error_type in the worker)."""
     import time
 
     import pytest

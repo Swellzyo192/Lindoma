@@ -1,4 +1,4 @@
-"""Low-тройка: .env читается как utf-8-sig — BOM не портит первую строку."""
+"""Low-trio: .env is read as utf-8-sig — BOM does not corrupt the first line."""
 
 import os
 

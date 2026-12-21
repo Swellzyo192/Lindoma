@@ -236,7 +236,7 @@ class TestVoicePickerSelection:
 
 
 class TestPreviewQThread:
-    """M5: превью голоса в QThread — GUI-поток не блокируется на медленной сети."""
+    """M5: voice preview in QThread — the GUI thread is not blocked on a slow network."""
 
     def test_preview_does_not_block_gui_thread(self, mock_registry):
         import time
@@ -255,7 +255,7 @@ class TestPreviewQThread:
         mock_registry.get_engine.return_value = slow_engine
         picker = VoicePicker(mock_registry)
         picker._current_voice_id = "v1"
-        # Ключ engines — сам enum-источник (см. voice_picker._play_preview).
+        # engines key is the enum source itself (see voice_picker._play_preview).
         from lindoma.voices.model import VoiceSource
 
         mock_registry.engines = {VoiceSource.EDGE: slow_engine}
@@ -263,7 +263,7 @@ class TestPreviewQThread:
         t0 = time.perf_counter()
         picker._play_preview()
         elapsed = time.perf_counter() - t0
-        # GUI-поток вернулся мгновенно, не дожидаясь синтеза.
+        # GUI flow returned instantly, without waiting for synthesis.
         assert elapsed < 0.1, f"GUI-поток заблокирован на {elapsed:.2f}s"
         assert not picker.preview_btn.isEnabled(), "кнопка не задизейблена"
 

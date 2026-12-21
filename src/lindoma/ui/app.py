@@ -275,8 +275,8 @@ class LindomaApp(QMainWindow):
         # Create settings dialog
         from lindoma.portable import LindomaPaths
         if self.paths:
-            # self.paths уже LindomaPaths (инъекция из cli --portable);
-            # передаём корень, а не объект, иначе Path() падает с TypeError.
+            # self.paths is already LindomaPaths (injected from cli --portable);
+            # pass the root, not the object, else Path() fails with TypeError.
             self._paths = LindomaPaths(app_root=self.paths.app_root)
         else:
             self._paths = LindomaPaths()

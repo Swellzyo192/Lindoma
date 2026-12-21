@@ -1,7 +1,6 @@
-"""Срез 1E: setup_twitch --env-file, merge-запись, атомарность, bat, QProcess.
+"""Slice 1E: setup_twitch --env-file, merge write, atomicity, bat, QProcess.
 
-Тесты пишут только в tmp_path; реальные секреты в репо не попадают.
-"""
+Tests write to a tmp dir."""
 from __future__ import annotations
 
 import importlib.util
@@ -30,7 +29,7 @@ def test_env_file_arg_writes_there_and_resolver_reads_it(tmp_path, monkeypatch):
     (target).write_text("FOO=bar\n", encoding="utf-8")
     from lindoma.core.env import ResolveResult
     import lindoma.core.env as ce
-    # эмулируем успешный device-flow: пишем через ту же функцию записи
+    # emulate a successful device-flow: write through the same write function
     st.write_env_atomic(
         target, "FOO=bar\n",
         {"LINDOMA_TWITCH_CLIENT_ID": "cid", "LINDOMA_TWITCH_TOKEN": "tok"},
@@ -91,8 +90,8 @@ def build_dir_tmp(tmp_path):
 
 def test_guard_lowercase_key_env_file_rejected_by_name():
     cs = _load("cs1e", "scripts/check_staged.py")
-    # .env с ключом в нижнем регистре отклоняется по ИМЕНИ файла
+    # .env with a lowercase key is rejected by FILE NAME
     import subprocess
-    # эмулируем: файл в индексе
+    # emulate: file in the index
     assert cs.SECRET_RE.search("token=abc") is None  # нижний регистр не секрет по регекспу
     assert cs.SECRET_RE.search("TOKEN=abc") is not None

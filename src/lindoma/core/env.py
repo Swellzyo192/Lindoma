@@ -25,12 +25,11 @@ _LOADED_KEYS: set[str] = set()
 def load_env_file(path: str | Path | None = None) -> Path | None:
     """Load a ``.env`` file into ``os.environ``.
 
-    Без аргумента путь берётся ИЗ РЕЗОЛВЕРА (:func:`resolve_twitch_env`);
-    самостоятельный поиск cwd/.env и <repo>/.env убран. Перед записью ключи,
-    загруженные предыдущим вызовом, удаляются из ``os.environ`` (защита от
-    застревания при смене источника). При ``missing`` не грузит ничего и не
-    оставляет старых значений. Returns the loaded path or ``None``.
-    """
+Without an argument the path comes FROM THE RESOLVER (:func:`resolve_twitch_env`);
+the standalone cwd/.env and <repo>/.env lookup is removed. Before writing, keys
+loaded by the previous call are removed from ``os.environ`` (protection against
+sticking when the source changes). On ``missing`` nothing is loaded and no
+old values are kept. Returns the loaded path or ``None``."""
     for key in _LOADED_KEYS:
         os.environ.pop(key, None)
     _LOADED_KEYS.clear()
@@ -78,7 +77,7 @@ TWITCH_KEYS = ("LINDOMA_TWITCH_CLIENT_ID", "LINDOMA_TWITCH_TOKEN")
 
 
 class ResolveResult:
-    """Итог выбора Twitch .env: источник, файл, значения, пробелы, полный dict."""
+    """Result of the Twitch .env choice: source, file, values, gaps, full dict."""
 
     __slots__ = ("source", "path", "client_id", "token", "missing_keys", "env")
 
@@ -92,7 +91,7 @@ class ResolveResult:
 
 
 def _read_env_dict(path: Path) -> dict:
-    """Низкоуровневый разбор файла в dict БЕЗ записи в os.environ."""
+    """Low-level file parse into a dict WITHOUT writing to os.environ."""
     out: dict = {}
     if not path.is_file():
         return out
@@ -115,11 +114,10 @@ def _filled(env: dict) -> list[str]:
 
 
 def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
-    """Выбрать Twitch .env: новый файл (current().env_file) либо legacy.
+    """Pick the Twitch .env: the new file (current().env_file) or legacy.
 
-    Обычный режим: новый = ~/.env, legacy = <repo>/.env; пер-файл, без
-    слияния ключей. Портативный: только новый файл, legacy запрещён.
-    """
+Normal mode: new = ~/.env, legacy = <repo>/.env; per-file, no
+key merging. Portable: new file only, legacy forbidden."""
     from lindoma.user_paths import current
 
     new_path = Path(path) if path is not None else current().env_file

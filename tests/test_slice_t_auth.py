@@ -1,5 +1,5 @@
-"""Регрессы жизненного цикла Twitch-токена (ШАГ T): refresh, ротация, reauth,
-одна попытка на вызов, путь portable, приватность логов."""
+"""Twitch token lifecycle regressions (STEP T): refresh, rotation, reauth,
+one attempt per call."""
 import logging
 
 from lindoma.core.twitch_auth import get_valid_token

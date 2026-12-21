@@ -286,7 +286,7 @@ def test_roundtrip_settings(tmp_path):
     assert loaded == original
 
 class TestSynthesisTimeoutSetting:
-    """D4: synthesis_timeout_s — ключ в settings.json, дефолт 10 с."""
+    """D4: synthesis_timeout_s — key in settings.json, default 10 s."""
 
     def test_default_is_10(self, monkeypatch, tmp_path):
         from pathlib import Path

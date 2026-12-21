@@ -1,9 +1,6 @@
-"""ч.3 п.10 — reconnect-ветка: разрыв в середине стрима виден в логе.
+"""part 3 item 10 — reconnect branch: mid-stream disconnect visible in the log.
 
-В ч.2 ветка не была проверена: падение соединения в середине стрима не писало
-``reconnect_attempt``, поэтому «восстановление» было невозможно подтвердить по
-логу. Здесь фейковый обрыв и проверка события с reason и backoff.
-"""
+In part 2 the branch was not covered."""
 
 from __future__ import annotations
 
@@ -60,7 +57,7 @@ async def test_midstream_drop_emits_reconnect_attempt() -> None:
     assert listener.connects >= 2, "после обрыва не было переподключения"
 
 def test_queue_full_drop_is_logged() -> None:
-    """D1: переполнение очереди пишет message_dropped(reason=queue_full)."""
+    """D1: queue overflow writes message_dropped(reason=queue_full)."""
     import asyncio
 
     from lindoma.core.runtime import SimpleModeController

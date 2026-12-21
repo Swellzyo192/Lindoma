@@ -1,4 +1,4 @@
-"""Срез 1A: активный UserDataPaths (_CURRENT) виден движкам; хук смоука выключен по умолчанию."""
+"""Slice 1A: active UserDataPaths (_CURRENT) visible to engines; smoke hook off by default."""
 from __future__ import annotations
 
 import subprocess
@@ -71,7 +71,7 @@ def test_profile_mode_standard_paths(tmp_path, monkeypatch):
 
 
 def test_smoke_hook_off_by_default():
-    """Без LINDOMA_GUI_SMOKE GUI не печатает маркер и не завершается само."""
+    """Without LINDOMA_GUI_SMOKE the GUI prints no marker and does not exit by itself."""
     env = {k: v for k, v in __import__("os").environ.items() if k != "LINDOMA_GUI_SMOKE"}
     env["QT_QPA_PLATFORM"] = "offscreen"
     try:

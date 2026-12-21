@@ -76,7 +76,7 @@ TWITCH_SETUP_SCRIPT = _REPO_ROOT / "scripts" / "setup_twitch.py"
 
 
 def twitch_status_text(res) -> str:
-    """Статус Twitch по результату резолвера (срез 1D)."""
+    """Twitch status from the resolver result (slice 1D)."""
     if res.source in ("primary", "legacy"):
         return "подключено"
     if res.source == "incomplete":
@@ -85,7 +85,7 @@ def twitch_status_text(res) -> str:
 
 
 def twitch_reauth_needed(res) -> bool:
-    """Токен есть, но expires_at в прошлом — нужна повторная авторизация."""
+    """Token present but expires_at in the past — re-auth needed."""
     if res.source not in ("primary", "legacy"):
         return False
     try:
@@ -472,13 +472,13 @@ class SimpleModeWindow(QMainWindow):
             self._twitch_dialog.show_error(msg)
 
     def _reload_twitch_token(self) -> str | None:
-        """Токен изрезолвера (тот же файл, что выбрал резолвер); не из os.environ."""
+        """Token from the resolver (same file the resolver chose); not from os.environ."""
         from lindoma.core.env import resolve_twitch_env
 
         return resolve_twitch_env().token
 
     def _refresh_twitch_status(self) -> None:
-        """Статус-строка: подключено / неполный / не настроен / reauth."""
+        """Status line: connected / incomplete / not set up / reauth."""
         from lindoma.core.env import resolve_twitch_env
 
         res = resolve_twitch_env()

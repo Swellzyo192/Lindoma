@@ -191,7 +191,7 @@ def test_empty_log(tmp_path: Path):
     assert report["memory"]["leak_suspected"] is False
 
 
-# --- ч.3: D1 строка дропов и бухгалтерия ---------------------------------------
+# --- part 3: D1 drop line and accounting ------------------------------------
 
 
 def test_drops_and_accounting_in_report(tmp_path: Path):

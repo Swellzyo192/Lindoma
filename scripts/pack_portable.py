@@ -1,13 +1,7 @@
 #!/usr/bin/env python3
-"""Детерминированная упаковка портативного бандла в zip.
+"""Deterministic packing of the portable bundle into a zip.
 
-Фиксированные mtime, отсортированные имена и фиксированный уровень сжатия
-дают воспроизводимый SHA256: пересборка бандла из того же тега в том же
-окружении + этот пакер = тот же хэш. BUILD_INFO.json внутри архива связывает
-артефакт с коммитом сборки (без timestamp — иначе хэш поплывёт).
-
-Использование: python scripts/pack_portable.py [dist/Lindoma-Portable] [out.zip]
-"""
+Fixed mtime, sorted entries, fixed compression; BUILD_INFO.json with the commit."""
 from __future__ import annotations
 
 import json
@@ -18,24 +12,24 @@ import sys
 import zipfile
 
 FIXED_MTIME = (1980, 1, 1, 0, 0, 0)
-# Runtime-артефакты, не входящие в артефакт релиза: pyc вшивает mtime источника,
-# cache/logs меняются между сборками — без их исключения zip не воспроизводим.
-# pip console-script exe — это zip с mtime установки внутри, а RECORD хэширует их:
-# оба плывут между сборками, поэтому тоже исключаем (вход бандла — lindoma.bat).
+# Runtime artifacts not part of the release artifact: pyc embeds source mtime,
+# cache/logs change between builds — without excluding them the zip is not reproducible.
+# pip console-script exe is a zip with install mtime inside, and RECORD hashes them:
+# both drift between builds, so exclude them too (bundle entry is lindoma.bat).
 
 
 def _skip(p: pathlib.Path) -> bool:
     parts = p.parts
-    # __pycache__ вшита mtime источника — везде.
+    # __pycache__ embeds source mtime — everywhere.
     if "__pycache__" in parts:
         return True
-    # Рантайм-каталоги бандла лежат в КОРНЕ; каталоги с именем logs/cache
-    # внутри пакетов (opentelemetry/logs и т.п.) трогать нельзя.
+    # Bundle runtime directories sit at the ROOT; directories named logs/cache
+    # inside packages (opentelemetry/logs etc.) must not be touched.
     if parts and parts[0] in ("cache", "logs"):
         return True
-    # Исключаем ТОЛЬКО каталог console-скриптов верхнего уровня
-    # (…/site-packages/bin/*.exe — pip-заглушки с mtime установки внутри).
-    # Qt6/bin и прочие bin внутри пакетов ОБЯЗАНЫ оставаться в архиве.
+    # Exclude ONLY the top-level console-script directory
+    # (…/site-packages/bin/*.exe — pip stubs with install mtime inside).
+    # Qt6/bin and other bin inside packages MUST stay in the archive.
     if "site-packages" in parts:
         i = parts.index("site-packages")
         if i + 1 < len(parts) and parts[i + 1] == "bin":
@@ -44,9 +38,8 @@ def _skip(p: pathlib.Path) -> bool:
 
 
 def _clean_record(data: bytes) -> bytes:
-    """RECORD держит хэши поставленных файлов; строки про консольные скрипты
-    (site-packages/bin/*.exe) описывают НЕпоставляемые файлы — вычищаем их,
-    чтобы RECORD оставался честным и не хэшировал то, чего в архиве нет."""
+    """RECORD keeps hashes of shipped files; lines about console scripts
+(site-packages/bin/*) are removed because those exes are not shipped."""
     keep = [l for l in data.decode("utf-8", "replace").splitlines()
             if not re.match(r"\.\./\.\./bin/[^,]+\.exe,", l.strip())]
     return ("\n".join(keep) + "\n").encode("utf-8")
@@ -66,7 +59,7 @@ def pack(root: pathlib.Path, out: pathlib.Path) -> None:
 
 
 def write_build_info(root: Path) -> None:
-    """BUILD_INFO.json в корне бандла: commit сборки + версия (без timestamp)."""
+    """BUILD_INFO.json at the bundle root: build commit + version (no timestamp)."""
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root.parents[1],
                             capture_output=True, text=True).stdout.strip()
     pyproject = (root.parents[1] / "pyproject.toml").read_text(encoding="utf-8")

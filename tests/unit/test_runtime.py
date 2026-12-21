@@ -1271,13 +1271,13 @@ class TestSynthesisDeadline:
         assert wait_for(lambda: len(played) >= 1)
         controller.stop()
         assert controller.error is None, "воркер умер на таймауте"
-        # Edge прошёл дедлайн → синтез ушёл на fallback Piper.
+        # Edge passed the deadline → synthesis went to Piper fallback.
         assert slow.speak_attempts == [("длинное", EDGE_VOICE)]
         assert piper.speak_calls == [("длинное", FALLBACK_VOICE)]
 
     def test_piper_timeout_skips_message_and_worker_survives(self):
-        # Без fallback движка таймаут = synthesis_failed (error_type=Timeout),
-        # сообщение пропускается, воркер жив, счётчик Г4 инкрементируется.
+        # Without a fallback engine the timeout = synthesis_failed (error_type=Timeout),
+        # message skipped, worker alive, G4 counter incremented.
         slow = _SlowThenFastEngine(1.5)
         controller, played, statuses = make_controller(
             engines={"piper": slow, "edge": FakeEngine()},
@@ -1290,7 +1290,7 @@ class TestSynthesisDeadline:
         assert wait_for(lambda: controller._consecutive_failures == 1)
         assert controller.error is None, "воркер умер на таймауте"
         assert any("Синтез не удался" in t for t, _ in statuses)
-        # Skip+continue: следующее сообщение синтезируется и сбрасывает счётчик.
+        # Skip+continue: the next message is synthesized and resets the counter.
         listener.push("u", "короткое")
         assert wait_for(lambda: len(played) >= 1)
         assert controller._consecutive_failures == 0
@@ -1303,7 +1303,7 @@ class TestSynthesisDeadline:
 
 @pytest.mark.asyncio
 async def test_youtube_stops_after_3_attempts() -> None:
-    """M2: завершённый стрим / битый ID — стоп после 3 попыток, не вечно."""
+    """M2: finished stream / broken ID — stop after 3 attempts, not forever."""
 
     class _BadListener:
         def __init__(self) -> None:

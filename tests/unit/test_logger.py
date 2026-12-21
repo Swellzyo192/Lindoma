@@ -370,7 +370,7 @@ def test_reset_logging_drops_the_cached_logger(paths: UserDataPaths):
     assert len(read_lines(paths)) == 2
 
 
-# --- ч.3: D1/D2/R1 наблюдение -------------------------------------------------
+# --- part 3: D1/D2/R1 observation --------------------------------------------
 
 
 def test_synthesis_failed_carries_detail(paths: UserDataPaths):

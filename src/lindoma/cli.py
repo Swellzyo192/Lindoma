@@ -91,7 +91,7 @@ def launch_gui(paths, user_paths=None):
     window = LindomaApp(paths=paths, user_paths=user_paths)
     window.show()
     if os.environ.get("LINDOMA_GUI_SMOKE"):
-        # Смоук-хук гейта: маркер + авто-выход, по умолчанию no-op.
+        # Gate smoke-hook: marker + auto-exit, no-op by default.
         from PyQt6.QtCore import QTimer
         print(f"GUI_READY window={type(window).__name__} visible={window.isVisible()}", flush=True)
         QTimer.singleShot(1500, app.quit)

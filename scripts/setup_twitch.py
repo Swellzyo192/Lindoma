@@ -48,14 +48,14 @@ SCOPES = ["user:read:chat"]
 
 
 def default_env_path() -> Path:
-    """Куда писать без --env-file: путь из резолвера/текущих путей, лениво."""
+    """Where to write without --env-file: path from resolver/current paths, lazy."""
     from lindoma.core.env import resolve_twitch_env
     from lindoma.user_paths import current
     return resolve_twitch_env().path or current().env_file
 
 
 def write_env_atomic(path: Path, existing: str, updates: dict[str, str], *, confirm) -> tuple[list[str], list[str]]:
-    """MERGE-запись атомарно: .part → replace. При ошибке исходник цел, .part удалён."""
+    """MERGE write atomically: .part -> replace. On error the source is intact, .part removed."""
     new_text, replaced, kept = merge_env_text(existing, updates, confirm=confirm)
     part = path.with_name(path.name + ".part")
     try:

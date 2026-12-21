@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Commit-guard: отказ, если в индексе есть .env* или секреты.
+"""Commit-guard: refuse when .env* or secrets are in the index.
 
-Использование: scripts/check_staged.py  (вызывается pre-commit hook'ом).
-Exit 1 = в индексе запрещённые файлы/значения.
-"""
+Usage: scripts/check_staged.py (pre-commit hook)."""
 from __future__ import annotations
 
 import re
