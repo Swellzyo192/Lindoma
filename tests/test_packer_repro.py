@@ -47,7 +47,7 @@ def test_zip_entries_fixed_date_and_sorted(tmp_path):
 
 def test_build_info_commit_matches_head(tmp_path):
     repo = tmp_path / "repo"
-    bundle = repo / "bundle"
+    bundle = repo / "dist" / "Lindoma-Portable"
     bundle.mkdir(parents=True)
     (repo / "pyproject.toml").write_text('version = "0.4.2"\n', encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
