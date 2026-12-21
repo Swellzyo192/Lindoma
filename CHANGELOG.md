@@ -10,6 +10,12 @@ All notable changes to this project are documented here. The format follows
   (JSON-lines), диалог device-code + URL, «Открыть браузер», токен из `.env`.
 - **Фикс браузера**: при `openUrl → False` показывается URL вручную вместо молчания.
 - Security hardening (Г1–Г6) унаследован из v0.3.1; bundled Python 3.14.9.
+- **Перерелиз после отзыва**: некорректный артефакт v0.4.1 отозван; версии
+  синхронны (`94c95e2`); сборка только `--clean --no-exe` с `.env`-гейтом;
+  гейт A+B PASS; детерминированный пакер `scripts/pack_portable.py` — две
+  чистые пересборки дают один SHA. Артефакт: SHA-256
+  `699bdf52103b362196956988aee9e312b0276d95f790c29c6bac8caaf3e3252d`,
+  132 169 518 байт; `.env` внутри нет; без `Lindoma.exe`.
 - Full suite: **1412 passed, 5 skipped**.
 
 ## [0.4.0] - 2026-12-20

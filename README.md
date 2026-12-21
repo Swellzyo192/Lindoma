@@ -14,8 +14,10 @@ automatic Piper fallback when the network drops).
 ## Latest Release
 
 **v0.4.1** (2026-12-20) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.4.1):
-GUI-кнопка «Настроить Twitch» в Simple Mode, фикс открытия браузера,
-bundled Python 3.14.9. SHA256 архива: `55a7447e331d990b6e6db2ab45fe929d278b86e3e661fe4f3126052b3be56d10`.
+GUI-кнопка «Настроить Twitch» в Simple Mode, фикс открытия браузера, перерелиз
+после отзыва некорректного артефакта (версии синхронны, чистая сборка, гейт A+B,
+воспроизводимый zip). SHA256 архива: `699bdf52103b362196956988aee9e312b0276d95f790c29c6bac8caaf3e3252d`,
+размер 132 169 518 байт.
 
 ## Download
 
