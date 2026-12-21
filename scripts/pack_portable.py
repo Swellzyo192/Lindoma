@@ -21,11 +21,22 @@ SKIP_PARTS = {"__pycache__", "cache", "logs"}
 
 
 def _skip(p: pathlib.Path) -> bool:
-    if SKIP_PARTS & set(p.parts):
+    parts = p.parts
+    # __pycache__ вшита mtime источника — везде.
+    if "__pycache__" in parts:
         return True
-    if p.name == "RECORD":
+    # Рантайм-каталоги бандла лежат в КОРНЕ; каталоги с именем logs/cache
+    # внутри пакетов (opentelemetry/logs и т.п.) трогать нельзя.
+    if parts and parts[0] in ("cache", "logs"):
         return True
-    return "site-packages" in p.parts and "bin" in p.parts
+    # Исключаем ТОЛЬКО каталог console-скриптов верхнего уровня
+    # (…/site-packages/bin/*.exe — pip-заглушки с mtime установки внутри).
+    # Qt6/bin и прочие bin внутри пакетов ОБЯЗАНЫ оставаться в архиве.
+    if "site-packages" in parts:
+        i = parts.index("site-packages")
+        if i + 1 < len(parts) and parts[i + 1] == "bin":
+            return True
+    return False
 
 
 def pack(root: pathlib.Path, out: pathlib.Path) -> None:

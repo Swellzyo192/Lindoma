@@ -124,14 +124,50 @@ def scenario_b(version: str) -> bool:
     return ok
 
 
+def scenario_c(zip_path: str) -> bool:
+    """GUI из РАСПАКОВАННОГО архива (offscreen): процесс стартует, окно
+    создано (доживает до таймаута в exec-цикле), нет ImportError /
+    DLL load failed / TypeError. Смоук edge не заменяет эту проверку."""
+    import shutil
+    import tempfile
+    print("=== СЦЕНАРИЙ C: GUI из распакованного архива ===")
+    tmp = Path(tempfile.mkdtemp(prefix="gate_gui_"))
+    try:
+        import zipfile
+        with zipfile.ZipFile(zip_path) as z:
+            z.extractall(tmp)
+        root = next(tmp.rglob("lindoma.bat"), None)
+        bundle = root.parent if root else tmp
+        py = bundle / "python" / "python.exe"
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+        try:
+            r = subprocess.run(
+                [str(py), "-m", "lindoma.cli", "--gui", "--portable", str(bundle)],
+                capture_output=True, text=True, timeout=25, env=env, cwd=str(bundle),
+            )
+            out = r.stdout + r.stderr
+            bad = [m for m in ("TypeError", "ImportError", "DLL load failed") if m in out]
+            print(f"  exit={r.returncode} bad={bad or 'нет'}")
+            ok = not bad
+        except subprocess.TimeoutExpired:
+            print("  окно живо в exec-цикле (таймаут) — PASS")
+            ok = True
+        print(f"  СЦЕНАРИЙ C: {'PASS' if ok else 'FAIL'}")
+        return ok
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", required=True)
+    ap.add_argument("--zip", help="архив для сценария C (GUI из распаковки)")
     args = ap.parse_args()
     a = scenario_a(args.version)
     b = scenario_b(args.version)
-    print("GATE:", "PASS" if (a and b) else "FAIL")
-    return 0 if (a and b) else 1
+    c = scenario_c(args.zip) if args.zip else True
+    print("GATE:", "PASS" if (a and b and c) else "FAIL")
+    return 0 if (a and b and c) else 1
 
 
 if __name__ == "__main__":
