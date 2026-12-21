@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +14,7 @@ from .env import resolve_twitch_env
 KEY_REFRESH = "LINDOMA_TWITCH_REFRESH_TOKEN"
 KEY_EXPIRES = "LINDOMA_TWITCH_EXPIRES_AT"
 TOKEN_URL = "https://id.twitch.tv/oauth2/token"
+_LOCK = threading.Lock()
 
 
 @dataclass
@@ -80,22 +82,30 @@ def get_valid_token(
         return AuthResult(True, token=token, client_id=res.client_id)
     if not refresh or post is None:
         return AuthResult(False, status="reauth_required", error="refresh не возможен")
-    try:
-        resp = post({
-            "grant_type": "refresh_token",
-            "refresh_token": refresh,
-            "client_id": res.client_id,
+    with _LOCK:
+        res2 = resolve_twitch_env(env_path)
+        try:
+            exp2 = float(res2.env.get(KEY_EXPIRES) or 0)
+        except ValueError:
+            exp2 = 0.0
+        if not (exp2 and clock() >= exp2):
+            return AuthResult(True, token=res2.token, client_id=res2.client_id)
+        try:
+            resp = post({
+                "grant_type": "refresh_token",
+                "refresh_token": (res2.env.get(KEY_REFRESH) or "").strip(),
+                "client_id": res2.client_id,
+            })
+        except Exception as exc:  # noqa: BLE001 — статус вместо исключения
+            return AuthResult(False, status="reauth_required", error=str(exc))
+        new_access = resp.get("access_token")
+        new_refresh = resp.get("refresh_token") or refresh
+        if not new_access:
+            return AuthResult(False, status="reauth_required", error="нет access_token")
+        expires_in = float(resp.get("expires_in") or 3600)
+        _write_env_merge(res2.path, {
+            "LINDOMA_TWITCH_TOKEN": new_access,
+            KEY_REFRESH: new_refresh,
+            KEY_EXPIRES: str(int(clock() + expires_in)),
         })
-    except Exception as exc:  # noqa: BLE001 — статус вместо исключения
-        return AuthResult(False, status="reauth_required", error=str(exc))
-    new_access = resp.get("access_token")
-    new_refresh = resp.get("refresh_token") or refresh
-    if not new_access:
-        return AuthResult(False, status="reauth_required", error="нет access_token")
-    expires_in = float(resp.get("expires_in") or 3600)
-    _write_env_merge(res.path, {
-        "LINDOMA_TWITCH_TOKEN": new_access,
-        KEY_REFRESH: new_refresh,
-        KEY_EXPIRES: str(int(clock() + expires_in)),
-    })
-    return AuthResult(True, token=new_access, client_id=res.client_id)
+    return AuthResult(True, token=new_access, client_id=res2.client_id)
