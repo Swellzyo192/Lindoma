@@ -60,6 +60,85 @@ def get_secret(name: str) -> str:
     if not value:
         raise RuntimeError(
             f"{name} is not set. Copy .env.example to .env and fill it in "
-            f"(see README — 'Twitch credentials')."
+            "(see README — 'Twitch credentials')."
         )
     return value
+
+
+# -- срез 1C: центральный резолвер Twitch .env -------------------------------
+
+TWITCH_KEYS = ("LINDOMA_TWITCH_CLIENT_ID", "LINDOMA_TWITCH_TOKEN")
+
+
+class ResolveResult:
+    """Итог выбора Twitch .env: источник, файл, значения, пробелы, полный dict."""
+
+    __slots__ = ("source", "path", "client_id", "token", "missing_keys", "env")
+
+    def __init__(self, source, path, client_id, token, missing_keys, env):
+        self.source = source
+        self.path = path
+        self.client_id = client_id
+        self.token = token
+        self.missing_keys = tuple(missing_keys)
+        self.env = env
+
+
+def _read_env_dict(path: Path) -> dict:
+    """Низкоуровневый разбор файла в dict БЕЗ записи в os.environ."""
+    out: dict = {}
+    if not path.is_file():
+        return out
+    for raw_line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key:
+            out[key] = value
+    return out
+
+
+def _filled(env: dict) -> list[str]:
+    return [k for k in TWITCH_KEYS if env.get(k, "").strip()]
+
+
+def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
+    """Выбрать Twitch .env: новый файл (current().env_file) либо legacy.
+
+    Обычный режим: новый = ~/.env, legacy = <repo>/.env; пер-файл, без
+    слияния ключей. Портативный: только новый файл, legacy запрещён.
+    """
+    from lindoma.user_paths import current
+
+    new_path = Path(path) if path is not None else current().env_file
+    new_env = _read_env_dict(new_path)
+    filled_new = _filled(new_env)
+    portable = current().portable
+
+    old_env: dict = {}
+    old_path: Path | None = None
+    if not portable:
+        legacy = _repo_root() / ".env"
+        if legacy.is_file():
+            old_path = legacy
+            old_env = _read_env_dict(legacy)
+
+    if len(filled_new) == 2:
+        return ResolveResult("primary", new_path,
+                             new_env[TWITCH_KEYS[0]], new_env[TWITCH_KEYS[1]], (), new_env)
+    if len(filled_new) == 0:
+        if old_path is not None and len(_filled(old_env)) == 2:
+            return ResolveResult("legacy", old_path,
+                                 old_env[TWITCH_KEYS[0]], old_env[TWITCH_KEYS[1]], (), old_env)
+        return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
+    # ровно один ключ: incomplete, без fallback и без слияния
+    missing = tuple(k for k in TWITCH_KEYS if k not in filled_new)
+    return ResolveResult("incomplete", new_path,
+                         new_env.get(TWITCH_KEYS[0]) or None,
+                         new_env.get(TWITCH_KEYS[1]) or None,
+                         missing, new_env)
