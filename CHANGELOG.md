@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-21
+
+- **Исправлен запуск portable GUI**: `TypeError … not 'LindomaPaths'` в
+  `app.py:278` — теперь `LindomaPaths(app_root=self.paths.app_root)`.
+- **Исправлены овер-скипы пакера**: `PyQt6/Qt6/bin` (116 записей, 155 996 560
+  байт raw) и `opentelemetry/logs` больше не вырезаются; `cache`/`logs`
+  исключаются только в корне бандла; RECORD сохранён, строки про
+  непоставляемые `site-packages/bin/*.exe` вычищены.
+- **Unified cache движков через `current()`**: каталог и чат-ридер видят одни
+  и те же модели (`user_paths._CURRENT`, apply — last wins).
+- **Гейт**: сценарий B (каталог↔ридер, изолированный HOME, ноль новых записей
+  в профиле) и сценарий C (GUI_READY, exit 0 из распакованного zip);
+  дефолт гейта = все три сценария.
+- **Воспроизводимость**: фиксированные mtime/сортировка/сжатие, BUILD_INFO.json
+  с commit SHA сборки.
+- **НЕ готово**: .env-цепочка (срезы 1C–1E), refresh-токен Twitch, SHA моделей,
+  lockfile зависимостей.
+
 ## [0.4.1] - 2026-12-20
 
 - **GUI-кнопка «Настроить Twitch»** в Simple Mode: `setup_twitch.py --gui`
