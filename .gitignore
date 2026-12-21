@@ -64,3 +64,9 @@ _write_test*.py
 mw_results*.txt
 _test_output*.txt
 README-new*.md
+.env.bak
+.env.live
+body0*.txt
+new0*.txt
+warn.txt
+cache/
