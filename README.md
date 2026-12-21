@@ -13,7 +13,7 @@ automatic Piper fallback when the network drops).
 
 ## Latest Release
 
-**v0.4.3** (2026-12-21) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.4.3):
+**v0.5.0** (2026-12-21) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.0):
 .env-цепочка через резолвер (primary/legacy/missing/incomplete), setup_twitch
 --env-file + атомарная merge-запись, статусы GUI по source. SHA256 архива:
 `8816f16ac10a86dc163955eb90548d5a1f16cbad351fd0adf40566f0895fad51`, размер
@@ -24,8 +24,8 @@ automatic Piper fallback when the network drops).
 ## Download
 
 Портативная сборка (bundled Python, без установки):
-[Lindoma-Portable-v0.4.3.zip — release v0.4.3](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.4.3).
-Текущая версия: **0.4.3**. Системные требования: Windows 10/11 x64,
+[Lindoma-Portable-v0.5.0.zip — release v0.5.0](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.0).
+Текущая версия: **0.5.0**. Системные требования: Windows 10/11 x64,
 интернет для Edge-движка; Piper/Kokoro работают офлайн.
 
 ## About the name

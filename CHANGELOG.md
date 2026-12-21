@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-21
+
+- refresh-токен Twitch: автопродление с ротацией (сохраняется НОВЫЙ
+  refresh), статус reauth_required при неудаче, потокобезопасный одиночный
+  refresh (лок + double-check).
+- setup_twitch пишет три ключа (token/refresh/expires_at) атомарным merge.
+- Миграция: legacy .env только с токеном при истечении даёт reauth_required
+  и понятный статус в GUI (кнопка настройки), без падений.
+- НЕ готово теперь ТОЛЬКО: SHA моделей, lockfile зависимостей
+  (+ bat-пробелы исполнительным тестом — в backlog).
+
 ## [0.4.3] - 2026-12-21
 
 - .env-цепочка: резолвер с контрактом (primary/legacy/missing/incomplete,
