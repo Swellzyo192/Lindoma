@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] - 2026-12-21
+
+- .env-цепочка: резолвер с контрактом (primary/legacy/missing/incomplete,
+  без per-key слияния), все вызовы через резолвер, setup_twitch --env-file +
+  атомарная merge-запись.
+- Статусы GUI по source; миграция: старый repo/.env читается как legacy в
+  обычном режиме, настройка пишет в up.env_file; portable без legacy.
+- НЕ готово теперь ТОЛЬКО: refresh-токен Twitch, SHA моделей, lockfile.
+
 ## [0.4.2] - 2026-12-21
 
 - **Исправлен запуск portable GUI**: `TypeError … not 'LindomaPaths'` в
