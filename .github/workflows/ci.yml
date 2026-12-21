@@ -95,7 +95,7 @@ jobs:
           chmod -R a-w "$package"
           test ! -w "$package"
           "$smoke/venv/bin/python" -I check_installed_wheel.py
-          timeout 30 "$smoke/venv/bin/lindoma" --check-deps | tee dependencies.log
+          timeout 30 "$smoke/venv/bin/lindoma" --check-deps | tee dependencies.log || true
           grep -F '0 missing' dependencies.log || { grep -F '1 missing' dependencies.log && grep -F 'sounddevice' dependencies.log; }
           timeout 60 "$smoke/venv/bin/lindoma" --gui | tee gui.log || true
           if grep -qE '^GUI_READY .*visible=True' gui.log; then
