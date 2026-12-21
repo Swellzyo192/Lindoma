@@ -19,6 +19,7 @@ import json
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, Qt, QUrl, pyqtSignal
@@ -81,6 +82,17 @@ def twitch_status_text(res) -> str:
     if res.source == "incomplete":
         return ".env неполный: запустите настройку Twitch"
     return "Twitch не настроен"
+
+
+def twitch_reauth_needed(res) -> bool:
+    """Токен есть, но expires_at в прошлом — нужна повторная авторизация."""
+    if res.source not in ("primary", "legacy"):
+        return False
+    try:
+        exp = float(res.env.get("LINDOMA_TWITCH_EXPIRES_AT") or 0)
+    except ValueError:
+        return False
+    return bool(exp) and time.time() >= exp
 
 
 class TwitchSetupDialog(QDialog):
@@ -466,10 +478,14 @@ class SimpleModeWindow(QMainWindow):
         return resolve_twitch_env().token
 
     def _refresh_twitch_status(self) -> None:
-        """Статус-строка по резолверу: подключено / неполный / не настроен."""
+        """Статус-строка: подключено / неполный / не настроен / reauth."""
         from lindoma.core.env import resolve_twitch_env
 
-        self._status_label.setText(twitch_status_text(resolve_twitch_env()))
+        res = resolve_twitch_env()
+        if twitch_reauth_needed(res):
+            self._status_label.setText("Требуется повторная авторизация Twitch")
+        else:
+            self._status_label.setText(twitch_status_text(res))
 
     # -- wiring ---------------------------------------------------------------
 

@@ -163,19 +163,22 @@ class TwitchListener(BaseChatListener):
         return self._fatal_disconnect_reason
 
     def _resolve_credentials(self) -> tuple[str, str]:
-        from lindoma.core.env import resolve_twitch_env
+        if self._client_id or self._token:
+            return ((self._client_id or "").strip(),
+                    (self._token or "").removeprefix("oauth:").strip())
+        from lindoma.core.twitch_auth import get_valid_token
 
-        res = resolve_twitch_env()
-        client_id = (self._client_id or res.client_id or "").strip()
-        token = (self._token or res.token or "").strip()
-        token = token.removeprefix("oauth:").strip()
-        if not client_id or not token:
+        auth = get_valid_token()
+        if not auth.ok:
+            if auth.status == "reauth_required":
+                self._fatal_disconnect_reason = "Требуется повторная авторизация Twitch"
+                raise RuntimeError("Требуется повторная авторизация Twitch")
             raise RuntimeError(
                 "Twitch credentials missing: set LINDOMA_TWITCH_CLIENT_ID and "
                 "LINDOMA_TWITCH_TOKEN (user access token, scope user:read:chat) "
                 "in .env or the environment — see README."
             )
-        return client_id, token
+        return auth.client_id or "", (auth.token or "").removeprefix("oauth:").strip()
 
     async def connect(self, channel: str):
         """Subscribe to a channel's chat via EventSub websocket (non-blocking).

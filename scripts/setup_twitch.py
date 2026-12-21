@@ -37,6 +37,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from lindoma.core.env import load_env_file
@@ -238,7 +239,9 @@ async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False,
         existing = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
         replaced, kept = write_env_atomic(
             env_path, existing,
-            {vt_key("CLIENT_ID"): client_id, vt_key("TOKEN"): access},
+            {vt_key("CLIENT_ID"): client_id, vt_key("TOKEN"): access,
+             vt_key("REFRESH_TOKEN"): resp.get("refresh_token") or "",
+             vt_key("EXPIRES_AT"): str(int(time.time() + int(resp.get("expires_in") or 0)))},
             confirm=_confirm_replacement(assume_yes or gui),
         )
         if not gui:

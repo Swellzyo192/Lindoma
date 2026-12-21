@@ -46,10 +46,9 @@ def test_listeners_pair_from_resolver_file(tmp_path, monkeypatch):
     f = tmp_path / ".env"
     f.write_text(f"{K1}=cidA\n{K2}=tokA\n", encoding="utf-8")
     res = ResolveResult("primary", f, "cidA", "tokA", (), {})
-    monkeypatch.setattr(L, "resolve_twitch_env", lambda path=None: res,
-                        raising=False)
-    import lindoma.core.env as ce
-    monkeypatch.setattr(ce, "resolve_twitch_env", lambda path=None: res)
+    import lindoma.core.twitch_auth as ta
+    monkeypatch.setattr(ta, "get_valid_token",
+                        lambda env_path=None, **kw: ta.AuthResult(True, "tokA", "cidA"))
     ln = L.TwitchListener.__new__(L.TwitchListener)
     ln._client_id = None
     ln._token = None
