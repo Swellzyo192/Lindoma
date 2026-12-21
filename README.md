@@ -19,17 +19,13 @@ automatic Piper fallback when the network drops).
 `8816f16ac10a86dc163955eb90548d5a1f16cbad351fd0adf40566f0895fad51`, размер
 198 330 861 байт.
 
-**v0.4.1** (2026-12-20) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.4.1):
- GUI-кнопка «Настроить Twitch» в Simple Mode, фикс открытия браузера, перерелиз
- после отзыва некорректного артефакта (версии синхронны, чистая сборка, гейт A+B,
-воспроизводимый zip). SHA256 архива: `699bdf52103b362196956988aee9e312b0276d95f790c29c6bac8caaf3e3252d`,
-размер 132 169 518 байт.
+**v0.4.1** — отозван, не публиковался; см. v0.4.2.
 
 ## Download
 
 Портативная сборка (bundled Python, без установки):
-[Lindoma-Portable-v0.4.1.zip — release v0.4.1](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.4.1).
-Текущая версия: **0.4.1**. Системные требования: Windows 10/11 x64,
+[Lindoma-Portable-v0.4.3.zip — release v0.4.3](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.4.3).
+Текущая версия: **0.4.3**. Системные требования: Windows 10/11 x64,
 интернет для Edge-движка; Piper/Kokoro работают офлайн.
 
 ## About the name
