@@ -14,10 +14,10 @@ automatic Piper fallback when the network drops).
 ## Latest Release
 
 **v0.5.0** (2026-12-21) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.0):
-.env-цепочка через резолвер (primary/legacy/missing/incomplete), setup_twitch
---env-file + атомарная merge-запись, статусы GUI по source. SHA256 архива:
-`8816f16ac10a86dc163955eb90548d5a1f16cbad351fd0adf40566f0895fad51`, размер
-198 330 861 байт.
+refresh-токен Twitch с ротацией и потокобезопасным одиночным refresh,
+reauth_required при неудаче, три ключа в .env атомарным merge. SHA256 архива:
+`42b4280bf144923045fab8376dc254fc8f475cb8994f4c9e1741de26a002832d`, размер
+198 333 041 байт.
 
 **v0.4.1** — отозван, не публиковался; см. v0.4.2.
 
