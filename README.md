@@ -13,9 +13,15 @@ automatic Piper fallback when the network drops).
 
 ## Latest Release
 
+**v0.4.3** (2026-12-21) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.4.3):
+.env-цепочка через резолвер (primary/legacy/missing/incomplete), setup_twitch
+--env-file + атомарная merge-запись, статусы GUI по source. SHA256 архива:
+`8816f16ac10a86dc163955eb90548d5a1f16cbad351fd0adf40566f0895fad51`, размер
+198 330 861 байт.
+
 **v0.4.1** (2026-12-20) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.4.1):
-GUI-кнопка «Настроить Twitch» в Simple Mode, фикс открытия браузера, перерелиз
-после отзыва некорректного артефакта (версии синхронны, чистая сборка, гейт A+B,
+ GUI-кнопка «Настроить Twitch» в Simple Mode, фикс открытия браузера, перерелиз
+ после отзыва некорректного артефакта (версии синхронны, чистая сборка, гейт A+B,
 воспроизводимый zip). SHA256 архива: `699bdf52103b362196956988aee9e312b0276d95f790c29c6bac8caaf3e3252d`,
 размер 132 169 518 байт.
 
