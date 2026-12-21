@@ -366,7 +366,7 @@ def create_setup_twitch_launcher():
         ")",
         "",
         "rem Token is never printed; it lands in .env next to this batch file.",
-        "%PYTHON% \"%APP_DIR%scripts\\setup_twitch.py\"",
+        "%PYTHON% \"%APP_DIR%scripts\\setup_twitch.py\" %*",
         "",
         "pause",
     ]

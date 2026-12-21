@@ -39,6 +39,8 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import QProcess
 
+from lindoma.user_paths import current
+
 from lindoma.core import audio_devices
 from lindoma.core.runtime import (
     CURATED_VOICES,
@@ -409,7 +411,10 @@ class SimpleModeWindow(QMainWindow):
         self._twitch_dialog = TwitchSetupDialog(self)
         self._twitch_process = QProcess(self)
         self._twitch_process.setProgram(sys.executable or "python")
-        self._twitch_process.setArguments([str(TWITCH_SETUP_SCRIPT), "--gui"])
+        self._twitch_process.setArguments([
+            str(TWITCH_SETUP_SCRIPT), "--gui",
+            "--env-file", str(current().env_file),
+        ])
         self._twitch_stderr = ""
         self._twitch_error_shown = False
         self._twitch_process.readyReadStandardOutput.connect(self._on_twitch_stdout)

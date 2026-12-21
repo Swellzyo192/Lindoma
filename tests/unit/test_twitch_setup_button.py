@@ -103,7 +103,7 @@ def test_dialog_shows_device_code(app):
 def test_button_launches_qprocess_with_gui_flag(window, fake_qprocess):
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
-    assert proc.args == [str(simple_mode.TWITCH_SETUP_SCRIPT), "--gui"]
+    assert proc.args[:2] == [str(simple_mode.TWITCH_SETUP_SCRIPT), "--gui"]
 
 
 def test_browser_failure_shows_manual_url(app, monkeypatch):
@@ -117,6 +117,15 @@ def test_browser_failure_shows_manual_url(app, monkeypatch):
     status = dialog.findChild(QLabel, "twitch_status")
     assert "Браузер не открылся" in status.text()
     assert "https://www.twitch.tv/activate" in status.text()
+
+
+def test_qprocess_args_contain_env_file(window, fake_qprocess, monkeypatch):
+    window._twitch_button.click()
+    proc = fake_qprocess.instances[-1]
+    args = proc.args
+    assert "--env-file" in args
+    idx = args.index("--env-file")
+    assert args[idx + 1].endswith(".env")
 
 
 def test_full_flow_success_reloads_token(window, fake_qprocess, monkeypatch, tmp_path):

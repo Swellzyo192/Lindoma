@@ -42,9 +42,40 @@ from pathlib import Path
 from lindoma.core.env import load_env_file
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ENV_PATH = REPO_ROOT / ".env"
 _VT = "LINDOMA_TWITCH_"
 SCOPES = ["user:read:chat"]
+
+
+def default_env_path() -> Path:
+    """Куда писать без --env-file: путь из резолвера/текущих путей, лениво."""
+    from lindoma.core.env import resolve_twitch_env
+    from lindoma.user_paths import current
+    return resolve_twitch_env().path or current().env_file
+
+
+def write_env_atomic(path: Path, existing: str, updates: dict[str, str], *, confirm) -> tuple[list[str], list[str]]:
+    """MERGE-запись атомарно: .part → replace. При ошибке исходник цел, .part удалён."""
+    new_text, replaced, kept = merge_env_text(existing, updates, confirm=confirm)
+    part = path.with_name(path.name + ".part")
+    try:
+        part.write_text(new_text, encoding="utf-8")
+        for attempt in range(5):  # Windows: временные блокировки (Defender/индексатор)
+            try:
+                os.replace(part, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                import time
+                time.sleep(0.05)
+    except OSError:
+        part.unlink(missing_ok=True)
+        raise
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return replaced, kept
 
 
 def vt_key(suffix: str) -> str:
@@ -127,7 +158,7 @@ def _confirm_replacement(assume_yes: bool):
     return confirm
 
 
-async def run_setup(client_id: str, *, assume_yes: bool = False, gui: bool = False) -> int:
+async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False, gui: bool = False) -> int:
     from twitchio import DeviceCodeFlowException, Scopes
     from twitchio.authentication.oauth import OAuth
 
@@ -204,21 +235,16 @@ async def run_setup(client_id: str, *, assume_yes: bool = False, gui: bool = Fal
         else:
             print(f"[3/4] Токен получен (scope: {granted_str or '?'}). Пишу .env...", flush=True)
 
-        existing = ENV_PATH.read_text(encoding="utf-8") if ENV_PATH.exists() else ""
-        new_text, replaced, kept = merge_env_text(
-            existing,
+        existing = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
+        replaced, kept = write_env_atomic(
+            env_path, existing,
             {vt_key("CLIENT_ID"): client_id, vt_key("TOKEN"): access},
             confirm=_confirm_replacement(assume_yes or gui),
         )
-        ENV_PATH.write_text(new_text, encoding="utf-8")
-        try:
-            os.chmod(ENV_PATH, 0o600)
-        except OSError:
-            pass
         if not gui:
             if kept:
                 print(f"    Старые значения сохранены для: {', '.join(kept)}", flush=True)
-            print(f"    {ENV_PATH} — обновлено: {', '.join(replaced) or 'ничего'}", flush=True)
+            print(f"    {env_path} — обновлено: {', '.join(replaced) or 'ничего'}", flush=True)
             print("[4/4] Валидирую креды...", flush=True)
         try:
             payload = await oauth.validate_token(access)
@@ -267,9 +293,15 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="machine-readable JSON lines в stdout (для кнопки в Simple Mode)",
     )
+    parser.add_argument(
+        "--env-file",
+        default=None,
+        help="путь .env для записи (по умолчанию — путь из резолвера)",
+    )
     args = parser.parse_args(argv)
 
-    load_env_file()  # repo .env -> os.environ (the real environment takes precedence)
+    env_path = Path(args.env_file) if args.env_file else default_env_path()
+    load_env_file(env_path)  # выбранный файл -> os.environ (реальное окружение приоритетнее)
 
     try:
         client_id = resolve_client_id(args.client_id)
@@ -279,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         raise
     try:
-        return asyncio.run(run_setup(client_id, assume_yes=args.yes, gui=args.gui))
+        return asyncio.run(run_setup(client_id, env_path=env_path, assume_yes=args.yes, gui=args.gui))
     except KeyboardInterrupt:
         if args.gui:
             gui_emit("error", message="Прервано пользователем")
