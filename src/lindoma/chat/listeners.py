@@ -163,11 +163,11 @@ class TwitchListener(BaseChatListener):
         return self._fatal_disconnect_reason
 
     def _resolve_credentials(self) -> tuple[str, str]:
-        from lindoma.core.env import load_env_file
+        from lindoma.core.env import resolve_twitch_env
 
-        load_env_file()
-        client_id = (self._client_id or os.environ.get("LINDOMA_TWITCH_CLIENT_ID", "")).strip()
-        token = (self._token or os.environ.get("LINDOMA_TWITCH_TOKEN", "")).strip()
+        res = resolve_twitch_env()
+        client_id = (self._client_id or res.client_id or "").strip()
+        token = (self._token or res.token or "").strip()
         token = token.removeprefix("oauth:").strip()
         if not client_id or not token:
             raise RuntimeError(

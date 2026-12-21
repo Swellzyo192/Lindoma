@@ -19,35 +19,42 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
+_LOADED_KEYS: set[str] = set()
+
+
 def load_env_file(path: str | Path | None = None) -> Path | None:
     """Load a ``.env`` file into ``os.environ``.
 
-    Returns the path of the file that was loaded, or ``None`` if no
-    candidate exists. Quoted values have their surrounding quotes stripped;
-    blank lines and ``#`` comments are ignored.
+    Без аргумента путь берётся ИЗ РЕЗОЛВЕРА (:func:`resolve_twitch_env`);
+    самостоятельный поиск cwd/.env и <repo>/.env убран. Перед записью ключи,
+    загруженные предыдущим вызовом, удаляются из ``os.environ`` (защита от
+    застревания при смене источника). При ``missing`` не грузит ничего и не
+    оставляет старых значений. Returns the loaded path or ``None``.
     """
-    candidates: list[Path] = []
-    if path is not None:
-        candidates.append(Path(path))
-    candidates.append(Path.cwd() / ".env")
-    candidates.append(_repo_root() / ".env")
-
-    for candidate in candidates:
-        if not candidate.is_file():
+    for key in _LOADED_KEYS:
+        os.environ.pop(key, None)
+    _LOADED_KEYS.clear()
+    if path is None:
+        res = resolve_twitch_env()
+        path = res.path
+        if path is None:
+            return None
+    candidate = Path(path)
+    if not candidate.is_file():
+        return None
+    for raw_line in candidate.read_text(encoding="utf-8-sig").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
             continue
-        for raw_line in candidate.read_text(encoding="utf-8-sig").splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, value = line.partition("=")
-            key = key.strip()
-            value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
-            if key and key not in os.environ:
-                os.environ[key] = value
-        return candidate
-    return None
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = value
+        _LOADED_KEYS.add(key)
+    return candidate
 
 
 def get_secret(name: str) -> str:

@@ -95,8 +95,11 @@ class TestTwitchListener:
     async def test_connect_sets_state(self, monkeypatch):
         from unittest.mock import MagicMock, AsyncMock
         import sys
-        monkeypatch.setenv("LINDOMA_TWITCH_CLIENT_ID", "test_id")
-        monkeypatch.setenv("LINDOMA_TWITCH_TOKEN", "test_value")
+        import lindoma.core.env as ce
+        from lindoma.core.env import ResolveResult
+        monkeypatch.setattr(ce, "resolve_twitch_env",
+                            lambda path=None: ResolveResult(
+                                "primary", None, "test_id", "test_value", (), {}))
         mock_client = MagicMock()
         # listen() is a decorator factory: returns a decorator that returns fn
         mock_client.listen = MagicMock(side_effect=lambda name=None: (lambda fn: fn))

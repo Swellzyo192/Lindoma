@@ -122,7 +122,6 @@ def test_browser_failure_shows_manual_url(app, monkeypatch):
 def test_full_flow_success_reloads_token(window, fake_qprocess, monkeypatch, tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text("LINDOMA_TWITCH_TOKEN=***\n", encoding="utf-8")
-    monkeypatch.setattr(simple_mode, "TWITCH_ENV_PATH", env_file)
 
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
@@ -146,8 +145,12 @@ def test_full_flow_success_reloads_token(window, fake_qprocess, monkeypatch, tmp
 def test_reload_twitch_token_reads_env(window, monkeypatch, tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text("LINDOMA_TWITCH_TOKEN=tok123\n", encoding="utf-8")
-    monkeypatch.setattr(simple_mode, "TWITCH_ENV_PATH", env_file)
     monkeypatch.delenv("LINDOMA_TWITCH_TOKEN", raising=False)
+    import lindoma.core.env as ce
+    from lindoma.core.env import ResolveResult
+    monkeypatch.setattr(ce, "resolve_twitch_env",
+                        lambda path=None: ResolveResult(
+                            "primary", env_file, "cid", "tok123", (), {}))
 
     assert window._reload_twitch_token() == "tok123"
 

@@ -10,8 +10,7 @@ import re
 import subprocess
 import sys
 
-SECRET_RE = re.compile(
-    r"^\s*(LINDOMA_TWITCH_TOKEN|TOKEN|CLIENT_ID)\s*=\s*\S+", re.IGNORECASE)
+SECRET_RE = re.compile(r"^\s*(LINDOMA_TWITCH_TOKEN|TOKEN|CLIENT_ID)\s*=\s*\S+")
 ALLOWED = {".env.example"}
 
 

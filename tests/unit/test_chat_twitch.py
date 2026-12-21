@@ -75,12 +75,21 @@ class TestTwitchCredentials:
         # hermetic: a real .env in the repo root must not leak into this test
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
+        import lindoma.core.env as ce
+        from lindoma.core.env import ResolveResult
+        monkeypatch.setattr(ce, "resolve_twitch_env",
+                            lambda path=None: ResolveResult(
+                                "missing", None, None, None,
+                                ("LINDOMA_TWITCH_CLIENT_ID", "LINDOMA_TWITCH_TOKEN"), {}))
         with pytest.raises(RuntimeError, match="LINDOMA_TWITCH_CLIENT_ID"):
             TwitchListener()._resolve_credentials()
 
     def test_oauth_prefix_is_stripped(self, monkeypatch):
-        monkeypatch.setenv("LINDOMA_TWITCH_CLIENT_ID", "cid123")
-        monkeypatch.setenv("LINDOMA_TWITCH_TOKEN", "oauth:abc123")
+        import lindoma.core.env as ce
+        from lindoma.core.env import ResolveResult
+        monkeypatch.setattr(ce, "resolve_twitch_env",
+                            lambda path=None: ResolveResult(
+                                "primary", None, "cid123", "oauth:abc123", (), {}))
         client_id, access = TwitchListener()._resolve_credentials()
         assert client_id == "cid123"
         assert access == "abc123"
@@ -106,6 +115,12 @@ class TestSliceScript:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         monkeypatch.setattr(sys, "argv", ["test_twitch_slice.py", "--channel", "test"])
+        import lindoma.core.env as ce
+        from lindoma.core.env import ResolveResult
+        monkeypatch.setattr(ce, "resolve_twitch_env",
+                            lambda path=None: ResolveResult(
+                                "missing", None, None, None,
+                                ("LINDOMA_TWITCH_CLIENT_ID", "LINDOMA_TWITCH_TOKEN"), {}))
         assert mod.main() == 1
 
     def test_empty_channel_exit_1(self, monkeypatch):

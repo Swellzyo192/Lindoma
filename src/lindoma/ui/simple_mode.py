@@ -70,7 +70,15 @@ class _CalibrateBridge(QObject):
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 TWITCH_SETUP_SCRIPT = _REPO_ROOT / "scripts" / "setup_twitch.py"
-TWITCH_ENV_PATH = _REPO_ROOT / ".env"
+
+
+def twitch_status_text(res) -> str:
+    """Статус Twitch по результату резолвера (срез 1D)."""
+    if res.source in ("primary", "legacy"):
+        return "подключено"
+    if res.source == "incomplete":
+        return ".env неполный: запустите настройку Twitch"
+    return "Twitch не настроен"
 
 
 class TwitchSetupDialog(QDialog):
@@ -288,6 +296,7 @@ class SimpleModeWindow(QMainWindow):
         layout.addWidget(self._status_label)
 
         self.setCentralWidget(central)
+        self._refresh_twitch_status()
         self._refresh_recommendation()
 
     def _select_default_voice(self) -> None:
@@ -428,6 +437,7 @@ class SimpleModeWindow(QMainWindow):
                 self._twitch_dialog.show_status(str(event.get("message", "")))
             elif kind == "success":
                 self._reload_twitch_token()
+                self._refresh_twitch_status()
                 self._twitch_dialog.mark_done()
             elif kind == "error":
                 self._twitch_error_shown = True
@@ -445,17 +455,16 @@ class SimpleModeWindow(QMainWindow):
             self._twitch_dialog.show_error(msg)
 
     def _reload_twitch_token(self) -> str | None:
-        """Читает LINDOMA_TWITCH_TOKEN из .env; возвращает токен или None."""
-        try:
-            text = TWITCH_ENV_PATH.read_text(encoding="utf-8")
-        except OSError:
-            return None
-        for line in text.splitlines():
-            if line.startswith("LINDOMA_TWITCH_TOKEN="):
-                token = line.split("=", 1)[1].strip()
-                os.environ["LINDOMA_TWITCH_TOKEN"] = token
-                return token
-        return None
+        """Токен изрезолвера (тот же файл, что выбрал резолвер); не из os.environ."""
+        from lindoma.core.env import resolve_twitch_env
+
+        return resolve_twitch_env().token
+
+    def _refresh_twitch_status(self) -> None:
+        """Статус-строка по резолверу: подключено / неполный / не настроен."""
+        from lindoma.core.env import resolve_twitch_env
+
+        self._status_label.setText(twitch_status_text(resolve_twitch_env()))
 
     # -- wiring ---------------------------------------------------------------
 
