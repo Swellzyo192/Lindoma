@@ -1,0 +1,54 @@
+"""Регрессы воспроизводимости пакера (красный на 172fd0e: битый regex RECORD)."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import pack_portable as pp  # noqa: E402
+
+
+def _synthetic_bundle(tmp_path: Path) -> Path:
+    bundle = tmp_path / "bundle"
+    (bundle / "dist-info").mkdir(parents=True)
+    (bundle / "b.txt").write_text("b")
+    (bundle / "a.txt").write_text("a")
+    (bundle / "dist-info" / "RECORD").write_text(
+        "../../bin/pybabel.exe,sha256=abc,123890\n"
+        "../../bin/tabulate.exe,sha256=def,1\n"
+        "a.txt,sha256=aaa,1\n", encoding="utf-8")
+    return bundle
+
+
+def test_record_has_no_non_shipped_bin_lines(tmp_path):
+    bundle = _synthetic_bundle(tmp_path)
+    out = tmp_path / "o.zip"
+    pp.pack(bundle, out)
+    with zipfile.ZipFile(out) as z:
+        record = z.read("dist-info/RECORD").decode()
+    assert "../../bin/" not in record
+    assert "a.txt" in record
+
+
+def test_zip_entries_fixed_date_and_sorted(tmp_path):
+    bundle = _synthetic_bundle(tmp_path)
+    out = tmp_path / "o.zip"
+    pp.pack(bundle, out)
+    with zipfile.ZipFile(out) as z:
+        infos = z.infolist()
+        assert all(i.date_time == pp.FIXED_MTIME for i in infos)
+        names = [i.filename for i in infos]
+        assert names == sorted(names)
+
+
+def test_build_info_commit_matches_head():
+    bundle = ROOT / "dist" / "Lindoma-Portable"
+    pp.write_build_info(bundle)
+    info = json.loads((bundle / "BUILD_INFO.json").read_text(encoding="utf-8"))
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                          capture_output=True, text=True).stdout.strip()
+    assert info["commit"] == head

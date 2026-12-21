@@ -23,7 +23,6 @@ _TOUCHED = [
     ("lindoma.core.audio_devices", "SETTINGS_PATH"),
     ("lindoma.core.voice_settings", "SETTINGS_PATH"),
     ("lindoma.core.message_filters", "SETTINGS_PATH"),
-    ("lindoma.hardware.scanner", "CALIBRATION_PATH"),
     ("lindoma.core.voice_downloader", "PIPER_CACHE_DIR"),
     ("lindoma.core.voice_downloader", "PREVIEWS_DIR"),
     ("lindoma.core.voice_downloader", "CONFIG_DIR"),

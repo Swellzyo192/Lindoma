@@ -91,8 +91,8 @@ class TestEdgeTTSEngine:
             calls["fetch"] += 1
             return [dict(v) for v in raw]
 
-        monkeypatch.setattr(edge_mod, "_EDGE_CACHE_DIR", tmp_path)
-        monkeypatch.setattr(edge_mod, "_EDGE_VOICES_CACHE", tmp_path / "edge_voices.json")
+        monkeypatch.setattr(edge_mod, "_edge_cache_dir", lambda: tmp_path)
+        monkeypatch.setattr(edge_mod, "_edge_voices_cache", lambda: tmp_path / "edge_voices.json")
         monkeypatch.setattr(edge_mod.EdgeTTSEngine, "_fetch_raw_voices", fake_fetch)
         instance = edge_mod.EdgeTTSEngine()
         instance._fetch_calls = calls
@@ -154,8 +154,8 @@ class TestEdgeTTSEngine:
         assert len(voices) == 3
 
     def test_list_voices_network_error(self, edge_mod, monkeypatch, tmp_path):
-        monkeypatch.setattr(edge_mod, "_EDGE_CACHE_DIR", tmp_path)
-        monkeypatch.setattr(edge_mod, "_EDGE_VOICES_CACHE", tmp_path / "edge_voices.json")
+        monkeypatch.setattr(edge_mod, "_edge_cache_dir", lambda: tmp_path)
+        monkeypatch.setattr(edge_mod, "_edge_voices_cache", lambda: tmp_path / "edge_voices.json")
 
         def boom(self):
             raise ConnectionError("no network")

@@ -65,9 +65,8 @@ def pack(root: pathlib.Path, out: pathlib.Path) -> None:
                 z.writestr(zi, data)
 
 
-def main() -> int:
-    root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "dist/Lindoma-Portable")
-    out = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "dist/Lindoma-Portable.zip")
+def write_build_info(root: Path) -> None:
+    """BUILD_INFO.json в корне бандла: commit сборки + версия (без timestamp)."""
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root.parents[1],
                             capture_output=True, text=True).stdout.strip()
     pyproject = (root.parents[1] / "pyproject.toml").read_text(encoding="utf-8")
@@ -75,6 +74,12 @@ def main() -> int:
     (root / "BUILD_INFO.json").write_text(
         json.dumps({"commit": commit, "version": m.group(1) if m else "?"}) + "\n",
         encoding="utf-8")
+
+
+def main() -> int:
+    root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "dist/Lindoma-Portable")
+    out = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "dist/Lindoma-Portable.zip")
+    write_build_info(root)
     pack(root, out)
     print(f"packed {out} ({out.stat().st_size} bytes)")
     return 0

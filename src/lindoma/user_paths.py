@@ -178,7 +178,6 @@ def apply_user_paths(up: UserDataPaths) -> None:
     audio_devices.SETTINGS_PATH = up.settings_file
     voice_settings.SETTINGS_PATH = up.settings_file
     message_filters.SETTINGS_PATH = up.settings_file
-    scanner.CALIBRATION_PATH = up.calibration_file
 
     voice_downloader.PIPER_CACHE_DIR = up.piper_cache_dir
     voice_downloader.PREVIEWS_DIR = up.previews_dir

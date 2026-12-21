@@ -55,9 +55,11 @@ CALIBRATION_EDGE_VOICE = "ru-RU-SvetlanaNeural"
 #: it can keep up with a live chat; above that it falls behind and Edge wins.
 RTF_GOOD = 1.0
 
-#: Where calibration results are persisted. Profile-mode default via the
-#: user-data paths object; portable mode re-points this module constant.
-CALIBRATION_PATH = UserDataPaths().calibration_file
+#: Where calibration results are persisted. ЛЕНИВО: current() на вызов,
+#: импорт модуля не фиксирует путь и не создаёт каталогов.
+def calibration_path() -> Path:
+    from lindoma.user_paths import current
+    return current().calibration_file
 
 
 class HardwareProfile(Enum):
@@ -548,7 +550,7 @@ def _build_calibrate_engines(internet: bool | None = None) -> dict[str, Any]:
 def calibrate(
     engines: dict[str, Any] | None = None,
     phrase: str = CALIBRATION_PHRASE,
-    path: Path | str = CALIBRATION_PATH,
+    path: Path | str | None = None,
     save: bool = True,
     internet: bool | None = None,
 ) -> Calibration:
@@ -558,6 +560,7 @@ def calibrate(
     omitted, the real Piper (+ Edge if online) engines are built. Results are
     written to ``path`` as JSON unless ``save=False``.
     """
+    path = Path(path) if path is not None else calibration_path()
     if engines is None:
         engines = _build_calibrate_engines(internet)
 
@@ -629,9 +632,9 @@ def current_recommendation() -> tuple[str, str]:
     return recommend_engine(calibration)
 
 
-def save_calibration(calibration: Calibration, path: Path | str = CALIBRATION_PATH) -> Path:
+def save_calibration(calibration: Calibration, path: Path | str | None = None) -> Path:
     """Write a calibration to ``path`` as JSON; returns the path written."""
-    path = Path(path)
+    path = Path(path) if path is not None else calibration_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(calibration.to_dict(), ensure_ascii=False, indent=2),
@@ -640,9 +643,9 @@ def save_calibration(calibration: Calibration, path: Path | str = CALIBRATION_PA
     return path
 
 
-def load_calibration(path: Path | str = CALIBRATION_PATH) -> Calibration | None:
+def load_calibration(path: Path | str | None = None) -> Calibration | None:
     """Load a calibration from ``path``; returns None when absent/unreadable."""
-    path = Path(path)
+    path = Path(path) if path is not None else calibration_path()
     if not path.is_file():
         return None
     try:

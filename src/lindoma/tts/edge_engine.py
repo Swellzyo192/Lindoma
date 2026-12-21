@@ -28,11 +28,16 @@ from lindoma.voices.model import (
 
 
 # Disk cache for the real Edge TTS voice catalog (offline-friendly).
-# Profile-mode default resolved through the user-data paths object; portable
-# mode overrides it via EdgeTTSEngine(cache_dir=...). Kept as module-level
-# constants so existing tests can monkeypatch them.
-_EDGE_CACHE_DIR = UserDataPaths().edge_cache_dir
-_EDGE_VOICES_CACHE = _EDGE_CACHE_DIR / "edge_voices.json"
+# ЛЕНИВО: каталог берётся из активного UserDataPaths (current()), а не
+# фиксируется на import-time — импорт модуля не создаёт каталогов и не
+# привязывает путь к профилю до apply_user_paths.
+def _edge_cache_dir() -> Path:
+    from lindoma.user_paths import current
+    return current().edge_cache_dir
+
+
+def _edge_voices_cache() -> Path:
+    return _edge_cache_dir() / "edge_voices.json"
 
 
 class EdgeTTSEngine(BaseEngine):
@@ -45,13 +50,13 @@ class EdgeTTSEngine(BaseEngine):
 
     def _cache_root(self) -> Path:
         """Cache root: the injected dir, else the module-level profile default."""
-        return self._cache_dir if self._cache_dir is not None else _EDGE_CACHE_DIR
+        return self._cache_dir if self._cache_dir is not None else _edge_cache_dir()
 
     def _voices_cache_file(self) -> Path:
         """edge_voices.json path: under the injected dir, else the module default."""
         if self._cache_dir is not None:
             return self._cache_dir / "edge_voices.json"
-        return _EDGE_VOICES_CACHE
+        return _edge_voices_cache()
 
     @property
     def id(self) -> str:
