@@ -6,43 +6,43 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.5.0] - 2026-12-21
 
-- refresh-токен Twitch: автопродление с ротацией (сохраняется НОВЫЙ
-  refresh), статус reauth_required при неудаче, потокобезопасный одиночный
-  refresh (лок + double-check).
-- setup_twitch пишет три ключа (token/refresh/expires_at) атомарным merge.
-- Миграция: legacy .env только с токеном при истечении даёт reauth_required
-  и понятный статус в GUI (кнопка настройки), без падений.
-- НЕ готово теперь ТОЛЬКО: SHA моделей, lockfile зависимостей
-  (+ bat-пробелы исполнительным тестом — в backlog).
+- Twitch refresh token: auto-renewal with rotation (the NEW refresh token is
+  persisted), `reauth_required` status on failure, thread-safe single refresh
+  (lock + double-check).
+- setup_twitch writes three keys (token/refresh/expires_at) via atomic merge.
+- Migration: a legacy .env with only the token, once expired, yields
+  reauth_required and a clear GUI status (settings button), without crashes.
+- NOT ready now, ONLY: model SHA-256, dependency lockfile
+  (+ bat-with-spaces by an execution test — in backlog).
 
 ## [0.4.3] - 2026-12-21
 
-- .env-цепочка: резолвер с контрактом (primary/legacy/missing/incomplete,
-  без per-key слияния), все вызовы через резолвер, setup_twitch --env-file +
-  атомарная merge-запись.
-- Статусы GUI по source; миграция: старый repo/.env читается как legacy в
-  обычном режиме, настройка пишет в up.env_file; portable без legacy.
-- НЕ готово теперь ТОЛЬКО: refresh-токен Twitch, SHA моделей, lockfile.
+- .env chain: resolver with a contract (primary/legacy/missing/incomplete,
+  no per-key merging), every call goes through the resolver, setup_twitch
+  --env-file + atomic merge write.
+- GUI statuses by source; migration: the old repo/.env is read as legacy in
+  normal mode, setup writes to up.env_file; portable has no legacy.
+- NOT ready now, ONLY: Twitch refresh token, model SHA-256, lockfile.
 
 ## [0.4.2] - 2026-12-21
 
-- **Исправлен запуск portable GUI**: `TypeError … not 'LindomaPaths'` в
-  `app.py:278` — теперь `LindomaPaths(app_root=self.paths.app_root)`.
-- **Исправлены овер-скипы пакера**: `PyQt6/Qt6/bin` (116 записей, 155 996 560
-  байт raw) и `opentelemetry/logs` больше не вырезаются; `cache`/`logs`
-  исключаются только в корне бандла; RECORD сохранён, строки про
-  непоставляемые `site-packages/bin/*.exe` вычищены.
-- **Unified cache движков через `current()`**: каталог и чат-ридер видят одни
-  и те же модели (`user_paths._CURRENT`, apply — last wins).
-- **Гейт**: сценарий B (каталог↔ридер, изолированный HOME, ноль новых записей
-  в профиле) и сценарий C (GUI_READY, exit 0 из распакованного zip);
-  дефолт гейта = все три сценария.
-- **Воспроизводимость**: фиксированные mtime/сортировка/сжатие, BUILD_INFO.json
-  с commit SHA сборки.
-- **НЕ готово**: .env-цепочка (срезы 1C–1E), refresh-токен Twitch, SHA моделей,
-  lockfile зависимостей.
+- **Fixed portable GUI start**: `TypeError … not 'LindomaPaths'` in
+  `app.py:278` — now `LindomaPaths(app_root=self.paths.app_root)`.
+- **Fixed packer over-skips**: `PyQt6/Qt6/bin` (116 entries, 155,996,560
+  bytes raw) and `opentelemetry/logs` are no longer cut; `cache`/`logs` are
+  excluded only at the bundle root; RECORD kept, lines about non-shipped
+  `site-packages/bin/*.exe` cleaned.
+- **Unified engine cache via `current()`**: catalog and chat reader see the
+  same models (`user_paths._CURRENT`, apply — last wins).
+- **Gate**: scenario B (catalog↔reader, isolated HOME, zero new profile
+  writes) and scenario C (GUI_READY, exit 0 from the unpacked zip);
+  gate default = all three scenarios.
+- **Reproducibility**: fixed mtime/sorting/compression, BUILD_INFO.json
+  with the build commit SHA.
+- **NOT ready**: .env chain (slices 1C–1E), Twitch refresh token, model
+  SHA-256, dependency lockfile.
 
-## [0.4.1] - 2026-12-20 — отозван, не публиковался; см. v0.4.2
+## [0.4.1] - 2026-12-20 — withdrawn, never published; see v0.4.2
 
 ## [0.4.0] - 2026-12-20
 
@@ -79,7 +79,7 @@ new policies + observability, not only fixes.
 - **Synthesis deadline** (`synthesis_timeout_s` setting, default 10 s) — every
   synthesis call runs under a wall-clock deadline. Edge over the deadline falls
   back to piper; piper/kokoro over the deadline fail with `error_type=Timeout`
-  and the message is skipped (worker survives, Г4 counter as usual). The tail
+  and the message is skipped (worker survives, G4 counter as usual). The tail
   is cut: on a fake slow engine p95/p50 drops from ~1.0 at 500 ms to 1.0 at
   200 ms with the deadline on.
 - **Fallback chain carries the actual engine** — `synthesis_completed` and
@@ -90,7 +90,7 @@ new policies + observability, not only fixes.
 ### Fixed
 
 - **M2 (YouTube):** the supervisor stops after 3 reconnect attempts with a
-  clear status («стрим завершён или ID битый») instead of reconnecting
+  clear status ("stream ended or broken ID") instead of reconnecting
   forever; the fatal disconnect reason from the listener is surfaced.
 - **M5 (voice preview):** preview synthesis moved to a QThread — the GUI no
   longer freezes on a slow network; the button disables until the worker

@@ -14,19 +14,19 @@ automatic Piper fallback when the network drops).
 ## Latest Release
 
 **v0.5.0** (2026-12-21) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.0):
-refresh-токен Twitch с ротацией и потокобезопасным одиночным refresh,
-reauth_required при неудаче, три ключа в .env атомарным merge. SHA256 архива:
-`42b4280bf144923045fab8376dc254fc8f475cb8994f4c9e1741de26a002832d`, размер
-198 333 041 байт.
+Twitch refresh token with rotation and thread-safe single refresh,
+reauth_required on failure, three keys in .env via atomic merge. Archive SHA256:
+`42b4280bf144923045fab8376dc254fc8f475cb8994f4c9e1741de26a002832d`, size
+198,333,041 bytes.
 
-**v0.4.1** — отозван, не публиковался; см. v0.4.2.
+**v0.4.1** — withdrawn, never published; see v0.4.2.
 
 ## Download
 
-Портативная сборка (bundled Python, без установки):
+Portable build (bundled Python, no install):
 [Lindoma-Portable-v0.5.0.zip — release v0.5.0](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.0).
-Текущая версия: **0.5.0**. Системные требования: Windows 10/11 x64,
-интернет для Edge-движка; Piper/Kokoro работают офлайн.
+Current version: **0.5.0**. System requirements: Windows 10/11 x64,
+internet for the Edge engine; Piper/Kokoro work offline.
 
 ## About the name
 
