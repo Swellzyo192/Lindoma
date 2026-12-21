@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -89,6 +90,11 @@ def launch_gui(paths, user_paths=None):
     app = QApplication(_sys.argv)
     window = LindomaApp(paths=paths, user_paths=user_paths)
     window.show()
+    if os.environ.get("LINDOMA_GUI_SMOKE"):
+        # Смоук-хук гейта: маркер + авто-выход, по умолчанию no-op.
+        from PyQt6.QtCore import QTimer
+        print(f"GUI_READY window={type(window).__name__} visible={window.isVisible()}", flush=True)
+        QTimer.singleShot(1500, app.quit)
     _sys.exit(app.exec())
 
 

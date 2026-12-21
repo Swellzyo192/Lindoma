@@ -139,19 +139,19 @@ def scenario_c(zip_path: str) -> bool:
         root = next(tmp.rglob("lindoma.bat"), None)
         bundle = root.parent if root else tmp
         py = bundle / "python" / "python.exe"
-        env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", LINDOMA_GUI_SMOKE="1")
         try:
             r = subprocess.run(
                 [str(py), "-m", "lindoma.cli", "--gui", "--portable", str(bundle)],
-                capture_output=True, text=True, timeout=25, env=env, cwd=str(bundle),
+                capture_output=True, text=True, timeout=60, env=env, cwd=str(bundle),
             )
-            out = r.stdout + r.stderr
-            bad = [m for m in ("TypeError", "ImportError", "DLL load failed") if m in out]
-            print(f"  exit={r.returncode} bad={bad or 'нет'}")
-            ok = not bad
+            out, err = r.stdout, r.stderr
+            bad = [m for m in ("Traceback", "ImportError", "DLL load failed", "TypeError") if m in err]
+            print(f"  exit={r.returncode} GUI_READY={'GUI_READY' in out} bad={bad or 'нет'}")
+            ok = r.returncode == 0 and "GUI_READY" in out and not bad
         except subprocess.TimeoutExpired:
-            print("  окно живо в exec-цикле (таймаут) — PASS")
-            ok = True
+            print("  таймаут 60с — FAIL (окно не вышло)")
+            ok = False
         print(f"  СЦЕНАРИЙ C: {'PASS' if ok else 'FAIL'}")
         return ok
     finally:
