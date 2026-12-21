@@ -45,10 +45,18 @@ def test_zip_entries_fixed_date_and_sorted(tmp_path):
         assert names == sorted(names)
 
 
-def test_build_info_commit_matches_head():
-    bundle = ROOT / "dist" / "Lindoma-Portable"
+def test_build_info_commit_matches_head(tmp_path):
+    repo = tmp_path / "repo"
+    bundle = repo / "bundle"
+    bundle.mkdir(parents=True)
+    (repo / "pyproject.toml").write_text('version = "0.4.2"\n', encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t",
+                    "commit", "-qm", "x"], cwd=repo, check=True)
     pp.write_build_info(bundle)
     info = json.loads((bundle / "BUILD_INFO.json").read_text(encoding="utf-8"))
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
                           capture_output=True, text=True).stdout.strip()
     assert info["commit"] == head
+    assert info["version"] == "0.4.2"
