@@ -171,6 +171,10 @@ def _check_styles_archive(path: Path) -> None:
         raise DownloadError("Kokoro voice styles are not a valid NumPy archive") from None
 
 
+class KokoroModelNotReady(FileNotFoundError):
+    """Explicit installation is required before requesting synthesis."""
+
+
 class KokoroEngine(BaseEngine):
     """Adapter for Kokoro-82M TTS (local ONNX inference via ``kokoro-onnx``)."""
 
@@ -226,7 +230,10 @@ class KokoroEngine(BaseEngine):
         except (OSError, ValueError):
             return False
 
-    def ensure_model(self) -> tuple[Path, Path]:
+    def is_ready(self) -> bool:
+        return self._is_model_downloaded()
+
+    def ensure_model(self, *, on_progress=None, check_cancelled=None) -> tuple[Path, Path]:
         """Download the trusted ONNX/styling pair before changing the cache."""
         model_path, voices_path = self._model_path(), self._voices_path()
         with _DOWNLOAD_LOCK:
@@ -245,13 +252,23 @@ class KokoroEngine(BaseEngine):
                 ) as work:
                     model = Path(work) / MODEL_FILENAME
                     voices = Path(work) / VOICES_FILENAME
+                    def progress(_percent, mib, _total):
+                        if on_progress is not None:
+                            size = (MODEL_BYTES + VOICES_BYTES) / (1024 * 1024)
+                            done = written / (1024 * 1024) + mib
+                            on_progress(100 * done / size, done, size)
+
                     written += stream_artifact(
                         MODEL_URL, model, origins=KOKORO_ORIGINS, expected_size=MODEL_BYTES,
+                        on_progress=progress, check_cancelled=check_cancelled,
                     )
                     written += stream_artifact(
                         VOICES_URL, voices, origins=KOKORO_ORIGINS, expected_size=VOICES_BYTES,
+                        on_progress=progress, check_cancelled=check_cancelled,
                     )
                     _check_styles_archive(voices)
+                    if check_cancelled is not None:
+                        check_cancelled()
                     publish_pair(voices, model, voices_path, model_path)
             except Exception as exc:
                 log.voice_download_failed(
@@ -268,7 +285,8 @@ class KokoroEngine(BaseEngine):
         """Ensure the shared assets, rejecting unknown voice IDs before a fetch."""
         if voice_id is not None and voice_id not in KOKORO_VOICE_IDS:
             raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
-        self.ensure_model()
+        if not self.is_ready():
+            raise KokoroModelNotReady("Установите общий пакет Kokoro в каталоге голосов")
 
     def _ensure_engine(self):
         """Lazily load (and memoize) the ``kokoro_onnx.Kokoro`` instance."""
@@ -277,7 +295,8 @@ class KokoroEngine(BaseEngine):
         with self._load_lock:
             if self._engine is not None:
                 return self._engine
-            model_path, voices_path = self.ensure_model()
+            self.ensure_voice()
+            model_path, voices_path = self._model_path(), self._voices_path()
             from kokoro_onnx import Kokoro
             self._engine = Kokoro(str(model_path), str(voices_path))
             return self._engine

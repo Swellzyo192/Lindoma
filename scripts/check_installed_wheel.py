@@ -21,7 +21,8 @@ def main() -> None:
     user_paths.apply_user_paths(user_paths.UserDataPaths())
     index = load_voice_index()
     print("Bundled voice index entries:", len(index))
-    assert len(index) >= 386
+    assert len(index) >= 391
+    assert sum(v.engine == "silero" for v in index) == 5
     registry = VoiceRegistry(cache_dir=str(user_paths.current().registry_cache_dir))
     server = APIServer(registry=registry)
     with TestClient(

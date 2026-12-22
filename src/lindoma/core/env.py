@@ -57,7 +57,7 @@ def get_secret(name: str) -> str:
     return value
 
 
-# -- slice 1C: central Twitch .env resolver ---
+# -- срез 1C: центральный резолвер Twitch .env -------------------------------
 
 TWITCH_KEYS = (credential_store.CLIENT_KEY, credential_store.ACCESS_KEY)
 
@@ -143,7 +143,11 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
         if saved:
             return ResolveResult("windows_vault", new_path, saved[TWITCH_KEYS[0]],
                                  saved[TWITCH_KEYS[1]], (), saved)
-        return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
+        if current().portable:
+            # Portable mode: the vault is authoritative; plaintext is ignored
+            # until an explicit migration.
+            return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
+        # Non-portable: fall through to the file-based resolution below.
     new_env = _parse_env(read_private_env_text(new_path))
     filled_new = _filled(new_env)
     portable = current().portable
@@ -159,7 +163,7 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
                 return ResolveResult("legacy", old_path,
                                      old_env[TWITCH_KEYS[0]], old_env[TWITCH_KEYS[1]], (), old_env)
         return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
-    # exactly one key: incomplete, no fallback and no merging
+    # ровно один ключ: incomplete, без fallback и без слияния
     missing = tuple(k for k in TWITCH_KEYS if k not in filled_new)
     return ResolveResult("incomplete", new_path,
                          new_env.get(TWITCH_KEYS[0]) or None,

@@ -147,8 +147,9 @@ class TestSimpleModeWindow:
         assert lists == 1, "ровно один список голосов"
         assert sliders == 3, "мастер-громкость + per-voice громкость + per-voice скорость"
         assert combos == 2, "dropdown устройства вывода (ШАГ A1) + переключатель платформы"
-        assert buttons == 3, "кнопка Старт/Стоп + Калибровать + Настроить Twitch"
-        assert labels == 4, "статус + рекомендация + подпись устройства + подпись «Голос:»"
+        assert buttons == 4, "Старт/Стоп, калибровка, применение рекомендации и настройка Twitch"
+        assert labels >= 8  # Every adjustable control now has a visible label.
+        assert all(w[k].accessibleName() for k in ("channel", "platform", "voice_list", "volume", "voice_volume", "voice_speed", "output_device"))
 
     def test_calibrate_button_label(self, window):
         w = _widgets(window)
@@ -230,6 +231,7 @@ class TestSimpleModeWindow:
     def test_stop_button_calls_controller_stop(self, window):
         controller = window._test_controller
         start = _widgets(window)["start_stop"]
+        _widgets(window)["channel"].setText("testchan")
         # First click starts, second stops.
         start.click()
         controller.start.assert_called_once()
@@ -253,7 +255,7 @@ class TestSimpleModeWindow:
         window._bridge.status.emit("Сеть недоступна", "error")
         app.processEvents()
         assert status_label.text() == "Сеть недоступна"
-        assert "#d13438" in status_label.styleSheet()
+        assert status_label.property("role") == "error"
 
     def test_recommendation_line_reflects_scanner(self, app, monkeypatch):
         monkeypatch.setattr(scanner, "current_recommendation", lambda: ("edge", "тест-причина"))
@@ -297,6 +299,7 @@ class TestSimpleModeWindow:
     def test_close_event_stops_controller(self, window):
         controller = window._test_controller
         start = _widgets(window)["start_stop"]
+        _widgets(window)["channel"].setText("testchan")
         start.click()  # start
         controller.stop.reset_mock()
         window.close()
@@ -440,3 +443,60 @@ def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
         win.controller.stop()
         panel.close()
         win.close()
+
+def test_missing_device_is_not_lost(app, monkeypatch):
+    saves = []
+    monkeypatch.setattr(audio_devices, "load_output_device", lambda: "USB headset")
+    monkeypatch.setattr(audio_devices, "list_output_devices", lambda: list(FAKE_OUTPUT_DEVICES))
+    monkeypatch.setattr(audio_devices, "save_output_device", saves.append)
+    ctl = MagicMock()
+    ctl.running = False
+    win = SimpleModeWindow(controller=ctl)
+    win._channel_edit.setText("test")
+    assert win._selected_device() == "USB headset"
+    assert not win._start_button.isEnabled() and not saves
+    win._device_combo.setCurrentIndex(0)
+    win._start_button.click()
+    assert saves == [""]
+    win.close()
+
+
+def test_unavailable_voice_reports_failure_and_retains_selection(window):
+    previous = window._selected_voice_id()
+    assert window.select_voice("unknown-voice") is False
+    assert window._selected_voice_id() == previous
+    assert "недоступен" in window._status_label.text()
+
+
+def test_recommendation_is_explicit_opt_in(window):
+    previous = window._selected_voice_id()
+    window._on_calibrate_done("Edge", "Измерено", "stopped", "edge")
+    assert window._selected_voice_id() == previous
+    window._apply_rec.click()
+    assert window._selected_voice_id() == "ru-RU-SvetlanaNeural"
+
+
+def test_temporary_default_does_not_overwrite_preferred_device(app, monkeypatch):
+    saves = []
+    monkeypatch.setattr(audio_devices, "load_output_device", lambda: "USB headset")
+    monkeypatch.setattr(audio_devices, "list_output_devices", lambda: list(FAKE_OUTPUT_DEVICES))
+    monkeypatch.setattr(audio_devices, "save_output_device", saves.append)
+    ctl = MagicMock()
+    ctl.running = False
+    win = SimpleModeWindow(controller=ctl)
+    win._channel_edit.setText("test")
+    win._device_combo.setCurrentIndex(win._temporary_device_row)
+    win._start_button.click()
+    assert ctl.start.call_args.kwargs["device"] is None
+    assert not saves
+    win.close()
+
+
+def test_failed_tuning_save_restores_persisted_value(window):
+    ctrl = window.controller
+    ctrl.voice_tuning.return_value = VoiceTuning(volume=0.25, speed=1.0)
+    window._load_voice_tuning(window._selected_voice_id())
+    ctrl.set_voice_tuning.side_effect = OSError("read-only")
+    window._voice_volume_slider.setValue(73)
+    assert window._voice_volume_slider.value() == 25
+    assert "не сохранены" in window._status_label.text()

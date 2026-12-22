@@ -71,7 +71,20 @@ jobs:
             tests/unit/test_theme.py \
             tests/unit/test_toast.py \
             tests/unit/test_voice_picker.py \
-            tests/unit/test_simple_mode_window.py
+            tests/unit/test_simple_mode_window.py \
+            tests/unit/test_winui_chat_controls.py \
+            tests/unit/test_voice_catalog.py \
+            tests/unit/test_appearance.py \
+            tests/unit/test_chat_appearance.py \
+            tests/unit/test_safe_text.py \
+            tests/unit/test_mobile_panel_policy.py
+
+      - name: Set up Node for mobile GUI regressions
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Mobile panel command and recovery tests (mock DOM/API)
+        run: node tests/mobile_panel_controls.cjs
 
       - name: Smoke-test an installed, read-only wheel from the sdist
         shell: bash
@@ -97,7 +110,7 @@ jobs:
           "$smoke/venv/bin/python" -I check_installed_wheel.py
           timeout 30 "$smoke/venv/bin/lindoma" --check-deps | tee dependencies.log || true
           grep -F '0 missing' dependencies.log || { grep -F '1 missing' dependencies.log && grep -F 'sounddevice' dependencies.log; }
-          timeout 60 "$smoke/venv/bin/lindoma" --gui | tee gui.log || true
+          timeout 30 "$smoke/venv/bin/lindoma" --gui | tee gui.log || true
           if grep -qE '^GUI_READY .*visible=True' gui.log; then
             echo "GUI smoke: ready"
           elif [ -s gui.log ]; then

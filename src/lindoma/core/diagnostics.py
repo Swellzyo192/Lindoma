@@ -22,8 +22,8 @@ _NUMBERS = {
 }
 _ENUMS = {
     "level": {"debug", "info", "warning", "error", "critical"},
-    "engine": {"edge", "piper", "kokoro"},
-    "fallback_to": {"edge", "piper", "kokoro"},
+    "engine": {"edge", "piper", "kokoro", "silero"},
+    "fallback_to": {"edge", "piper", "kokoro", "silero"},
     "platform": {"twitch", "youtube", "kick"},
     "reason": {"start", "stop", "user", "completed", "error", "filter", "cooldown",
                "queue_full", "stale", "disconnected", "cleared", "skipped"},

@@ -1,7 +1,8 @@
 """
 Lindoma — Multi-engine TTS chat reader for streamers.
 
-386 voices: 17 local Piper + 54 local Kokoro + 315 live Edge TTS.
+391 catalog voices: 17 local Piper + 54 local Kokoro + 315 live Edge TTS
++ 5 optional local Silero Russian voices.
 Hardware-aware recommendations. OBS / Stream Deck adapters are experimental.
 
 Architecture:

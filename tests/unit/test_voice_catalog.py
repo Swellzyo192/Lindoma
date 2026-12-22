@@ -51,12 +51,22 @@ def _cv(voice_id, engine="piper", language="ru", gender="female",
     )
 
 
+def _wav():
+    import io
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as stream:
+        stream.setparams((1, 2, 16000, 0, "NONE", ""))
+        stream.writeframes(b"\0" * 64)
+    return buf.getvalue()
+
+
 class _FakeEngine:
     """Records speak() calls and returns canned WAV bytes."""
 
-    def __init__(self, audio: bytes = b"WAV"):
+    def __init__(self, audio: bytes | None = None):
         self.calls = []
-        self._audio = audio
+        self._audio = audio if audio is not None else _wav()
 
     def speak(self, text, voice_id):
         self.calls.append((text, voice_id))
@@ -154,10 +164,10 @@ class TestVoiceCatalogCard:
         assert card._size_label.isHidden()
 
     def test_preview_plays_and_caches(self, qapp, tmp_path):
-        engine = _FakeEngine(b"PREVIEW-WAV")
+        engine = _FakeEngine(_wav())
         previews = tmp_path / "previews"
         card = VoiceCatalogCard(
-            _cv("ru_RU-irina-medium", engine="piper"),
+            _cv("ru_RU-irina-medium", engine="piper", is_local=True),
             piper_engine=engine,
             previews_dir=previews,
             player=lambda audio: None,
@@ -167,13 +177,13 @@ class TestVoiceCatalogCard:
         assert engine.calls == [("Привет, это тест голоса", "ru_RU-irina-medium")]
         cache = previews / "ru_RU-irina-medium.wav"
         assert cache.is_file()
-        assert cache.read_bytes() == b"PREVIEW-WAV"
+        assert cache.read_bytes() == _wav()
 
     def test_preview_uses_cache_on_second_call(self, qapp, tmp_path):
-        engine = _FakeEngine(b"PREVIEW-WAV")
+        engine = _FakeEngine(_wav())
         previews = tmp_path / "previews"
         card = VoiceCatalogCard(
-            _cv("ru_RU-irina-medium", engine="piper"),
+            _cv("ru_RU-irina-medium", engine="piper", is_local=True),
             piper_engine=engine,
             previews_dir=previews,
             player=lambda audio: None,
@@ -187,7 +197,7 @@ class TestVoiceCatalogCard:
 
     def test_preview_player_receives_audio(self, qapp, tmp_path):
         played = []
-        engine = _FakeEngine(b"AUDIO")
+        engine = _FakeEngine(_wav())
         card = VoiceCatalogCard(
             _cv("ru-RU-SvetlanaNeural", engine="edge"),
             edge_engine=engine,
@@ -196,7 +206,7 @@ class TestVoiceCatalogCard:
         )
         card._on_preview()
         _wait_for(qapp, card._preview_btn.isEnabled)
-        assert played == [b"AUDIO"]
+        assert played == [_wav()]
         assert engine.calls == [("Привет, это тест голоса", "ru-RU-SvetlanaNeural")]
 
     def test_on_downloaded_marks_installed_and_notifies(self, qapp):
@@ -227,7 +237,7 @@ class TestVoiceCatalogCard:
     def test_edge_card_has_visible_selected_button(self, qapp):
         card = VoiceCatalogCard(_cv("ru-RU-SvetlanaNeural", engine="edge"))
         assert not card._select_btn.isHidden()
-        assert card._select_btn.text() == "Selected"
+        assert card._select_btn.text() == "Выбрать"
 
     def test_installed_piper_card_has_visible_selected_button(self, qapp):
         card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper", is_local=True))
@@ -279,7 +289,7 @@ class TestVoiceCatalogWindow:
         assert window.card_count() == 4
 
     def test_count_label(self, window):
-        assert window._count_label.text() == "4 голосов"
+        assert window._count_label.text() == "Найдено: 4"
 
     def test_search_filters(self, window):
         window._search.setText("p-ru")
@@ -381,9 +391,7 @@ class TestMainWindowButton:
         from PyQt6.QtWidgets import QWidget
         from unittest.mock import patch as _patch
         with _patch("lindoma.ui.main_window.VoicePicker") as MockVP, \
-             _patch("lindoma.ui.main_window.QueuePanel") as MockQP, \
-             _patch("lindoma.ui.main_window._fade_in"), \
-             _patch("lindoma.ui.main_window._slide_up"):
+             _patch("lindoma.ui.main_window.QueuePanel") as MockQP:
             MockVP.return_value = QWidget()
             MockQP.return_value = QWidget()
             from lindoma.ui.main_window import MainWindow
@@ -418,9 +426,7 @@ def main_window(qapp, monkeypatch):
     monkeypatch.setattr(audio_devices, "list_output_devices", lambda *a, **k: [])
     monkeypatch.setattr(audio_devices, "save_output_device", lambda name, path=None: None)
     with _patch("lindoma.ui.main_window.VoicePicker") as MockVP, \
-         _patch("lindoma.ui.main_window.QueuePanel") as MockQP, \
-         _patch("lindoma.ui.main_window._fade_in"), \
-         _patch("lindoma.ui.main_window._slide_up"):
+         _patch("lindoma.ui.main_window.QueuePanel") as MockQP:
         MockVP.return_value = QWidget()
         MockQP.return_value = QWidget()
         from lindoma.ui.main_window import MainWindow
@@ -459,9 +465,9 @@ class TestCatalogCardSignal:
 class TestMainWindowSimpleMode:
     def test_simple_button_exists_and_opens_window(self, main_window, monkeypatch):
         from lindoma.ui import simple_mode as sm
-        monkeypatch.setattr(sm, "SimpleModeController", lambda *a, **k: MagicMock())
+        monkeypatch.setattr(sm, "SimpleModeController", type("FakeCtrl", (), {}))
         assert hasattr(main_window, "simple_button")
-        assert main_window.simple_button.text() == "Простой режим"
+        assert main_window.simple_button.text() == "Настроить озвучку"
         main_window._open_simple_mode()
         assert main_window._simple_window is not None
         main_window._simple_window.close()
@@ -469,7 +475,7 @@ class TestMainWindowSimpleMode:
     def test_open_simple_mode_binds_controller_to_queue_panel(self, main_window, monkeypatch):
         """Slice 1: opening simple mode wires its controller into the queue panel."""
         from lindoma.ui import simple_mode as sm
-        monkeypatch.setattr(sm, "SimpleModeController", lambda *a, **k: MagicMock())
+        monkeypatch.setattr(sm, "SimpleModeController", type("FakeCtrl", (), {}))
         recorder = MagicMock()
         main_window.queue_panel = recorder
         main_window._open_simple_mode()
@@ -701,12 +707,12 @@ def test_kokoro_preview_routes_locally_off_ui_thread(qapp, fake_index_copy, tmp_
             started.set()
             if not release.wait(3):
                 raise TimeoutError("test did not release preview")
-            return b"LOCAL"
+            return _wav()
 
     edge = _FakeEngine()
     played = []
     window = VoiceCatalogWindow(
-        entries=[_cv("af_heart", engine="kokoro")],
+        entries=[_cv("af_heart", engine="kokoro", is_local=True)],
         kokoro_engine=SlowLocalEngine(),
         edge_engine=edge,
         previews_dir=tmp_path,
@@ -730,8 +736,139 @@ def test_kokoro_preview_routes_locally_off_ui_thread(qapp, fake_index_copy, tmp_
         assert not recreated._preview_btn.isEnabled()
         release.set()
         _wait_for(qapp, recreated._preview_btn.isEnabled)
-        assert played == [b"LOCAL"]
+        assert played == [_wav()]
         assert edge.calls == []
     finally:
         release.set()
         _wait_for(qapp, lambda: vc._catalog_previews().active is None)
+
+
+def test_silero_pack_requires_explicit_consent(qapp, tmp_path, monkeypatch):
+    voice = _cv("silero_ru_baya", "silero")
+    card = VoiceCatalogCard(voice, previews_dir=tmp_path)
+    assert not card._preview_btn.isEnabled()
+    assert card._select_btn.isHidden()
+    start = MagicMock()
+    monkeypatch.setattr(card._downloads, "start", start)
+    monkeypatch.setattr(vc.QMessageBox, "question", lambda *args: vc.QMessageBox.StandardButton.No)
+    card._on_download()
+    start.assert_not_called()
+    monkeypatch.setattr(vc.QMessageBox, "question", lambda *args: vc.QMessageBox.StandardButton.Yes)
+    card._on_download()
+    start.assert_called_once_with(vc._silero_pack_key(), None)
+    card.deleteLater()
+
+
+def test_silero_install_reveals_other_voices_while_filtered(qapp, fake_index_copy):
+    voices = [_cv("silero_ru_baya", "silero"), _cv("silero_ru_xenia", "silero")]
+    win = VoiceCatalogWindow(entries=voices)
+    win._engine_combo.setCurrentIndex(win._engine_combo.findData("piper"))
+    assert win.card_count() == 0
+    win._on_catalog_download_completed(vc._silero_pack_key(), None)
+    win._engine_combo.setCurrentIndex(win._engine_combo.findData("silero"))
+    assert win.card_count() == 2
+    assert all(card._preview_btn.isEnabled() and not card._select_btn.isHidden() for card in win.cards())
+    win.close()
+
+
+def test_silero_preview_uses_local_engine_and_closes(qapp, tmp_path):
+    voice = _cv("silero_ru_xenia", "silero", is_local=True)
+    engine = MagicMock()
+    engine.speak.return_value = _wav()
+    card = VoiceCatalogCard(voice, silero_engine=engine, previews_dir=tmp_path)
+    assert card.ensure_preview_audio() == _wav()
+    engine.speak.assert_called_once_with("Привет, это тест голоса", "silero_ru_xenia")
+    engine.close.assert_called_once_with()
+    card.deleteLater()
+
+
+def test_catalog_pages_filter_reset_and_selection_button(qapp, fake_index_copy):
+    win = VoiceCatalogWindow(entries=[_cv(f'voice{i}', 'edge') for i in range(vc.PAGE_SIZE * 2 + 1)])
+    assert win.card_count() == vc.PAGE_SIZE and not win._previous.isEnabled()
+    win._next.click()
+    assert win.cards()[0].voice.id == f'voice{vc.PAGE_SIZE}'
+    win._next.click()
+    assert win.card_count() == 1 and not win._next.isEnabled()
+    win._search.setText('absent')
+    assert win.card_count() == 0
+    win._reset.click()
+    assert win.card_count() == vc.PAGE_SIZE and not win._previous.isEnabled()
+    selected = []
+    win.voice_selected.connect(selected.append)
+    win.cards()[0]._select_btn.click()
+    assert selected == ['voice0']
+    win.close()
+
+
+def test_shared_downloader_can_be_cancelled_from_card(qapp, monkeypatch):
+    card = VoiceCatalogCard(_cv('ru_RU-irina-medium'))
+    monkeypatch.setattr(card._downloads, 'snapshot', lambda key: (25.0, 1.0, 4.0))
+    cancel = MagicMock(return_value=True)
+    monkeypatch.setattr(card._downloads, 'cancel', cancel)
+    card._restore_download()
+    assert not card._cancel_btn.isHidden()
+    card._cancel_btn.click()
+    cancel.assert_called_once_with(card._download_key())
+    card.close()
+
+
+def test_catalog_follows_live_appearance(qapp, fake_index_copy):
+    from PyQt6.QtGui import QPalette
+    from lindoma.ui.theme import ACCENTS, Appearance, palette_for, theme_manager
+    manager = theme_manager()
+    previous = manager.active
+    win = VoiceCatalogWindow(entries=[_cv('edge-example', 'edge')]); win.show()
+    card = win.cards()[0]
+    try:
+        for mode in ('light', 'dark'):
+            for accent in ACCENTS:
+                choice = Appearance(mode, accent)
+                manager.apply(choice); qapp.processEvents()
+                t = palette_for(choice)
+                assert win.cards()[0] is card
+                assert card._select_btn.palette().color(QPalette.ColorRole.Button).name() == t.ACCENT.lower()
+                assert card._name_label.palette().color(QPalette.ColorRole.WindowText).name() == t.FG_PRIMARY.lower()
+                assert card._status_label.palette().color(QPalette.ColorRole.WindowText).name() == t.FG_SECONDARY.lower()
+    finally:
+        win.close(); manager.apply(previous)
+
+
+def test_bad_cache_is_repaired_once_and_bounded(qapp, tmp_path):
+    voice = _cv("example", "edge")
+    cache = tmp_path / "example.wav"
+    engine = _FakeEngine()
+    for data in (b"bad", _wav()[:-1], None):
+        if data is None:
+            with cache.open("wb") as stream:
+                stream.truncate(vc._MAX_PREVIEW_BYTES + 1)
+        else:
+            cache.write_bytes(data)
+        before = len(engine.calls)
+        assert vc._preview_audio(voice, tmp_path, lambda: engine) == _wav()
+        assert vc._preview_audio(voice, tmp_path, lambda: engine) == _wav()
+        assert len(engine.calls) == before + 1
+        assert cache.read_bytes() == _wav()
+
+
+def test_catalog_close_stops_its_preview_but_unrelated_close_does_not(qapp, tmp_path, fake_index_copy):
+    from threading import Event
+    started, release = Event(), Event()
+    def wait_player(_):
+        started.set()
+        release.wait(5)
+    params = dict(entries=[_cv("voice", "edge")], edge_engine=_FakeEngine(),
+                  player=wait_player, previews_dir=tmp_path)
+    first, second = VoiceCatalogWindow(**params), VoiceCatalogWindow(**params)
+    try:
+        first.show()
+        second.show()
+        first.cards()[0]._preview_btn.click()
+        _wait_for(qapp, started.is_set)
+        previews = vc._catalog_previews()
+        second.close()
+        assert not previews._cancel.is_set()
+        first.close()
+        assert previews._cancel.is_set()
+    finally:
+        release.set()
+        _wait_for(qapp, lambda: not vc._catalog_previews().output.busy)

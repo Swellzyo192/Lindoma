@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import sys
-import time
+import weakref
 from enum import Enum
-from typing import Optional
+
 
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QGraphicsOpacityEffect,
+    QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QApplication,
 )
-from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, pyqtProperty
+from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, pyqtSignal
 
-from lindoma.ui.safe_text import plain
+from lindoma.ui.safe_text import plain, tooltip
 
 
 # ============================================
@@ -21,11 +20,11 @@ from lindoma.ui.safe_text import plain
 # ============================================
 
 class ToastType(Enum):
-    SUCCESS = ("success", "#2ecc71", "✓")
-    INFO = ("info", "#0078d4", "ℹ")
-    WARNING = ("warning", "#f39c12", "⚠")
-    ERROR = ("error", "#e74c3c", "✕")
-    SYSTEM = ("system", "#8e44ad", "◆")
+    SUCCESS = ("success", "success", "✓")
+    INFO = ("info", "accent", "ℹ")
+    WARNING = ("warning", "warning", "⚠")
+    ERROR = ("error", "error", "✕")
+    SYSTEM = ("system", "accent", "◆")
 
 
 # ============================================
@@ -34,6 +33,8 @@ class ToastType(Enum):
 
 class ToastWidget(QWidget):
     """A single toast notification that slides in and fades out."""
+
+    dismissed = pyqtSignal(object)
 
     def __init__(
         self,
@@ -52,7 +53,7 @@ class ToastWidget(QWidget):
         # QWidget (self.message was never assigned).
         self.title = title
         self.message = message
-        self.setFixedWidth(380)
+        self.setFixedSize(380, 72)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
@@ -62,16 +63,10 @@ class ToastWidget(QWidget):
 
     def _setup_ui(self):
         # Main container
-        container = QWidget(self)
-        container.setFixedWidth(360)
-        container.setFixedHeight(64)
-        container.setStyleSheet(f"""
-            QWidget#toast-container {{
-                background-color: #2d2d2d;
-                border: 1px solid #3a3a3a;
-                border-radius: 8px;
-            }}
-        """)
+        container = QFrame(self)
+        container.setFixedWidth(380)
+        container.setFixedHeight(72)
+        container.setProperty("role", "toast")
         container.setObjectName("toast-container")
 
         layout = QHBoxLayout(container)
@@ -80,30 +75,28 @@ class ToastWidget(QWidget):
 
         # Icon
         icon_label = QLabel(self._type.value[2])
-        icon_label.setStyleSheet(f"""
-            font-size: 18px;
-            color: {self._type.value[1]};
-            min-width: 24px;
-        """)
+        icon_label.setObjectName("toastIcon")
+        icon_label.setProperty("role", self._type.value[1])
+        icon_label.setMinimumWidth(24)
+        icon_font = icon_label.font()
+        icon_font.setPixelSize(18)
+        icon_label.setFont(icon_font)
         layout.addWidget(icon_label)
 
         # Content
         content_layout = QVBoxLayout()
         content_layout.setSpacing(2)
 
-        title_label = plain(QLabel(self._type.value[0].upper() + ": " + self.title))
-        title_label.setStyleSheet("""
-            font-size: 13px;
-            font-weight: 600;
-            color: #ffffff;
-        """)
+        title_label = plain(QLabel(self.title))
+        title_label.setToolTip(tooltip(self.title))
+        title_font = title_label.font()
+        title_font.setBold(True)
+        title_label.setFont(title_font)
         content_layout.addWidget(title_label)
 
         msg_label = plain(QLabel(self.message))
-        msg_label.setStyleSheet("""
-            font-size: 12px;
-            color: #a0a0a0;
-        """)
+        msg_label.setToolTip(tooltip(self.message))
+        msg_label.setProperty("role", "muted")
         content_layout.addWidget(msg_label)
 
         layout.addLayout(content_layout)
@@ -111,18 +104,10 @@ class ToastWidget(QWidget):
 
         # Close button
         close_btn = QPushButton("✕")
-        close_btn.setFixedSize(24, 24)
-        close_btn.setStyleSheet("""
-            QPushButton {
-                background-color: transparent;
-                border: none;
-                color: #808080;
-                font-size: 14px;
-            }
-            QPushButton:hover {
-                color: #ffffff;
-            }
-        """)
+        close_btn.setFixedSize(28, 28)
+        close_btn.setAccessibleName("Закрыть уведомление")
+        close_btn.setToolTip("Закрыть уведомление")
+        close_btn.setProperty("role", "subtle")
         close_btn.clicked.connect(self.dismiss)
         layout.addWidget(close_btn)
 
@@ -153,9 +138,15 @@ class ToastWidget(QWidget):
         self._anim_out.finished.connect(self.close)
         self._anim_out.start()
 
+    def closeEvent(self, event):
+        self._timer.stop()
+        self.dismissed.emit(self)
+        super().closeEvent(event)
+
     def dismiss(self):
         self._timer.stop()
-        self._fade_out()
+        if not hasattr(self, "_anim_out"):
+            self._fade_out()
 
     @property
     def title(self) -> str:
@@ -188,9 +179,14 @@ class ToastManager:
     ) -> ToastWidget:
         toast = ToastWidget(title, message, toast_type, duration, parent)
         self._toasts.append(toast)
+        toast.dismissed.connect(self.on_toast_closed)
+        ref = weakref.ref(toast)
+        toast.destroyed.connect(lambda _obj=None: self.on_toast_closed(ref()))
+        toast.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
         # Position toast
-        screen = parent.screen().geometry() if parent and parent.screen() else None
+        screen_obj = parent.screen() if parent is not None else QApplication.primaryScreen()
+        screen = screen_obj.availableGeometry() if screen_obj else None
         if screen:
             x = screen.right() - 400
             y = screen.top() + self._start_y + self._y_offset
@@ -198,7 +194,7 @@ class ToastManager:
         else:
             toast.move(20, self._start_y + self._y_offset)
 
-        self._y_offset += 76  # 64 height + 12 margin
+        self._y_offset += toast.height() + 8
         toast.show()
         return toast
 
@@ -210,14 +206,15 @@ class ToastManager:
     def _restack(self):
         self._y_offset = 0
         for toast in self._toasts:
-            screen = toast.parent().screen().geometry() if toast.parent() and toast.parent().screen() else None
+            screen_obj = toast.screen()
+            screen = screen_obj.availableGeometry() if screen_obj else None
             if screen:
                 x = screen.right() - 400
                 y = screen.top() + self._start_y + self._y_offset
                 toast.move(x, int(y))
             else:
                 toast.move(20, self._start_y + self._y_offset)
-            self._y_offset += 76
+            self._y_offset += toast.height() + 8
 
     @property
     def active_count(self) -> int:

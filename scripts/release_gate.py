@@ -168,7 +168,7 @@ def _run_launcher(bundle: Path, launcher: str, *args: str, env: dict[str, str]):
     # on cmd.exe's command line. The BAT still sees the full non-ASCII path.
     system32 = Path(env["SYSTEMROOT"]) / "System32"
     return subprocess.run(
-        [str(system32 / "cmd.exe"), "/d", "/c", launcher, *args],
+        [str(system32 / "cmd.exe"), "/d", "/c", ".\\" + launcher, *args],
         cwd=bundle,
         env=env,
         stdin=subprocess.DEVNULL,

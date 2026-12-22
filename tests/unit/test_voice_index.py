@@ -5,7 +5,7 @@ Covers the four groups required by the spec:
   pydantic model),
 - ``filter_voices`` with different parameter combinations,
 - ``get_voice`` for existing and non-existing IDs,
-- ``load_voice_index`` returning 17 Piper + 54 Kokoro + 315 Edge = 386 voices.
+- ``load_voice_index`` returning 17 Piper + 54 Kokoro + 315 Edge + 5 Silero = 391 voices.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _load_raw() -> list[dict]:
 class TestLoadVoiceIndex:
     def test_returns_all_voices(self):
         voices = load_voice_index()
-        assert len(voices) == 386
+        assert len(voices) == 391
 
     def test_17_piper_54_kokoro_and_315_edge(self):
         voices = load_voice_index()
@@ -131,7 +131,7 @@ class TestSchemaValidation:
 
 class TestFilterVoices:
     def test_no_args_returns_all(self):
-        assert len(filter_voices()) == 386
+        assert len(filter_voices()) == 391
 
     def test_filter_by_engine_piper(self):
         result = filter_voices(engine="piper")
@@ -150,7 +150,7 @@ class TestFilterVoices:
 
     def test_filter_by_language_ru(self):
         result = filter_voices(language="ru")
-        assert len(result) == 5
+        assert len(result) == 10
         assert all(v.language == "ru" for v in result)
 
     def test_filter_by_language_en(self):
@@ -165,7 +165,7 @@ class TestFilterVoices:
 
     def test_filter_by_quality_high(self):
         result = filter_voices(quality="high")
-        assert len(result) == 371
+        assert len(result) == 376
         assert all(v.quality == "high" for v in result)
 
     def test_filter_by_quality_medium(self):
@@ -193,7 +193,7 @@ class TestFilterVoices:
 
     def test_filter_language_and_quality(self):
         result = filter_voices(language="ru", quality="high")
-        assert len(result) == 2
+        assert len(result) == 7
         assert all(v.language == "ru" and v.quality == "high" for v in result)
 
     def test_filter_all_three_parameters(self):

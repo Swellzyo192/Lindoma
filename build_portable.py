@@ -187,6 +187,14 @@ def bundle_source_code():
         shutil.copytree(src, dst)
         # Also ship the project's redistribution notice.
         shutil.copy2(ROOT / "LICENSE", BUILD_DIR / "LICENSE")
+        shutil.copy2(src / "assets" / "lindoma.ico", BUILD_DIR / "Lindoma.ico")
+        shutil.copy2(ROOT / "PORTABLE.md", BUILD_DIR / "PORTABLE.md")
+        (BUILD_DIR / "docs").mkdir(exist_ok=True)
+        shutil.copy2(ROOT / "docs" / "silero.md", BUILD_DIR / "docs" / "silero.md")
+        shutil.copy2(ROOT / "docs" / "silero-supply.md", BUILD_DIR / "docs" / "silero-supply.md")
+        shutil.copy2(ROOT / "docs" / "gui-controls.md", BUILD_DIR / "docs" / "gui-controls.md")
+        (BUILD_DIR / "scripts").mkdir(exist_ok=True)
+        shutil.copy2(ROOT / "scripts" / "benchmark_silero.py", BUILD_DIR / "scripts" / "benchmark_silero.py")
         for f in ROOT.glob("*.toml"):
             shutil.copy(f, BUILD_DIR)
         for d in ("tests", "assets"):
@@ -445,6 +453,8 @@ def main():
     parser.add_argument("--no-binaries", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
+    if args.with_models or args.core_only:
+        parser.error("Only the complete locked bundle is supported; unlocked models are not shipped")
     # v0.3.1 G2: the repo-root .env holds the Twitch token - a secret. Abort the
     # build while it is present so it can never leak into the bundle, the log
     # archives or the diagnostic reports.
@@ -455,9 +465,6 @@ def main():
         print("      Move .env out of the checkout and rerun the build.",
               file=sys.stderr)
         return 1
-
-    if args.with_models or args.core_only:
-        parser.error("Only the complete locked bundle is supported; unlocked models are not shipped")
     if not supports_build_host():
         parser.error(f"Build requires standard Windows x64 CPython {EMBEDDED_PYTHON_VERSION}")
     validated_lock(PORTABLE_LOCK)

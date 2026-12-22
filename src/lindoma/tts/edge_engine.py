@@ -18,8 +18,15 @@ import wave
 from pathlib import Path
 from typing import Optional
 
-import edge_tts
-import soundfile
+def _edge():
+    """Lazy import: edge_tts lives in the vendor bundle and must not be
+    required at package-import time (headless / source-only runs)."""
+    import edge_tts
+    return edge_tts
+def _sf():
+    """Lazy import: soundfile is a vendor-only dependency."""
+    import soundfile
+    return soundfile
 
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
@@ -104,7 +111,7 @@ class EdgeTTSEngine(BaseEngine):
     def _fetch_raw_voices(self) -> list[dict]:
         """Bound the request; this synchronous API belongs off the GUI thread."""
         async def fetch() -> list[dict]:
-            return await asyncio.wait_for(edge_tts.list_voices(), timeout=8.0)
+            return await asyncio.wait_for(_edge().list_voices(), timeout=8.0)
 
         return asyncio.run(fetch())
 
@@ -211,7 +218,7 @@ class EdgeTTSEngine(BaseEngine):
     @staticmethod
     async def _stream_mp3(text: str, voice_id: str, rate: str) -> bytes:
         """Stream the MP3 body for one utterance from the Edge endpoint."""
-        communicate = edge_tts.Communicate(text, voice_id, rate=rate)
+        communicate = _edge().Communicate(text, voice_id, rate=rate)
         chunks: list[bytes] = []
         async for chunk in communicate.stream():
             if chunk.get("type") == "audio" and chunk.get("data"):
@@ -225,11 +232,11 @@ class EdgeTTSEngine(BaseEngine):
     def _mp3_to_wav(mp3_bytes: bytes) -> bytes:
         """Decode MP3 to 16-bit PCM WAV via soundfile (libsndfile >= 1.1)."""
         try:
-            data, sample_rate = soundfile.read(io.BytesIO(mp3_bytes))
+            data, sample_rate = _sf().read(io.BytesIO(mp3_bytes))
         except Exception as exc:  # noqa: BLE001 — libsndfile raises various types
             raise RuntimeError(f"Failed to decode Edge TTS MP3: {exc}") from exc
         buf = io.BytesIO()
-        soundfile.write(buf, data, sample_rate, format="WAV", subtype="PCM_16")
+        _sf().write(buf, data, sample_rate, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
     def generate_file(self, text: str, voice_id: str, output_path: Path) -> Path:

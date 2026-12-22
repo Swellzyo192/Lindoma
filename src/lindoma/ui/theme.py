@@ -1,784 +1,260 @@
-"""WinUI3-style palette and application theming."""
+"""Fluent-inspired dark design tokens. This is Qt Widgets, not native WinUI."""
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 
+from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtWidgets import QApplication
+
+from lindoma.core.settings_store import read_settings, update_settings
 
 
 class WinUIPalette:
-    """WinUI 3 Fluent Design color palette (dark theme).
-    
-    Colors sourced from Microsoft's Fluent Design System.
-    https://learn.microsoft.com/en-us/windows/apps/design/style/colors/
-    """
-    
-    # Background colors
-    BG_PRIMARY = "#1c1c1c"
-    BG_SECONDARY = "#2c2c2c"
-    BG_TERTIARY = "#383838"
-    BG_CARD = "#2d2d2d"
-    
-    # Text colors
-    FG_PRIMARY = "#ffffff"
-    FG_SECONDARY = "#c5c5c5"
-    FG_TERTIARY = "#8a8a8a"
-    FG_PLACEHOLDER = "#a0a0a0"
-    
-    # Accent colors (WinUI default is blue)
-    ACCENT = "#0078d4"
-    ACCENT_LIGHT = "#429feb"
-    ACCENT_DARK = "#005a9e"
-    ACCENT_HOVER = "#1a86db"
-    ACCENT_PRESSED = "#006cbd"
-    
-    # Status colors
-    SUCCESS = "#0f7b0f"
-    WARNING = "#bf8f00"
-    ERROR = "#d13438"
-    
-    # Border colors
-    BORDER = "#454545"
-    BORDER_LIGHT = "#5a5a5a"
-    
-    # List colors
-    LIST_BG = "#202020"
-    LIST_SELECTED = "#333333"
-    LIST_HOVER = "#383838"
-    LIST_ACTIVE = "#2a2a2a"
-    
+    BG_PRIMARY = "#191b20"
+    BG_SECONDARY = "#23262d"
+    BG_TERTIARY = "#30343d"
+    BG_CARD = BG_SECONDARY
+    FG_PRIMARY = "#f5f6f8"
+    FG_SECONDARY = "#bcc3ce"
+    FG_TERTIARY = "#979eaa"
+    FG_PLACEHOLDER = FG_TERTIARY
+    ACCENT = "#82e3bd"
+    ACCENT_LIGHT = "#a1efd2"
+    ACCENT_DARK = "#10271f"
+    ACCENT_HOVER = "#96eac9"
+    ACCENT_PRESSED = "#69caa5"
+    SUCCESS = ACCENT
+    WARNING = "#f2cb78"
+    ERROR = "#ffaaaa"
+    BORDER = "#434954"
+    BORDER_LIGHT = "#727d89"
+    LIST_BG = "#1e2127"
+    LIST_SELECTED = "#29463c"
+    LIST_HOVER = "#363c46"
+    LIST_ACTIVE = LIST_SELECTED
+
     @classmethod
-    def apply_to_palette(cls, palette: QPalette) -> QPalette:
-        """Apply WinUI palette to a Qt QPalette."""
-        palette.setColor(QPalette.ColorRole.Window, QColor(cls.BG_PRIMARY))
-        palette.setColor(QPalette.ColorRole.WindowText, QColor(cls.FG_PRIMARY))
-        palette.setColor(QPalette.ColorRole.Base, QColor(cls.BG_PRIMARY))
-        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(cls.BG_SECONDARY))
-        palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(cls.BG_TERTIARY))
-        palette.setColor(QPalette.ColorRole.ToolTipText, QColor(cls.FG_PRIMARY))
-        palette.setColor(QPalette.ColorRole.Button, QColor(cls.BG_SECONDARY))
-        palette.setColor(QPalette.ColorRole.ButtonText, QColor(cls.FG_PRIMARY))
-        palette.setColor(QPalette.ColorRole.Highlight, QColor(cls.ACCENT))
-        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(cls.FG_PRIMARY))
-        palette.setColor(QPalette.ColorRole.Text, QColor(cls.FG_PRIMARY))
-        palette.setColor(QPalette.ColorRole.Light, QColor(cls.BG_TERTIARY))
-        palette.setColor(QPalette.ColorRole.Midlight, QColor(cls.BG_SECONDARY))
-        palette.setColor(QPalette.ColorRole.Dark, QColor(cls.BG_SECONDARY))
-        palette.setColor(QPalette.ColorRole.Mid, QColor(cls.BG_SECONDARY))
-        palette.setColor(QPalette.ColorRole.Shadow, QColor("#000000"))
-        
-        # Disabled states
-        palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText, QColor(cls.FG_TERTIARY))
-        palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor(cls.FG_TERTIARY))
-        
+    def apply_to_palette(cls, palette):
+        roles = {
+            "Window": cls.BG_PRIMARY, "WindowText": cls.FG_PRIMARY,
+            "Base": cls.LIST_BG, "AlternateBase": cls.BG_SECONDARY,
+            "ToolTipBase": cls.BG_TERTIARY, "ToolTipText": cls.FG_PRIMARY,
+            "Button": cls.BG_TERTIARY, "ButtonText": cls.FG_PRIMARY,
+            "Highlight": cls.ACCENT, "HighlightedText": cls.ACCENT_DARK,
+            "Text": cls.FG_PRIMARY, "PlaceholderText": cls.FG_PLACEHOLDER,
+            "Light": cls.BORDER_LIGHT, "Midlight": cls.BORDER,
+            "Dark": cls.BG_PRIMARY, "Mid": cls.BG_SECONDARY, "Shadow": "#000000",
+            "Link": cls.ACCENT, "LinkVisited": cls.ACCENT_LIGHT,
+        }
+        for role, value in roles.items():
+            palette.setColor(getattr(QPalette.ColorRole, role), QColor(value))
+        for role in ("WindowText", "Text", "ButtonText"):
+            palette.setColor(QPalette.ColorGroup.Disabled, getattr(QPalette.ColorRole, role),
+                             QColor(cls.FG_TERTIARY))
         return palette
 
 
-# WinUI3 CSS-style stylesheet for Qt widgets
-WINUI_STYLESHEET = """
-/* ==========================================
-   WinUI3 Fluent Design - Dark Theme
-   ========================================== */
-
-/* Base */
-QWidget {
-    background-color: #1c1c1c;
-    color: #ffffff;
-    font-family: 'Segoe UI', 'Segoe UI Variable', system-ui, sans-serif;
-    font-size: 14px;
-}
-
-QMainWindow {
-    background-color: #1c1c1c;
-}
-
-QStatusBar {
-    background-color: #1c1c1c;
-    color: #a0a0a0;
-    border-top: 1px solid #2a2a2a;
-}
-
-QStatusBar QLabel {
-    color: #a0a0a0;
-    font-size: 13px;
-}
-
-/* ==========================================
-   Headers / Titles
-   ========================================== */
-QLabel[is_title="true"] {
-    font-size: 20px;
-    font-weight: bold;
-    color: #ffffff;
-}
-
-QLabel[is_subtitle="true"] {
-    font-size: 14px;
-    color: #a0a0a0;
-}
-
-/* ==========================================
-   Search / Input
-   ========================================== */
-QLineEdit {
-    background-color: #2c2c2c;
-    border: 1px solid #3a3a3a;
-    border-radius: 4px;
-    padding: 8px 12px;
-    color: #ffffff;
-    selection-background-color: #0078d4;
-}
-
-QLineEdit:focus {
-    border: 1px solid #0078d4;
-}
-
-QLineEdit:disabled {
-    background-color: #1e1e1e;
-    color: #666666;
-    border: 1px solid #2a2a2a;
-}
-
-/* ==========================================
-   ComboBox
-   ========================================== */
-QComboBox {
-    background-color: #2c2c2c;
-    border: 1px solid #3a3a3a;
-    border-radius: 4px;
-    padding: 6px 12px;
-    color: #ffffff;
-    min-width: 120px;
-}
-
-QComboBox:focus {
-    border: 1px solid #0078d4;
-}
-
-QComboBox::drop-down {
-    border: none;
-    padding-right: 8px;
-}
-
-QComboBox::down-arrow {
-    image: none;
-    border-left: 1px solid #3a3a3a;
-    width: 20px;
-}
-
-QComboBox QAbstractItemView {
-    background-color: #2c2c2c;
-    border: 1px solid #3a3a3a;
-    selection-background-color: #0078d4;
-    selection-color: #ffffff;
-    outline: none;
-    padding: 4px;
-}
-
-/* ==========================================
-   QListWidget / QList
-   ========================================== */
-QListWidget {
-    background-color: #1c1c1c;
-    border: 1px solid #2a2a2a;
-    border-radius: 4px;
-    outline: none;
-    padding: 2px;
-}
-
-QListWidget:focus {
-    border: 1px solid #0078d4;
-}
-
-QListWidget::item {
-    padding: 6px 8px;
-    border-radius: 2px;
-    color: #ffffff;
-}
-
-QListWidget::item:hover {
-    background-color: #2a2a2a;
-}
-
-QListWidget::item:selected {
-    background-color: #0078d4;
-    color: #ffffff;
-}
-
-QListWidget::item:active {
-    background-color: #006cbd;
-}
-
-/* ==========================================
-   Push Buttons
-   ========================================== */
-QPushButton {
-    background-color: #2c2c2c;
-    border: 1px solid #3a3a3a;
-    border-radius: 4px;
-    padding: 8px 16px;
-    color: #ffffff;
-    font-size: 13px;
-}
-
-QPushButton:hover {
-    background-color: #383838;
-    border-color: #4a4a4a;
-}
-
-QPushButton:pressed {
-    background-color: #0078d4;
-    border-color: #0078d4;
-}
-
-QPushButton:disabled {
-    background-color: #1e1e1e;
-    color: #666666;
-    border-color: #2a2a2a;
-}
-
-/* Control buttons (queue panel) */
-QPushButton[objectName="control-btn"] {
-    background-color: #2a2a2a;
-    border-color: #3a3a3a;
-    min-width: 100px;
-}
-
-QPushButton[objectName="control-btn"]:hover {
-    background-color: #333333;
-    border-color: #505050;
-}
-
-QPushButton[objectName="control-btn"]:pressed {
-    background-color: #0078d4;
-}
-
-/* Accent button */
-QPushButton[objectName="accent-btn"] {
-    background-color: #0078d4;
-    border-color: #0078d4;
-    color: #ffffff;
-}
-
-QPushButton[objectName="accent-btn"]:hover {
-    background-color: #1a86db;
-}
-
-QPushButton[objectName="accent-btn"]:pressed {
-    background-color: #006cbd;
-}
-
-/* Primary button */
-QPushButton[objectName="primary-btn"] {
-    background-color: #0078d4;
-    border-color: #0078d4;
-    font-weight: bold;
-}
-
-QPushButton[objectName="primary-btn"]:hover {
-    background-color: #1a86db;
-}
-
-QPushButton[objectName="primary-btn"]:pressed {
-    background-color: #006cbd;
-}
-
-/* ==========================================
-   Ripple effect mixin (used by button styles above)
-   ========================================== */
-QPushButton {
-    qproperty-iconSize: 16px 16px;
-    transition: background-color 150ms ease;
-}
-
-/* ==========================================
-   Slider
-   ========================================== */
-QSlider::groove:horizontal {
-    height: 4px;
-    background: #3a3a3a;
-    border-radius: 2px;
-}
-
-QSlider::handle:horizontal {
-    background: #0078d4;
-    border: 2px solid #006cbd;
-    width: 14px;
-    height: 14px;
-    margin: -5px 0;
-    border-radius: 7px;
-}
-
-QSlider::handle:horizontal:hover {
-    background: #1a86db;
-}
-
-QSlider::handle:horizontal:pressed {
-    background: #006cbd;
-}
-
-QSlider::sub-page:horizontal {
-    background: #0078d4;
-    border-radius: 2px;
-}
-
-/* ==========================================
-   Splitter
-   ========================================== */
-QSplitter::handle {
-    background-color: #2a2a2a;
-}
-
-QSplitter::handle:horizontal {
-    width: 4px;
-}
-
-QSplitter::handle:hover {
-    background-color: #0078d4;
-}
-
-/* ==========================================
-   Scrollbars (WinUI style)
-   ========================================== */
-QScrollBar:vertical {
-    background: #1c1c1c;
-    width: 12px;
-    margin: 0;
-}
-
-QScrollBar::handle:vertical {
-    background: #3a3a3a;
-    border-radius: 6px;
-    min-height: 30px;
-}
-
-QScrollBar::handle:vertical:hover {
-    background: #4a4a4a;
-}
-
-QScrollBar::add-line:vertical,
-QScrollBar::sub-line:vertical {
-    height: 0;
-}
-
-QScrollBar::add-page:vertical,
-QScrollBar::sub-page:vertical {
-    background: none;
-}
-
-QScrollBar:horizontal {
-    background: #1c1c1c;
-    height: 12px;
-    margin: 0;
-}
-
-QScrollBar::handle:horizontal {
-    background: #3a3a3a;
-    border-radius: 6px;
-    min-width: 30px;
-}
-
-QScrollBar::handle:horizontal:hover {
-    background: #4a4a4a;
-}
-
-/* ==========================================
-   Tooltips
-   ========================================== */
-QToolTip {
-    background-color: #2c2c2c;
-    color: #ffffff;
-    border: 1px solid #3a3a3a;
-    border-radius: 4px;
-    padding: 6px 10px;
-}
-
-/* ==========================================
-   Progress indicators
-   ========================================== */
-QProgressBar {
-    background: #2c2c2c;
-    border: 1px solid #3a3a3a;
-    border-radius: 4px;
-    text-align: center;
-}
-
-QProgressBar::chunk {
-    background: #0078d4;
-    border-radius: 3px;
-}
-
-/* ==========================================
-   Splitter handles (improved)
-   ========================================== */
-QSplitter::handle {
-    background-color: #2a2a2a;
-}
-
-QSplitter::handle:horizontal {
-    width: 4px;
-}
-
-QSplitter::handle:vertical {
-    height: 4px;
-}
-
-QSplitter::handle:hover {
-    background-color: #0078d4;
-}
-
-QSplitter::handle:pressed {
-    background-color: #006cbd;
-}
-
-/* Visual dot indicator for splitter */
-QSplitter::handle:horizontal::pressed {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #1c1c1c, stop:1 #1c1c1c);
-}
-
-QSplitter::handle:vertical::pressed {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 #1c1c1c, stop:1 #1c1c1c);
-}
-
-/* ==========================================
-   Checkboxes
-   ========================================== */
-QCheckBox {
-    spacing: 8px;
-    color: #ffffff;
-    font-size: 13px;
-}
-
-QCheckBox::indicator {
-    width: 18px;
-    height: 18px;
-    border: 1px solid #3a3a3a;
-    border-radius: 3px;
-    background-color: #2c2c2c;
-}
-
-QCheckBox::indicator:hover {
-    border-color: #0078d4;
-}
-
-QCheckBox::indicator:checked {
-    background-color: #0078d4;
-    border-color: #0078d4;
-}
-
-QCheckBox::indicator:disabled {
-    background-color: #1e1e1e;
-    border-color: #2a2a2a;
-}
-
-/* ==========================================
-   Radio buttons
-   ========================================== */
-QRadioButton {
-    spacing: 8px;
-    color: #ffffff;
-    font-size: 13px;
-}
-
-QRadioButton::indicator {
-    width: 18px;
-    height: 18px;
-    border: 1px solid #3a3a3a;
-    border-radius: 9px;
-    background-color: #2c2c2c;
-}
-
-QRadioButton::indicator:hover {
-    border-color: #0078d4;
-}
-
-QRadioButton::indicator:checked {
-    background-color: #0078d4;
-    border-color: #0078d4;
-}
-
-QRadioButton::indicator:disabled {
-    background-color: #1e1e1e;
-    border-color: #2a2a2a;
-}
-
-/* ==========================================
-   Group boxes
-   ========================================== */
-QGroupBox {
-    border: 1px solid #2a2a2a;
-    border-radius: 4px;
-    margin-top: 8px;
-    padding-top: 16px;
-    font-weight: 600;
-    color: #ffffff;
-}
-
-QGroupBox::title {
-    subcontrol-origin: margin;
-    subcontrol-position: top left;
-    left: 10px;
-    padding: 0 6px;
-    background-color: #1c1c1c;
-    color: #a0a0a0;
-}
-
-/* ==========================================
-   Tree view
-   ========================================== */
-QTreeView {
-    background-color: #1c1c1c;
-    border: 1px solid #2a2a2a;
-    border-radius: 4px;
-    outline: none;
-    padding: 4px;
-}
-
-QTreeView::item {
-    padding: 4px 8px;
-    border-radius: 2px;
-}
-
-QTreeView::item:hover {
-    background-color: #2a2a2a;
-}
-
-QTreeView::item:selected {
-    background-color: #0078d4;
-    color: #ffffff;
-}
-
-/* ==========================================
-   TableView / TableWidget
-   ========================================== */
-QTableWidget {
-    background-color: #1c1c1c;
-    border: 1px solid #2a2a2a;
-    border-radius: 4px;
-    outline: none;
-    gridline-color: #2a2a2a;
-}
-
-QTableWidget::item {
-    padding: 6px 8px;
-}
-
-QTableWidget::item:hover {
-    background-color: #2a2a2a;
-}
-
-QTableWidget::item:selected {
-    background-color: #0078d4;
-    color: #ffffff;
-}
-
-QHeaderView::section {
-    background-color: #2a2a2a;
-    border: none;
-    border-bottom: 1px solid #3a3a3a;
-    padding: 6px 8px;
-    font-weight: 600;
-    color: #ffffff;
-}
-
-/* ==========================================
-   Dock widget
-   ========================================== */
-QDockWidget {
-    titlebar-close-icon: none;
-    titlebar-normal-icon: none;
-}
-
-QDockWidget::title {
-    background-color: #2a2a2a;
-    padding: 6px 8px;
-    font-weight: 600;
-    color: #ffffff;
-}
-
-QDockWidget::close-button {
-    border: none;
-    padding: 4px;
-}
-
-QDockWidget::float-button {
-    border: none;
-    padding: 4px;
-}
-
-/* ==========================================
-   Tab widget
-   ========================================== */
-QTabWidget::pane {
-    border: 1px solid #2a2a2a;
-    border-radius: 4px;
-    background-color: #1c1c1c;
-}
-
-QTabBar::tab {
-    background-color: #2a2a2a;
-    border: 1px solid #2a2a2a;
-    border-bottom: none;
-    padding: 8px 16px;
-    margin-right: 2px;
-    border-top-left-radius: 4px;
-    border-top-right-radius: 4px;
-    color: #a0a0a0;
-}
-
-QTabBar::tab:selected {
-    background-color: #1c1c1c;
-    border-color: #2a2a2a;
-    border-bottom: 1px solid #1c1c1c;
-    color: #ffffff;
-}
-
-QTabBar::tab:hover {
-    background-color: #333333;
-    color: #ffffff;
-}
-
-/* ==========================================
-   Scroll area
-   ========================================== */
-QScrollArea {
-    border: none;
-    background-color: transparent;
-}
-
-QScrollArea > QWidget > QWidget {
-    background-color: transparent;
-}
-
-/* ==========================================
-   Combo box items
-   ========================================== */
-QComboBox QAbstractItemView::item {
-    padding: 6px 8px;
-    background-color: #2c2c2c;
-}
-
-QComboBox QAbstractItemView::item:hover {
-    background-color: #383838;
-}
-
-QComboBox QAbstractItemView::item:selected {
-    background-color: #0078d4;
-    color: #ffffff;
-}
-
-/* ==========================================
-   Spin box
-   ========================================== */
-QSpinBox, QDoubleSpinBox {
-    background-color: #2c2c2c;
-    border: 1px solid #3a3a3a;
-    border-radius: 4px;
-    padding: 4px 8px;
-    color: #ffffff;
-}
-
-QSpinBox:focus, QDoubleSpinBox:focus {
-    border-color: #0078d4;
-}
-
-QSpinBox::up-button, QSpinBox::down-button,
-QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
-    background-color: #2c2c2c;
-    border: none;
-    width: 20px;
-}
-
-QSpinBox::up-button:hover, QSpinBox::down-button:hover,
-QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
-    background-color: #383838;
-}
-
-/* ==========================================
-   Dialog
-   ========================================== */
-QDialog {
-    background-color: #1c1c1c;
-}
-
-QDialog QGroupBox {
-    border: 1px solid #2a2a2a;
-    border-radius: 4px;
-}
-
-/* ==========================================
-   Frame
-   ========================================== */
-QFrame[frameShape="5"] {  /* Line */
-    border: 1px solid #2a2a2a;
-}
-
-/* ==========================================
-   Menu / MenuBar
-   ========================================== */
-QMenuBar {
-    background-color: #1c1c1c;
-    color: #ffffff;
-}
-
-QMenuBar::item {
-    padding: 6px 10px;
-    background-color: transparent;
-}
-
-QMenuBar::item:selected {
-    background-color: #2a2a2a;
-}
-
-QMenu {
-    background-color: #2c2c2c;
-    border: 1px solid #3a3a3a;
-    border-radius: 4px;
-    padding: 4px;
-}
-
-QMenu::item {
-    padding: 6px 24px 6px 24px;
-    background-color: transparent;
-}
-
-QMenu::item:selected {
-    background-color: #0078d4;
-}
-
-QMenu::separator {
-    height: 1px;
-    background-color: #3a3a3a;
-    margin: 4px 0;
-}
-
-/* ==========================================
-   Label styled components
-   ========================================== */
-QLabel[is_title="true"] {
-    font-size: 20px;
-    font-weight: bold;
-    color: #ffffff;
-}
-
-QLabel[is_subtitle="true"] {
-    font-size: 14px;
-    color: #a0a0a0;
-}
-
-QLabel[is_accent="true"] {
-    color: #0078d4;
-    font-weight: 600;
-}
-
-QLabel[is_success="true"] {
-    color: #0f7b0f;
-}
-
-QLabel[is_warning="true"] {
-    color: #bf8f00;
-}
-
-QLabel[is_error="true"] {
-    color: #d13438;
-}
+# Tokens shared by the default stylesheet and runtime palette variants.
+    BUTTON_BORDER = "#515a67"
+    BUTTON_HOVER = "#3a404b"
+    BUTTON_PRESSED = "#282d35"
+    DISABLED_BG = "#292c31"
+    DISABLED_BORDER = "#383d46"
+    POPUP = "#2c3038"
+    PROGRESS = "#396e5b"
+    CHECKMARK = (Path(__file__).resolve().parents[1] / "assets" / "check-dark.png").as_posix()
+
+
+_QSS = """
+QWidget { color: @FG_PRIMARY@; font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", sans-serif; font-size: 13px; }
+QMainWindow, QDialog, QWidget#centralwidget { background: @BG_PRIMARY@; }
+QLabel { background: transparent; }
+QFrame[role="card"] { background: @BG_SECONDARY@; border: 1px solid @BORDER@; border-radius: 8px; }
+QLabel[role="title"], QLabel[is_title="true"] { font-size: 24px; font-weight: 600; }
+QLabel[role="heading"] { font-size: 17px; font-weight: 600; }
+QLabel[role="subtitle"], QLabel[role="muted"], QLabel[is_subtitle="true"] { color: @FG_SECONDARY@; }
+QLabel[is_accent="true"] { color: @ACCENT@; }
+QLabel[is_success="true"] { color: @SUCCESS@; }
+QLabel[is_warning="true"] { color: @WARNING@; }
+QLabel[is_error="true"] { color: @ERROR@; }
+
+QPushButton, QToolButton {
+    background: @BG_TERTIARY@; color: @FG_PRIMARY@; border: 1px solid @BUTTON_BORDER@; border-radius: 5px;
+    padding: 5px 12px; min-height: 18px;
+}
+QPushButton:hover, QToolButton:hover { background: @BUTTON_HOVER@; }
+QPushButton:pressed, QToolButton:pressed { background: @BUTTON_PRESSED@; }
+QPushButton:checked, QToolButton:checked { background: @LIST_SELECTED@; border-color: @ACCENT@; }
+QPushButton[role="subtle"] { background: transparent; border-color: transparent; }
+QPushButton[role="subtle"]:hover { background: @LIST_HOVER@; }
+QPushButton[role="accent"], QPushButton#accent-btn, QPushButton#primary-btn {
+    background: @ACCENT@; color: @ACCENT_DARK@; border-color: @ACCENT@; font-weight: 600;
+}
+QPushButton[role="accent"]:hover, QPushButton#accent-btn:hover, QPushButton#primary-btn:hover { background: @ACCENT_HOVER@; }
+QPushButton[role="accent"]:pressed, QPushButton#accent-btn:pressed, QPushButton#primary-btn:pressed { background: @ACCENT_PRESSED@; }
+QPushButton:focus, QToolButton:focus, QPushButton[role="accent"]:focus, QPushButton[role="subtle"]:focus,
+QPushButton#accent-btn:focus, QPushButton#primary-btn:focus { border: 2px solid @FG_PRIMARY@; padding: 4px 11px; }
+QPushButton:disabled, QToolButton:disabled, QPushButton[role="accent"]:disabled, QPushButton#accent-btn:disabled,
+QPushButton#primary-btn:disabled { background: @DISABLED_BG@; color: @FG_TERTIARY@; border-color: @DISABLED_BORDER@; }
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTextEdit, QPlainTextEdit {
+    background: @BG_TERTIARY@; color: @FG_PRIMARY@; border: 1px solid @BUTTON_BORDER@;
+    border-bottom-color: @BORDER_LIGHT@; border-radius: 4px; padding: 5px;
+    selection-background-color: @ACCENT@; selection-color: @ACCENT_DARK@;
+}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QTextEdit:focus,
+QPlainTextEdit:focus { border-bottom: 2px solid @ACCENT@; }
+QComboBox QAbstractItemView, QMenu, QToolTip {
+    background: @POPUP@; color: @FG_PRIMARY@; border: 1px solid @BUTTON_BORDER@;
+    selection-background-color: @LIST_SELECTED@; selection-color: @FG_PRIMARY@; padding: 4px;
+}
+QMenu::item { padding: 6px 16px; }
+QMenu::item:selected { background: @LIST_SELECTED@; }
+QListWidget, QTreeView, QTableView { background: @LIST_BG@; color: @FG_PRIMARY@; border: 1px solid @BORDER@; border-radius: 5px; }
+QListWidget:focus, QTreeView:focus, QTableView:focus { border-color: @ACCENT@; }
+QListWidget::item:selected, QTreeView::item:selected, QTableView::item:selected { background: @LIST_SELECTED@; color: @FG_PRIMARY@; }
+QListWidget::item:hover:!selected { background: @LIST_HOVER@; }
+QScrollArea { background: @BG_PRIMARY@; border: 0; }
+QWidget[role="surface"] { background: @BG_PRIMARY@; }
+QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid @BORDER_LIGHT@; border-radius: 3px; background: @BG_SECONDARY@; }
+QCheckBox::indicator:checked { background: @ACCENT@; border-color: @ACCENT@; image: url("@CHECKMARK@"); }
+QCheckBox { border: 2px solid transparent; border-radius: 3px; }
+QCheckBox:focus { border-color: @FG_PRIMARY@; }
+QScrollBar:vertical { width: 10px; background: transparent; }
+QScrollBar:horizontal { height: 10px; background: transparent; }
+QScrollBar::handle { background: @BORDER_LIGHT@; border-radius: 4px; min-height: 20px; min-width: 20px; }
+QScrollBar::handle:hover { background: @FG_SECONDARY@; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QSplitter::handle { background: @BORDER@; }
+QSplitter::handle:hover { background: @ACCENT@; }
+QSlider::groove:horizontal { height: 4px; background: @BUTTON_BORDER@; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: @ACCENT@; border-radius: 2px; }
+QSlider::handle:horizontal { background: @ACCENT@; border: 2px solid @BG_SECONDARY@; width: 14px; margin: -6px 0; border-radius: 9px; }
+QSlider::handle:horizontal:focus { border-color: @FG_PRIMARY@; }
+QSlider::handle:horizontal:disabled, QSlider::sub-page:horizontal:disabled { background: @BORDER_LIGHT@; }
+QProgressBar { background: @BG_TERTIARY@; color: @FG_PRIMARY@; border-radius: 3px; text-align: center; }
+QProgressBar::chunk { background: @PROGRESS@; border-radius: 3px; }
+QCheckBox, QRadioButton { spacing: 6px; }
+QTabBar::tab { background: @BG_SECONDARY@; color: @FG_SECONDARY@; padding: 6px 12px; }
+QTabBar::tab:selected { color: @FG_PRIMARY@; border-bottom: 2px solid @ACCENT@; }
+QStatusBar { background: @BG_PRIMARY@; color: @FG_SECONDARY@; border-top: 1px solid @BORDER@; }
+QStatusBar::item { border: none; }
+QGroupBox { border: 1px solid @BORDER@; border-radius: 6px; margin-top: 10px; padding-top: 8px; }
+QWidget#voice-picker-row[voiceSelected="true"] { background: @LIST_SELECTED@; border-left: 3px solid @ACCENT@; }
+QLabel[role="voiceChip"] { background: @BG_TERTIARY@; color: @FG_PRIMARY@; border: 1px solid @BORDER@; border-radius: 4px; padding: 2px 6px; font-size: 11px; }
+QLabel[role="voiceAvatar"] { background: @BG_TERTIARY@; color: @FG_PRIMARY@; border-radius: 18px; font-weight: 600; }
+QLabel#select-icon { color: @FG_SECONDARY@; font-size: 16px; }
+QWidget#voice-picker-row[voiceSelected="true"] QLabel#select-icon { color: @ACCENT@; }
+QGroupBox::title { subcontrol-origin: margin; left: 10px; }
+QLabel[role="accent"] { color: @ACCENT@; }
+QLabel[role="success"] { color: @SUCCESS@; }
+QLabel[role="warning"] { color: @WARNING@; }
+QLabel[role="error"] { color: @ERROR@; }
+QFrame[role="toast"] { background: @BG_SECONDARY@; border: 1px solid @BORDER_LIGHT@; border-radius: 8px; }
+QWidget#queueCard[active="true"] { background: @LIST_SELECTED@; border: 1px solid @ACCENT@; border-radius: 5px; }
 """
+
+@dataclass(frozen=True)
+class Appearance:
+    mode: str = "dark"
+    accent: str = "mint"
+
+
+MODES = {"dark": "Ночная", "light": "Дневная"}
+ACCENTS = {"mint": "Мята", "blue": "Лазурь", "violet": "Фиолетовый", "amber": "Янтарь", "rose": "Роза"}
+# First color is the saturated daytime tone; second is its brighter nighttime counterpart.
+_ACCENT_VALUES = {"mint": ("#00694a", "#82e3bd"), "blue": ("#005da5", "#83caff"),
+                  "violet": ("#6842a1", "#c5acff"), "amber": ("#825400", "#ffd083"),
+                  "rose": ("#9f3658", "#ffaac6")}
+
+
+def normalize(mode=None, accent=None):
+    return Appearance(mode if isinstance(mode, str) and mode in MODES else "dark",
+                      accent if isinstance(accent, str) and accent in ACCENTS else "mint")
+
+
+def _blend(a, b, weight):
+    rgb = lambda color: tuple(int(color[i:i+2], 16) for i in (1, 3, 5))
+    return "#" + "".join(f"{round(x*(1-weight)+y*weight):02x}" for x,y in zip(rgb(a),rgb(b)))
+
+
+@lru_cache(maxsize=10)
+def palette_for(appearance):
+    day = appearance.mode == "light"
+    accent = _ACCENT_VALUES[appearance.accent][0 if day else 1]
+    values = {}
+    if day:
+        values.update(CHECKMARK=(Path(__file__).resolve().parents[1] / "assets" / "check-light.png").as_posix(),
+                      BG_PRIMARY="#f5f6f8", BG_SECONDARY="#ffffff", BG_TERTIARY="#f2f3f5",
+                      FG_PRIMARY="#192129", FG_SECONDARY="#45505c", FG_TERTIARY="#596572",
+                      BORDER="#c5cad1", BORDER_LIGHT="#74808d", LIST_BG="#ffffff",
+                      LIST_HOVER="#e8ecf1", BUTTON_BORDER="#aeb6bf", BUTTON_HOVER="#e3e8ed",
+                      BUTTON_PRESSED="#d9dfe5", DISABLED_BG="#eaedf0", DISABLED_BORDER="#cbd2d9",
+                      POPUP="#ffffff", WARNING="#805000", ERROR="#aa2639", SUCCESS="#00694a")
+    if day or appearance.accent != "mint":
+        values.update(ACCENT=accent, ACCENT_DARK="#ffffff" if day else "#172028",
+                      ACCENT_LIGHT=_blend(accent, "#000000" if day else "#ffffff", .12),
+                      ACCENT_HOVER=_blend(accent, "#000000" if day else "#ffffff", .12),
+                      ACCENT_PRESSED=_blend(accent, "#000000", .18),
+                      LIST_SELECTED=_blend("#ffffff" if day else "#20252b", accent, .18),
+                      PROGRESS=_blend("#ffffff" if day else "#10141a", accent, .34))
+    values["BG_CARD"] = values.get("BG_SECONDARY", WinUIPalette.BG_CARD)
+    values["FG_PLACEHOLDER"] = values.get("FG_TERTIARY", WinUIPalette.FG_TERTIARY)
+    values["LIST_ACTIVE"] = values.get("LIST_SELECTED", WinUIPalette.LIST_SELECTED)
+    return type("FluentPalette", (WinUIPalette,), values)
+
+
+def stylesheet_for(tokens):
+    import re
+    return re.sub(r"@(\w+)@", lambda match: getattr(tokens, match[1]), _QSS)
+
+
+WINUI_STYLESHEET = stylesheet_for(WinUIPalette)
+
+
+class ThemeManager(QObject):
+    changed = pyqtSignal()
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.active = Appearance()
+        self.path = None
+
+    def load(self, path):
+        self.path = path
+        value = read_settings(path).get("appearance") if path is not None else {}
+        value = value if isinstance(value, dict) else {}
+        self.apply(normalize(value.get("mode"), value.get("accent")))
+
+    def apply(self, choice):
+        self.active = normalize(choice.mode, choice.accent)
+        tokens = palette_for(self.active)
+        app = QApplication.instance()
+        app.setPalette(tokens.apply_to_palette(QPalette()))
+        app.setStyleSheet(stylesheet_for(tokens))
+        self.changed.emit()
+
+    def save(self, choice):
+        choice = normalize(choice.mode, choice.accent)
+        if self.path is not None:
+            def write(data):
+                appearance = data.get("appearance")
+                if not isinstance(appearance, dict):
+                    appearance = data["appearance"] = {}
+                appearance.update(mode=choice.mode, accent=choice.accent)
+            update_settings(self.path, write)
+        self.apply(choice)
+
+
+def theme_manager():
+    app = QApplication.instance()
+    if not hasattr(app, "_lindoma_theme"):
+        app._lindoma_theme = ThemeManager(app)
+    return app._lindoma_theme
+
+
+def current_palette():
+    app = QApplication.instance()
+    if app is None or not hasattr(app, "_lindoma_theme"):
+        return WinUIPalette
+    return palette_for(app._lindoma_theme.active)

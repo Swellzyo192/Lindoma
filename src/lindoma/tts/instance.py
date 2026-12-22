@@ -14,7 +14,8 @@ from typing import Optional, Callable, Any
 from lindoma.voices.model import Voice, VoiceSource
 from lindoma.tts.edge_engine import EdgeTTSEngine
 from lindoma.tts.piper_engine import PiperEngine
-from lindoma.tts.kokoro_engine import KokoroEngine
+from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
+from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
 from lindoma.tts.audio_utils import apply_audio_volume, mix_audio_streams
 from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
 from lindoma.tts.audio_pipeline import AudioPipeline
@@ -56,6 +57,8 @@ class TTSInstance:
         self.config = config
         self.state = InstanceState.IDLE
         self._engine = self._create_engine(config)
+        self._silero_inflight = False
+        self._silero_cancel = None
         self._current_text: Optional[str] = None
         self._on_speak_complete: Optional[Callable] = None
         self._on_error: Optional[Callable] = None
@@ -78,7 +81,7 @@ class TTSInstance:
 
     @property
     def can_speak(self) -> bool:
-        return self.config.enabled and self.state in (InstanceState.IDLE,)
+        return self.config.enabled and self.state in (InstanceState.IDLE,) and not self._silero_inflight
 
     def _create_engine(self, config: InstanceConfig):
         """Create the appropriate TTS engine for this instance."""
@@ -86,6 +89,7 @@ class TTSInstance:
             VoiceSource.EDGE: EdgeTTSEngine,
             VoiceSource.PIPER: PiperEngine,
             VoiceSource.KOKORO: KokoroEngine,
+            VoiceSource.SILERO: SileroEngine,
         }
         engine_class = source_map.get(config.source)
         if engine_class is None:
@@ -106,12 +110,19 @@ class TTSInstance:
         if on_error:
             self._on_error = on_error
 
+        extra = {}
+        if self.config.source == VoiceSource.SILERO:
+            from threading import Event
+
+            self._silero_inflight = True
+            self._silero_cancel = Event()
+            extra["cancel_event"] = self._silero_cancel
         try:
             audio = await asyncio.to_thread(
                 self._engine.speak,
                 text=text,
                 voice_id=self.config.voice_id,
-                speed=self.config.speed,
+                speed=self.config.speed, **extra,
             )
 
             # Scale the decoded frames, not the WAV header.
@@ -123,11 +134,24 @@ class TTSInstance:
                 await self._on_speak_complete(text)
             return audio
 
+        except (SileroNotReadyError, KokoroModelNotReady):
+            # A user may install the pack and retry this same named instance.
+            self.state = InstanceState.IDLE
+            self._current_text = None
+            raise
+        except asyncio.CancelledError:
+            if self._silero_inflight:
+                self.stop()
+            raise
         except Exception as e:
-            self.state = InstanceState.ERROR
+            stopped = self._silero_cancel is not None and self._silero_cancel.is_set()
+            self.state = InstanceState.IDLE if stopped else InstanceState.ERROR
             if self._on_error:
                 await self._on_error(text, e)
             raise
+        finally:
+            self._silero_inflight = False
+            self._silero_cancel = None
 
     def pause(self):
         """Pause the instance (no-op for now, would need streaming support)."""
@@ -141,6 +165,10 @@ class TTSInstance:
 
     def stop(self):
         """Stop current speech and reset state."""
+        if self.config.source == VoiceSource.SILERO:
+            if self._silero_cancel is not None:
+                self._silero_cancel.set()
+            self._engine.cancel()
         self.state = InstanceState.IDLE
         self._current_text = None
 
@@ -244,7 +272,9 @@ class InstanceManager:
     def remove_instance(self, instance_id: str) -> bool:
         """Remove an instance by ID."""
         if instance_id in self._instances:
-            del self._instances[instance_id]
+            instance = self._instances.pop(instance_id)
+            if instance.config.source == VoiceSource.SILERO:
+                instance._engine.close()
             return True
         return False
 
@@ -368,6 +398,10 @@ class InstanceManager:
         finally:
             if created and temporary:
                 self.remove_instance(target.id)
+            elif temporary and source == VoiceSource.SILERO:
+                # The HTTP gate caps concurrent work, not the number of named
+                # instances. Leave no idle Torch workers behind on this path.
+                target._engine.close()
 
     async def mix_routes(
         self, routes: list[AudioRoute], *, max_concurrent: int = 1,

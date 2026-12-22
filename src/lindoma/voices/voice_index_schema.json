@@ -25,7 +25,7 @@
     },
     "engine": {
       "type": "string",
-      "enum": ["piper", "edge", "kokoro"],
+      "enum": ["piper", "edge", "kokoro", "silero"],
       "description": "TTS engine that produces this voice."
     },
     "language": {

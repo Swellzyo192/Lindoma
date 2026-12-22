@@ -1,93 +1,44 @@
-"""Tests for lindoma/ui/app.py"""
-
-import json
-from pathlib import Path
-from unittest.mock import MagicMock
-
+"""Desktop entrypoint owns one real visible shell and the shared voice catalog."""
 import pytest
+
 Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
 
-class TestDownloadWorker:
-    """Test DownloadWorker thread."""
-
-    def test_worker_init(self):
-        from lindoma.ui.app import DownloadWorker
-        worker = DownloadWorker("http://example.com/file.bin", Path("/tmp/dest.bin"))
-        assert worker.url == "http://example.com/file.bin"
-        assert worker.dest == Path("/tmp/dest.bin")
-
-    def test_worker_cancel_flag(self):
-        """Test that cancel method sets the flag."""
-        from lindoma.ui.app import DownloadWorker
-        worker = DownloadWorker("http://example.com/file.bin", Path("/tmp/dest.bin"))
-        assert worker._cancelled is False
-        worker.cancel()
-        assert worker._cancelled is True
+@pytest.fixture(scope="module")
+def qapp():
+    return Qt.QApplication.instance() or Qt.QApplication([])
 
 
-class TestModelManagerDialog:
-    """Test ModelManagerDialog."""
-
-    def test_dialog_class_exists(self, tmp_path):
-        from lindoma.ui.app import ModelManagerDialog
-        from lindoma.portable import LindomaPaths
-
-        paths = LindomaPaths(tmp_path)
-        assert paths.models_dir.exists()
-        # Dialog creation requires QApplication; just verify the class
-        assert hasattr(ModelManagerDialog, "_load_models")
-        assert hasattr(ModelManagerDialog, "_create_model_card")
-        assert hasattr(ModelManagerDialog, "_start_download")
-        assert hasattr(ModelManagerDialog, "_on_finished")
-
-
-class TestLindomaApp:
-    """Test LindomaApp entry point."""
-
-    def test_app_import(self):
-        from lindoma.ui.app import LindomaApp
-        assert LindomaApp is not None
-
-    def test_app_has_setup(self):
-        from lindoma.ui.app import LindomaApp
-        assert hasattr(LindomaApp, "_setup")
-        assert hasattr(LindomaApp, "_show_critical_error")
+def test_portable_entrypoint_uses_one_window(qapp, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QMainWindow
+    from lindoma.ui.app import LindomaApp
+    from lindoma.user_paths import UserDataPaths
+    from lindoma.portable import DependencyChecker
+    monkeypatch.setenv("LINDOMA_EDGE_CATALOG_REFRESH", "0")
+    monkeypatch.setattr(DependencyChecker, "check_python_packages", lambda *a, **k: [])
+    up = UserDataPaths(tmp_path, portable=True)
+    win = LindomaApp(user_paths=up)
+    win.show()
+    qapp.processEvents()
+    assert win.isVisible() and win.windowOpacity() == 1.0
+    assert not isinstance(win.centralWidget(), QMainWindow)
+    assert not win.windowIcon().isNull()
+    assert win._user_paths is up
+    assert win.catalog_button.isEnabled() and win.simple_button.isEnabled()
+    win.close()
 
 
-class TestAppIntegration:
-    """Integration tests for the app module."""
+def test_missing_dependency_is_not_an_empty_window(qapp, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from lindoma.ui.app import LindomaApp, GuiStartupError
+    from lindoma.user_paths import UserDataPaths
+    from lindoma.portable import DependencyChecker
+    missing = SimpleNamespace(name="fastapi", status=SimpleNamespace(value="missing"))
+    monkeypatch.setattr(DependencyChecker, "check_python_packages", lambda *a, **k: [missing])
+    with pytest.raises(GuiStartupError, match="fastapi"):
+        LindomaApp(user_paths=UserDataPaths(tmp_path, portable=True))
 
-    def test_portable_paths_with_app(self, tmp_path):
-        """Test that paths work correctly in app context."""
-        from lindoma.portable import LindomaPaths
-        from lindoma.ui.app import LindomaApp
 
-        paths = LindomaPaths(tmp_path)
-        assert paths.models_dir.exists()
-        assert paths.cache_dir.exists()
-        assert paths.config_dir.exists()
-
-    def test_model_manager_dialog_has_core_models_method(self, tmp_path):
-        """Test that dialog class can load models."""
-        from lindoma.ui.app import ModelManagerDialog
-        from lindoma.portable import LindomaPaths, CORE_MODELS, register_core_models, ModelManager
-
-        paths = LindomaPaths(tmp_path)
-        manager = ModelManager(paths)
-        register_core_models(manager)
-        models = manager.list_models()
-        assert len(models) == len(CORE_MODELS)
-
-    def test_dialog_model_installation_status(self, tmp_path):
-        """Test that installed models are marked correctly."""
-        from lindoma.ui.app import ModelManagerDialog
-        from lindoma.portable import LindomaPaths, ModelManager, register_core_models
-
-        paths = LindomaPaths(tmp_path)
-        manager = ModelManager(paths)
-        register_core_models(manager)
-
-        for model in manager.list_models():
-            installed = manager.is_installed(model.id)
-            assert isinstance(installed, bool)
+def test_no_alternate_model_download_from_shell():
+    from lindoma.ui import app
+    assert not hasattr(app, "DownloadWorker") and not hasattr(app, "ModelManagerDialog")

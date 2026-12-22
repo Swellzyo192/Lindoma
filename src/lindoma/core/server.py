@@ -9,6 +9,7 @@ OBS and deck connections, so treat them as work in progress.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import ipaddress
 import re
 import time
@@ -37,6 +38,9 @@ from lindoma.streamdeck import (
     StreamDeckActionHandler,
 )
 from lindoma.tts.piper_engine import PiperModelNotReady
+from lindoma.tts.kokoro_engine import KokoroModelNotReady
+from lindoma.tts.silero_engine import SILERO_VOICE_IDS, SileroNotReadyError
+from lindoma.tts.silero_worker import MAX_TEXT as SILERO_MAX_TEXT
 from lindoma.tts import (
     InstanceManager,
     InstanceConfig,
@@ -235,6 +239,14 @@ def local_uvicorn_config(app, host: str, port: int, *, log_level: str = "warning
 # API Models
 # ============================================
 
+def _validate_silero_route(source: str, voice: str, speed: float = 1.0) -> None:
+    if source == VoiceSource.SILERO:
+        if voice not in SILERO_VOICE_IDS or not 0.5 <= speed <= 2.0:
+            raise HTTPException(status_code=422, detail="Invalid Silero speaker or speed")
+    elif voice.startswith("silero_ru_"):
+        raise HTTPException(status_code=422, detail="Silero voices require source=silero")
+
+
 class SpeakRequest(BaseModel):
     """Request to speak a text."""
     text: str = Field(..., min_length=1, max_length=5000)
@@ -279,7 +291,7 @@ class InstanceCreateRequest(BaseModel):
     """Request to create a new TTS instance."""
     name: str = Field(..., min_length=1, max_length=64)
     voice_id: str = Field(..., pattern=_VOICE_ID)
-    source: str = Field(default="edge", pattern="^(edge|piper|kokoro)$")
+    source: str = Field(default="edge", pattern="^(edge|piper|kokoro|silero)$")
     volume: float = Field(default=1.0, ge=0.0, le=1.0)
     speed: float = Field(default=1.0, ge=0.25, le=4.0)
     priority: str = Field(default="normal", pattern="^(low|normal|high)$")
@@ -348,7 +360,18 @@ class APIServer:
         if self.deck_config.get("auto_start"):
             self._setup_streamdeck()
 
+        @asynccontextmanager
+        async def lifespan(_app):
+            try:
+                yield
+            finally:
+                # Explicit API instances may keep a warm optional CPU process.
+                for instance in list(self.instance_manager.instances.values()):
+                    if instance.config.source == VoiceSource.SILERO:
+                        self.instance_manager.remove_instance(instance.id)
+
         self.app = FastAPI(
+            lifespan=lifespan,
             title="Lindoma API",
             version=__version__,
             description="Experimental TTS API; the desktop playback queue is not connected.",
@@ -773,7 +796,9 @@ class APIServer:
                 "edge": VoiceSource.EDGE,
                 "piper": VoiceSource.PIPER,
                 "kokoro": VoiceSource.KOKORO,
+                "silero": VoiceSource.SILERO,
             }
+            _validate_silero_route(req.source, req.voice_id, req.speed)
             priority_map = {
                 "low": InstancePriority.LOW,
                 "normal": InstancePriority.NORMAL,
@@ -807,6 +832,8 @@ class APIServer:
             inst = self.instance_manager.get_instance(instance_id)
             if not inst:
                 raise HTTPException(status_code=404, detail="Instance not found")
+            _validate_silero_route(inst.config.source, req.voice_id or inst.config.voice_id,
+                                   req.speed if req.speed is not None else inst.config.speed)
             if req.voice_id is not None:
                 inst.config.voice_id = req.voice_id
             if req.volume is not None:
@@ -838,10 +865,14 @@ class APIServer:
                 "edge": VoiceSource.EDGE,
                 "piper": VoiceSource.PIPER,
                 "kokoro": VoiceSource.KOKORO,
+                "silero": VoiceSource.SILERO,
             }
             source = source_map.get(req.source if req.source is not None else "piper")
             if source is None:
                 raise HTTPException(status_code=422, detail="Unknown TTS engine")
+            _validate_silero_route(source, req.voice)
+            if source == VoiceSource.SILERO and (not req.text.strip() or len(req.text) > SILERO_MAX_TEXT):
+                raise HTTPException(status_code=422, detail="Invalid text length for Silero")
             if len(self._synthesis) >= _MAX_SYNTH:
                 raise HTTPException(status_code=503, detail="Local synthesis is busy")
             job = asyncio.create_task(self.instance_manager.speak(
@@ -855,6 +886,16 @@ class APIServer:
                 audio = await asyncio.wait_for(asyncio.shield(job), timeout=_SYNTH_SECONDS)
             except TimeoutError:
                 raise HTTPException(status_code=504, detail="Local synthesis timed out") from None
+            except SileroNotReadyError:
+                raise HTTPException(status_code=409, detail={
+                    "code": "silero_model_not_ready",
+                    "message": "Install Silero RU in the desktop voice catalog, then retry.",
+                }) from None
+            except KokoroModelNotReady:
+                raise HTTPException(status_code=409, detail={
+                    "code": "kokoro_model_not_ready",
+                    "message": "Install the shared Kokoro package in the desktop voice catalog, then retry.",
+                }) from None
             except PiperModelNotReady:
                 raise HTTPException(status_code=409, detail={
                     "code": "piper_model_not_ready",

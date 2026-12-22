@@ -27,6 +27,8 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QHBoxLayout,
+    QFrame,
+    QScrollArea,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -52,11 +54,10 @@ from lindoma.core.runtime import (
 from lindoma.hardware import scanner
 from lindoma.ui.safe_text import plain, tooltip
 
-_STATUS_COLORS = {
-    "error": "#d13438",
-    "playing": "#2ecc71",
-    "stopped": "#bf8f00",
-}
+from lindoma.ui.style_state import set_style_state
+from lindoma.ui.preview_controller import preview_controller
+
+_STATUS_ROLES = {"error": "error", "playing": "success", "stopped": "muted"}
 
 
 class _StatusBridge(QObject):
@@ -68,7 +69,7 @@ class _StatusBridge(QObject):
 class _CalibrateBridge(QObject):
     """Marshals background-calibration results onto the Qt thread."""
 
-    finished = pyqtSignal(str, str, str)
+    finished = pyqtSignal(str, str, str, str)
 
 
 TWITCH_SETUP_MODULE = "lindoma.core.setup_twitch"
@@ -116,6 +117,7 @@ class TwitchSetupDialog(QDialog):
         self._status_label = QLabel("Запускаю настройку Twitch…")
         self._status_label.setObjectName("twitch_status")
         self._status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self._status_label.setProperty("role", "muted")
         self._status_label.setWordWrap(True)
         self._browser_button = QPushButton("Открыть браузер")
         self._browser_button.setObjectName("twitch_open_browser")
@@ -124,11 +126,20 @@ class TwitchSetupDialog(QDialog):
         self._url = ""
         layout.addWidget(self._code_label)
         layout.addWidget(self._status_label)
-        layout.addWidget(self._browser_button)
+        self._dismiss_button = QPushButton("Отмена")
+        self._dismiss_button.setObjectName("twitch_dismiss")
+        self._dismiss_button.clicked.connect(self.reject)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        actions.addWidget(self._dismiss_button)
+        actions.addWidget(self._browser_button)
+        self._browser_button.setProperty("role", "accent")
+        layout.addLayout(actions)
 
     def _open_browser(self) -> None:
         if twitch_credentials.is_twitch_activation_url(self._url):
             if not QDesktopServices.openUrl(QUrl(self._url)):
+                set_style_state(self._status_label, "role", "warning")
                 self._status_label.setText(
                     f"Браузер не открылся — зайди вручную: {self._url}"
                 )
@@ -143,15 +154,26 @@ class TwitchSetupDialog(QDialog):
         self._code_label.setText(f"Код: {code}\n{url}")
         self._url = url
         self._browser_button.setEnabled(True)
+        set_style_state(self._status_label, "role", "muted")
         self._status_label.setText("Ожидание авторизации…")
 
     def show_status(self, message: str) -> None:
+        set_style_state(self._status_label, "role", "muted")
         self._status_label.setText(message)
 
     def show_error(self, message: str) -> None:
+        self._url = ""
+        self._code_label.clear()
+        self._browser_button.setEnabled(False)
+        self._dismiss_button.setText("Закрыть")
+        set_style_state(self._status_label, "role", "error")
         self._status_label.setText(f"Ошибка: {message}")
 
     def mark_done(self) -> None:
+        self._url = ""
+        self._code_label.clear()
+        self._dismiss_button.setText("Закрыть")
+        set_style_state(self._status_label, "role", "success")
         self._status_label.setText("Готово — учётные данные сохранены.")
         self._browser_button.setEnabled(False)
 
@@ -159,11 +181,19 @@ class TwitchSetupDialog(QDialog):
 class SimpleModeWindow(QMainWindow):
     """Simple mode: one window, six core widgets + recommendation/calibrate."""
 
+    master_volume_changed = pyqtSignal(int)
+
     def __init__(self, controller: SimpleModeController | None = None, *, parent=None) -> None:
         super().__init__(parent)
         self._running = False
+        self._known_tuning = {}
+        self._missing_device = None
+        self._temporary_device_row = -1
         self._closing_after_stop = False
         self._run_number = 0
+        self._deferred_voice = None
+        self._calibrating = False
+        self._setup_busy = False
         self._bridge = _StatusBridge()
         self._bridge.status.connect(self._on_status)
         self._bridge_cal = _CalibrateBridge()
@@ -173,6 +203,8 @@ class SimpleModeWindow(QMainWindow):
                 on_status=lambda text, kind: self._bridge.status.emit(text, kind),
             )
         self._controller = controller
+        if isinstance(controller, SimpleModeController):
+            controller.strict_device = True
         self._setup_ui()
         self._on_volume_changed(self._volume_slider.value())
 
@@ -185,7 +217,7 @@ class SimpleModeWindow(QMainWindow):
 
     def _setup_ui(self) -> None:
         self.setWindowTitle("Lindoma — простой режим")
-        self.resize(430, 340)
+        self.resize(600, 680)
 
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -196,7 +228,7 @@ class SimpleModeWindow(QMainWindow):
         self._channel_edit = QLineEdit()
         self._channel_edit.setObjectName("channel")
         self._channel_edit.setPlaceholderText("Канал Twitch (например, olezha611)")
-        self._channel_edit.setText("olezha611")
+        self._channel_edit.setMaxLength(128)
         self._channel_edit.setToolTip(tooltip("Канал, из которого читать чат"))
 
         # 1b. Platform switch + YouTube video id/URL field
@@ -211,6 +243,7 @@ class SimpleModeWindow(QMainWindow):
         self._video_id_edit.setPlaceholderText("Ссылка или ID YouTube-стрима")
         self._video_id_edit.setToolTip(tooltip("Ссылка на YouTube-стрим или его video id"))
         self._video_id_edit.setEnabled(False)
+        self._video_id_edit.setMaxLength(2048)
         self._platform_combo.currentIndexChanged.connect(self._on_platform_changed)
 
         # 2. Voice list (dynamic: all Edge + installed Piper; curated fallback)
@@ -234,11 +267,6 @@ class SimpleModeWindow(QMainWindow):
         self._voice_speed_slider.setToolTip(tooltip("Скорость речи выбранного голоса (50–200%)"))
         self._voice_speed_slider.valueChanged.connect(self._on_voice_speed_changed)
 
-        voice_tuning_row = QHBoxLayout()
-        voice_tuning_row.setSpacing(8)
-        voice_tuning_row.addWidget(QLabel("Голос:"))
-        voice_tuning_row.addWidget(self._voice_volume_slider, 1)
-        voice_tuning_row.addWidget(self._voice_speed_slider, 1)
         self._twitch_button = QPushButton("Настроить Twitch")
         self._twitch_button.setObjectName("configure_twitch")
         self._twitch_button.setToolTip(
@@ -248,11 +276,9 @@ class SimpleModeWindow(QMainWindow):
             )
         )
         self._twitch_button.clicked.connect(self._on_configure_twitch)
-        voice_tuning_row.addWidget(self._twitch_button, 0)
 
         # Selection drives which voice the tuning sliders edit.
         self._voice_list.currentRowChanged.connect(self._on_voice_selection_changed)
-        self._populate_voices()
 
         # 3. Volume slider
         self._volume_slider = QSlider(Qt.Orientation.Horizontal)
@@ -274,6 +300,8 @@ class SimpleModeWindow(QMainWindow):
             )
         )
         self._populate_devices()
+        self._device_combo.currentIndexChanged.connect(self._device_changed)
+        preview_controller().set_device(self._selected_device())
 
         # 5. Start/stop button
         self._start_button = QPushButton("Старт")
@@ -291,10 +319,11 @@ class SimpleModeWindow(QMainWindow):
         self._rec_label.setObjectName("recommendation")
         self._rec_label.setWordWrap(True)
         self._calibrate_button = QPushButton("Калибровать")
+        self._rec_label.setToolTip("Калибровка сравнивает только Piper и доступный Edge; не оценивает Silero или Kokoro.")
         self._calibrate_button.setObjectName("calibrate")
         self._calibrate_button.setToolTip(
             tooltip(
-                "Измерить RTF / RAM / задержку реальных движков и выбрать дефолт"
+                "Сравнить Piper и Edge (если доступен интернет). Выбранный голос не изменится."
             )
         )
         self._calibrate_button.clicked.connect(self._on_calibrate)
@@ -302,23 +331,96 @@ class SimpleModeWindow(QMainWindow):
         rec_row.setSpacing(8)
         rec_row.addWidget(self._rec_label, 1)
         rec_row.addWidget(self._calibrate_button, 0)
+        self._apply_rec = QPushButton("Применить рекомендацию")
+        self._apply_rec.clicked.connect(self._apply_recommendation)
+        rec_row.addWidget(self._apply_rec, 0)
 
-        layout.addWidget(self._channel_edit)
-        plat_row = QHBoxLayout()
-        plat_row.setSpacing(8)
-        plat_row.addWidget(self._platform_combo)
-        plat_row.addWidget(self._video_id_edit, 1)
-        layout.addLayout(plat_row)
-        layout.addWidget(self._voice_list)
-        layout.addLayout(voice_tuning_row)
-        layout.addWidget(self._volume_slider)
-        layout.addWidget(self._device_label)
-        layout.addWidget(self._device_combo)
-        layout.addWidget(self._start_button)
+        def section(title):
+            card = QFrame()
+            card.setProperty("role", "card")
+            body = QVBoxLayout(card)
+            body.setContentsMargins(14, 12, 14, 12)
+            body.setSpacing(6)
+            heading = QLabel(title)
+            heading.setProperty("role", "heading")
+            body.addWidget(heading)
+            layout.addWidget(card)
+            return body
+
+        def caption(body, text, control):
+            label = QLabel(text)
+            label.setProperty("role", "muted")
+            label.setBuddy(control)
+            control.setAccessibleName(text)
+            body.addWidget(label)
+            return label
+
+        source = section("Источник чата")
+        source.addWidget(self._platform_combo)
+        self._platform_combo.setAccessibleName("Платформа чата")
+        self._target_label = caption(source, "Канал Twitch", self._channel_edit)
+        self._video_id_edit.setAccessibleName("Ссылка или ID YouTube-эфира")
+        source.addWidget(self._channel_edit)
+        source.addWidget(self._video_id_edit)
+        self._auth_label = plain(QLabel())
+        self._auth_label.setProperty("role", "muted")
+        self._auth_label.setWordWrap(True)
+        auth = QHBoxLayout()
+        auth.addWidget(self._auth_label, 1)
+        auth.addWidget(self._twitch_button)
+        source.addLayout(auth)
+        self._channel_edit.textChanged.connect(self._sync_controls)
+        self._video_id_edit.textChanged.connect(self._sync_controls)
+        for edit in (self._channel_edit, self._video_id_edit):
+            edit.returnPressed.connect(self._start_button.click)
+
+        voice = section("Голос")
+        self._voice_list.setAccessibleName("Голос для озвучки чата")
+        self._voice_list.setMinimumHeight(84)
+        self._voice_list.setMaximumHeight(150)
+        voice.addWidget(self._voice_list)
+        self._voice_hint = plain(QLabel())
+        self._voice_hint.setProperty("role", "muted")
+        self._voice_hint.setWordWrap(True)
+        voice.addWidget(self._voice_hint)
+        self._voice_vol_caption = caption(voice, "Громкость голоса", self._voice_volume_slider)
+        voice.addWidget(self._voice_volume_slider)
+        self._speed_caption = caption(voice, "Скорость речи", self._voice_speed_slider)
+        voice.addWidget(self._voice_speed_slider)
+
+        output = section("Звук")
+        self._master_caption = caption(output, "Общая громкость", self._volume_slider)
+        output.addWidget(self._volume_slider)
+        self._device_label.setProperty("role", "muted")
+        self._device_label.setBuddy(self._device_combo)
+        self._device_combo.setAccessibleName("Устройство вывода")
+        output.addWidget(self._device_label)
+        output.addWidget(self._device_combo)
+
         layout.addLayout(rec_row)
-        layout.addWidget(self._status_label)
-
-        self.setCentralWidget(central)
+        layout.addStretch()
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.viewport().setProperty("role", "surface")
+        central.setProperty("role", "surface")
+        scroll.setWidget(central)
+        # Keep Start/Stop and the current status visible on short displays.
+        root = QWidget()
+        root.setProperty("role", "surface")
+        shell = QVBoxLayout(root)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.addWidget(scroll, 1)
+        footer = QVBoxLayout()
+        footer.setContentsMargins(16, 4, 16, 12)
+        footer.addWidget(self._status_label)
+        self._start_button.setProperty("role", "accent")
+        footer.addWidget(self._start_button)
+        shell.addLayout(footer)
+        self.setCentralWidget(root)
+        self._populate_voices()
+        self._on_platform_changed(self._platform_combo.currentIndex())
+        self._update_tuning_captions()
         self._refresh_twitch_status()
         self._refresh_recommendation()
 
@@ -346,27 +448,53 @@ class SimpleModeWindow(QMainWindow):
             options = [o for o in result if isinstance(o, VoiceOption)]
         if not options:
             options = list(CURATED_VOICES)
+        previous = self._selected_voice_id()
+        blocked = self._voice_list.blockSignals(True)
         self._voice_list.clear()
         for option in options:
             item = QListWidgetItem(option.label)
             item.setData(Qt.ItemDataRole.UserRole, option.id)
+            item.setData(Qt.ItemDataRole.UserRole + 1, option.engine)
+            item.setToolTip(tooltip(option.id))
             self._voice_list.addItem(item)
-        self._select_default_voice()
+        match = next((i for i in range(self._voice_list.count())
+                      if self._voice_list.item(i).data(Qt.ItemDataRole.UserRole) == previous), None)
+        if match is not None:
+            self._voice_list.setCurrentRow(match)
+        else:
+            self._select_default_voice()
+        self._voice_list.blockSignals(blocked)
+        self._on_voice_selection_changed(self._voice_list.currentRow())
+
+    def set_voice_registry(self, registry) -> None:
+        bind = getattr(self._controller, "set_voice_registry", None)
+        if callable(bind):
+            bind(registry)
+            self.refresh_voices()
 
     def refresh_voices(self) -> None:
         """Re-read the voice list — MainWindow calls this when the catalog
         finishes installing a voice, so the dropdown picks it up."""
         self._populate_voices()
 
-    def select_voice(self, voice_id: str) -> None:
+    def select_voice(self, voice_id: str) -> bool:
         """Select a voice in the dropdown by id — the catalog's Selected button
         calls this through MainWindow. Only the current selection changes; the
         dropdown structure is left untouched."""
+        if not any(self._voice_list.item(i).data(Qt.ItemDataRole.UserRole) == voice_id
+                   for i in range(self._voice_list.count())):
+            self.refresh_voices()
         for row in range(self._voice_list.count()):
             item = self._voice_list.item(row)
             if item.data(Qt.ItemDataRole.UserRole) == voice_id:
-                self._voice_list.setCurrentRow(row)
-                return
+                if self._running:
+                    self._deferred_voice = voice_id
+                    self._on_status("Новый голос выбран для следующего запуска.", "info")
+                else:
+                    self._voice_list.setCurrentRow(row)
+                return True
+        self._on_status("Этот голос недоступен. Текущий голос не изменён.", "error")
+        return False
 
     def _populate_devices(self) -> None:
         """Fill the output-device dropdown and restore the saved selection."""
@@ -381,8 +509,17 @@ class SimpleModeWindow(QMainWindow):
         saved = audio_devices.load_output_device()
         if saved:
             idx = self._device_combo.findData(saved)
-            if idx >= 0:
-                self._device_combo.setCurrentIndex(idx)
+            if idx < 0:
+                self._missing_device = saved
+                self._device_combo.addItem("Системный выход временно (сохранить прежнее устройство)", None)
+                self._temporary_device_row = self._device_combo.count() - 1
+                self._device_combo.addItem(f"Недоступно: {saved} (выберите другой выход)", saved)
+                idx = self._device_combo.count() - 1
+            self._device_combo.setCurrentIndex(idx)
+
+    def _device_changed(self, *_):
+        preview_controller().set_device(self._selected_device())
+        self._sync_controls()
 
     def _selected_device(self) -> str | None:
         """Return the selected output device name, or None for system default."""
@@ -394,13 +531,31 @@ class SimpleModeWindow(QMainWindow):
     def _refresh_recommendation(self) -> None:
         """Show the stored (or default) engine recommendation."""
         engine, reason = scanner.current_recommendation()
+        self._recommended = engine
         self._rec_label.setText(f"рекомендовано: {engine} ({reason})")
+
+    def _apply_recommendation(self):
+        if self._running or self._calibrating:
+            return
+        engine = self._recommended
+        items = (self._voice_list.item(i) for i in range(self._voice_list.count()))
+        choices = [item.data(Qt.ItemDataRole.UserRole) for item in items
+                   if item.data(Qt.ItemDataRole.UserRole + 1) == engine]
+        choice = next((o for o in choices if o in (DEFAULT_VOICE, "ru-RU-SvetlanaNeural")),
+                      next(iter(choices), None))
+        if choice and self.select_voice(choice):
+            return
+        self._on_status("Нет доступного голоса рекомендованного движка. Откройте каталог.", "info")
 
     def _on_calibrate(self) -> None:
         """Run a real calibration in the background, then update the default."""
-        self._calibrate_button.setEnabled(False)
+        if self._running or self._calibrating:
+            return
+        self._calibrating = True
+        self._sync_controls()
+        previous_rec = self._rec_label.text()
         self._status_label.setText("Калибрую движки…")
-        self._status_label.setStyleSheet("")
+        set_style_state(self._status_label, "role", "muted")
 
         def _work() -> None:
             try:
@@ -409,21 +564,24 @@ class SimpleModeWindow(QMainWindow):
                 self._bridge_cal.finished.emit(
                     f"рекомендовано: {engine} ({reason})",
                     f"Калибровка завершена: {engine} — {reason}",
-                    "stopped",
+                    "stopped", engine,
                 )
             except Exception as exc:  # noqa: BLE001 — surfaced in the status line
                 self._bridge_cal.finished.emit(
-                    self._rec_label.text(),
+                    previous_rec,
                     f"Калибровка не удалась: {exc}",
-                    "error",
+                    "error", "",
                 )
 
         threading.Thread(target=_work, daemon=True).start()
 
-    def _on_calibrate_done(self, rec_text: str, status_text: str, kind: str) -> None:
+    def _on_calibrate_done(self, rec_text: str, status_text: str, kind: str, engine: str = "") -> None:
+        if engine:
+            self._recommended = engine
         self._rec_label.setText(rec_text)
-        self._calibrate_button.setEnabled(True)
-        self._on_status(status_text, kind)
+        self._calibrating = False
+        self._sync_controls()
+        self._on_status(status_text, "info" if kind == "stopped" else kind)
 
     # -- Twitch setup button (GUI device-code flow) ---------------------------
 
@@ -452,7 +610,8 @@ class SimpleModeWindow(QMainWindow):
             )
             if not accepted or not client_id.strip():
                 return
-        self._twitch_button.setEnabled(False)
+        self._setup_busy = True
+        self._sync_controls()
         self._twitch_dialog = TwitchSetupDialog(self)
         self._twitch_process = QProcess(self)
         process = self._twitch_process
@@ -464,6 +623,8 @@ class SimpleModeWindow(QMainWindow):
         ])
         self._twitch_stdout_buffer = b""
         self._twitch_error_shown = False
+        self._twitch_success_seen = False
+        self._twitch_bad_protocol = False
         process.readyReadStandardOutput.connect(self._on_twitch_stdout)
         process.readyReadStandardError.connect(self._on_twitch_stderr)
         process.finished.connect(self._on_twitch_finished)
@@ -483,20 +644,36 @@ class SimpleModeWindow(QMainWindow):
         if error == QProcess.ProcessError.FailedToStart:
             self._twitch_error_shown = True
             self._twitch_dialog.show_error("Не удалось запустить настройку Twitch.")
-            self._twitch_button.setEnabled(True)
+            self._setup_busy = False
+            self._sync_controls()
 
     def _on_twitch_stdout(self) -> None:
-        self._twitch_stdout_buffer += bytes(self._twitch_process.readAllStandardOutput())
+        # Our helper emits tiny ASCII-safe JSON lines. Reject a noisy or broken
+        # child before retaining unbounded data; never echo child-supplied errors.
+        proc = self._twitch_process
+        chunk = bytes(proc.read(16385) if hasattr(proc, "read") else proc.readAllStandardOutput())
+        if self._twitch_bad_protocol:
+            return
+        if len(self._twitch_stdout_buffer) + len(chunk) > 16384:
+            self._twitch_stdout_buffer = b""
+            self._twitch_bad_protocol = self._twitch_error_shown = True
+            self._twitch_dialog.show_error("Некорректный ответ программы настройки.")
+            if hasattr(proc, "kill"):
+                proc.kill()
+            return
+        self._twitch_stdout_buffer += chunk
         lines = self._twitch_stdout_buffer.split(b"\n")
         self._twitch_stdout_buffer = lines.pop()
         for raw in lines:
+            if self._twitch_error_shown:
+                return
             line = raw.decode("utf-8", errors="replace")
             line = line.strip()
             if not line:
                 continue
             try:
                 event = json.loads(line)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(event, dict):
                 continue
@@ -504,18 +681,17 @@ class SimpleModeWindow(QMainWindow):
             if kind == "device_code":
                 self._twitch_dialog.show_code(str(event.get("code", "")), str(event.get("url", "")))
             elif kind == "polling":
-                self._twitch_dialog.show_status(str(event.get("message", "")))
+                self._twitch_dialog.show_status("Ожидание авторизации…")
             elif kind == "success":
-                try:
-                    self._reload_twitch_token()
-                    self._refresh_twitch_status()
-                except (OSError, UnicodeError):
-                    self._twitch_dialog.show_error("Не удалось перечитать хранилище Twitch.")
-                    continue
-                self._twitch_dialog.mark_done()
+                self._twitch_success_seen = True
+                self._twitch_dialog.show_status("Проверяю сохранение учётных данных…")
             elif kind == "error":
                 self._twitch_error_shown = True
-                self._twitch_dialog.show_error(str(event.get("message", "")))
+                message = str(event.get("message", ""))
+                self._twitch_dialog.show_error(
+                    "Timeout: код больше не действует." if message.startswith("Timeout")
+                    else "Настройка не завершена. Проверьте Client ID и повторите вход."
+                )
 
     def _on_twitch_stderr(self) -> None:
         # Child exceptions can contain request data; never display raw stderr.
@@ -524,9 +700,22 @@ class SimpleModeWindow(QMainWindow):
     def _on_twitch_finished(self, exit_code: int, _status) -> None:
         self._on_twitch_stdout()
         self._on_twitch_stderr()
-        self._twitch_button.setEnabled(True)
-        if exit_code != 0 and not self._twitch_error_shown:
+        self._setup_busy = False
+        self._sync_controls()
+        if self._twitch_error_shown:
+            return
+        if exit_code != 0:
             self._twitch_dialog.show_error(f"Настройка завершилась с кодом {exit_code}.")
+            return
+        try:
+            token = self._reload_twitch_token() if self._twitch_success_seen else None
+            self._refresh_twitch_status()
+        except (OSError, UnicodeError):
+            token = None
+        if not isinstance(token, str) or not token.strip():
+            self._twitch_dialog.show_error("Не удалось подтвердить сохранение учётных данных.")
+            return
+        self._twitch_dialog.mark_done()
 
     def _reload_twitch_token(self) -> str | None:
         """Token from the resolver (same file the resolver chose); not from os.environ."""
@@ -541,12 +730,12 @@ class SimpleModeWindow(QMainWindow):
         try:
             res = resolve_twitch_env()
         except (OSError, UnicodeError):
-            self._status_label.setText("Хранилище Twitch недоступно.")
+            self._auth_label.setText("Хранилище Twitch недоступно.")
             return
         if twitch_reauth_needed(res):
-            self._status_label.setText("Требуется повторная авторизация Twitch")
+            self._auth_label.setText("Требуется повторная авторизация Twitch")
         else:
-            self._status_label.setText(twitch_status_text(res))
+            self._auth_label.setText("Вход в Twitch настроен" if twitch_status_text(res) == "подключено" else twitch_status_text(res))
 
     # -- wiring ---------------------------------------------------------------
 
@@ -565,14 +754,22 @@ class SimpleModeWindow(QMainWindow):
             self._volume_slider.setValue(value)
         finally:
             self._volume_slider.blockSignals(previous)
+        preview_controller().set_gain(value / 100.0)
+        self._update_tuning_captions()
 
     def _on_volume_changed(self, value: int) -> None:
+        preview_controller().set_gain(value / 100.0)
         self._controller.set_volume(value / 100.0)
+        self._update_tuning_captions()
+        self.master_volume_changed.emit(value)
 
     # -- per-voice tuning (slice 1) -------------------------------------------
 
     def _on_voice_selection_changed(self, _row: int) -> None:
         """Load the saved per-voice tuning for the newly selected voice."""
+        item = self._voice_list.currentItem()
+        self._voice_hint.setText("Выбран: " + item.text() if item is not None
+                                 else "По умолчанию: Ирина (Piper). При первом запуске потребуется модель.")
         self._load_voice_tuning(self._selected_voice_id())
 
     def _load_voice_tuning(self, voice_id: str) -> None:
@@ -580,33 +777,67 @@ class SimpleModeWindow(QMainWindow):
             tuning = self._controller.voice_tuning(voice_id)
             volume = int(round(float(tuning.volume) * 100))
             speed = int(round(float(tuning.speed) * 100))
+            self._known_tuning[voice_id] = (volume, speed)
         except Exception:  # noqa: BLE001 — test doubles lack the method
-            volume, speed = 100, 100
+            volume, speed = self._known_tuning.get(voice_id, (100, 100))
         self._loading_tuning = True
         self._voice_volume_slider.setValue(volume)
         self._voice_speed_slider.setValue(speed)
         self._loading_tuning = False
+        self._update_tuning_captions()
 
     def _on_voice_volume_changed(self, value: int) -> None:
         if self._loading_tuning:
             return
+        self._update_tuning_captions()
         self._save_voice_tuning(value / 100.0, self._voice_speed_slider.value() / 100.0)
 
     def _on_voice_speed_changed(self, value: int) -> None:
         if self._loading_tuning:
             return
+        self._update_tuning_captions()
         self._save_voice_tuning(self._voice_volume_slider.value() / 100.0, value / 100.0)
 
     def _save_voice_tuning(self, volume: float, speed: float) -> None:
         try:
-            self._controller.set_voice_tuning(self._selected_voice_id(), volume, speed)
-        except Exception:  # noqa: BLE001 — test doubles lack the method
-            pass
+            voice_id = self._selected_voice_id()
+            self._controller.set_voice_tuning(voice_id, volume, speed)
+            self._known_tuning[voice_id] = (round(volume * 100), round(speed * 100))
+        except (OSError, ValueError):
+            self._load_voice_tuning(self._selected_voice_id())
+            self._on_status("Настройки голоса не сохранены. Показаны прежние значения.", "error")
+
+    def _update_tuning_captions(self):
+        self._voice_vol_caption.setText(f"Громкость голоса: {self._voice_volume_slider.value()}%")
+        self._speed_caption.setText(f"Скорость речи: {self._voice_speed_slider.value()}%")
+        self._master_caption.setText(f"Общая громкость: {self._volume_slider.value()}%")
+
+    def _sync_controls(self, *_):
+        idle = not self._running
+        youtube = self._platform_combo.currentData() == "youtube"
+        target = self._video_id_edit if youtube else self._channel_edit
+        self._channel_edit.setEnabled(idle and not youtube)
+        self._video_id_edit.setEnabled(idle and youtube)
+        self._start_button.setEnabled((not idle and self._start_button.text() != "Остановка…")
+                                      or (idle and bool(target.text().strip().lstrip("#").strip())
+                                          and not self._setup_busy and not self._calibrating
+                                          and not (self._missing_device and self._selected_device() == self._missing_device)))
+        self._twitch_button.setEnabled(idle and not self._setup_busy and not youtube
+                                       and not self._calibrating)
+        self._calibrate_button.setEnabled(idle and not self._calibrating and not self._setup_busy)
+        self._apply_rec.setEnabled(idle and not self._calibrating and not self._setup_busy)
+        for widget in (self._platform_combo, self._voice_list, self._device_combo):
+            widget.setEnabled(idle)
 
     def _on_platform_changed(self, index: int) -> None:
         is_youtube = self._platform_combo.currentData() == "youtube"
-        self._channel_edit.setEnabled(not is_youtube)
-        self._video_id_edit.setEnabled(is_youtube)
+        self._channel_edit.setVisible(not is_youtube)
+        self._video_id_edit.setVisible(is_youtube)
+        self._auth_label.setVisible(not is_youtube)
+        self._twitch_button.setVisible(not is_youtube)
+        self._target_label.setText("Ссылка или ID YouTube-эфира" if is_youtube else "Канал Twitch")
+        self._target_label.setBuddy(self._video_id_edit if is_youtube else self._channel_edit)
+        self._sync_controls()
 
     def _on_start_stop(self) -> None:
         if not self._running:
@@ -617,20 +848,29 @@ class SimpleModeWindow(QMainWindow):
                 target = self._channel_edit.text().strip()
             voice_id = self._selected_voice_id()
             device = self._selected_device()
+            if self._missing_device and device == self._missing_device:
+                self._on_status("Выберите доступное устройство вывода.", "error")
+                return
+            if preview_controller().set_streaming(True) is False:
+                preview_controller().set_streaming(False)
+                self._on_status("Останавливаю прослушивание. Через мгновение нажмите Старт ещё раз.", "info")
+                return
             try:
                 self._controller.start(target, voice_id, device=device, platform=platform)
             except Exception as exc:
+                preview_controller().set_streaming(False)
                 self._on_status(f"Не удалось запустить: {exc}", "error")
                 return
-            audio_devices.save_output_device(device or "")
             self._running = True
             self._run_number += 1
             self._start_button.setText("Стоп")
-            self._channel_edit.setEnabled(False)
-            self._video_id_edit.setEnabled(False)
-            self._platform_combo.setEnabled(False)
-            self._voice_list.setEnabled(False)
-            self._device_combo.setEnabled(False)
+            self._sync_controls()
+            self._on_status("Подключаемся к чату…", "info")
+            try:
+                if self._device_combo.currentIndex() != self._temporary_device_row:
+                    audio_devices.save_output_device(device or "")
+            except OSError:
+                self._on_status("Озвучка запущена; выбор устройства не удалось сохранить.", "info")
         else:
             self._stop_without_blocking_ui()
 
@@ -647,20 +887,20 @@ class SimpleModeWindow(QMainWindow):
             QTimer.singleShot(50, lambda: self._finish_after_stop(run_number))
             return
         self._running = False
-        self._start_button.setEnabled(True)
+        preview_controller().set_streaming(False)
         self._start_button.setText("Старт")
         self._platform_combo.setEnabled(True)
         self._on_platform_changed(self._platform_combo.currentIndex())
-        self._voice_list.setEnabled(True)
-        self._device_combo.setEnabled(True)
+        if self._deferred_voice is not None:
+            vid, self._deferred_voice = self._deferred_voice, None
+            self.select_voice(vid)
         if self._closing_after_stop:
             self._closing_after_stop = False
             QTimer.singleShot(0, self.close)
 
     def _on_status(self, text: str, kind: str) -> None:
         self._status_label.setText(text)
-        color = _STATUS_COLORS.get(kind)
-        self._status_label.setStyleSheet(f"color: {color};" if color else "")
+        set_style_state(self._status_label, "role", _STATUS_ROLES.get(kind, "normal"))
         if kind == "stopped" and self._running:
             self._finish_after_stop(self._run_number)
 

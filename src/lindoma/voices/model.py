@@ -13,6 +13,7 @@ from typing import Optional
 class VoiceSource(str, Enum):
     PIPER = "piper"
     KOKORO = "kokoro"
+    SILERO = "silero"
     EDGE = "edge"
     AZURE = "azure"
     ELEVENLABS = "elevenlabs"
@@ -95,6 +96,8 @@ class Voice:
     # Computed
     @property
     def is_cloud(self) -> bool:
+        if self.source == VoiceSource.SILERO:
+            return False  # an uninstalled local-only pack is not a cloud engine
         return not self.is_local
 
     def __post_init__(self):

@@ -49,3 +49,16 @@ def test_verified_bytes_are_reported_before_smoke(tmp_path):
     # The fixture is not a real archive: passing the digest is not sufficient.
     assert result.returncode != 0
     assert "GATE: PASS" not in result.stdout
+
+
+def test_launcher_explicit_relative_bat(monkeypatch, tmp_path):
+    import runpy
+    from unittest.mock import Mock
+
+    run = runpy.run_path(str(ROOT / "scripts/release_gate.py"))["_run_launcher"]
+    runner = Mock()
+    monkeypatch.setattr(subprocess, "run", runner)
+    bundle = tmp_path / "Тест Lindoma"
+    run(bundle, "lindoma.bat", "--version", env={"SYSTEMROOT": "C:/Windows"})
+    assert runner.call_args.args[0][1:] == ["/d", "/c", r".\lindoma.bat", "--version"]
+    assert runner.call_args.kwargs["cwd"] == bundle

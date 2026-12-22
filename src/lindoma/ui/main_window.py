@@ -1,301 +1,296 @@
-"""MainWindow — primary app window with all panels and animations."""
-
+"""The primary desktop workspace and ownership of its auxiliary windows."""
 from __future__ import annotations
 
-from PyQt6.QtWidgets import (
-    QMainWindow, QVBoxLayout, QWidget, QHBoxLayout,
-    QLabel, QStatusBar, QSplitter, QPushButton,
-)
-from PyQt6.QtCore import Qt, QPoint, QPropertyAnimation, QEasingCurve, QTimer, QSequentialAnimationGroup, QParallelAnimationGroup
-from PyQt6.QtGui import QLinearGradient, QPalette, QColor
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import QLabel, QHBoxLayout, QMainWindow, QPushButton, QScrollArea, QSplitter, QStatusBar, QVBoxLayout, QWidget
 
-
-from lindoma.ui.voice_picker import VoicePicker
+from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.queue_panel import QueuePanel
-from lindoma.ui.theme import WinUIPalette, WINUI_STYLESHEET
-from lindoma.ui.voice_catalog import VoiceCatalogWindow
-from lindoma.ui.simple_mode import SimpleModeWindow
 from lindoma.ui.safe_text import plain, tooltip
+from lindoma.ui.simple_mode import SimpleModeWindow
+from lindoma.ui.theme import current_palette, theme_manager
+from lindoma.ui.voice_catalog import VoiceCatalogWindow, request_catalog_shutdown
+from lindoma.ui.voice_picker import VoicePicker
 
-
-# ============================================
-# Animation helpers
-# ============================================
-
-def _fade_in(widget: QWidget, duration: int = 400):
-    """Fade in a widget from opacity 0 to 1."""
-    try:
-        anim = QPropertyAnimation(widget, b"windowOpacity")
-        anim.setDuration(duration)
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-        anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
-        anim.start()
-    except RuntimeError:
-        pass  # widget already deleted — the timer fired after teardown
-
-
-def _slide_up(widget: QWidget, start_offset: int = 30, duration: int = 500):
-    """Slide a widget up into view."""
-    try:
-        widget.move(widget.x(), widget.y() + start_offset)
-    except RuntimeError:
-        return  # widget already deleted — the timer fired after teardown
-    anim = QPropertyAnimation(widget, b"pos")
-    anim.setDuration(duration)
-    anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-    anim.setStartValue(widget.pos())
-    anim.setEndValue(QPoint(widget.x(), widget.y() - start_offset))
-    anim.start()
-
-
-def _scale_in(widget: QWidget, duration: int = 300):
-    """Subtle scale-in effect (uses windowOpacity as proxy)."""
-    anim = QPropertyAnimation(widget, b"windowOpacity")
-    anim.setDuration(duration)
-    anim.setStartValue(0.85)
-    anim.setEndValue(1.0)
-    anim.setEasingCurve(QEasingCurve.Type.OutElastic)
-    anim.start()
-
-
-# ============================================
-# MainWindow
-# ============================================
 
 class MainWindow(QMainWindow):
-    """Main application window."""
+    """Desktop workspace: live queue plus shortcuts to voices and session setup."""
 
-    def __init__(self, registry):
+    def __init__(self, registry, *, settings_path=None):
         super().__init__()
         self._registry = registry
         self.setWindowTitle("Lindoma — Multi-Engine Chat TTS")
         self.resize(960, 720)
-        self.setWindowOpacity(0.0)
         self._catalog_window = None
         self._simple_window = None
-        self._apply_winui_style()
-        self._setup_ui()
-
-    def _apply_winui_style(self):
-        """Apply WinUI3 Fluent Design dark theme."""
-        palette = self.palette()
-        WinUIPalette.apply_to_palette(palette)
-        self.setPalette(palette)
-        self.setStyleSheet(WINUI_STYLESHEET)
-        # Subtle gradient background on the central widget
+        self._pending_voice = None
+        self._waiting_for_children = False
+        self._appearance_window = None
+        self._status_color = ""
+        theme_manager().load(settings_path)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._setup_ui()
+        theme_manager().changed.connect(self._retint_status)
+
+    def _open_settings(self):
+        from lindoma.ui.appearance import AppearanceDialog
+        if self._appearance_window is None:
+            self._appearance_window = AppearanceDialog(self)
+        self._present(self._appearance_window)
+
+    def _retint_status(self):
+        self.set_status(self.status_label.text(), self._status_color)
 
     def _setup_ui(self):
-        # Central widget
+        from pathlib import Path
+        from PyQt6.QtGui import QPixmap
+        from PyQt6.QtWidgets import QFrame
+
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
         layout.setContentsMargins(16, 12, 16, 8)
-        layout.setSpacing(8)
+        layout.setSpacing(12)
 
-        # Header bar
-        header = QHBoxLayout()
-        header.setSpacing(12)
-        
+        masthead = QHBoxLayout()
+        logo = QLabel()
+        px = QPixmap(str(Path(__file__).resolve().parents[1] / "assets" / "lindoma.png"))
+        if not px.isNull():
+            logo.setPixmap(px.scaled(44, 44, Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation))
+            masthead.addWidget(logo)
+        brand = QVBoxLayout()
+        brand.setSpacing(0)
         title = QLabel("Lindoma")
-        title.setStyleSheet("""
-            font-size: 22px;
-            font-weight: 300;
-            color: #ffffff;
-            padding: 4px 0;
-        """)
-        header.addWidget(title)
-        
-        header.addStretch()
-        
+        title.setProperty("role", "title")
+        brand.addWidget(title)
+        caption = QLabel("Озвучка чата")
+        caption.setProperty("role", "muted")
+        brand.addWidget(caption)
+        masthead.addLayout(brand)
+        masthead.addStretch(1)
+        self.settings_button = QPushButton("Настройки")
+        self.settings_button.setAccessibleName("Настройки оформления")
+        self.settings_button.setObjectName("settings-button")
+        self.settings_button.setToolTip("Настройки оформления: тема и цвет")
+        self.settings_button.clicked.connect(self._open_settings)
+        masthead.addWidget(self.settings_button)
+        layout.addLayout(masthead)
+
+        actions = QHBoxLayout()
+        self.simple_button = QPushButton("Настроить озвучку")
+        self.simple_button.setObjectName("simple-mode-button")
+        self.simple_button.setProperty("role", "accent")
+        self.simple_button.setToolTip("Канал, голос, устройство и запуск озвучки")
+        self.simple_button.clicked.connect(self._open_simple_mode)
         self.catalog_button = QPushButton("Каталог голосов")
         self.catalog_button.setObjectName("catalog-button")
-        self.catalog_button.setToolTip(tooltip("Открыть каталог голосов (Piper + Edge)"))
-        self.catalog_button.setStyleSheet("""
-            QPushButton {
-                background-color: #2a2a2a;
-                color: #ffffff;
-                border: 1px solid #3a3a3a;
-                border-radius: 4px;
-                padding: 6px 14px;
-                font-size: 13px;
-            }
-            QPushButton:hover { background-color: #333333; }
-            QPushButton:pressed { background-color: #252525; }
-        """)
+        self.catalog_button.setToolTip("Найти, прослушать или установить голос")
         self.catalog_button.clicked.connect(self._open_voice_catalog)
-        header.addWidget(self.catalog_button)
-        
-        self.simple_button = QPushButton("Простой режим")
-        self.simple_button.setObjectName("simple-mode-button")
-        self.simple_button.setToolTip(tooltip("Открыть простой режим (выбор голоса и запуск)"))
-        self.simple_button.setStyleSheet("""
-            QPushButton {
-                background-color: #2a2a2a;
-                color: #ffffff;
-                border: 1px solid #3a3a3a;
-                border-radius: 4px;
-                padding: 6px 14px;
-                font-size: 13px;
-            }
-            QPushButton:hover { background-color: #333333; }
-            QPushButton:pressed { background-color: #252525; }
-        """)
-        self.simple_button.clicked.connect(self._open_simple_mode)
-        header.addWidget(self.simple_button)
-        
-        self.status_label = plain(QLabel("Готов к работе"))
-        self.status_label.setStyleSheet("""
-            color: #a0a0a0;
-            font-size: 13px;
-            padding: 4px 12px;
-            background-color: #2a2a2a;
-            border-radius: 4px;
-        """)
-        header.addWidget(self.status_label)
-        layout.addLayout(header)
+        actions.addWidget(self.simple_button)
+        actions.addWidget(self.catalog_button)
+        actions.addStretch()
+        layout.addLayout(actions)
 
-        # Main splitter
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setObjectName("main-splitter")
-        splitter.setHandleWidth(3)
-        
-        # Left panel
-        left = QWidget()
-        left.setObjectName("left-panel")
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(8)
-        
-        left_title = QLabel("🎙 Библиотека голосов")
-        left_title.setStyleSheet("""
-            font-size: 15px;
-            font-weight: 600;
-            color: #ffffff;
-            padding: 8px 0 4px 0;
-        """)
-        left_layout.addWidget(left_title)
-        
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setObjectName("main-splitter")
+        self.splitter.setHandleWidth(3)
+        self.splitter.setChildrenCollapsible(False)
+        def panel(name, heading, subtitle):
+            frame = QFrame()
+            frame.setObjectName(name)
+            frame.setProperty("role", "card")
+            col = QVBoxLayout(frame)
+            col.setContentsMargins(12, 12, 12, 12)
+            col.setSpacing(6)
+            label = QLabel(heading)
+            label.setProperty("role", "heading")
+            col.addWidget(label)
+            hint = QLabel(subtitle)
+            hint.setWordWrap(True)
+            hint.setProperty("role", "muted")
+            col.addWidget(hint)
+            self.splitter.addWidget(frame)
+            return col, hint
+        left, _ = panel("left-panel", "Библиотека голосов", "Выберите голос для озвучки.")
         self.voice_picker = VoicePicker(self._registry)
-        left_layout.addWidget(self.voice_picker, 1)
-        splitter.addWidget(left)
-
-        # Right panel
-        right = QWidget()
-        right.setObjectName("right-panel")
-        right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(8)
-        
-        right_title = QLabel("📋 Очередь озвучки")
-        right_title.setStyleSheet("""
-            font-size: 15px;
-            font-weight: 600;
-            color: #ffffff;
-            padding: 8px 0 4px 0;
-        """)
-        right_layout.addWidget(right_title)
-        
+        if hasattr(self.voice_picker, "selectionChanged"):
+            self.voice_picker.selectionChanged.connect(self._on_catalog_voice_selected)
+        left.addWidget(self.voice_picker, 1)
+        right, self._queue_hint = panel("right-panel", "Очередь озвучки",
+            "Чтобы управлять очередью, нажмите «Настроить озвучку».")
         self.queue_panel = QueuePanel(self._registry)
         if hasattr(self.queue_panel, "set_controls_enabled"):
             self.queue_panel.set_controls_enabled(False)
-        self.queue_panel.setToolTip("Откройте простой режим для управления очередью")
-        right_layout.addWidget(self.queue_panel, 1)
-        splitter.addWidget(right)
-
-        splitter.setSizes([420, 540])
-        layout.addWidget(splitter)
+            # Same initial master gain as SimpleMode and the preview channel.
+            self.queue_panel.reflect_master_volume(80)
+            self.queue_panel.volume_slider.valueChanged.connect(
+                lambda value: preview_controller().set_gain(value / 100.0)
+            )
+        right.addWidget(self.queue_panel, 1)
+        self.splitter.setSizes([420, 540])
+        # A splitter in the root layout propagates the sum of both panel minima
+        # to the window manager before resizeEvent can switch to vertical.
+        # The viewport isolates that constraint and scrolls on short screens.
+        self.workspace = QScrollArea()
+        self.workspace.setObjectName("workspace-scroll")
+        self.workspace.setAccessibleName("Рабочая область")
+        self.workspace.setFrameShape(QFrame.Shape.NoFrame)
+        self.workspace.setWidgetResizable(True)
+        self.workspace.setWidget(self.splitter)
+        layout.addWidget(self.workspace, 1)
 
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
-        self.status_bar.setStyleSheet("""
-            QStatusBar {
-                background-color: #1c1c1c;
-                color: #808080;
-                font-size: 12px;
-                border-top: 1px solid #2a2a2a;
-                padding: 2px 8px;
-            }
-            QStatusBar QLabel {
-                color: #808080;
-                font-size: 12px;
-                padding: 0 8px;
-            }
-        """)
-        # Status dots: green (ready), yellow (warning), red (error), blue (active)
         self._status_dot = QLabel("●")
-        self._status_dot.setStyleSheet("color: #2ecc71; font-size: 10px;")
+        self._status_dot.setStyleSheet(f"color: {current_palette().SUCCESS};")
+        self.status_label = plain(QLabel("Готов к работе"))
+        self.status_label.setAccessibleName("Состояние Lindoma")
+        self.status_label.setMaximumWidth(300)
         self.status_bar.addPermanentWidget(self._status_dot)
-        self.status_bar.showMessage("Подключите чат → выберите голос → Старт")
+        self.status_bar.addPermanentWidget(self.status_label)
+        self.status_bar.showMessage("Чат не подключён")
 
-        # Startup animation: fade + slide
-        QTimer.singleShot(100, lambda: _fade_in(self, 400))
-        QTimer.singleShot(200, lambda: _slide_up(central, 30, 500))
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "splitter"):
+            panels_width = sum(self.splitter.widget(i).minimumSizeHint().width()
+                               for i in range(self.splitter.count()))
+            # Keep some room for scrollbar/frame on non-overlay platforms.
+            threshold = max(800, panels_width + self.splitter.handleWidth() + 52)
+            orientation = Qt.Orientation.Vertical if self.width() < threshold else Qt.Orientation.Horizontal
+            if self.splitter.orientation() != orientation:
+                self.splitter.setOrientation(orientation)
+                self.splitter.setSizes([1, 1])
 
     def add_chat_message(self, message):
-        """Add a message from chat to the queue."""
         self.queue_panel.add_message(message)
-        self.status_label.setText(f"Новое сообщение от {message.user}")
+        self.set_status(f"Новое сообщение от {message.user}")
 
     def _open_voice_catalog(self):
-        """Open the LM Studio-style voice catalog window."""
         if self._catalog_window is None:
             self._catalog_window = VoiceCatalogWindow(parent=self)
-            # A catalog download installs a voice — refresh the simple-mode dropdown.
             self._catalog_window.voice_installed.connect(self._on_catalog_voice_installed)
-            # A catalog selection picks a voice — select it in the simple-mode dropdown.
             self._catalog_window.voice_selected.connect(self._on_catalog_voice_selected)
-        self._catalog_window.show()
-        self._catalog_window.raise_()
-        self._catalog_window.activateWindow()
+        self._present(self._catalog_window)
+
+    @staticmethod
+    def _present(window):
+        if window.isMinimized():
+            window.showNormal()
+        else:
+            window.show()
+        window.raise_()
+        window.activateWindow()
 
     def _open_simple_mode(self):
-        """Open the simple-mode window (voice dropdown + start/stop)."""
         if self._simple_window is None:
+            master = self.queue_panel.volume_slider.value() if hasattr(self.queue_panel, "volume_slider") else 80
             self._simple_window = SimpleModeWindow(parent=self)
-            # Slice 1: bind the simple-mode controller to the queue,
-            # so pause/resume/skip drive the real worker.
-            # hasattr guard: in tests queue_panel may be a simplified
-            # widget without set_controller - then the binding is simply skipped.
+            if hasattr(self._simple_window, "set_voice_registry"):
+                self._simple_window.set_voice_registry(self._registry)
             if hasattr(self.queue_panel, "set_controller"):
+                # The user can set a quiet preview level before opening
+                # session settings; don't replace it with SimpleMode's default.
+                self._simple_window.controller.set_volume(master / 100.0)
+                self._simple_window.reflect_master_volume(master)
                 self.queue_panel.set_controller(self._simple_window.controller)
-                # Reflect queue-side gain edits in the simple window as well.
-                self.queue_panel.volume_slider.valueChanged.connect(
-                    self._simple_window.reflect_master_volume
-                )
+                self.queue_panel.volume_slider.valueChanged.connect(self._simple_window.reflect_master_volume)
+                if hasattr(self._simple_window, "master_volume_changed"):
+                    self._simple_window.master_volume_changed.connect(self.queue_panel.reflect_master_volume)
                 self.queue_panel.set_controls_enabled(True)
-                self.queue_panel.setToolTip("")
-        self._simple_window.show()
-        self._simple_window.raise_()
-        self._simple_window.activateWindow()
+                self._queue_hint.setText("Очередь текущей сессии из простого режима.")
+            if hasattr(self._simple_window, "_bridge"):
+                self._simple_window._bridge.status.connect(self._session_status)
+        if self._pending_voice is not None:
+            self._apply_selected_voice(self._pending_voice)
+            self._pending_voice = None
+        self._present(self._simple_window)
 
-    def _on_catalog_voice_installed(self, voice_id: str):
-        """The catalog finished downloading a voice — refresh the simple-mode
-        dropdown so the new voice shows up there."""
+    def _session_status(self, text, kind):
+        # Do not place unbounded chat text in the permanent status bar.
+        labels = {"connecting": "Подключение к чату", "connected": "Чат подключён",
+                  "reconnecting": "Восстанавливаем соединение", "idle": "Ожидаем сообщения",
+                  "playing": "Идёт озвучка", "error": "Ошибка сессии",
+                  "stopped": "Сессия остановлена", "paused": "Пауза"}
+        if kind in labels:
+            self.set_status(labels[kind])
+            self.status_bar.clearMessage()
+
+    def _on_catalog_voice_installed(self, voice_id):
         if self._simple_window is not None:
             self._simple_window.refresh_voices()
+        if hasattr(self.voice_picker, "refresh_voices"):
+            self.voice_picker.refresh_voices()
 
-    def _on_catalog_voice_selected(self, voice_id: str):
-        """A voice was picked in the catalog — select it in the simple-mode
-        dropdown so the catalog and simple mode stay in sync."""
-        if self._simple_window is not None:
-            self._simple_window.select_voice(voice_id)
-
-    def set_status(self, message: str, color: str = ""):
-        """Update status text and dot color."""
-        self.status_label.setText(message)
-        if color:
-            self.status_label.setStyleSheet(f"color: {color};")
-            self._status_dot.setStyleSheet(f"color: {color}; font-size: 10px;")
+    def _on_catalog_voice_selected(self, voice_id):
+        if not voice_id:
+            return
+        if self._simple_window is None:
+            self._pending_voice = voice_id
+            self.status_bar.showMessage("Голос будет применён при открытии настроек озвучки", 4000)
         else:
-            self.status_label.setStyleSheet("")
-            # Reset dot color based on message
-            if "Ошибка" in message or "ошибка" in message:
-                self._status_dot.setStyleSheet("color: #d13438; font-size: 10px;")
-            elif "Пауза" in message or "Очередь пуста" in message:
-                self._status_dot.setStyleSheet("color: #bf8f00; font-size: 10px;")
-            elif "Играет" in message:
-                self._status_dot.setStyleSheet("color: #2ecc71; font-size: 10px;")
-            else:
-                self._status_dot.setStyleSheet("color: #2ecc71; font-size: 10px;")
+            self._apply_selected_voice(voice_id)
+
+    def _apply_selected_voice(self, voice_id):
+        accepted = self._simple_window.select_voice(voice_id)
+        self.status_bar.showMessage("Голос выбран для озвучки" if accepted else
+                                    "Голос не применён. Проверьте голос в настройках озвучки.", 6500)
+        return bool(accepted)
+
+    def set_status(self, message, color=""):
+        self._status_color = color
+        self.status_label.setText(message)
+        self.status_label.setToolTip(tooltip(message))
+        valid = QColor(color) if color else None
+        self.status_label.setStyleSheet(f"color: {valid.name()};" if valid and valid.isValid() else "")
+        if valid and valid.isValid():
+            tone = valid.name()
+        elif "ошиб" in message.lower():
+            tone = current_palette().ERROR
+        elif "пауза" in message.lower() or "пуста" in message.lower():
+            tone = current_palette().WARNING
+        else:
+            tone = current_palette().SUCCESS
+        self._status_dot.setStyleSheet(f"color: {tone};")
+
+    def _wait_to_close(self, event, status):
+        """Keep the GUI event loop alive while owned workers finish cleanup."""
+        event.ignore()
+        self.status_bar.showMessage(status)
+        if not self._waiting_for_children:
+            self._waiting_for_children = True
+            self._close_timer = QTimer(self)
+            self._close_timer.setInterval(100)
+            self._close_timer.timeout.connect(self._retry_close)
+            self._close_timer.start()
+
+    def closeEvent(self, event):
+        # Wait asynchronously for the session and trusted staged downloads. The
+        # window remains alive so QThread.finished can release each worker.
+        if self._simple_window is not None and not self._simple_window.close():
+            self._wait_to_close(event, "Завершение сессии…")
+            return
+        preview = preview_controller()
+        preview.cancel()
+        if preview.playing:
+            self._wait_to_close(event, "Остановка звука…")
+            return
+        if not request_catalog_shutdown():
+            self._wait_to_close(event, "Завершение загрузок…")
+            return
+        if self._catalog_window is not None:
+            self._catalog_window.close()
+        if self._appearance_window is not None:
+            self._appearance_window.close()
+        self.voice_picker.close()
+        if self._waiting_for_children:
+            self._close_timer.stop()
+            self._waiting_for_children = False
+        super().closeEvent(event)
+
+    def _retry_close(self):
+        if getattr(self._simple_window, "_running", False):
+            return
+        self.close()

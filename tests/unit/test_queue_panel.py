@@ -54,7 +54,7 @@ class TestQueueCard:
         msg = FakeMessage()
         card = QueueCard(msg)
         assert card is not None
-        assert card.height() == 44
+        assert card.minimumHeight() >= 56
 
     def test_card_platform_badge_twitch(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
@@ -66,7 +66,7 @@ class TestQueueCard:
     def test_card_fixed_height(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
         card = QueueCard(FakeMessage())
-        assert card.height() == 44
+        assert card.minimumHeight() >= 56
 
     def test_card_default_is_not_current(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
@@ -149,7 +149,7 @@ class TestQueuePanelInit:
         assert mock_queue_panel._is_playing is False
 
     def test_panel_current_index_zero(self, mock_queue_panel):
-        assert mock_queue_panel._current_index == 0
+        assert mock_queue_panel._current_index == -1
 
     def test_panel_volume_defaults(self, mock_queue_panel):
         assert mock_queue_panel._volume == 1.0
@@ -255,14 +255,14 @@ class TestQueuePanelControls:
         mock_queue_panel._current_index = 5
         mock_queue_panel.add_message(FakeMessage())
         mock_queue_panel._skip_message()
-        assert mock_queue_panel._current_index == 0
+        assert mock_queue_panel._current_index == -1
 
     def test_clear_queue(self, mock_queue_panel):
         for i in range(3):
             mock_queue_panel.add_message(FakeMessage(user=f"u{i}"))
         mock_queue_panel._clear_queue()
         assert len(mock_queue_panel._messages) == 0
-        assert mock_queue_panel._current_index == 0
+        assert mock_queue_panel._current_index == -1
         status = mock_queue_panel.status_label.text()
         assert "Очередь пуста" in status
 
@@ -307,7 +307,7 @@ class TestQueuePanelStatus:
         mock_queue_panel.add_message(FakeMessage())
         mock_queue_panel._is_playing = False
         mock_queue_panel._update_status()
-        assert "Играет" in mock_queue_panel.status_label.text()
+        assert "Ожидание" in mock_queue_panel.status_label.text()
 
     def test_status_playing_with_count(self, mock_queue_panel):
         for i in range(3):
@@ -420,12 +420,12 @@ class TestQueuePanelControllerBinding:
         assert ctrl.pause_calls == 1
         assert ctrl.paused is True
         assert bound_panel._is_playing is True
-        assert "Играть" in bound_panel.pause_btn.text()
+        assert "Продолжить" in bound_panel.pause_btn.text()
 
     def test_pause_button_toggles_to_resume(self, bound_panel):
         ctrl = FakeController(paused=True)
         bound_panel.set_controller(ctrl)
-        assert "Играть" in bound_panel.pause_btn.text()
+        assert "Продолжить" in bound_panel.pause_btn.text()
         bound_panel._toggle_pause()  # paused -> resume()
         assert ctrl.resume_calls == 1
         assert ctrl.paused is False

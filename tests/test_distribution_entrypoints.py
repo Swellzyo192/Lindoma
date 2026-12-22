@@ -14,13 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_portable_bootstrap_uses_checkout_in_isolated_python(tmp_path):
     source = tmp_path / "source archive"
     source.mkdir()
-    for filename in ("build_portable.py", "pyproject.toml", "LICENSE"):
+    for filename in ("build_portable.py", "pyproject.toml", "LICENSE", "PORTABLE.md"):
         shutil.copyfile(ROOT / filename, source / filename)
     shutil.copytree(
         ROOT / "src", source / "src",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
     shutil.copytree(ROOT / "scripts", source / "scripts")
+    shutil.copytree(ROOT / "docs", source / "docs")
     # -I -S mimics what the build helper needs from a clean CPython:
     # no app installed, no PYTHONPATH, and no user site.
     runner = """
@@ -49,6 +50,12 @@ for step in ('create_directory_structure', 'bundle_source_code',
         names = set(zip_file.namelist())
     assert {
         "Lindoma-Portable/LICENSE",
+        "Lindoma-Portable/Lindoma.ico",
+        "Lindoma-Portable/docs/silero.md",
+        "Lindoma-Portable/docs/silero-supply.md",
+        "Lindoma-Portable/docs/gui-controls.md",
+        "Lindoma-Portable/scripts/benchmark_silero.py",
+        "Lindoma-Portable/src/lindoma/tts/assets/silero-runtime.json",
         "Lindoma-Portable/src/lindoma/voices/voice_index.json",
         "Lindoma-Portable/src/lindoma/voices/voice_index_schema.json",
         "Lindoma-Portable/src/lindoma/ui/static/mobile-panel.html",

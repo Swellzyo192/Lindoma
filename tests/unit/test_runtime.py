@@ -1510,10 +1510,14 @@ async def test_youtube_stops_after_3_attempts() -> None:
     assert listener.connects == 3
 
 
-def test_offline_voice_dropdown_includes_catalogued_kokoro_voices():
+def test_offline_voice_dropdown_only_offers_installed_kokoro_voices():
+    from types import SimpleNamespace
     from lindoma.voices.index import load_voice_index
 
     controller, _, _ = make_controller()
+    controller._engines["kokoro"] = SimpleNamespace(is_ready=lambda: False)
+    assert not any(v.engine == "kokoro" for v in controller.list_voices())
+    controller._engines["kokoro"] = SimpleNamespace(is_ready=lambda: True)
     expected = {meta.voice_id for meta in load_voice_index() if meta.engine == "kokoro"}
     offered = {option.id for option in controller.list_voices() if option.engine == "kokoro"}
     assert expected and offered == expected
@@ -1619,3 +1623,53 @@ def test_output_applies_master_volume_changes_to_current_clip():
     _write_to_device(SimpleNamespace(OutputStream=lambda **kwargs: Stream()),
                      np.ones(40), 1000, None, live_volume=lambda: volume[0])
     assert blocks == [[1.0] * 20, [0.25] * 20]
+
+
+def test_latest_registry_edge_voice_can_be_selected_and_routed():
+    from types import SimpleNamespace
+    controller = SimpleModeController()
+    fresh = "ru-RU-NewVoiceNeural"
+    controller.set_voice_registry(SimpleNamespace(
+        get_voices_by_source=lambda _: [SimpleNamespace(id=fresh, language="ru")]))
+    labels = {v.id: v.label for v in controller.list_voices()}
+    assert fresh in labels
+    assert controller._resolve_engine(fresh) == "edge"
+    assert labels["ru-RU-DmitryNeural"] != labels["ru-RU-SvetlanaNeural"]
+
+
+def test_strict_output_does_not_retry_system_device():
+    from types import SimpleNamespace
+    from lindoma.core.runtime import _write_to_device
+    called = []
+
+    def fail(**kw):
+        called.append(kw["device"])
+        raise OSError("disconnected")
+
+    with pytest.raises(OSError):
+        _write_to_device(SimpleNamespace(OutputStream=fail), [], 24000, 13, strict_device=True)
+    assert called == [13]
+
+
+def test_playing_is_emitted_before_output_and_idle_after():
+    controller, played, statuses = make_controller()
+    entered, release = threading.Event(), threading.Event()
+
+    def hold(*args):
+        entered.set()
+        release.wait(2)
+        played.append(args)
+    controller._player = hold
+    controller.start("chan", DEFAULT_VOICE)
+    try:
+        listener = wait_listener(controller)
+        assert wait_for(lambda: listener.connect_attempts >= 1)
+        listener.push("viewer", "message")
+        assert entered.wait(2)
+        assert "playing" in [kind for _, kind in statuses]
+        assert "idle" not in [kind for _, kind in statuses]
+        release.set()
+        assert wait_for(lambda: any(kind == "idle" for _, kind in statuses))
+    finally:
+        release.set()
+        controller.stop()

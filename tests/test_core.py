@@ -131,7 +131,7 @@ def test_mobile_panel():
     
     # Must have mobile viewport
     assert 'viewport' in content
-    assert 'user-scalable=no' in content
+    assert 'user-scalable=no' not in content  # preserve browser zoom for accessibility
     
     # Must have all API endpoints
     assert '/api/voices' in content

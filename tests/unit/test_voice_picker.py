@@ -2,7 +2,7 @@
 
 import sys
 import pytest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtWidgets import QWidget as QtWidget
@@ -102,7 +102,7 @@ class TestVoiceCardSelection:
         from lindoma.ui.voice_picker import VoiceCard
         card = VoiceCard(_voice())
         card.set_selected(True)
-        assert "0078d4" in card._select_icon.styleSheet()
+        assert card.property("voiceSelected") is True
 
 
 @pytest.fixture
@@ -165,7 +165,7 @@ class TestVoicePickerInit:
         picker = VoicePicker(mock_registry)
         texts = [picker.sort_combo.itemText(i) for i in range(picker.sort_combo.count())]
         assert "Популярность" in texts
-        assert "Рейтинг" in texts
+        assert "Рейтинг" not in texts
         assert "Имя" in texts
 
     def test_picker_has_list_widget(self, mock_registry):
@@ -234,7 +234,8 @@ class TestVoicePickerSelection:
 class TestPreviewQThread:
     """M5: voice preview in QThread — the GUI thread is not blocked on a slow network."""
 
-    def test_preview_does_not_block_gui_thread(self, mock_registry):
+    def test_preview_does_not_block_gui_thread(self, mock_registry, monkeypatch):
+        monkeypatch.setattr("lindoma.core.runtime.play_wav", lambda *a, **kw: None)
         import time
 
         from lindoma.ui.voice_picker import VoicePicker
@@ -263,7 +264,145 @@ class TestPreviewQThread:
         assert elapsed < 0.1, f"GUI-поток заблокирован на {elapsed:.2f}s"
         assert not picker.preview_btn.isEnabled(), "кнопка не задизейблена"
 
-        picker._preview_worker.wait(3000)
+        picker._preview_worker.join(timeout=3)
         QApplication.processEvents()
         assert picker.preview_btn.isEnabled(), "кнопка не восстановлена"
         assert slow_engine.used, "превью не синтезировалось в воркере"
+
+
+def test_keyboard_selection_hidden_filter_and_favorites(mock_registry):
+    from lindoma.ui.voice_picker import VoicePicker
+    favorites = set()
+    mock_registry.is_favorite.side_effect = lambda key: key in favorites
+    mock_registry.favorite_voice.side_effect = favorites.add
+    mock_registry.unfavorite_voice.side_effect = favorites.discard
+    picker = VoicePicker(mock_registry)
+    emitted = []
+    picker.selectionChanged.connect(emitted.append)
+    assert not picker.preview_btn.isEnabled()
+    picker._list_widget.setCurrentRow(0)
+    assert emitted == ['v1'] and picker.preview_btn.isEnabled()
+    picker._favorite.click()
+    assert favorites == {'v1'}
+    picker._favorites_only.click()
+    picker._favorite.click()
+    assert not favorites and not picker.preview_btn.isEnabled()
+    picker._favorites_only.click()
+    picker._search_edit.setText('v1')
+    picker._list_widget.setCurrentRow(0)
+    assert picker.preview_btn.isEnabled()
+    picker._search_edit.setText('unrelated')
+    assert picker._current_voice_id is None and not picker.preview_btn.isEnabled()
+    picker.close()
+
+
+def test_uninstalled_silero_not_emitted_to_simple_mode(mock_registry):
+    from lindoma.ui.voice_picker import VoicePicker
+    cold = _voice(id='silero_ru_baya', source=VoiceSource.SILERO, is_local=False)
+    mock_registry.filter_voices.return_value = [cold]
+    mock_registry.get_voice_by_id.return_value = cold
+    picker = VoicePicker(mock_registry)
+    chosen = []
+    picker.selectionChanged.connect(chosen.append)
+    picker._list_widget.setCurrentRow(0)
+    assert chosen == [] and not picker.preview_btn.isEnabled()
+    assert 'установите' in picker._preview_status.text()
+    picker.close()
+
+
+def test_picker_bounds_rendered_cards_and_resets_page_on_search(mock_registry):
+    from lindoma.ui.voice_picker import VoicePicker
+    rows = [_voice(id=f'ru-{i}',name=f'Голос {i}') for i in range(391)]
+    mock_registry.filter_voices.return_value = rows
+    picker = VoicePicker(mock_registry)
+    assert picker._list_widget.count() == 24 and not picker._previous.isEnabled()
+    picker._next.click()
+    assert picker._list_widget.count() == 24
+    assert picker._page == 1
+    picker._search_edit.setText('ru-390')
+    assert picker._page == 0 and picker._list_widget.count() == 1
+    picker.close()
+
+
+def test_preview_output_master_gain_and_exclusive_session(mock_registry, monkeypatch):
+    from threading import Event
+    from lindoma.ui.preview_controller import PreviewController
+    from lindoma.core import runtime, audio_devices
+    out = PreviewController(QApplication.instance())
+    owner = object()
+    stop = out.begin(owner)
+    assert stop is not None
+    assert out.begin(object()) is None
+    gains = []
+    def sink(wav, volume, *, device, cancel, live_volume, strict_device):
+        assert device is None and not strict_device
+        gains.append(volume * live_volume())
+        out.set_gain(0)
+        gains.append(volume * live_volume())
+    out.set_gain(0.0001)
+    out.set_device(None)
+    monkeypatch.setattr(runtime, "play_wav", sink)
+    out.play(b"unused", stop)
+    assert gains == [.0001, 0.]
+    assert not out.set_streaming(True) and stop.is_set()
+    out.finish(owner)
+    assert out.begin(object()) is None
+    out.set_streaming(False)
+    out.set_device("missing user-selected USB device")
+    monkeypatch.setattr(audio_devices, "list_output_devices", lambda: [])
+    with pytest.raises(RuntimeError, match="аудиовыход недоступен"):
+        out.play(b"unused", Event())
+
+
+def test_favorite_failure_stays_on_screen_with_explanation(mock_registry):
+    from lindoma.ui.voice_picker import VoicePicker
+    picker = VoicePicker(mock_registry)
+    picker._current_voice_id = "v1"
+    mock_registry.is_favorite.return_value = False
+    mock_registry.favorite_voice.side_effect = PermissionError("test")
+    picker._toggle_favorite()
+    assert "Не удалось сохранить" in picker._preview_status.text()
+
+
+def test_real_picker_and_catalog_cannot_claim_output_together(mock_registry, monkeypatch, tmp_path):
+    import threading
+    from lindoma.ui.voice_picker import VoicePicker
+    from lindoma.ui.voice_catalog import CatalogVoice, VoiceCatalogWindow
+    from lindoma.ui.preview_controller import preview_controller
+    from lindoma.core import runtime, audio_devices, voice_downloader
+    app = QApplication.instance()
+    started, release = threading.Event(), threading.Event()
+
+    def hold(*args, **kwargs):
+        started.set()
+        release.wait(5)
+
+    monkeypatch.setattr(runtime, "play_wav", hold)
+    monkeypatch.setattr(audio_devices, "load_output_device", lambda: "")
+    monkeypatch.setattr(voice_downloader, "ensure_voice_index_copy", lambda: None)
+    output = preview_controller()
+    output.set_device(None)
+    output.set_streaming(False)
+    engine = MagicMock()
+    engine.speak.return_value = b"fake output"
+    mock_registry.engines = {"edge": engine}
+    picker = VoicePicker(mock_registry)
+    picker._list_widget.setCurrentRow(0)
+    catalog = VoiceCatalogWindow(entries=[CatalogVoice("other", "Other", "edge", "en", "", "")],
+                                 edge_engine=MagicMock(), player=lambda _: pytest.fail("overlap"),
+                                 cache_dir=tmp_path, previews_dir=tmp_path)
+    try:
+        picker.preview_btn.click()
+        assert started.wait(2)
+        card = catalog.cards()[0]
+        card._preview_btn.click()
+        assert "Другое превью" in card._status_label.text()
+        assert card._previews.active is None
+        picker.close()
+        assert picker._silero_preview[0][1].is_set()
+    finally:
+        release.set()
+        picker._preview_worker.join(3)
+        app.processEvents()
+        catalog.close()
+    assert not output.busy

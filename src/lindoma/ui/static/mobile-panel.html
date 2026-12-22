@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<!-- Lindoma Mobile Panel — remote queue control -->
+<!-- Lindoma Mobile Panel — local API queue control -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <!-- Keep the inline hashes in sync; see test_mobile_panel_policy.py. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'self'; script-src 'sha256-Ojhl/MXDJ8odOSuxed5rBMrApNwgzOWgKap4ZEEfDw0='; style-src 'sha256-KCC6u/mlaccvFuJ3fXYz6Ijo2KyNLs6nH1j90zNsbtg='">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'self'; script-src 'sha256-TRHSIxtU/8aH8iFMY/3b4Olt2GJbeEfFJ5ethDR5mwc='; style-src 'sha256-Vcucniep+7Uz4aAJjn5GnsOE0wwFeQjK0NyJXWn6Vz8='">
 <title>Lindoma Mobile</title>
 <style>
   :root {
@@ -265,12 +265,21 @@
   .health-detail { font-size: 12px; color: var(--muted); }
   .health-error { color: var(--accent); }
   [data-queue-action="clear"] { color: var(--accent); }
+  button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
+    outline: 2px solid #fff; outline-offset: 2px;
+  }
+  .btn:disabled { opacity: .6; cursor: wait; }
+  .btn-row { flex-wrap: wrap; }
+  .btn-row .btn { flex: 1 1 5rem; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  }
 </style>
 </head>
 <body>
 
 <h1>Lindoma</h1>
-<p class="subtitle">Mobile Queue Control</p>
+<p class="subtitle">Local API queue control</p>
 
 <div class="status-bar" id="statusBar">
   <span class="status-dot" id="statusDot"></span>
@@ -279,9 +288,9 @@
 
 <!-- Tab nav -->
 <div class="tab-nav">
-  <button class="tab-btn active" data-tab="speak">🎤 Speak</button>
-  <button class="tab-btn" data-tab="queue">📋 Queue</button>
-  <button class="tab-btn" data-tab="settings">⚙️ Settings</button>
+  <button class="tab-btn active" data-tab="speak" aria-controls="tab-speak" aria-pressed="true">🎤 Speak</button>
+  <button class="tab-btn" data-tab="queue" aria-controls="tab-queue" aria-pressed="false">📋 Queue</button>
+  <button class="tab-btn" data-tab="settings" aria-controls="tab-settings" aria-pressed="false">⚙️ Settings</button>
 </div>
 
 <!-- SPEAK TAB -->
@@ -289,14 +298,15 @@
   <p>Experimental API queue. Messages do not play on the desktop.</p>
   <div class="card">
     <div class="card-title">Send to Queue</div>
-    <textarea class="speak-input" id="speakText" placeholder="Type message here..."></textarea>
-    <label>Language</label>
-    <div class="lang-tabs" id="langTabs"></div>
-    <label>Voice</label>
+    <label for="speakText">Message</label>
+    <textarea maxlength="5000" class="speak-input" id="speakText" placeholder="Type message here..."></textarea>
+    <label id="langLabel">Language</label>
+    <div class="lang-tabs" id="langTabs" role="group" aria-labelledby="langLabel"></div>
+    <label for="voiceSelect">Voice</label>
     <select class="speak-input" id="voiceSelect" size="5">
       <option value="">— loading voices —</option>
     </select>
-    <label>Volume <span id="volDisplay">100%</span></label>
+    <label for="volumeSlider">Volume <span id="volDisplay">100%</span></label>
     <input type="range" id="volumeSlider" min="0" max="100" value="100" class="volume-range">
     <div class="action-gap">
       <button class="btn btn-primary" id="speakBtn">🎙️ Queue Message</button>
@@ -334,7 +344,7 @@
   </div>
   <div class="card">
     <div class="card-title">Server Info</div>
-    <div id="serverInfo" class="queue-empty">Check health to fetch server info.</div>
+    <div id="serverInfo" class="queue-empty" aria-live="polite">Check health to fetch server info.</div>
     <button class="btn btn-secondary btn-sm action-gap" id="healthCheck">Check health</button>
   </div>
   <div class="card">
@@ -347,7 +357,7 @@
 </div>
 
 <!-- Toast -->
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 (function () {
@@ -395,7 +405,10 @@
 
   document.querySelectorAll('.tab-btn').forEach(button => {
     button.addEventListener('click', () => {
-      document.querySelectorAll('.tab-btn').forEach(node => node.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(node => {
+        node.classList.remove('active');
+        node.setAttribute('aria-pressed', String(node === button));
+      });
       document.querySelectorAll('.tab-content').forEach(node => node.classList.remove('active'));
       button.classList.add('active');
       $('tab-' + button.dataset.tab).classList.add('active');
@@ -408,8 +421,12 @@
 
   LANGS.forEach(lang => {
     const tab = el('button', 'lang-tab' + (lang === 'all' ? ' active' : ''), lang.toUpperCase());
+    tab.setAttribute('aria-pressed', String(lang === 'all'));
     tab.addEventListener('click', () => {
-      document.querySelectorAll('.lang-tab').forEach(node => node.classList.remove('active'));
+      document.querySelectorAll('.lang-tab').forEach(node => {
+        node.classList.remove('active');
+        node.setAttribute('aria-pressed', String(node === tab));
+      });
       tab.classList.add('active');
       void loadVoices(lang);
     });

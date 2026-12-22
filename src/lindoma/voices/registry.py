@@ -58,6 +58,7 @@ class VoiceRegistry:
         self._banned_words: list[str] = []
         self._profanity_filter: bool = True
 
+        self._preferences_lock = threading.RLock()
         self._load_cache()
 
     def _default_cache(self) -> Path:
@@ -76,6 +77,10 @@ class VoiceRegistry:
                     self._user_paths.piper_cache_dir if self._inject else self._cache_dir
                 )
                 self._engines["piper"] = PiperEngine(piper_dir)
+            elif name == "silero":
+                from lindoma.tts.silero_engine import SileroEngine
+                silero_dir = self._user_paths.cache_dir / "silero" if self._inject else None
+                self._engines["silero"] = SileroEngine(silero_dir)
             elif name == "kokoro":
                 from lindoma.tts.kokoro_engine import KokoroEngine
                 kokoro_dir = (
@@ -87,9 +92,15 @@ class VoiceRegistry:
     def _load_cache(self):
         """Load user preferences from cache file."""
         data = read_settings(self._cache_file)
+        self._favorites, self._ratings = self._preferences(data)
+
+    @staticmethod
+    def _preferences(data):
+        saved = []
+        scores = {}
         favorites = data.get("favorites")
         if isinstance(favorites, list):
-            self._favorites = list(dict.fromkeys(v for v in favorites if isinstance(v, str) and v))
+            saved = list(dict.fromkeys(v for v in favorites if isinstance(v, str) and v))
         ratings = data.get("ratings")
         if isinstance(ratings, dict):
             for voice_id, value in ratings.items():
@@ -100,13 +111,22 @@ class VoiceRegistry:
                 except (ValueError, OverflowError):
                     continue
                 if 1 <= score <= 5:
-                    self._ratings[voice_id] = score
+                    scores[voice_id] = score
+        return saved, scores
 
-    def _save_cache(self):
-        """Publish atomically; preserve any unrelated fields in the settings file."""
-        update_settings(self._cache_file, lambda data: data.update(
-            favorites=list(self._favorites), ratings=dict(self._ratings),
-        ))
+    def _save_cache(self, mutate=None):
+        """Merge against current disk preferences; publish memory only on success."""
+        with self._preferences_lock:
+            committed = None
+            def write(data):
+                nonlocal committed
+                favorites, ratings = self._preferences(data)
+                if mutate is not None:
+                    mutate(favorites, ratings)
+                data.update(favorites=favorites, ratings=ratings)
+                committed = favorites, ratings
+            update_settings(self._cache_file, write)
+            self._favorites, self._ratings = committed
 
     @property
     def engines(self) -> dict[str, object]:
@@ -114,6 +134,7 @@ class VoiceRegistry:
             "edge": self._get_engine("edge"),
             "piper": self._get_engine("piper"),
             "kokoro": self._get_engine("kokoro"),
+            "silero": self._get_engine("silero"),
         }
 
     def _local_edge_voices(self, engine: EdgeTTSEngine) -> list[Voice]:
@@ -132,7 +153,7 @@ class VoiceRegistry:
         return list(self._edge_seed)
 
     def _catalog_by_source(self) -> Iterator[tuple[VoiceSource, list[Voice]]]:
-        for name in ("edge", "piper", "kokoro"):
+        for name in ("edge", "piper", "kokoro", "silero"):
             if name in _EXPERIMENTAL_SOURCES:
                 continue
             try:
@@ -224,22 +245,25 @@ class VoiceRegistry:
 
     def favorite_voice(self, voice_id: str):
         """Add voice to favorites."""
-        if voice_id not in self._favorites:
-            self._favorites.append(voice_id)
-            self._save_cache()
+        def add(favorites, ratings):
+            if voice_id not in favorites:
+                favorites.append(voice_id)
+        self._save_cache(add)
 
     def unfavorite_voice(self, voice_id: str):
         """Remove voice from favorites."""
-        self._favorites = [v for v in self._favorites if v != voice_id]
-        self._save_cache()
+        def remove(favorites, ratings):
+            if voice_id in favorites:
+                favorites.remove(voice_id)
+        self._save_cache(remove)
 
     def is_favorite(self, voice_id: str) -> bool:
         return voice_id in self._favorites
 
     def set_rating(self, voice_id: str, rating: float):
         """Set user rating 1-5 for a voice."""
-        self._ratings[voice_id] = max(1.0, min(5.0, rating))
-        self._save_cache()
+        score = max(1.0, min(5.0, rating))
+        self._save_cache(lambda favorites, ratings: ratings.update({voice_id: score}))
 
     def get_rating(self, voice_id: str) -> float:
         return self._ratings.get(voice_id, 0.0)

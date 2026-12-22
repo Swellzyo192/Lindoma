@@ -198,4 +198,4 @@ class TestLaunchGuiImportError:
         if saved_launch_gui: _sys.modules["lindoma.cli.launch_gui"] = saved_launch_gui
         if saved_portable: _sys.modules["lindoma.portable"] = saved_portable
 
-        assert "PyQt6 not found" in captured.getvalue()
+        assert "GUI component unavailable" in captured.getvalue() and "--check-deps" in captured.getvalue()

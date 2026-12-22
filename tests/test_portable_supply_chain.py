@@ -51,11 +51,15 @@ def test_bad_archive_digest_cannot_leave_artifact(tmp_path, monkeypatch):
 
 
 def test_unverified_optional_models_are_disabled():
-    if (ROOT / ".env").exists():
-        pytest.skip("repo .env triggers the secret guard before the model check")
     result = subprocess.run(
         [sys.executable, str(ROOT / "build_portable.py"), "--with-models"],
         capture_output=True, text=True, timeout=15,
     )
     assert result.returncode != 0
     assert "unlocked models are not shipped" in result.stderr
+
+
+def test_portable_lock_includes_settings_dependencies():
+    hashes = build.validated_lock(build.PORTABLE_LOCK)
+    assert "4847e7bee4579e8cc3c74beb22e462807270811e6aaadb4d07271a481e9daa75" in hashes
+    assert "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc" in hashes

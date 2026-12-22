@@ -31,9 +31,7 @@ def main_window(mock_app, mock_registry):
     """Return a fully constructed MainWindow with real QWidget sub mocks."""
     from PyQt6.QtWidgets import QWidget
     with patch("lindoma.ui.main_window.VoicePicker") as MockVP, \
-         patch("lindoma.ui.main_window.QueuePanel") as MockQP, \
-         patch("lindoma.ui.main_window._fade_in"), \
-         patch("lindoma.ui.main_window._slide_up"):
+         patch("lindoma.ui.main_window.QueuePanel") as MockQP:
         vp = QWidget()
         qp = QWidget()
         MockVP.return_value = vp
@@ -46,68 +44,7 @@ def main_window(mock_app, mock_registry):
 
 
 # ============================================
-# Animation helpers
-# ============================================
-
-class TestAnimationHelpers:
-
-    def test_fade_in_signature(self):
-        from lindoma.ui.main_window import _fade_in
-        import inspect
-        sig = inspect.signature(_fade_in)
-        params = list(sig.parameters.keys())
-        assert "widget" in params
-        assert "duration" in params
-
-    def test_slide_up_signature(self):
-        from lindoma.ui.main_window import _slide_up
-        import inspect
-        sig = inspect.signature(_slide_up)
-        params = list(sig.parameters.keys())
-        assert "widget" in params
-        assert "start_offset" in params
-        assert "duration" in params
-
-    def test_scale_in_signature(self):
-        from lindoma.ui.main_window import _scale_in
-        import inspect
-        sig = inspect.signature(_scale_in)
-        params = list(sig.parameters.keys())
-        assert "widget" in params
-        assert "duration" in params
-
-    def test_fade_in_calls_qproperty_animation(self, main_window):
-        from lindoma.ui.main_window import _fade_in
-        with patch("lindoma.ui.main_window.QPropertyAnimation") as MockAnim:
-            anim_inst = MagicMock()
-            MockAnim.return_value = anim_inst
-            _fade_in(main_window, duration=500)
-            MockAnim.assert_called_once_with(main_window, b"windowOpacity")
-            anim_inst.setDuration.assert_called_once_with(500)
-            anim_inst.setStartValue.assert_called_once_with(0.0)
-            anim_inst.setEndValue.assert_called_once_with(1.0)
-
-    def test_slide_up_moves_widget(self, mock_app):
-        from lindoma.ui.main_window import _slide_up
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import QEasingCurve
-
-        from PyQt6.QtWidgets import QWidget as _QWidget
-        w = mock_app.activeWindow() or QApplication.activePopupWidget() or _QWidget()
-
-        with patch("lindoma.ui.main_window.QPropertyAnimation") as MockAnim:
-            anim_inst = MagicMock()
-            MockAnim.return_value = anim_inst
-            _slide_up(w, start_offset=40, duration=600)
-            MockAnim.assert_called_once()
-            args, kwargs = MockAnim.call_args
-            assert isinstance(args[0], _QWidget)
-            assert args[1] == b"pos"
-            anim_inst.setEasingCurve.assert_called()
-
-
-# ============================================
-# MainWindow construction
+# Main workspace
 # ============================================
 
 class TestMainWindowInit:
@@ -124,7 +61,7 @@ class TestMainWindowInit:
         assert main_window.height() == 720
 
     def test_initial_opacity(self, main_window):
-        assert main_window.windowOpacity() == 0.0
+        assert main_window.windowOpacity() == 1.0
 
     def test_registry_stored(self, main_window, mock_registry):
         assert main_window._registry is mock_registry
@@ -155,7 +92,8 @@ class TestMainWindowInit:
 class TestStyleAndUI:
 
     def test_winui_stylesheet_applied(self, main_window):
-        assert main_window.styleSheet() != ""
+        from PyQt6.QtWidgets import QApplication
+        assert QApplication.instance().styleSheet() != ""
 
     def test_styled_background_attribute(self, main_window):
         from PyQt6.QtCore import Qt
@@ -188,15 +126,15 @@ class TestStatusManagement:
 
     def test_set_status_error_triggers_red_dot(self, main_window):
         main_window.set_status("Ошибка подключения")
-        assert "d13438" in main_window._status_dot.styleSheet()
+        assert "ffaaaa" in main_window._status_dot.styleSheet()
 
     def test_set_status_warning_triggers_yellow_dot(self, main_window):
         main_window.set_status("Пауза")
-        assert "bf8f00" in main_window._status_dot.styleSheet()
+        assert "f2cb78" in main_window._status_dot.styleSheet()
 
     def test_set_status_playing_triggers_green_dot(self, main_window):
         main_window.set_status("Играет")
-        assert "2ecc71" in main_window._status_dot.styleSheet()
+        assert "82e3bd" in main_window._status_dot.styleSheet()
 
     def test_set_status_empty_color_resets(self, main_window):
         main_window.set_status("Играет", color="#2ecc71")
@@ -268,3 +206,140 @@ class TestMainWindowStructure:
         from PyQt6.QtWidgets import QLabel
         right_titles = [w.text() for w in main_window.centralWidget().findChildren(QLabel) if "Очередь" in w.text()]
         assert len(right_titles) >= 1
+
+
+def test_width_changes_panel_orientation(main_window, mock_app):
+    from PyQt6.QtCore import Qt
+    main_window.show()
+    main_window.resize(700, 780)
+    mock_app.processEvents()
+    assert main_window.splitter.orientation() == Qt.Orientation.Vertical
+    main_window.resize(1000, 720)
+    mock_app.processEvents()
+    assert main_window.splitter.orientation() == Qt.Orientation.Horizontal
+    main_window.close()
+
+
+def test_selection_before_session_is_applied_once(main_window):
+    from PyQt6.QtWidgets import QWidget
+    from unittest.mock import Mock, patch
+    session = QWidget()
+    session.select_voice = Mock()
+    main_window._on_catalog_voice_selected("silero_ru_baya")
+    with patch("lindoma.ui.main_window.SimpleModeWindow", return_value=session):
+        main_window.simple_button.click()
+        main_window.simple_button.click()
+    session.select_voice.assert_called_once_with("silero_ru_baya")
+    assert main_window._simple_window is session
+    main_window.close()
+
+
+def test_real_panels_reflow_after_window_is_shown(mock_app, mock_registry):
+    """A mocked inner QWidget cannot detect Qt clamping the actual window width."""
+    from PyQt6.QtCore import Qt
+    from lindoma.ui.main_window import MainWindow
+    mock_registry.languages = ["Русский"]
+    mock_registry.available_sources = []
+    mock_registry.filter_voices.return_value = []
+    w = MainWindow(mock_registry)
+    try:
+        w.show()
+        for width, orientation in ((1080, Qt.Orientation.Horizontal), (720, Qt.Orientation.Vertical),
+                                   (480, Qt.Orientation.Vertical), (1080, Qt.Orientation.Horizontal)):
+            w.resize(width, 720)
+            mock_app.processEvents()
+            assert w.width() == width
+            assert w.splitter.orientation() == orientation
+            assert w.workspace.horizontalScrollBar().maximum() == 0
+    finally:
+        w.close()
+
+
+def test_session_kind_not_chat_content_drives_status(main_window):
+    main_window._session_status("private chat", "reconnecting")
+    assert main_window.status_label.text() == "Восстанавливаем соединение"
+    main_window._session_status("private chat", "info")
+    assert main_window.status_label.text() == "Восстанавливаем соединение"
+
+
+def test_rejected_voice_does_not_report_success(main_window):
+    main_window._simple_window = MagicMock()
+    main_window._simple_window.select_voice.return_value = False
+    main_window._on_catalog_voice_selected("not-installed")
+    assert "не применён" in main_window.statusBar().currentMessage()
+
+
+def test_checkmark_asset_is_loadable_in_every_theme(mock_app):
+    from PyQt6.QtGui import QPixmap
+    from lindoma.ui.theme import ACCENTS, MODES, Appearance, palette_for, stylesheet_for
+    for mode in MODES:
+        for accent in ACCENTS:
+            tokens = palette_for(Appearance(mode, accent))
+            assert not QPixmap(tokens.CHECKMARK).isNull()
+            css = stylesheet_for(tokens)
+            assert "QCheckBox:focus { border-color:" in css
+            assert tokens.CHECKMARK in css
+
+
+def test_close_waits_asynchronously_for_catalog_downloads(main_window, mock_app, monkeypatch):
+    from unittest.mock import Mock
+    drain = Mock(side_effect=[False, True])
+    monkeypatch.setattr("lindoma.ui.main_window.request_catalog_shutdown", drain)
+    main_window.show()
+    assert not main_window.close()
+    assert main_window.isVisible()
+    assert main_window._close_timer.isActive()
+    main_window._retry_close()
+    mock_app.processEvents()
+    assert not main_window.isVisible()
+    assert not main_window._close_timer.isActive()
+    assert drain.call_count == 2
+
+
+def test_master_gain_before_session_is_preserved(mock_app, mock_registry, monkeypatch):
+    from unittest.mock import Mock, patch
+    from PyQt6.QtWidgets import QWidget
+    from lindoma.ui.main_window import MainWindow
+    from lindoma.ui.preview_controller import preview_controller
+    with patch("lindoma.ui.main_window.VoicePicker", return_value=QWidget()):
+        w = MainWindow(mock_registry)
+    session = QWidget()
+    session.controller = Mock(running=False, paused=False, volume=.8, pending_messages=[])
+    session.reflect_master_volume = Mock()
+    session.controller.set_volume.side_effect = lambda value: setattr(session.controller, "volume", value)
+    try:
+        assert w.queue_panel.volume_slider.isEnabled()
+        w.queue_panel.volume_slider.setValue(0)
+        assert preview_controller()._gain == 0
+        with patch("lindoma.ui.main_window.SimpleModeWindow", return_value=session):
+            w._open_simple_mode()
+        session.controller.set_volume.assert_called_with(0.0)
+        session.reflect_master_volume.assert_called_with(0)
+        assert w.queue_panel.volume_slider.value() == 0
+    finally:
+        w.close()
+
+
+def test_close_waits_for_active_native_preview(main_window, mock_app, monkeypatch):
+    from unittest.mock import Mock
+    from lindoma.ui.preview_controller import preview_controller
+    preview = preview_controller()
+    owner = object()
+    stop = preview.begin(owner)
+    assert stop is not None
+    monkeypatch.setattr("lindoma.ui.main_window.request_catalog_shutdown", Mock(return_value=True))
+    main_window.show()
+    preview._playback.set()
+    try:
+        assert not main_window.close()
+        assert stop.is_set() and main_window.isVisible()
+        assert main_window._close_timer.isActive()
+        preview._playback.clear()
+        preview.finish(owner)
+        main_window._retry_close()
+        mock_app.processEvents()
+        assert not main_window.isVisible()
+    finally:
+        preview._playback.clear()
+        preview.finish(owner)
+        main_window.close()

@@ -10,6 +10,7 @@ import json
 
 import pytest
 
+from lindoma.core.settings_store import SettingsFormatError
 from lindoma.core.voice_settings import (
     DEFAULT_SPEED,
     DEFAULT_VOLUME,
@@ -136,7 +137,8 @@ class TestMergeWithExistingSettings:
 
     def test_corrupt_file_treated_as_empty(self, settings_file):
         settings_file.write_text("{not json", encoding="utf-8")
-        assert load_voice_settings(settings_file) == {}
+        with pytest.raises(SettingsFormatError):
+            load_voice_settings(settings_file)
         # A save on a corrupt file rewrites it cleanly.
         save_voice_tuning("voice-a", 0.5, 1.0, settings_file)
         assert get_voice_tuning("voice-a", settings_file).volume == pytest.approx(0.5)

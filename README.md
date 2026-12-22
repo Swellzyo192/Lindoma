@@ -6,6 +6,10 @@ Reads Twitch or YouTube live chat and speaks the messages — locally with
 Piper or Kokoro (fully offline) or in the cloud with Edge TTS (315 voices,
 automatic Piper fallback when the network drops).
 
+This source candidate also adds an optional local Russian Silero v5.6 engine.
+It is not the previously published v0.5.0 portable archive; no release was
+published for this change. See [Silero installation, licensing and validation](docs/silero.md).
+
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![CI](https://github.com/Swellzyo192/Lindoma/actions/workflows/ci.yml/badge.svg)
@@ -34,6 +38,12 @@ internet for the Edge engine; Piper/Kokoro work offline.
 stress on the second syllable. It is the project's name; no specific Elvish
 translation is claimed.
 
+## Desktop interface
+
+The desktop uses PyQt6 with Windows 11 / WinUI 3-inspired light and dark Fluent themes,
+not a native WinUI framework port. Appearance settings offer five accent palettes and
+are saved per profile. See the [GUI controls and validation matrix](docs/gui-controls.md).
+
 ## Features (proven)
 
 Every claim below is backed by a slice script or the test suite:
@@ -50,7 +60,7 @@ Every claim below is backed by a slice script or the test suite:
 - **17 curated Piper voices** — ONNX models, auto-downloaded on first use.
 - **54 Kokoro voices** — local `kokoro-onnx` engine, in the voice catalog and
   selectable in simple mode.
-- **386-voice catalog** — 315 Edge + 54 Kokoro + 17 Piper; the catalog's
+- **386 original voices** — 315 Edge + 54 Kokoro + 17 Piper; the catalog's
   **Selected** button syncs the simple-mode voice dropdown.
 - **Real queue with pause/resume/skip/clear** — the simple-mode queue is live:
   pause holds the worker between messages, skip drops the next message without
@@ -89,6 +99,7 @@ docstring — treat it as work in progress.
 | Piper    | local (ONNX)         | 17 curated voices  | yes     |
 | Kokoro   | local (ONNX)         | 54 voices          | yes     |
 | Edge TTS | cloud (Microsoft)    | 315 (live catalog) | no      |
+| Silero v5.6 RU | local CPU (optional) | 5 Russian voices | yes, after setup |
 
 ## Installation
 

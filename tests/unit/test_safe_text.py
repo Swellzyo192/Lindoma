@@ -175,8 +175,8 @@ class TestToastPlainText:
     @pytest.mark.parametrize("payload", PAYLOADS)
     def test_title_label_is_plain(self, qapp, payload):
         toast = _toast("body", title=payload)
-        # INFO toast prefixes the title with "INFO: "
-        found = _labels_with_text(toast, "INFO: " + payload)
+        # The title is rendered verbatim (no type prefix) and must stay plain.
+        found = _labels_with_text(toast, payload)
         assert found, "title label not found in ToastWidget"
         for lbl in found:
             _assert_plain(lbl)
@@ -293,9 +293,7 @@ class TestMainWindowPlainText:
         registry = MagicMock()
         registry.list_voices.return_value = []
         with patch("lindoma.ui.main_window.VoicePicker") as MockVP, \
-             patch("lindoma.ui.main_window.QueuePanel") as MockQP, \
-             patch("lindoma.ui.main_window._fade_in"), \
-             patch("lindoma.ui.main_window._slide_up"):
+             patch("lindoma.ui.main_window.QueuePanel") as MockQP:
             vp = QWidget()
             qp = QWidget()
             MockVP.return_value = vp

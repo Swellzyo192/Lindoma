@@ -4,6 +4,7 @@ from lindoma.tts._base_types import BaseEngine, TTSEngine
 from lindoma.tts.edge_engine import EdgeTTSEngine
 from lindoma.tts.piper_engine import PiperEngine
 from lindoma.tts.kokoro_engine import KokoroEngine
+from lindoma.tts.silero_engine import SileroEngine
 from lindoma.voices.model import VoiceSource
 from lindoma.tts.types import InstancePriority, InstanceState, AudioRoute, AudioMixResult
 from lindoma.tts.audio_mixer import AudioMixer, DuckMode, MixSlot
@@ -26,6 +27,7 @@ __all__ = [
     "EdgeTTSEngine",
     "PiperEngine",
     "KokoroEngine",
+    "SileroEngine",
     "TTSInstance",
     "InstanceManager",
     "InstanceConfig",

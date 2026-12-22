@@ -75,3 +75,19 @@ def test_panel_script_parses(tmp_path):
     name = tmp_path / "panel.js"
     name.write_text(script, encoding="utf-8")
     subprocess.run([node, "--check", str(name)], check=True)
+
+
+def test_accessible_navigation_and_zoom():
+    html = PANEL.read_text(encoding="utf-8")
+    assert "user-scalable=no" not in html and "maximum-scale=" not in html
+    assert ":focus-visible" in html and "prefers-reduced-motion" in html
+    assert all(f'for="{field}"' in html for field in ("speakText", "voiceSelect", "volumeSlider"))
+    assert 'role="status" aria-live="polite"' in html
+
+
+def test_all_panel_action_listeners(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is not installed")
+    script = Path(__file__).resolve().parents[1] / "mobile_panel_controls.cjs"
+    subprocess.run([node, str(script)], cwd=tmp_path, check=True, timeout=15)

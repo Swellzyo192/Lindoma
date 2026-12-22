@@ -2,6 +2,7 @@
 
 Generates ``src/lindoma/voices/voice_index.json`` from:
 - all 17 Piper voices in ``PIPER_VOICES`` (license Apache-2.0),
+- local Kokoro and optional Silero speaker metadata (no model loading),
 - all Edge voices from the real ``edge_tts.list_voices()`` (license MIT-like).
 
 Every entry is validated against ``voice_index_schema.json`` (jsonschema) and
@@ -129,8 +130,26 @@ async def edge_entries() -> list[dict]:
 async def main() -> None:
     piper = piper_entries()
     edge = await edge_entries()
-    all_voices = piper + edge
-    print(f"PIPER={len(piper)} EDGE={len(edge)} TOTAL={len(all_voices)}")
+    from lindoma.tts.kokoro_engine import KOKORO_VOICES, VOICES_URL
+    from lindoma.tts.silero_worker import SPEAKERS
+
+    local = [
+        dict(voice_id=v.id, engine="kokoro", language=v.language, gender=v.gender.value,
+             quality="high", sample_rate=24000, license="Apache-2.0", preview_url=None,
+             download_url=VOICES_URL, download_size_mb=0.0,
+             tags=["kokoro", "local", v.language, "high", v.gender.value], created_at=CREATED_AT)
+        for v in KOKORO_VOICES
+    ]
+    local.extend(
+        dict(voice_id=f"silero_ru_{s}", engine="silero", language="ru",
+             gender="male" if s in ("aidar", "eugene") else "female",
+             quality="high", sample_rate=24000, license="CC-BY-NC-SA-4.0", preview_url=None,
+             download_url=None, download_size_mb=0.0,
+             tags=["silero", "local", "ru", "optional", "shared-model"], created_at=CREATED_AT)
+        for s in SPEAKERS
+    )
+    all_voices = piper + edge + local
+    print(f"PIPER={len(piper)} EDGE={len(edge)} OTHER_LOCAL={len(local)} TOTAL={len(all_voices)}")
 
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     for entry in all_voices:

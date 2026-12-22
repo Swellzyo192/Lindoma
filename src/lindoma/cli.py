@@ -76,16 +76,30 @@ def main(argv: list[str] | None = None, *, default_gui: bool = True):
 def launch_gui(paths, user_paths=None):
     """Launch the PyQt6 GUI."""
     try:
-        from lindoma.ui.app import LindomaApp
-    except ImportError:
-        print("Error: PyQt6 not found. Install with: pip install PyQt6", file=sys.stderr)
+        from lindoma.ui.app import GuiStartupError, LindomaApp
+    except ImportError as exc:
+        missing = getattr(exc, "name", None) or "GUI"
+        print(f"Error: GUI component unavailable ({missing}). Run --check-deps.",
+              file=sys.stderr)
         return 1
 
     from PyQt6.QtWidgets import QApplication
     import sys as _sys
 
+    if _sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Swellzyo.Lindoma")
+        except (AttributeError, OSError):
+            pass
+
     app = QApplication(_sys.argv)
-    window = LindomaApp(paths=paths, user_paths=user_paths)
+    try:
+        window = LindomaApp(paths=paths, user_paths=user_paths)
+    except GuiStartupError as exc:
+        from PyQt6.QtWidgets import QMessageBox
+        QMessageBox.critical(None, "Lindoma", str(exc))
+        return 1
     window.show()
     if os.environ.get("LINDOMA_GUI_SMOKE"):
         # Gate smoke-hook: marker + auto-exit, no-op by default.
