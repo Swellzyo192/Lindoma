@@ -820,7 +820,18 @@ class VoiceCatalogWindow(QMainWindow):
             if self._matches(entry, query, engine, language, gender, quality)
         ]
         self._rebuild_grid(matches)
-        self._count_label.setText(f"{len(matches)} голосов")
+        hint = ""
+        if not matches and (engine or language):
+            have = (
+                sorted({e.engine for e in self._entries if e.language == language})
+                if language
+                else []
+            )
+            if engine and language and engine not in have:
+                hint = f" — у движка {engine} нет языка {language}; есть: {', '.join(have) or 'нет'}"
+            else:
+                hint = " — ничего не найдено"
+        self._count_label.setText(f"{len(matches)} голосов{hint}")
 
     def _rebuild_grid(self, matches: list[CatalogVoice]) -> None:
         while self._grid.count():
