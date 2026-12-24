@@ -45,6 +45,7 @@ from lindoma.core.voice_downloader import (
     is_voice_installed,
     preview_path,
 )
+from lindoma.ui.languages import language_options
 from lindoma.ui.safe_text import plain, tooltip
 
 # Engine badge colours, shared with voice_picker for visual consistency.
@@ -1075,7 +1076,7 @@ class VoiceCatalogWindow(QMainWindow):
         self._language_combo.setObjectName("voice_catalog_language")
         languages = sorted({e.language for e in self._entries if e.language})
         self._language_combo.setAccessibleName("Язык")
-        self._fill_combo(self._language_combo, [(lang, lang) for lang in languages])
+        self._fill_combo(self._language_combo, language_options(languages))
         self._language_combo.currentIndexChanged.connect(lambda _i: self._apply_filters())
         bar.addWidget(self._language_combo)
 

@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtWidgets import QWidget as QtWidget
 
+from lindoma.ui.languages import language_options
 from lindoma.ui.safe_text import plain
 from lindoma.voices.registry import VoiceRegistry
 
@@ -228,6 +229,21 @@ class VoicePicker(QWidget):
             self._catalog_timer.timeout.connect(self._apply_edge_refresh)
             self._catalog_timer.start(150)
 
+    @staticmethod
+    def _fill_combo(combo: QComboBox, options: list[tuple[str, str]]) -> None:
+        combo.clear()
+        combo.addItem("Все")
+        for label, value in options:
+            combo.addItem(label, value)
+
+    def _language_options(self) -> list[tuple[str, str]]:
+        registry: VoiceRegistry = self._registry
+        return language_options(registry.languages)
+
+    def _source_options(self) -> list[tuple[str, str]]:
+        registry: VoiceRegistry = self._registry
+        return [(source.value, source.value) for source in registry.available_sources]
+
     def _apply_edge_refresh(self):
         if not self._edge_refresh_done.is_set():
             return
@@ -235,13 +251,12 @@ class VoicePicker(QWidget):
         if not self._registry.edge_catalog_refreshed:
             return
         for combo, options in (
-            (self.lang_combo, self._registry.languages),
-            (self.source_combo, [source.value for source in self._registry.available_sources]),
+            (self.lang_combo, self._language_options()),
+            (self.source_combo, self._source_options()),
         ):
             previous = combo.currentText()
             blocked = combo.blockSignals(True)
-            combo.clear()
-            combo.addItems(["Все", *options])
+            self._fill_combo(combo, options)
             combo.setCurrentText(previous)
             combo.blockSignals(blocked)
         self._filter_voices()
@@ -269,7 +284,7 @@ class VoicePicker(QWidget):
         lang_label.setProperty("role", "muted")
         self.lang_combo = QComboBox()
         self.lang_combo.setObjectName("filter-combo")
-        self.lang_combo.addItems(["Все"] + self._registry.languages)
+        self._fill_combo(self.lang_combo, self._language_options())
         self.lang_combo.currentTextChanged.connect(self._filter_voices)
 
         source_label = QLabel("Движок:")
@@ -448,13 +463,12 @@ class VoicePicker(QWidget):
         """Apply current filters and update card list."""
         from lindoma.voices.model import VoiceFilter
 
-        lang = self.lang_combo.currentText()
         source = self.source_combo.currentText()
         sort = self.sort_combo.currentText()
         search = self._search_edit.text().strip().casefold()
 
         filter_ = VoiceFilter(
-            language=lang if lang != "Все" else None,
+            language=self.lang_combo.currentData(),
             source=source if source != "Все" else None,
             query=None,
             sort={

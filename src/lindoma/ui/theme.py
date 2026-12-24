@@ -117,6 +117,7 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTextEdit, QPlainTextEdit {
 }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QTextEdit:focus,
 QPlainTextEdit:focus { border-bottom: 2px solid @ACCENT@; }
+QComboBox { combobox-popup: 0; }
 QComboBox QAbstractItemView, QMenu, QToolTip {
     background: @POPUP@; color: @FG_PRIMARY@; border: 1px solid @BUTTON_BORDER@;
     selection-background-color: @LIST_SELECTED@; selection-color: @FG_PRIMARY@; padding: 4px;
