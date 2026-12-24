@@ -1,0 +1,9 @@
+# Changes that can loosen the quality gates need a human review.
+/.githooks/ @Swellzyo192
+/.github/ @Swellzyo192
+/.secrets.baseline @Swellzyo192
+/pyproject.toml @Swellzyo192
+/quality-baseline.json @Swellzyo192
+/requirements/ @Swellzyo192
+/scripts/quality.py @Swellzyo192
+/scripts/quality_guard.py @Swellzyo192

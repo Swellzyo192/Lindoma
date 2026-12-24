@@ -1,0 +1,12 @@
+#!/bin/sh
+# Enable with: python scripts/quality.py install-hooks
+set -e
+cd "$(git rev-parse --show-toplevel)"
+for python in .venv/bin/python .venv/Scripts/python.exe python3 python; do
+    if command -v "$python" >/dev/null 2>&1; then
+        "$python" scripts/check_staged.py
+        exec "$python" scripts/quality.py
+    fi
+done
+echo "Python not found" >&2
+exit 1
