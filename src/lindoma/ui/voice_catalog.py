@@ -57,8 +57,13 @@ ENGINE_COLORS = {
 }
 
 GENDER_LABELS = {"female": "Женский", "male": "Мужской", "neutral": "Нейтральный"}
-QUALITY_LABELS = {"low": "Низкое", "medium": "Среднее", "high": "Высокое",
-                  "premium": "Премиум", "neural": "Нейро"}
+QUALITY_LABELS = {
+    "low": "Низкое",
+    "medium": "Среднее",
+    "high": "Высокое",
+    "premium": "Премиум",
+    "neural": "Нейро",
+}
 
 GRID_COLUMNS = 3
 PAGE_SIZE = 18
@@ -67,6 +72,7 @@ PAGE_SIZE = 18
 # ============================================
 # Cross-window signal
 # ============================================
+
 
 class _CatalogSignals(QObject):
     """Module-level signal bus so an open simple-mode window can react."""
@@ -81,6 +87,7 @@ catalog_signals = _CatalogSignals()
 # ============================================
 # Catalog entry model
 # ============================================
+
 
 @dataclass
 class CatalogVoice:
@@ -164,10 +171,13 @@ def _installed_entries(entries, piper_dir=None):
 
     silero = SileroEngine().is_ready()
     kokoro = KokoroEngine(current().kokoro_cache_dir).is_ready()
-    return {entry.id for entry in entries if
-            (entry.engine == "piper" and is_voice_installed(entry.id, piper_dir))
-            or (entry.engine == "silero" and silero)
-            or (entry.engine == "kokoro" and kokoro)}
+    return {
+        entry.id
+        for entry in entries
+        if (entry.engine == "piper" and is_voice_installed(entry.id, piper_dir))
+        or (entry.engine == "silero" and silero)
+        or (entry.engine == "kokoro" and kokoro)
+    }
 
 
 class _CatalogScan(QObject):
@@ -176,6 +186,7 @@ class _CatalogScan(QObject):
 
 def build_catalog_entries(*, check_installed=True) -> list[CatalogVoice]:
     from lindoma.voices.index import load_voice_index
+
     entries = [catalog_voice_from_metadata(meta) for meta in load_voice_index()]
     if check_installed:
         installed = _installed_entries(entries)
@@ -193,6 +204,7 @@ _KOKORO_PACK = "@kokoro-v1.0"
 
 def _kokoro_pack_key():
     from lindoma.user_paths import current
+
     return current().kokoro_cache_dir.resolve(), _KOKORO_PACK
 
 
@@ -225,6 +237,7 @@ class _DownloadThread(QThread):
         try:
             if voice_id == _KOKORO_PACK:
                 from lindoma.tts.kokoro_engine import KokoroEngine
+
                 KokoroEngine(directory).ensure_model(
                     on_progress=lambda p, d, t: self.progress.emit(self.key, p, d, t),
                     check_cancelled=self._check_interrupted,
@@ -234,9 +247,12 @@ class _DownloadThread(QThread):
                 from lindoma.tts.silero_assets import install
                 from lindoma.tts.silero_engine import SileroEngine
 
-                install(directory, accept_license=True,
-                        on_progress=lambda p, d, t: self.progress.emit(self.key, p, d, t),
-                        check_cancelled=self._check_interrupted)
+                install(
+                    directory,
+                    accept_license=True,
+                    on_progress=lambda p, d, t: self.progress.emit(self.key, p, d, t),
+                    check_cancelled=self._check_interrupted,
+                )
                 if not SileroEngine(directory).is_ready():
                     raise OSError("пакет Silero не готов после установки")
                 return
@@ -351,16 +367,23 @@ def _catalog_downloads() -> _CatalogDownloads:
 # Bound both encoded bytes and decoded duration before reusing a cache file.
 _MAX_PREVIEW_BYTES = 4 * 1024 * 1024
 
+
 def _valid_preview(data: bytes) -> bool:
     import io
     import wave
+
     if not 44 <= len(data) <= _MAX_PREVIEW_BYTES:
         return False
     try:
         with wave.open(io.BytesIO(data), "rb") as wav:
             channels, width, rate, frames, encoding, _ = wav.getparams()
-            if not (encoding == "NONE" and channels in (1, 2) and width in (1, 2, 3, 4)
-                    and 8000 <= rate <= 96000 and 0 < frames <= rate * 30):
+            if not (
+                encoding == "NONE"
+                and channels in (1, 2)
+                and width in (1, 2, 3, 4)
+                and 8000 <= rate <= 96000
+                and 0 < frames <= rate * 30
+            ):
                 return False
             expected = frames * channels * width
             return expected <= len(data) and len(wav.readframes(frames)) == expected
@@ -369,7 +392,9 @@ def _valid_preview(data: bytes) -> bool:
 
 
 def _preview_audio(
-    voice: CatalogVoice, previews_dir: Path | None, engine: Callable[[], object],
+    voice: CatalogVoice,
+    previews_dir: Path | None,
+    engine: Callable[[], object],
     cancel_event: Event | None = None,
 ) -> bytes:
     if voice.engine in ("piper", "kokoro", "silero") and not voice.is_local:
@@ -382,7 +407,11 @@ def _preview_audio(
             return cached
     preview_engine = engine()
     try:
-        kw = {"cancel_event": cancel_event} if voice.engine == "silero" and cancel_event is not None else {}
+        kw = (
+            {"cancel_event": cancel_event}
+            if voice.engine == "silero" and cancel_event is not None
+            else {}
+        )
         audio = preview_engine.speak(preview_text(voice.language), voice.id, **kw)
     finally:
         if voice.engine == "silero":
@@ -419,6 +448,7 @@ class _CatalogPreviews(QObject):
         super().__init__(app)
         self.active: Path | None = None
         from lindoma.ui.preview_controller import preview_controller
+
         self.output = preview_controller()
         self._closing = Event()
         self._cancel = Event()
@@ -439,8 +469,13 @@ class _CatalogPreviews(QObject):
             engine.cancel()
 
     def start(
-        self, key: Path, voice: CatalogVoice, previews_dir: Path | None,
-        engine: Callable[[], object], player: Callable[[bytes], None] | None, surface=None,
+        self,
+        key: Path,
+        voice: CatalogVoice,
+        previews_dir: Path | None,
+        engine: Callable[[], object],
+        player: Callable[[bytes], None] | None,
+        surface=None,
     ) -> bool:
         if self.active is not None or self._closing.is_set():
             return False
@@ -454,11 +489,13 @@ class _CatalogPreviews(QObject):
         def run() -> None:
             error = None
             try:
+
                 def preview_engine():
                     instance = engine()
                     if voice.engine == "silero":
                         self._silero_engine = instance
                     return instance
+
                 audio = _preview_audio(voice, previews_dir, preview_engine, cancel)
                 if not cancel.is_set() and not self._closing.is_set():
                     if player is None:
@@ -519,6 +556,7 @@ def _build_preview_engine(engine: str, cache_dir: Path | None):
 # ============================================
 # Card
 # ============================================
+
 
 class VoiceCatalogCard(QFrame):
     """A single voice card: name, flags, preview, download/cloud, installed."""
@@ -591,13 +629,19 @@ class VoiceCatalogCard(QFrame):
         # Flags row: engine / language / gender / quality badges.
         flags = QHBoxLayout()
         flags.setSpacing(4)
-        flags.addWidget(self._badge(self._voice.engine.upper(), ENGINE_COLORS.get(self._voice.engine, "#808080")))
+        flags.addWidget(
+            self._badge(
+                self._voice.engine.upper(), ENGINE_COLORS.get(self._voice.engine, "#808080")
+            )
+        )
         if self._voice.language:
             flags.addWidget(self._badge(self._voice.language))
         if self._voice.gender:
             flags.addWidget(self._badge(GENDER_LABELS.get(self._voice.gender, self._voice.gender)))
         if self._voice.quality:
-            flags.addWidget(self._badge(QUALITY_LABELS.get(self._voice.quality, self._voice.quality)))
+            flags.addWidget(
+                self._badge(QUALITY_LABELS.get(self._voice.quality, self._voice.quality))
+            )
         flags.addStretch(1)
         layout.addLayout(flags)
 
@@ -667,7 +711,9 @@ class VoiceCatalogCard(QFrame):
         if self._voice.engine not in ("piper", "silero", "kokoro"):
             self._download_btn.hide()
         if self._voice.engine == "silero":
-            self._download_btn.setText("Проверить и восстановить" if self._voice.is_local else "Установить Silero RU")
+            self._download_btn.setText(
+                "Проверить и восстановить" if self._voice.is_local else "Установить Silero RU"
+            )
             self._download_btn.setToolTip("Общий пакет пяти русских голосов и отдельная среда CPU")
             self._preview_btn.setEnabled(self._voice.is_local)
             self._status_label.setText("Silero v5.6 RU · CC BY-NC-SA 4.0")
@@ -677,9 +723,7 @@ class VoiceCatalogCard(QFrame):
         if self._voice.engine in ("piper", "kokoro", "silero") and not self._voice.is_local:
             self._preview_btn.setEnabled(False)
             self._preview_btn.setToolTip("Сначала установите голос или общий пакет")
-        self._select_btn.setVisible(
-            self._voice.engine == "edge" or self._voice.is_local
-        )
+        self._select_btn.setVisible(self._voice.engine == "edge" or self._voice.is_local)
 
     def _badge(self, text: str, color: Optional[str] = None) -> QLabel:
         label = plain(QLabel(text))
@@ -733,10 +777,18 @@ class VoiceCatalogCard(QFrame):
             self._status_label.setText("Сначала установите голос в каталоге.")
             return
         if not self._previews.start(
-            self._preview_key(), self._voice, self._previews_dir,
-            self._engine_factory(), self._player, self.window(),
+            self._preview_key(),
+            self._voice,
+            self._previews_dir,
+            self._engine_factory(),
+            self._player,
+            self.window(),
         ):
-            self._status_label.setText("Во время сессии предпрослушивание недоступно." if self._previews.output.streaming else "Другое превью уже выполняется.")
+            self._status_label.setText(
+                "Во время сессии предпрослушивание недоступно."
+                if self._previews.output.streaming
+                else "Другое превью уже выполняется."
+            )
             return
         self._preview_btn.setEnabled(False)
         self._status_label.setText("подготовка превью…")
@@ -759,7 +811,9 @@ class VoiceCatalogCard(QFrame):
         if key != self._preview_key():
             return
         self._preview_btn.setEnabled(True)
-        self._status_label.setText("Прослушивание завершено" if error is None else f"превью: {error}")
+        self._status_label.setText(
+            "Прослушивание завершено" if error is None else f"превью: {error}"
+        )
         self._sync_cancel()
 
     # -- download ----------------------------------------------------------
@@ -772,11 +826,17 @@ class VoiceCatalogCard(QFrame):
         return self._downloads.key(self._cache_dir, self._voice.id)
 
     def _on_download(self) -> None:
-        if self._voice.engine not in ("piper", "silero", "kokoro") or (self._voice.engine in ("piper", "kokoro") and self._voice.is_local):
+        if self._voice.engine not in ("piper", "silero", "kokoro") or (
+            self._voice.engine in ("piper", "kokoro") and self._voice.is_local
+        ):
             return
-        if self._voice.engine == "kokoro" and self._downloads.snapshot(self._download_key()) is None:
+        if (
+            self._voice.engine == "kokoro"
+            and self._downloads.snapshot(self._download_key()) is None
+        ):
             answer = QMessageBox.question(
-                self, "Установка Kokoro",
+                self,
+                "Установка Kokoro",
                 "Скачать общий пакет для всех голосов Kokoro (353 746 785 байт, "
                 "337,4 МиБ)? После установки они будут работать офлайн.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -784,9 +844,13 @@ class VoiceCatalogCard(QFrame):
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return
-        if self._voice.engine == "silero" and self._downloads.snapshot(self._download_key()) is None:
+        if (
+            self._voice.engine == "silero"
+            and self._downloads.snapshot(self._download_key()) is None
+        ):
             answer = QMessageBox.question(
-                self, "Установка Silero v5.6 RU",
+                self,
+                "Установка Silero v5.6 RU",
                 "Будут скачаны общий пакет пяти голосов и отдельная среда PyTorch CPU. "
                 "Модель Silero распространяется по CC BY-NC-SA 4.0: только некоммерческое "
                 "использование, с указанием авторства и сохранением лицензии для производных. "
@@ -862,6 +926,7 @@ class VoiceCatalogCard(QFrame):
 # Window
 # ============================================
 
+
 class VoiceCatalogWindow(QMainWindow):
     """Filterable grid of every voice in the index."""
 
@@ -884,7 +949,9 @@ class VoiceCatalogWindow(QMainWindow):
         super().__init__(parent)
         self._page = 0
         self._grid_columns = 2
-        self._entries = entries if entries is not None else build_catalog_entries(check_installed=False)
+        self._entries = (
+            entries if entries is not None else build_catalog_entries(check_installed=False)
+        )
         self._piper_engine = piper_engine
         self._edge_engine = edge_engine
         self._kokoro_engine = kokoro_engine
@@ -918,6 +985,7 @@ class VoiceCatalogWindow(QMainWindow):
                     scan.finished.emit(installed, None)
 
             from PyQt6.QtCore import QThreadPool
+
             QThreadPool.globalInstance().start(verify)
 
         # Seed the user-facing index copy (best-effort, never fatal).
@@ -995,7 +1063,10 @@ class VoiceCatalogWindow(QMainWindow):
         self._engine_combo = QComboBox()
         self._engine_combo.setObjectName("voice_catalog_engine")
         self._engine_combo.setAccessibleName("Движок")
-        self._fill_combo(self._engine_combo, [("Piper", "piper"), ("Edge", "edge"), ("Kokoro", "kokoro"), ("Silero RU", "silero")])
+        self._fill_combo(
+            self._engine_combo,
+            [("Piper", "piper"), ("Edge", "edge"), ("Kokoro", "kokoro"), ("Silero RU", "silero")],
+        )
         self._engine_combo.currentIndexChanged.connect(lambda _i: self._apply_filters())
         bar.addWidget(self._engine_combo)
 
@@ -1032,8 +1103,13 @@ class VoiceCatalogWindow(QMainWindow):
         return wrapper
 
     def _reset_filters(self):
-        controls = [self._search, self._engine_combo, self._language_combo,
-                    self._gender_combo, self._quality_combo]
+        controls = [
+            self._search,
+            self._engine_combo,
+            self._language_combo,
+            self._gender_combo,
+            self._quality_combo,
+        ]
         for ctl in controls:
             ctl.blockSignals(True)
         try:
@@ -1095,11 +1171,13 @@ class VoiceCatalogWindow(QMainWindow):
         ]
         pages = (len(matches) + PAGE_SIZE - 1) // PAGE_SIZE
         self._page = 0 if reset_page else max(0, min(self._page, pages - 1))
-        self._rebuild_grid(matches[self._page*PAGE_SIZE:(self._page+1)*PAGE_SIZE])
-        self._page_label.setText(f"{self._page+1} / {pages}" if pages else "")
+        self._rebuild_grid(matches[self._page * PAGE_SIZE : (self._page + 1) * PAGE_SIZE])
+        self._page_label.setText(f"{self._page + 1} / {pages}" if pages else "")
         self._previous.setEnabled(self._page > 0)
         self._next.setEnabled(self._page + 1 < pages)
-        self._count_label.setText(f"Найдено: {len(matches)}" if matches else "Нет совпадений. Сбросьте фильтры.")
+        self._count_label.setText(
+            f"Найдено: {len(matches)}" if matches else "Нет совпадений. Сбросьте фильтры."
+        )
         self._reset.setEnabled(bool(query or engine or language or gender or quality))
 
     def _rebuild_grid(self, matches: list[CatalogVoice]) -> None:

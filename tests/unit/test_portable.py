@@ -1,4 +1,5 @@
 """Tests for lindoma.portable module."""
+
 import pytest
 import json
 import tempfile
@@ -120,8 +121,12 @@ class TestModelManager:
 
     def test_register_and_get_model(self):
         model = ModelInfo(
-            id="test-model", name="Test", type=ModelType.PIPER_VOICE,
-            size_mb=20, url="https://example.com/model.onnx", filename="test",
+            id="test-model",
+            name="Test",
+            type=ModelType.PIPER_VOICE,
+            size_mb=20,
+            url="https://example.com/model.onnx",
+            filename="test",
         )
         self.manager.register_model(model)
         retrieved = self.manager.get_model("test-model")
@@ -135,8 +140,12 @@ class TestModelManager:
     def test_list_models_after_registration(self):
         for i in range(3):
             m = ModelInfo(
-                id=f"m{i}", name=f"Model{i}", type=ModelType.PIPER_VOICE,
-                size_mb=10, url="https://x.com/x.onnx", filename=f"m{i}",
+                id=f"m{i}",
+                name=f"Model{i}",
+                type=ModelType.PIPER_VOICE,
+                size_mb=10,
+                url="https://x.com/x.onnx",
+                filename=f"m{i}",
             )
             self.manager.register_model(m)
         assert len(self.manager.list_models()) == 3
@@ -146,8 +155,12 @@ class TestModelManager:
 
     def test_mark_installed(self):
         m = ModelInfo(
-            id="test", name="Test", type=ModelType.KOKORO_MAIN,
-            size_mb=100, url="https://x.com/x.onnx", filename="test",
+            id="test",
+            name="Test",
+            type=ModelType.KOKORO_MAIN,
+            size_mb=100,
+            url="https://x.com/x.onnx",
+            filename="test",
         )
         self.manager.register_model(m)
         self.manager.mark_installed("test", "/some/path")
@@ -157,8 +170,12 @@ class TestModelManager:
 
     def test_manifest_persists(self):
         m = ModelInfo(
-            id="persist", name="Persist", type=ModelType.PIPER_VOICE,
-            size_mb=10, url="https://x.com/x.onnx", filename="persist",
+            id="persist",
+            name="Persist",
+            type=ModelType.PIPER_VOICE,
+            size_mb=10,
+            url="https://x.com/x.onnx",
+            filename="persist",
         )
         self.manager.register_model(m)
         # New manager reads same manifest
@@ -196,6 +213,7 @@ class TestDependencyChecker:
         without a sound server on headless Linux) must be reported as
         MISSING, not crash the whole dependency check."""
         import builtins
+
         real_import = builtins.__import__
 
         def fake_import(name, *args, **kwargs):
@@ -237,7 +255,9 @@ class TestDependencyChecker:
 
 class TestModelInfo:
     def test_default_not_installed(self):
-        m = ModelInfo(id="x", name="X", type=ModelType.PIPER_VOICE, size_mb=10, url="x", filename="x")
+        m = ModelInfo(
+            id="x", name="X", type=ModelType.PIPER_VOICE, size_mb=10, url="x", filename="x"
+        )
         assert m.installed is False
 
     def test_model_type_enum(self):

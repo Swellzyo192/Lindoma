@@ -22,6 +22,7 @@ from lindoma.user_paths import UserDataPaths
 
 # ─── Portable directory layout ─────────────────────────────────
 
+
 class LindomaPaths:
     """Resolve bundle paths and editable user data without writing into a wheel."""
 
@@ -60,9 +61,11 @@ class LindomaPaths:
 
 # ─── Settings ──────────────────────────────────────────────────
 
+
 @dataclass
 class LindomaSettings:
     """Portable app settings stored as JSON."""
+
     # TTS engines
     edge_tts_enabled: bool = True
     piper_enabled: bool = True
@@ -110,6 +113,7 @@ class LindomaSettings:
 
 # ─── Model manager ─────────────────────────────────────────────
 
+
 class ModelType(Enum):
     PIPER_VOICE = "piper_voice"
     PIPER_MODEL = "piper_model"
@@ -120,6 +124,7 @@ class ModelType(Enum):
 @dataclass
 class ModelInfo:
     """Metadata about a downloadable model."""
+
     id: str
     name: str
     type: ModelType
@@ -181,10 +186,7 @@ class ModelManager:
 
     def list_models(self) -> list[ModelInfo]:
         """List all registered models."""
-        return [
-            ModelInfo(**data)
-            for data in self._manifest.get("models", {}).values()
-        ]
+        return [ModelInfo(**data) for data in self._manifest.get("models", {}).values()]
 
     def is_installed(self, model_id: str) -> bool:
         """Check if a model is installed."""
@@ -259,6 +261,7 @@ def register_core_models(manager: ModelManager):
 
 # ─── Dependency checker ────────────────────────────────────────
 
+
 class DependencyStatus(Enum):
     OK = "ok"
     MISSING = "missing"
@@ -285,7 +288,9 @@ class DependencyChecker:
         results.extend(self.check_portable_paths())
         return results
 
-    def check_python_packages(self, *, only: tuple[str, ...] | None = None) -> list[DependencyCheck]:
+    def check_python_packages(
+        self, *, only: tuple[str, ...] | None = None
+    ) -> list[DependencyCheck]:
         """Check that Python packages are importable."""
         results = []
         packages = {
@@ -317,23 +322,32 @@ class DependencyChecker:
                 # A missing transitive dependency is not the same as a
                 # missing top-level distribution.
                 package_missing = exc.name in (import_name, import_name.partition(".")[0])
-                results.append(DependencyCheck(
-                    pkg_name, DependencyStatus.MISSING,
-                    (f"Package {pkg_name} not installed" if package_missing
-                     else f"Package {pkg_name} cannot import dependency {exc.name}"),
-                    f"Reinstall {pkg_name} and its dependencies",
-                ))
+                results.append(
+                    DependencyCheck(
+                        pkg_name,
+                        DependencyStatus.MISSING,
+                        (
+                            f"Package {pkg_name} not installed"
+                            if package_missing
+                            else f"Package {pkg_name} cannot import dependency {exc.name}"
+                        ),
+                        f"Reinstall {pkg_name} and its dependencies",
+                    )
+                )
             except Exception as exc:
                 # Installed, but fails to initialize on this host — e.g.
                 # sounddevice/PortAudioError when no sound server exists
                 # (headless Linux CI). Report it instead of crashing the
                 # whole dependency check.
-                results.append(DependencyCheck(
-                    pkg_name, DependencyStatus.MISSING,
-                    f"Package {pkg_name} failed to initialize: {exc}",
-                    f"Fix host prerequisites for {pkg_name} "
-                    "(e.g. install a sound server on headless hosts)",
-                ))
+                results.append(
+                    DependencyCheck(
+                        pkg_name,
+                        DependencyStatus.MISSING,
+                        f"Package {pkg_name} failed to initialize: {exc}",
+                        f"Fix host prerequisites for {pkg_name} "
+                        "(e.g. install a sound server on headless hosts)",
+                    )
+                )
         return results
 
     def check_portable_paths(self) -> list[DependencyCheck]:
@@ -349,15 +363,19 @@ class DependencyChecker:
             if path.is_dir():
                 results.append(DependencyCheck(name, DependencyStatus.OK, str(path)))
             else:
-                results.append(DependencyCheck(
-                    name, DependencyStatus.MISSING,
-                    f"Directory {name}/ doesn't exist",
-                    f"Run: mkdir {path}",
-                ))
+                results.append(
+                    DependencyCheck(
+                        name,
+                        DependencyStatus.MISSING,
+                        f"Directory {name}/ doesn't exist",
+                        f"Run: mkdir {path}",
+                    )
+                )
         return results
 
 
 # ─── Portable server wrapper ───────────────────────────────────
+
 
 class PortableAPIServer:
     """HTTP server that runs in portable mode."""

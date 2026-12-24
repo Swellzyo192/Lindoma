@@ -1,4 +1,5 @@
 """Lindoma branding must work at standard Windows icon sizes."""
+
 import struct
 from pathlib import Path
 

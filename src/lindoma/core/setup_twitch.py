@@ -48,14 +48,18 @@ SCOPES = ["user:read:chat"]
 def default_env_path() -> Path:
     """Where to write without --env-file: path from resolver/current paths, lazy."""
     from lindoma.user_paths import current
+
     if credential_store.using_windows():
         return current().env_file
     return resolve_twitch_env().path or current().env_file
 
 
-def write_env_atomic(path: Path, existing: str, updates: dict[str, str], *, confirm) -> tuple[list[str], list[str]]:
+def write_env_atomic(
+    path: Path, existing: str, updates: dict[str, str], *, confirm
+) -> tuple[list[str], list[str]]:
     """Merge and replace the file without publishing a partial write."""
     from lindoma.core.twitch_auth import write_private_env
+
     new_text, replaced, kept = merge_env_text(existing, updates, confirm=confirm)
     write_private_env(path, new_text)
     return replaced, kept
@@ -136,12 +140,14 @@ def _confirm_replacement(assume_yes: bool):
         if assume_yes:
             return True
         if not sys.stdin.isatty():
-            print(f"    {key} already set — keeping the old value (non-interactive mode).", flush=True)
+            print(
+                f"    {key} already set — keeping the old value (non-interactive mode).", flush=True
+            )
             return False
         answer = input(f"    {key} is already set — replace? [y/N]: ").strip().lower()
         return answer in {"y", "yes", "д", "да"}
-    return confirm
 
+    return confirm
 
 
 def _error(gui: bool, message: str) -> int:
@@ -155,6 +161,7 @@ def _error(gui: bool, message: str) -> int:
 def migrate_legacy_credentials(source: Path, profile: Path, *, assume_yes: bool) -> int:
     """Import an explicitly selected legacy file without rewriting or deleting it."""
     from .twitch_auth import profile_write_lock
+
     if not credential_store.using_windows():
         return _error(False, "Перенос в диспетчер учётных данных доступен только на Windows.")
     try:
@@ -164,19 +171,30 @@ def migrate_legacy_credentials(source: Path, profile: Path, *, assume_yes: bool)
             raise OSError("Unusable migration source")
         data = _read_env_dict(source)
         values = {key: data[key] for key in credential_store.STORED_KEYS if data.get(key)}
-        if not values.get(credential_store.CLIENT_KEY) or not values.get(credential_store.ACCESS_KEY):
+        if not values.get(credential_store.CLIENT_KEY) or not values.get(
+            credential_store.ACCESS_KEY
+        ):
             return _error(False, "Файл не содержит полной пары Twitch Client ID и access token.")
         with profile_write_lock(profile):
             existing = credential_store.read_windows(profile)
-            if existing and existing != values and not _confirm_replacement(assume_yes)("Twitch credentials", ""):
+            if (
+                existing
+                and existing != values
+                and not _confirm_replacement(assume_yes)("Twitch credentials", "")
+            ):
                 return _error(False, "Данные не изменены.")
             credential_store.write_windows(profile, values)
     except (OSError, UnicodeError):
         return _error(False, "Не удалось перенести данные Twitch в диспетчер учётных данных.")
-    print("Данные перенесены в диспетчер учётных данных Windows. Старый файл не изменён.", flush=True)
+    print(
+        "Данные перенесены в диспетчер учётных данных Windows. Старый файл не изменён.", flush=True
+    )
     return 0
 
-async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False, gui: bool = False) -> int:
+
+async def run_setup(
+    client_id: str, *, env_path: Path, assume_yes: bool = False, gui: bool = False
+) -> int:
     from .twitch_auth import profile_write_lock
     from twitchio import DeviceCodeFlowException, Scopes
     from twitchio.authentication.oauth import OAuth
@@ -227,7 +245,9 @@ async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False,
         else:
             print()
             print(f"    Открой в браузере: {uri}", flush=True)
-            print(f"    Или зайди на https://www.twitch.tv/activate и введи код: {code}", flush=True)
+            print(
+                f"    Или зайди на https://www.twitch.tv/activate и введи код: {code}", flush=True
+            )
             print("    Жми «Authorize» — скрипт проверит и сохранит учётные данные.", flush=True)
             print("    (Токен на экран не выводится.)", flush=True)
             print(flush=True)
@@ -241,16 +261,17 @@ async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False,
             gui_emit("polling", message="Ожидание авторизации...")
         try:
             resp = await asyncio.wait_for(
-                oauth.device_code_authorization(
-                    device_code=flow["device_code"], interval=interval
-                ),
+                oauth.device_code_authorization(device_code=flow["device_code"], interval=interval),
                 timeout=timeout,
             )
         except asyncio.TimeoutError:
             if gui:
                 gui_emit("error", message="Timeout — код больше не действует.")
             else:
-                print("    Время истекло — код больше не действует. Запусти скрипт заново.", flush=True)
+                print(
+                    "    Время истекло — код больше не действует. Запусти скрипт заново.",
+                    flush=True,
+                )
             return 1
         except (DeviceCodeFlowException, ValueError) as exc:
             # twitchio 3.3.2 bug: denial messages outside its enum
@@ -266,12 +287,20 @@ async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False,
             access = resp["access_token"]
             refresh = resp["refresh_token"]
             lifetime = int(resp["expires_in"])
-            if (not all(isinstance(value, str) and value and not any(c.isspace() for c in value)
-                        for value in (client_id, access, refresh)) or lifetime <= 0):
+            if (
+                not all(
+                    isinstance(value, str) and value and not any(c.isspace() for c in value)
+                    for value in (client_id, access, refresh)
+                )
+                or lifetime <= 0
+            ):
                 raise ValueError("Invalid OAuth response")
             payload = await oauth.validate_token(access)
-            if (not payload.user_id or payload.client_id != client_id or
-                    not set(SCOPES).issubset({str(scope) for scope in payload.scopes})):
+            if (
+                not payload.user_id
+                or payload.client_id != client_id
+                or not set(SCOPES).issubset({str(scope) for scope in payload.scopes})
+            ):
                 raise ValueError("Unexpected Twitch application, user or scopes")
         except Exception:  # noqa: BLE001 - never echo response data
             message = "Не удалось проверить новые данные Twitch. Старые настройки сохранены."
@@ -280,16 +309,22 @@ async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False,
             else:
                 print(message, flush=True)
             return 1
-        updates = {vt_key("CLIENT_ID"): client_id, vt_key("TOKEN"): access,
-                   vt_key("REFRESH_TOKEN"): refresh,
-                   vt_key("EXPIRES_AT"): str(int(time.time() + lifetime))}
+        updates = {
+            vt_key("CLIENT_ID"): client_id,
+            vt_key("TOKEN"): access,
+            vt_key("REFRESH_TOKEN"): refresh,
+            vt_key("EXPIRES_AT"): str(int(time.time() + lifetime)),
+        }
         try:
             with profile_write_lock(env_path):
                 use_vault = credential_store.using_windows()
                 existing = "" if use_vault else read_private_env_text(env_path)
-                current_values = credential_store.read_windows(env_path) if use_vault else _parse_env(existing)
-                if (any(current_values.get(k) and current_values[k] != v for k, v in updates.items())
-                        and not _confirm_replacement(assume_yes or gui)("Twitch credentials", "")):
+                current_values = (
+                    credential_store.read_windows(env_path) if use_vault else _parse_env(existing)
+                )
+                if any(
+                    current_values.get(k) and current_values[k] != v for k, v in updates.items()
+                ) and not _confirm_replacement(assume_yes or gui)("Twitch credentials", ""):
                     print("Старые настройки Twitch сохранены.", flush=True)
                     return 1
                 if use_vault:
@@ -351,8 +386,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="путь профиля (.env на POSIX; идентификатор хранилища на Windows)",
     )
-    parser.add_argument("--migrate-legacy", type=Path, metavar="OLD_ENV",
-                        help="явно импортировать старый файл в хранилище Windows, не меняя его")
+    parser.add_argument(
+        "--migrate-legacy",
+        type=Path,
+        metavar="OLD_ENV",
+        help="явно импортировать старый файл в хранилище Windows, не меняя его",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -362,7 +401,9 @@ def main(argv: list[str] | None = None) -> int:
                 return _error(True, "Импорт подписки Twitch запускается в консоли.")
             return migrate_legacy_credentials(args.migrate_legacy, env_path, assume_yes=args.yes)
         saved = resolve_twitch_env(env_path)
-        client_id = resolve_client_id(args.client_id or os.environ.get(vt_key("CLIENT_ID")) or saved.client_id)
+        client_id = resolve_client_id(
+            args.client_id or os.environ.get(vt_key("CLIENT_ID")) or saved.client_id
+        )
     except (OSError, UnicodeError):
         return _error(args.gui, "Не удалось прочитать хранилище Twitch.")
     except SystemExit:
@@ -371,7 +412,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         raise
     try:
-        return asyncio.run(run_setup(client_id, env_path=env_path, assume_yes=args.yes, gui=args.gui))
+        return asyncio.run(
+            run_setup(client_id, env_path=env_path, assume_yes=args.yes, gui=args.gui)
+        )
     except KeyboardInterrupt:
         if args.gui:
             gui_emit("error", message="Прервано пользователем")

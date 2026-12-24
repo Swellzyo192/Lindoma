@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 class HookType(Enum):
     """Types of hooks Lindoma supports."""
+
     # TTS lifecycle
     PRE_SPEAK = auto()
     POST_SPEAK = auto()
@@ -38,6 +39,7 @@ HookCallback = Callable[..., Any]
 @dataclass(frozen=True)
 class HookContext:
     """Context passed to a hook callback. Immutable."""
+
     hook_type: HookType
     data: dict[str, Any] = field(default_factory=dict)
     plugin_id: str = ""
@@ -59,6 +61,7 @@ class HookContext:
 @dataclass(frozen=True)
 class HookResult:
     """Result of a hook dispatch."""
+
     hook_type: HookType
     plugin_id: str
     success: bool
@@ -69,6 +72,7 @@ class HookResult:
 @dataclass
 class Hook:
     """A registered hook with its callback and metadata."""
+
     hook_type: HookType
     callback: HookCallback
     plugin_id: str
@@ -117,9 +121,7 @@ def unregister_hook(hook_type: HookType, plugin_id: str) -> int:
     """Remove all hooks from a plugin. Returns count removed."""
     hooks = _hook_registry.get(hook_type, [])
     before = len(hooks)
-    _hook_registry[hook_type] = [
-        h for h in hooks if h.plugin_id != plugin_id
-    ]
+    _hook_registry[hook_type] = [h for h in hooks if h.plugin_id != plugin_id]
     return before - len(_hook_registry[hook_type])
 
 
@@ -155,24 +157,30 @@ async def call_hooks_async(
         if asyncio.iscoroutine(output):
             try:
                 result = await output
-                results.append(HookResult(
+                results.append(
+                    HookResult(
+                        hook_type=hook_type,
+                        plugin_id=hook.plugin_id,
+                        success=True,
+                        output=result,
+                    )
+                )
+            except Exception as e:
+                results.append(
+                    HookResult(
+                        hook_type=hook_type,
+                        plugin_id=hook.plugin_id,
+                        success=False,
+                        error=e,
+                    )
+                )
+        else:
+            results.append(
+                HookResult(
                     hook_type=hook_type,
                     plugin_id=hook.plugin_id,
                     success=True,
-                    output=result,
-                ))
-            except Exception as e:
-                results.append(HookResult(
-                    hook_type=hook_type,
-                    plugin_id=hook.plugin_id,
-                    success=False,
-                    error=e,
-                ))
-        else:
-            results.append(HookResult(
-                hook_type=hook_type,
-                plugin_id=hook.plugin_id,
-                success=True,
-                output=output,
-            ))
+                    output=output,
+                )
+            )
     return results

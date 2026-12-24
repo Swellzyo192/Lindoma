@@ -16,6 +16,7 @@ from lindoma.core.logger import get_logger
 @dataclass
 class ChatMessage:
     """Normalized chat message from any platform."""
+
     user: str
     message: str
     timestamp: datetime
@@ -38,6 +39,7 @@ def clamp_text(text: str, limit: int = 200) -> str:
 @dataclass
 class ChatEventListener:
     """Callback container for chat events."""
+
     on_message: Optional[Callable[[ChatMessage], None]] = None
     on_disconnect: Optional[Callable[[], None]] = None
     on_connect: Optional[Callable[[], None]] = None
@@ -106,9 +108,7 @@ def _twitch_connect_error(exc: BaseException) -> RuntimeError | None:
             error_type="forbidden",
             fatal=True,
         )
-        return RuntimeError(
-            "Twitch отказал в доступе (403) — проверь права и scopes токена канала"
-        )
+        return RuntimeError("Twitch отказал в доступе (403) — проверь права и scopes токена канала")
     if status is not None and (status == 429 or status >= 500):
         log.log(
             "connect_failed",
@@ -176,8 +176,10 @@ class TwitchListener(BaseChatListener):
         if self._client_id or self._token:
             if rejected_token is not None:
                 raise RuntimeError("Токен Twitch недействителен — обнови его: setup_twitch(.bat)")
-            return ((self._client_id or "").strip(),
-                    (self._token or "").strip().removeprefix("oauth:").strip())
+            return (
+                (self._client_id or "").strip(),
+                (self._token or "").strip().removeprefix("oauth:").strip(),
+            )
         from lindoma.core.twitch_auth import get_valid_token
 
         auth = get_valid_token(rejected_token=rejected_token)
@@ -187,7 +189,9 @@ class TwitchListener(BaseChatListener):
             if auth.status == "config_error":
                 raise RuntimeError(auth.error or "Ошибка настроек Twitch")
             if auth.status == "reauth_required":
-                raise RuntimeError("Требуется повторная авторизация Twitch: обнови токен через setup_twitch(.bat)")
+                raise RuntimeError(
+                    "Требуется повторная авторизация Twitch: обнови токен через setup_twitch(.bat)"
+                )
             raise RuntimeError(
                 "Twitch credentials missing: set LINDOMA_TWITCH_CLIENT_ID and "
                 "LINDOMA_TWITCH_TOKEN (user access token, scope user:read:chat) "
@@ -244,6 +248,7 @@ class TwitchListener(BaseChatListener):
         # The managed HTTP client may intercept a 401 for a DCF token and
         # try its own refresh. Lindoma is the sole owner of refresh rotation.
         from twitchio.authentication.oauth import OAuth
+
         oauth = OAuth(client_id=client_id)
         try:
             result = await asyncio.wait_for(oauth.validate_token(access_token), timeout=15)
@@ -252,7 +257,9 @@ class TwitchListener(BaseChatListener):
         if not result.user_id:
             raise _TwitchConnectionConfigError("LINDOMA_TWITCH_TOKEN is not a user access token.")
         if result.client_id != client_id or "user:read:chat" not in {str(x) for x in result.scopes}:
-            raise _TwitchConnectionConfigError("Токен Twitch не соответствует приложению или правам чата.")
+            raise _TwitchConnectionConfigError(
+                "Токен Twitch не соответствует приложению или правам чата."
+            )
         return result
 
     def _validation_delay(self, validated) -> float:
@@ -337,11 +344,7 @@ class TwitchListener(BaseChatListener):
                 return
             badges = getattr(event, "badges", None) or []
             chatter = getattr(event, "chatter", None)
-            user = (
-                getattr(chatter, "display_name", None)
-                or getattr(chatter, "name", None)
-                or "?"
-            )
+            user = getattr(chatter, "display_name", None) or getattr(chatter, "name", None) or "?"
             colour = getattr(event, "colour", None)
             msg = ChatMessage(
                 user=user,
@@ -498,9 +501,7 @@ class YouTubeListener(BaseChatListener):
         # from its worker thread.
         self._chat = pytchat.create(target, interruptable=False, hold_exception=False)
         self._connected = True
-        self._thread = threading.Thread(
-            target=self._pump, name="lindoma-youtube-chat", daemon=True
-        )
+        self._thread = threading.Thread(target=self._pump, name="lindoma-youtube-chat", daemon=True)
         self._thread.start()
         if self._listener.on_connect:
             self._listener.on_connect()
@@ -539,10 +540,12 @@ class YouTubeListener(BaseChatListener):
                 if self._stop.is_set():
                     break
                 self._poll_failures += 1
-                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-                transient = isinstance(exc, (OSError, httpx.TransportError, RetryExceedMaxCount)) or (
-                    status is not None and (status == 429 or status >= 500)
+                status = (
+                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
                 )
+                transient = isinstance(
+                    exc, (OSError, httpx.TransportError, RetryExceedMaxCount)
+                ) or (status is not None and (status == 429 or status >= 500))
                 if not transient or self._poll_failures >= 3:
                     self._fatal_reason = f"YouTube-чат: ошибка опроса: {type(exc).__name__}"
                 break
@@ -641,12 +644,16 @@ class KickListener(BaseChatListener):
 
         self._channel = channel
         self._ws = await websockets.connect("wss://ws.kick.com")
-        
-        await self._ws.send(json.dumps({
-            "type": "subscribe",
-            "identifier": f"RoomChannel,{self._channel}",
-            "params": {"room_id": self._room_id(channel)}
-        }))
+
+        await self._ws.send(
+            json.dumps(
+                {
+                    "type": "subscribe",
+                    "identifier": f"RoomChannel,{self._channel}",
+                    "params": {"room_id": self._room_id(channel)},
+                }
+            )
+        )
         self._connected = True
 
         async for message in self._ws:

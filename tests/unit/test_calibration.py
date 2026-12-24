@@ -57,24 +57,36 @@ class FakeEngine:
         return self._wav
 
 
-def make_calibration(piper_rtf=None, edge_rtf=None, piper_ok=True, edge_ok=True,
-                     piper_peak=100.0, edge_peak=80.0) -> Calibration:
+def make_calibration(
+    piper_rtf=None, edge_rtf=None, piper_ok=True, edge_ok=True, piper_peak=100.0, edge_peak=80.0
+) -> Calibration:
     # Always materialise both measurements so a failed engine (ok=False,
     # rtf=None) is still present for the recommendation / reason logic.
     measurements = {
         "piper": EngineMeasurement(
-            engine="piper", voice_id="p", ok=piper_ok, rtf=piper_rtf,
-            peak_rss_mb=piper_peak, latency_ms=500.0,
+            engine="piper",
+            voice_id="p",
+            ok=piper_ok,
+            rtf=piper_rtf,
+            peak_rss_mb=piper_peak,
+            latency_ms=500.0,
             error=None if piper_ok else "boom",
         ),
         "edge": EngineMeasurement(
-            engine="edge", voice_id="e", ok=edge_ok, rtf=edge_rtf,
-            peak_rss_mb=edge_peak, latency_ms=300.0,
+            engine="edge",
+            voice_id="e",
+            ok=edge_ok,
+            rtf=edge_rtf,
+            peak_rss_mb=edge_peak,
+            latency_ms=300.0,
             error=None if edge_ok else "boom",
         ),
     }
-    return Calibration(timestamp="2026-12-09T00:00:00+00:00",
-                       phrase=scanner.CALIBRATION_PHRASE, measurements=measurements)
+    return Calibration(
+        timestamp="2026-12-09T00:00:00+00:00",
+        phrase=scanner.CALIBRATION_PHRASE,
+        measurements=measurements,
+    )
 
 
 # ---------------------------------------------------------------------------

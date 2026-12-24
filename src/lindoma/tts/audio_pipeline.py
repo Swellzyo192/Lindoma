@@ -25,6 +25,7 @@ class PipelineState(Enum):
 @dataclass
 class PipelineEvent:
     """An event emitted by the pipeline."""
+
     type: str  # "route_enqueued", "instance_selected", "speaking", "mixed", "error"
     data: dict = field(default_factory=dict)
 
@@ -32,6 +33,7 @@ class PipelineEvent:
 @dataclass
 class PipelineStatus:
     """Live status of the audio pipeline."""
+
     state: PipelineState = PipelineState.IDLE
     queue_size: int = 0
     active_instances: int = 0

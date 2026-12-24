@@ -131,7 +131,13 @@ def main() -> int:
     played: list[dict] = []
 
     def player(wav: bytes, volume: float, device) -> None:
-        rec = {"device": device, "volume": volume, "bytes": len(wav), "t": time.perf_counter(), "done": False}
+        rec = {
+            "device": device,
+            "volume": volume,
+            "bytes": len(wav),
+            "t": time.perf_counter(),
+            "done": False,
+        }
         played.append(rec)
         print(f"\n[player] sd.play(device={device!r}, volume={volume}, bytes={len(wav)})")
         play_wav(wav, volume=volume, device=device)

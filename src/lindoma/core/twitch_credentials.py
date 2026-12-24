@@ -1,4 +1,5 @@
 """Windows Twitch storage through Credential Manager's native generic credentials."""
+
 from __future__ import annotations
 
 import ctypes
@@ -31,8 +32,12 @@ def using_windows() -> bool:
 
 def is_twitch_activation_url(url: str) -> bool:
     """Accept only the documented Twitch HTTPS browser activation route."""
-    if (not url or len(url) > 1024 or "\\" in url
-            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)):
+    if (
+        not url
+        or len(url) > 1024
+        or "\\" in url
+        or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)
+    ):
         return False
     try:
         parts = urlsplit(url)
@@ -40,9 +45,12 @@ def is_twitch_activation_url(url: str) -> bool:
         return (
             parts.scheme == "https"
             and parts.hostname in {"www.twitch.tv", "twitch.tv", "id.twitch.tv"}
-            and parts.username is None and parts.password is None
-            and parts.port in (None, 443) and parts.path == "/activate"
-            and not parts.fragment and len({key for key, _ in query}) == len(query)
+            and parts.username is None
+            and parts.password is None
+            and parts.port in (None, 443)
+            and parts.path == "/activate"
+            and not parts.fragment
+            and len({key for key, _ in query}) == len(query)
             and all(
                 (key == "public" and value in {"true", "false"})
                 or (key == "device-code" and is_twitch_user_code(value))
@@ -54,8 +62,10 @@ def is_twitch_activation_url(url: str) -> bool:
 
 
 def is_twitch_user_code(code: str) -> bool:
-    return bool(code) and len(code) <= 40 and all(
-        c.isascii() and (c.isalnum() or c == "-") for c in code
+    return (
+        bool(code)
+        and len(code) <= 40
+        and all(c.isascii() and (c.isalnum() or c == "-") for c in code)
     )
 
 
@@ -64,7 +74,8 @@ def _check_values(values: dict) -> dict[str, str]:
         raise CredentialStoreError("Invalid Twitch credential record")
     selected = {k: values[k] for k in STORED_KEYS if k in values}
     if not all(
-        isinstance(value, str) and value
+        isinstance(value, str)
+        and value
         and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)
         for value in selected.values()
     ) or not all(k in selected for k in (CLIENT_KEY, ACCESS_KEY)):
@@ -109,7 +120,9 @@ def _native_functions():
         api = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
         read, write, free = api.CredReadW, api.CredWriteW, api.CredFree
         read.argtypes = [
-            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
             ctypes.POINTER(ctypes.POINTER(_Credential)),
         ]
         read.restype = wintypes.BOOL
@@ -143,7 +156,9 @@ def read_windows(profile: Path) -> dict[str, str]:
 
 def write_windows(profile: Path, values: dict[str, str]) -> None:
     _, write, _ = _native_functions()
-    payload = json.dumps(_check_values(values), separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    payload = json.dumps(_check_values(values), separators=(",", ":"), ensure_ascii=True).encode(
+        "utf-8"
+    )
     if len(payload) > _MAX_CREDENTIAL_BLOB:
         raise CredentialStoreError("Twitch credential record too long for Credential Manager")
     buffer = (ctypes.c_ubyte * len(payload)).from_buffer_copy(payload)

@@ -206,6 +206,7 @@ class MessageFilter:
         """Record that ``user``'s message was accepted now (starts the cooldown)."""
         self._last_seen[user] = self._clock()
 
+
 def load_synthesis_timeout_s(path: Path | None = None) -> float:
     """D4: top-level ``synthesis_timeout_s`` from settings.json (default 10 s)."""
     default = 10.0  # keep in sync with runtime.DEFAULT_SYNTHESIS_TIMEOUT_S

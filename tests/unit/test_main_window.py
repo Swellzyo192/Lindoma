@@ -10,10 +10,12 @@ Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
 # --- Fixtures / helpers ---
 
+
 @pytest.fixture
 def mock_app():
     """Minimal QApplication for widget tests."""
     from PyQt6.QtWidgets import QApplication
+
     app = QApplication.instance() or QApplication(sys.argv)
     return app
 
@@ -30,13 +32,17 @@ def mock_registry():
 def main_window(mock_app, mock_registry):
     """Return a fully constructed MainWindow with real QWidget sub mocks."""
     from PyQt6.QtWidgets import QWidget
-    with patch("lindoma.ui.main_window.VoicePicker") as MockVP, \
-         patch("lindoma.ui.main_window.QueuePanel") as MockQP:
+
+    with (
+        patch("lindoma.ui.main_window.VoicePicker") as MockVP,
+        patch("lindoma.ui.main_window.QueuePanel") as MockQP,
+    ):
         vp = QWidget()
         qp = QWidget()
         MockVP.return_value = vp
         MockQP.return_value = qp
         from lindoma.ui.main_window import MainWindow
+
         window = MainWindow(mock_registry)
         window.voice_picker = vp
         window.queue_panel = qp
@@ -47,10 +53,11 @@ def main_window(mock_app, mock_registry):
 # Main workspace
 # ============================================
 
-class TestMainWindowInit:
 
+class TestMainWindowInit:
     def test_main_window_class_exists(self):
         from lindoma.ui.main_window import MainWindow
+
         assert MainWindow is not None
 
     def test_window_title(self, main_window):
@@ -89,19 +96,22 @@ class TestMainWindowInit:
 # Style and UI setup
 # ============================================
 
-class TestStyleAndUI:
 
+class TestStyleAndUI:
     def test_winui_stylesheet_applied(self, main_window):
         from PyQt6.QtWidgets import QApplication
+
         assert QApplication.instance().styleSheet() != ""
 
     def test_styled_background_attribute(self, main_window):
         from PyQt6.QtCore import Qt
+
         attr = main_window.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         assert attr is True
 
     def test_splitter_created(self, main_window):
         from PyQt6.QtWidgets import QSplitter
+
         children = main_window.centralWidget().findChildren(QSplitter)
         assert len(children) >= 1
 
@@ -113,8 +123,8 @@ class TestStyleAndUI:
 # Status management
 # ============================================
 
-class TestStatusManagement:
 
+class TestStatusManagement:
     def test_set_status_default(self, main_window):
         main_window.set_status("Готово")
         assert main_window.status_label.text() == "Готово"
@@ -146,8 +156,8 @@ class TestStatusManagement:
 # Chat message handling
 # ============================================
 
-class TestChatMessageHandling:
 
+class TestChatMessageHandling:
     def test_add_chat_message_calls_queue(self, main_window):
         main_window.queue_panel.add_message = MagicMock()
         msg = MagicMock()
@@ -167,8 +177,8 @@ class TestChatMessageHandling:
 # MainWindow structural tests
 # ============================================
 
-class TestMainWindowStructure:
 
+class TestMainWindowStructure:
     def test_layout_margin(self, main_window):
         central = main_window.centralWidget()
         margins = central.layout().contentsMargins()
@@ -177,11 +187,13 @@ class TestMainWindowStructure:
 
     def test_splitter_handle_width(self, main_window):
         from PyQt6.QtWidgets import QSplitter
+
         children = main_window.centralWidget().findChildren(QSplitter)
         assert children[0].handleWidth() == 3
 
     def test_splitter_initial_sizes(self, main_window):
         from PyQt6.QtWidgets import QSplitter
+
         children = main_window.centralWidget().findChildren(QSplitter)
         sizes = children[0].sizes()
         # setSizes([420, 540]) sets initial desired sizes
@@ -193,23 +205,31 @@ class TestMainWindowStructure:
 
     def test_splitter_contains_two_panels(self, main_window):
         from PyQt6.QtWidgets import QSplitter
+
         children = main_window.centralWidget().findChildren(QSplitter)
         assert children[0].count() == 2
 
     def test_left_panel_has_voice_picker_title(self, main_window):
         from PyQt6.QtWidgets import QLabel
+
         left = main_window.centralWidget().findChildren(QLabel)
         left_titles = [w.text() for w in left if "Библиотека" in w.text()]
         assert len(left_titles) >= 1
 
     def test_right_panel_has_queue_title(self, main_window):
         from PyQt6.QtWidgets import QLabel
-        right_titles = [w.text() for w in main_window.centralWidget().findChildren(QLabel) if "Очередь" in w.text()]
+
+        right_titles = [
+            w.text()
+            for w in main_window.centralWidget().findChildren(QLabel)
+            if "Очередь" in w.text()
+        ]
         assert len(right_titles) >= 1
 
 
 def test_width_changes_panel_orientation(main_window, mock_app):
     from PyQt6.QtCore import Qt
+
     main_window.show()
     main_window.resize(700, 780)
     mock_app.processEvents()
@@ -223,6 +243,7 @@ def test_width_changes_panel_orientation(main_window, mock_app):
 def test_selection_before_session_is_applied_once(main_window):
     from PyQt6.QtWidgets import QWidget
     from unittest.mock import Mock, patch
+
     session = QWidget()
     session.select_voice = Mock()
     main_window._on_catalog_voice_selected("silero_ru_baya")
@@ -238,14 +259,19 @@ def test_real_panels_reflow_after_window_is_shown(mock_app, mock_registry):
     """A mocked inner QWidget cannot detect Qt clamping the actual window width."""
     from PyQt6.QtCore import Qt
     from lindoma.ui.main_window import MainWindow
+
     mock_registry.languages = ["Русский"]
     mock_registry.available_sources = []
     mock_registry.filter_voices.return_value = []
     w = MainWindow(mock_registry)
     try:
         w.show()
-        for width, orientation in ((1080, Qt.Orientation.Horizontal), (720, Qt.Orientation.Vertical),
-                                   (480, Qt.Orientation.Vertical), (1080, Qt.Orientation.Horizontal)):
+        for width, orientation in (
+            (1080, Qt.Orientation.Horizontal),
+            (720, Qt.Orientation.Vertical),
+            (480, Qt.Orientation.Vertical),
+            (1080, Qt.Orientation.Horizontal),
+        ):
             w.resize(width, 720)
             mock_app.processEvents()
             assert w.width() == width
@@ -272,6 +298,7 @@ def test_rejected_voice_does_not_report_success(main_window):
 def test_checkmark_asset_is_loadable_in_every_theme(mock_app):
     from PyQt6.QtGui import QPixmap
     from lindoma.ui.theme import ACCENTS, MODES, Appearance, palette_for, stylesheet_for
+
     for mode in MODES:
         for accent in ACCENTS:
             tokens = palette_for(Appearance(mode, accent))
@@ -283,6 +310,7 @@ def test_checkmark_asset_is_loadable_in_every_theme(mock_app):
 
 def test_close_waits_asynchronously_for_catalog_downloads(main_window, mock_app, monkeypatch):
     from unittest.mock import Mock
+
     drain = Mock(side_effect=[False, True])
     monkeypatch.setattr("lindoma.ui.main_window.request_catalog_shutdown", drain)
     main_window.show()
@@ -301,12 +329,15 @@ def test_master_gain_before_session_is_preserved(mock_app, mock_registry, monkey
     from PyQt6.QtWidgets import QWidget
     from lindoma.ui.main_window import MainWindow
     from lindoma.ui.preview_controller import preview_controller
+
     with patch("lindoma.ui.main_window.VoicePicker", return_value=QWidget()):
         w = MainWindow(mock_registry)
     session = QWidget()
-    session.controller = Mock(running=False, paused=False, volume=.8, pending_messages=[])
+    session.controller = Mock(running=False, paused=False, volume=0.8, pending_messages=[])
     session.reflect_master_volume = Mock()
-    session.controller.set_volume.side_effect = lambda value: setattr(session.controller, "volume", value)
+    session.controller.set_volume.side_effect = lambda value: setattr(
+        session.controller, "volume", value
+    )
     try:
         assert w.queue_panel.volume_slider.isEnabled()
         w.queue_panel.volume_slider.setValue(0)
@@ -323,6 +354,7 @@ def test_master_gain_before_session_is_preserved(mock_app, mock_registry, monkey
 def test_close_waits_for_active_native_preview(main_window, mock_app, monkeypatch):
     from unittest.mock import Mock
     from lindoma.ui.preview_controller import preview_controller
+
     preview = preview_controller()
     owner = object()
     stop = preview.begin(owner)

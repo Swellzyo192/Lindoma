@@ -8,7 +8,10 @@ from lindoma.tts.silero_engine import SileroEngine
 from lindoma.voices.model import VoiceSource
 from lindoma.tts.types import InstancePriority, InstanceState, AudioRoute, AudioMixResult
 from lindoma.tts.audio_mixer import AudioMixer, DuckMode, MixSlot
-from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
+from lindoma.tts.audio_utils import (
+    apply_volume as _apply_volume,
+    mix_pcm_streams as _mix_pcm_streams,
+)
 from lindoma.tts.audio_pipeline import (
     AudioPipeline,
     PipelineState,

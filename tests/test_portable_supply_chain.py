@@ -1,4 +1,5 @@
 """Regression tests for the verified portable build inputs."""
+
 from io import BytesIO
 from pathlib import Path
 import hashlib
@@ -53,7 +54,9 @@ def test_bad_archive_digest_cannot_leave_artifact(tmp_path, monkeypatch):
 def test_unverified_optional_models_are_disabled():
     result = subprocess.run(
         [sys.executable, str(ROOT / "build_portable.py"), "--with-models"],
-        capture_output=True, text=True, timeout=15,
+        capture_output=True,
+        text=True,
+        timeout=15,
     )
     assert result.returncode != 0
     assert "unlocked models are not shipped" in result.stderr

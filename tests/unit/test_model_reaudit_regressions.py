@@ -1,4 +1,5 @@
 """Model acquisition, recovery, preferences and HTTP readiness regressions."""
+
 import hashlib
 import io
 import json
@@ -17,9 +18,13 @@ CONFIG = b'{"audio":{"sample_rate":22050}}'
 
 def _pin(monkeypatch):
     digest = lambda data: hashlib.sha256(data).hexdigest()
-    monkeypatch.setattr(vd, "PINNED_VOICES", {
-        VOICE: (len(MODEL), digest(MODEL), len(CONFIG), digest(CONFIG)),
-    })
+    monkeypatch.setattr(
+        vd,
+        "PINNED_VOICES",
+        {
+            VOICE: (len(MODEL), digest(MODEL), len(CONFIG), digest(CONFIG)),
+        },
+    )
 
 
 def _response(url, origins):
@@ -51,6 +56,7 @@ def test_managed_pair_detects_and_repairs_damage_without_touching_custom(tmp_pat
 def test_catalog_worker_uses_common_transport_and_preserves_pair_on_cancel(tmp_path, monkeypatch):
     from PyQt6.QtCore import QObject
     from lindoma.ui.voice_catalog import _DownloadThread
+
     owner = QObject()
     _pin(monkeypatch)
     urls = []
@@ -94,19 +100,30 @@ def test_local_voice_preferences_recover_without_overwriting_on_start(tmp_path, 
 
 def test_local_voice_preferences_salvage_valid_entries(tmp_path):
     path = tmp_path / "voice_cache.json"
-    path.write_text(json.dumps({"favorites": [123, "a", "a"], "ratings": {
-        "bad": [], "bool": True, "nan": "NaN", "valid": "4.5"}, "other": 1}))
+    path.write_text(
+        json.dumps(
+            {
+                "favorites": [123, "a", "a"],
+                "ratings": {"bad": [], "bool": True, "nan": "NaN", "valid": "4.5"},
+                "other": 1,
+            }
+        )
+    )
     reg = VoiceRegistry(tmp_path)
     assert reg.is_favorite("a") and reg.get_rating("valid") == 4.5
     assert reg.get_rating("bool") == reg.get_rating("nan") == 0
     reg.favorite_voice("new")
     assert json.loads(path.read_text()) == {
-        "favorites": ["a", "new"], "ratings": {"valid": 4.5}, "other": 1}
+        "favorites": ["a", "new"],
+        "ratings": {"valid": 4.5},
+        "other": 1,
+    }
 
 
 def test_cold_piper_http_requests_manual_install(client, monkeypatch):
     def no_download(*args, **kwargs):
         pytest.fail("HTTP synthesis must not silently acquire a model")
+
     monkeypatch.setattr(vd, "download_voice", no_download)
     response = client.post("/instances/speak", json={"text": "test", "voice": VOICE})
     assert response.status_code == 409

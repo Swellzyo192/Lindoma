@@ -1,4 +1,5 @@
 """Keep the mobile UI's reviewed CSP and inert rendering policy in sync."""
+
 import base64
 import hashlib
 from html.parser import HTMLParser
@@ -30,7 +31,8 @@ class PanelMarkup(HTMLParser):
             }
         self.inline.extend(key for key in values if key.startswith("on") or key == "style")
         self.remote.extend(
-            value for key, value in attrs
+            value
+            for key, value in attrs
             if key in {"href", "src"} and value and not value.startswith(("/", "#"))
         )
 
@@ -53,7 +55,9 @@ def test_document_pins_exact_inline_code_and_styles_and_disables_other_origins()
 
 def test_panel_uses_inert_rendering_and_relative_requests():
     script = re.search(
-        r"<script>(.*?)</script>", PANEL.read_text(encoding="utf-8"), flags=re.DOTALL,
+        r"<script>(.*?)</script>",
+        PANEL.read_text(encoding="utf-8"),
+        flags=re.DOTALL,
     )[1]
     assert "mode: 'same-origin'" in script
     assert "redirect: 'error'" in script
@@ -70,7 +74,9 @@ def test_panel_script_parses(tmp_path):
     if not node:
         pytest.skip("Node is not available for the JavaScript syntax check")
     script = re.search(
-        r"<script>(.*?)</script>", PANEL.read_text(encoding="utf-8"), flags=re.DOTALL,
+        r"<script>(.*?)</script>",
+        PANEL.read_text(encoding="utf-8"),
+        flags=re.DOTALL,
     )[1]
     name = tmp_path / "panel.js"
     name.write_text(script, encoding="utf-8")

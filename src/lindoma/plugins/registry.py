@@ -71,10 +71,13 @@ class PluginRegistry:
         plugin.on_enable()
         self._update_metadata(plugin_id, enabled=True)
         # Dispatch hook
-        call_hooks(HookType.INSTANCE_CREATED, HookContext(
-            hook_type=HookType.INSTANCE_CREATED,
-            data={"plugin_id": plugin_id, "action": "enable"},
-        ))
+        call_hooks(
+            HookType.INSTANCE_CREATED,
+            HookContext(
+                hook_type=HookType.INSTANCE_CREATED,
+                data={"plugin_id": plugin_id, "action": "enable"},
+            ),
+        )
         return plugin
 
     def disable(self, plugin_id: str) -> Plugin:
@@ -135,10 +138,7 @@ class PluginRegistry:
     def get_plugins(self, state: PluginState | None = None) -> dict[str, Plugin]:
         if state is None:
             return dict(self._plugins)
-        return {
-            pid: p for pid, p in self._plugins.items()
-            if p.state == state
-        }
+        return {pid: p for pid, p in self._plugins.items() if p.state == state}
 
     def get_active_plugins(self) -> dict[str, Plugin]:
         return self.get_plugins(PluginState.ENABLED)
@@ -176,14 +176,16 @@ class PluginRegistry:
     def get_status_report(self) -> list[dict]:
         report = []
         for pid, plugin in self._plugins.items():
-            report.append({
-                "id": pid,
-                "name": plugin.name,
-                "state": plugin.state.value,
-                "status": plugin.get_status().value,
-                "error": str(plugin.error) if plugin.error else None,
-                "enabled": plugin.state == PluginState.ENABLED,
-            })
+            report.append(
+                {
+                    "id": pid,
+                    "name": plugin.name,
+                    "state": plugin.state.value,
+                    "status": plugin.get_status().value,
+                    "error": str(plugin.error) if plugin.error else None,
+                    "enabled": plugin.state == PluginState.ENABLED,
+                }
+            )
         return report
 
     # ---- Internal ----

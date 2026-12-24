@@ -1,4 +1,5 @@
 """Offscreen interaction tests; no account, downloads, devices or playback."""
+
 from __future__ import annotations
 
 import os
@@ -20,8 +21,15 @@ from lindoma.ui.simple_mode import SimpleModeWindow, TwitchSetupDialog
 
 
 def message(mid, text="Проверка"):
-    return SimpleNamespace(message_id=mid, user="Стример", platform="twitch", message=text,
-                           is_mod=True, is_subscriber=False, is_vip=False)
+    return SimpleNamespace(
+        message_id=mid,
+        user="Стример",
+        platform="twitch",
+        message=text,
+        is_mod=True,
+        is_subscriber=False,
+        is_vip=False,
+    )
 
 
 class ChatControlsTests(unittest.TestCase):
@@ -31,16 +39,18 @@ class ChatControlsTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        for target, result in (("lindoma.core.audio_devices.list_output_devices", []),
-                               ("lindoma.core.audio_devices.load_output_device", ""),
-                               ("lindoma.core.audio_devices.save_output_device", None),
-                               ("lindoma.core.env.resolve_twitch_env", SimpleNamespace(source="missing"))):
+        for target, result in (
+            ("lindoma.core.audio_devices.list_output_devices", []),
+            ("lindoma.core.audio_devices.load_output_device", ""),
+            ("lindoma.core.audio_devices.save_output_device", None),
+            ("lindoma.core.env.resolve_twitch_env", SimpleNamespace(source="missing")),
+        ):
             ctx = patch(target, return_value=result)
             ctx.start()
             self.addCleanup(ctx.stop)
         self.ctrl = Mock(running=False)
         self.ctrl.list_voices.return_value = list(CURATED_VOICES)
-        self.ctrl.voice_tuning.return_value = SimpleNamespace(volume=.3, speed=1.5)
+        self.ctrl.voice_tuning.return_value = SimpleNamespace(volume=0.3, speed=1.5)
         self.win = SimpleModeWindow(self.ctrl)
         self.addCleanup(self.win.close)
         self.win.show()
@@ -96,7 +106,7 @@ class ChatControlsTests(unittest.TestCase):
         self.assertIn("30%", w._voice_vol_caption.text())
         self.assertIn("150%", w._speed_caption.text())
         w._voice_speed_slider.setValue(120)
-        self.ctrl.set_voice_tuning.assert_called_once_with(chosen, .3, 1.2)
+        self.ctrl.set_voice_tuning.assert_called_once_with(chosen, 0.3, 1.2)
 
     def test_catalog_voice_deferred_while_streaming(self):
         w = self.win
@@ -126,7 +136,7 @@ class ChatControlsTests(unittest.TestCase):
         end = time.monotonic() + 2.0
         while not predicate() and time.monotonic() < end:
             self.app.processEvents()
-            time.sleep(.005)
+            time.sleep(0.005)
         self.app.processEvents()
         self.assertTrue(predicate())
 
@@ -134,9 +144,11 @@ class ChatControlsTests(unittest.TestCase):
         w = self.win
         w._channel_edit.setText("test")
         release = threading.Event()
+
         def fake_calibrate():
             assert release.wait(1)
             return SimpleNamespace(recommended_engine="piper", reason="демо")
+
         with patch("lindoma.hardware.scanner.calibrate", side_effect=fake_calibrate):
             w._calibrate_button.click()
             self.assertFalse(w._calibrate_button.isEnabled())
@@ -148,15 +160,17 @@ class ChatControlsTests(unittest.TestCase):
             w._calibrate_button.click()
             self._wait_until(w._calibrate_button.isEnabled)
         self.assertTrue(w._start_button.isEnabled())
-        self.assertIn("не удалась",w._status_label.text())
-        self.assertIn("демо",w._rec_label.text())
+        self.assertIn("не удалась", w._status_label.text())
+        self.assertIn("демо", w._rec_label.text())
 
     def test_device_persistence_failure_after_launch_remains_stoppable(self):
         w = self.win
         w._channel_edit.setText("test")
         w._device_combo.addItem("Кабель", "Кабель")
         w._device_combo.setCurrentIndex(1)
-        with patch("lindoma.core.audio_devices.save_output_device", side_effect=OSError("read only")):
+        with patch(
+            "lindoma.core.audio_devices.save_output_device", side_effect=OSError("read only")
+        ):
             w._start_button.click()
         self.assertEqual(self.ctrl.start.call_args.kwargs["device"], "Кабель")
         self.assertEqual(w._start_button.text(), "Стоп")
@@ -171,8 +185,8 @@ class ChatControlsTests(unittest.TestCase):
         self.ctrl.start.side_effect = ValueError("нет канала")
         w._start_button.click()
         self.assertFalse(w._running)
-        self.assertEqual(w._start_button.text(),"Старт")
-        self.assertIn("Не удалось запустить",w._status_label.text())
+        self.assertEqual(w._start_button.text(), "Старт")
+        self.assertIn("Не удалось запустить", w._status_label.text())
         self.assertTrue(w._platform_combo.isEnabled())
 
     def test_twitch_only_opens_valid_activation_and_clears_on_error(self):
@@ -183,10 +197,10 @@ class ChatControlsTests(unittest.TestCase):
             dlg._browser_button.click()
             browser.openUrl.assert_not_called()
             dlg.show_code("TEST", "https://www.twitch.tv/activate")
-            browser.openUrl.return_value=False
+            browser.openUrl.return_value = False
             dlg._browser_button.click()
             browser.openUrl.assert_called_once()
-            self.assertIn("вручную",dlg._status_label.text())
+            self.assertIn("вручную", dlg._status_label.text())
 
     def test_scrolling_small_window_keeps_stop_action_visible(self):
         self.win.resize(400, 385)
@@ -197,112 +211,139 @@ class ChatControlsTests(unittest.TestCase):
         self.assertFalse(scroll.isAncestorOf(self.win._start_button))
 
     def test_queue_buttons_follow_worker_state_and_skip_specific_id(self):
-        a,b = message("a"),message("b")
-        c = SimpleNamespace(running=False, paused=False, volume=.3, active_message_id=None,
-                            inflight_message=None, pending_messages=[], pause=Mock(), resume=Mock(),
-                            skip_waiting=Mock(), clear=Mock(), set_volume=Mock())
+        a, b = message("a"), message("b")
+        c = SimpleNamespace(
+            running=False,
+            paused=False,
+            volume=0.3,
+            active_message_id=None,
+            inflight_message=None,
+            pending_messages=[],
+            pause=Mock(),
+            resume=Mock(),
+            skip_waiting=Mock(),
+            clear=Mock(),
+            set_volume=Mock(),
+        )
         p = QueuePanel(None, c)
         self.addCleanup(p.close)
         self.assertFalse(any(x.isEnabled() for x in (p.pause_btn, p.clear_btn, p.skip_btn)))
-        c.running=True; c.pending_messages=[a]; c.inflight_message=a
+        c.running = True
+        c.pending_messages = [a]
+        c.inflight_message = a
         p._sync_from_controller()
         self.assertTrue(p.pause_btn.isEnabled())
         self.assertFalse(p.skip_btn.isEnabled())
         self.assertIn("Синтез", p.status_label.text())
         c.pending_messages.append(b)
-        p._sync_from_controller(); p.skip_btn.click()
+        p._sync_from_controller()
+        p.skip_btn.click()
         c.skip_waiting.assert_called_once_with("b")
         c.active_message_id = "a"
-        c.clear.side_effect=lambda: c.pending_messages.clear()
+        c.clear.side_effect = lambda: c.pending_messages.clear()
         p.clear_btn.click()
         c.clear.assert_called_once()
-        self.assertEqual(p._messages,[a])
+        self.assertEqual(p._messages, [a])
         self.assertIn("Играет", p.status_label.text())
         self.assertFalse(p.clear_btn.isEnabled())
         p.volume_slider.setValue(23)
-        c.set_volume.assert_called_once_with(.23)
+        c.set_volume.assert_called_once_with(0.23)
 
     def test_skip_target_does_not_consume_a_later_arrival(self):
         c = SimpleModeController()
-        a,b = message("a"),message("b")
+        a, b = message("a"), message("b")
         c._pending["a"] = a
         self.assertTrue(c._claim_pending("a"))
         self.assertFalse(c.skip_waiting("a"))
         self.assertFalse(c.skip_waiting("not-present"))
         c._pending["b"] = b
         self.assertTrue(c.skip_waiting("b"))
-        self.assertEqual(c.pending_messages,[a])
+        self.assertEqual(c.pending_messages, [a])
         self.assertFalse(c._take_skip())
         c._drop_pending("a")
         self.assertIsNone(c.inflight_message)
 
     def test_real_controller_pipeline_with_offline_listener_and_player(self):
         import asyncio
+
         opened, entered, release = threading.Event(), threading.Event(), threading.Event()
         heard = []
+
         class Listener:
             def set_event_listener(_, events):
                 self.events = events
+
             async def connect(_, target):
                 opened.set()
+
             async def disconnect(_):
                 return
+
             async def wait_disconnected(_):
                 await asyncio.Event().wait()
+
         engine = SimpleNamespace(speak=lambda text, voice, **kwargs: text.encode())
+
         def player(audio, *args, **kwargs):
             heard.append(audio.decode())
             entered.set()
             release.wait(2)
-        ctrl = SimpleModeController(engines={"piper":engine}, listener_factory=Listener,
-                                    player=player)
+
+        ctrl = SimpleModeController(
+            engines={"piper": engine}, listener_factory=Listener, player=player
+        )
         ctrl.list_voices = lambda: list(CURATED_VOICES)
         w = SimpleModeWindow(ctrl)
         ctrl.on_status = w._bridge.status.emit
         q = QueuePanel(None, ctrl)
         self.addCleanup(w.close)
         self.addCleanup(q.close)
+
         def finish():
             release.set()
             ctrl.stop(timeout=2)
+
         self.addCleanup(finish)
         w._platform_combo.setCurrentIndex(1)
         w._video_id_edit.setText("offline-demo")
         with patch("lindoma.core.runtime._default_engine", return_value=engine):
             w._start_button.click()
         self._wait_until(opened.is_set)
-        self.events.on_message(message("1","первое"))
+        self.events.on_message(message("1", "первое"))
         self._wait_until(entered.is_set)
-        for mid in ("2","3"):
-            m = message(mid,"сообщение " + mid)
+        for mid in ("2", "3"):
+            m = message(mid, "сообщение " + mid)
             m.user = "demo" + mid
             self.events.on_message(m)
-        self._wait_until(lambda:len(ctrl.pending_messages)==3)
+        self._wait_until(lambda: len(ctrl.pending_messages) == 3)
         q._sync_from_controller()
         q.pause_btn.click()
         self.assertTrue(ctrl.paused)
         q.skip_btn.click()
-        self.assertEqual(len(ctrl.pending_messages),2)
+        self.assertEqual(len(ctrl.pending_messages), 2)
         q.clear_btn.click()
-        self._wait_until(lambda:not ctrl.pending_messages)
+        self._wait_until(lambda: not ctrl.pending_messages)
         q._sync_from_controller()
-        self.assertEqual(len(q._messages),1)
+        self.assertEqual(len(q._messages), 1)
         self.assertFalse(q.skip_btn.isEnabled())
         release.set()
-        self._wait_until(lambda:ctrl.played==1)
-        q._sync_from_controller(); q.pause_btn.click()
+        self._wait_until(lambda: ctrl.played == 1)
+        q._sync_from_controller()
+        q.pause_btn.click()
         self.assertFalse(ctrl.paused)
-        m = message("4","четвёртое"); m.user="demo4"
+        m = message("4", "четвёртое")
+        m.user = "demo4"
         self.events.on_message(m)
-        self._wait_until(lambda:ctrl.played==2)
-        self.assertEqual(heard,["первое","четвёртое"])
+        self._wait_until(lambda: ctrl.played == 2)
+        self.assertEqual(heard, ["первое", "четвёртое"])
         w._start_button.click()
-        self._wait_until(lambda:not ctrl.running and w._start_button.isEnabled())
+        self._wait_until(lambda: not ctrl.running and w._start_button.isEnabled())
 
     def test_empty_state_fits_on_narrow_panel(self):
         p = QueuePanel(None)
         self.addCleanup(p.close)
-        p.resize(320,360); p.show()
+        p.resize(320, 360)
+        p.show()
         self.app.processEvents()
         empty = p._queue_list.itemWidget(p._queue_list.item(0))
         self.assertGreaterEqual(empty.height(), empty.heightForWidth(empty.width()))
@@ -311,9 +352,11 @@ class ChatControlsTests(unittest.TestCase):
         m = message("a", "Текст <b>не HTML</b> " * 20)
         card = QueueCard(m)
         self.addCleanup(card.close)
-        self.assertEqual(card._status_icon.text(),"Модератор")
-        card.set_current(True); self.assertEqual(card._status_icon.text(),"Озвучивается")
-        card.set_current(False); self.assertEqual(card._status_icon.text(),"Модератор")
+        self.assertEqual(card._status_icon.text(), "Модератор")
+        card.set_current(True)
+        self.assertEqual(card._status_icon.text(), "Озвучивается")
+        card.set_current(False)
+        self.assertEqual(card._status_icon.text(), "Модератор")
         self.assertIn(m.message, card.accessibleName())
         self.assertEqual(card._body.textFormat(), Qt.TextFormat.PlainText)
         self.assertNotIn("<b>", card._body.toolTip())

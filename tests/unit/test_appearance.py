@@ -1,11 +1,20 @@
 """Appearance, one shared live theme and atomic profile settings."""
+
 import json
 from pathlib import Path
 from unittest.mock import patch
 import pytest
 
 W = pytest.importorskip("PyQt6.QtWidgets")
-from lindoma.ui.theme import ACCENTS, MODES, Appearance, current_palette, normalize, palette_for, theme_manager
+from lindoma.ui.theme import (
+    ACCENTS,
+    MODES,
+    Appearance,
+    current_palette,
+    normalize,
+    palette_for,
+    theme_manager,
+)
 from lindoma.ui.appearance import AppearanceDialog
 from lindoma.user_paths import UserDataPaths
 
@@ -38,13 +47,16 @@ def test_atomic_profile_roundtrip_and_reset(app, tmp_path, portable):
     future = W.QDialog()
     assert future.palette().highlight().color().name() == current_palette().ACCENT
     data = json.loads(path.read_text())
-    assert data == {"voice":{"speed":1.1},"appearance":{"other":True,"mode":"light","accent":"violet"}}
+    assert data == {
+        "voice": {"speed": 1.1},
+        "appearance": {"other": True, "mode": "light", "accent": "violet"},
+    }
     mgr.load(None)
     mgr.load(path)
     assert mgr.active == Appearance("light", "violet")
     dialog.reset.click()
     assert mgr.active == Appearance() and not dialog.reset.isEnabled()
-    assert json.loads(path.read_text())["voice"] == {"speed":1.1}
+    assert json.loads(path.read_text())["voice"] == {"speed": 1.1}
     existing.close()
     dialog.close()
 
@@ -61,27 +73,36 @@ def test_save_failure_keeps_previous_theme(app, tmp_path):
     dialog.close()
 
 
-@pytest.mark.parametrize("a,b", [([],{}),("wrong",None), (None,"bad")])
-def test_bad_keys(a,b):
-    assert normalize(a,b) == Appearance()
+@pytest.mark.parametrize("a,b", [([], {}), ("wrong", None), (None, "bad")])
+def test_bad_keys(a, b):
+    assert normalize(a, b) == Appearance()
 
 
 def test_variants_have_readable_foreground_and_independent_status():
     def lum(h):
-        c = [int(h[i:i+2],16)/255 for i in (1,3,5)]
-        return sum(w*(x/12.92 if x<=.04045 else ((x+.055)/1.055)**2.4)
-                   for w,x in zip((.2126,.7152,.0722),c))
+        c = [int(h[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        return sum(
+            w * (x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4)
+            for w, x in zip((0.2126, 0.7152, 0.0722), c)
+        )
+
     for mode in MODES:
         seen = set()
         for key in ACCENTS:
-            p = palette_for(Appearance(mode,key))
+            p = palette_for(Appearance(mode, key))
             seen.add(p.ACCENT)
-            for fg,bg in [(p.ACCENT_DARK,p.ACCENT),(p.FG_PRIMARY,p.BG_PRIMARY),
-                          (p.FG_SECONDARY,p.BG_SECONDARY),(p.ACCENT,p.BG_SECONDARY),
-                          (p.SUCCESS,p.BG_PRIMARY),(p.ERROR,p.BG_PRIMARY),(p.WARNING,p.BG_PRIMARY)]:
-                hi,lo = sorted([lum(fg),lum(bg)], reverse=True)
-                assert (hi+.05)/(lo+.05) >= 4.5, (mode,key,fg,bg)
-        assert len(seen)==len(ACCENTS)
+            for fg, bg in [
+                (p.ACCENT_DARK, p.ACCENT),
+                (p.FG_PRIMARY, p.BG_PRIMARY),
+                (p.FG_SECONDARY, p.BG_SECONDARY),
+                (p.ACCENT, p.BG_SECONDARY),
+                (p.SUCCESS, p.BG_PRIMARY),
+                (p.ERROR, p.BG_PRIMARY),
+                (p.WARNING, p.BG_PRIMARY),
+            ]:
+                hi, lo = sorted([lum(fg), lum(bg)], reverse=True)
+                assert (hi + 0.05) / (lo + 0.05) >= 4.5, (mode, key, fg, bg)
+        assert len(seen) == len(ACCENTS)
 
 
 def test_corrupt_profile_explains_recovery_without_rewriting(app, tmp_path):

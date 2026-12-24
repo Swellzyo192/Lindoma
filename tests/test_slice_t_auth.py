@@ -1,5 +1,6 @@
 """Twitch token lifecycle regressions (STEP T): refresh, rotation, reauth,
 one attempt per call."""
+
 import logging
 import os
 
@@ -13,7 +14,9 @@ def _file_env(monkeypatch):
     """These tests cover the plaintext .env contract; Windows vault is separate."""
     if os.name == "nt":
         from lindoma.core import twitch_credentials as cs
+
         monkeypatch.setattr(cs, "using_windows", lambda: False)
+
 
 OLD_TOKEN = "tok_old"
 OLD_REFRESH = "ref_old"
@@ -38,15 +41,20 @@ def _post_ok(payload):
         assert body["grant_type"] == "refresh_token"
         assert body["refresh_token"] == OLD_REFRESH
         return payload
+
     return post
 
 
 def test_refresh_success_merge(tmp_path):
     p = tmp_path / ".env"
     _env(p)
-    res = get_valid_token(p, post=_post_ok(
-        {"access_token": NEW_TOKEN, "refresh_token": NEW_REFRESH, "expires_in": 3600}),
-        now=lambda: 2000.0)
+    res = get_valid_token(
+        p,
+        post=_post_ok(
+            {"access_token": NEW_TOKEN, "refresh_token": NEW_REFRESH, "expires_in": 3600}
+        ),
+        now=lambda: 2000.0,
+    )
     assert res.ok and res.token == NEW_TOKEN
     txt = p.read_text(encoding="utf-8")
     assert f"LINDOMA_TWITCH_TOKEN={NEW_TOKEN}" in txt
@@ -56,9 +64,11 @@ def test_refresh_success_merge(tmp_path):
 def test_rotation_keeps_new_refresh(tmp_path):
     p = tmp_path / ".env"
     _env(p)
-    get_valid_token(p, post=_post_ok(
-        {"access_token": NEW_TOKEN, "refresh_token": NEW_REFRESH, "expires_in": 10}),
-        now=lambda: 2000.0)
+    get_valid_token(
+        p,
+        post=_post_ok({"access_token": NEW_TOKEN, "refresh_token": NEW_REFRESH, "expires_in": 10}),
+        now=lambda: 2000.0,
+    )
     txt = p.read_text(encoding="utf-8")
     assert f"LINDOMA_TWITCH_REFRESH_TOKEN={NEW_REFRESH}" in txt
     assert OLD_REFRESH not in txt
@@ -102,9 +112,13 @@ def test_tokens_absent_in_logs(tmp_path, caplog):
     p = tmp_path / ".env"
     _env(p)
     with caplog.at_level(logging.DEBUG):
-        get_valid_token(p, post=_post_ok(
-            {"access_token": NEW_TOKEN, "refresh_token": NEW_REFRESH, "expires_in": 10}),
-            now=lambda: 2000.0)
+        get_valid_token(
+            p,
+            post=_post_ok(
+                {"access_token": NEW_TOKEN, "refresh_token": NEW_REFRESH, "expires_in": 10}
+            ),
+            now=lambda: 2000.0,
+        )
     blob = caplog.text
     assert OLD_TOKEN not in blob and NEW_TOKEN not in blob
     assert OLD_REFRESH not in blob and NEW_REFRESH not in blob

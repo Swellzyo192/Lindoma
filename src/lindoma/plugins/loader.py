@@ -19,9 +19,7 @@ class PluginLoader:
     BUILTIN_DIR = Path(__file__).resolve().parent / "builtin"
 
     def __init__(self, search_dirs: list[Path | str] | None = None):
-        self.search_dirs = [
-            Path(d) for d in (search_dirs or [self.BUILTIN_DIR])
-        ]
+        self.search_dirs = [Path(d) for d in (search_dirs or [self.BUILTIN_DIR])]
         self._plugins: dict[str, Plugin] = {}
 
     def discover(self) -> dict[str, PluginMetadata]:
@@ -76,9 +74,7 @@ class PluginLoader:
             self._plugins[plugin_id] = plugin
             return plugin
         except Exception as e:
-            error_meta = PluginMetadata(
-                id=plugin_id, name=plugin_id, version="0.1.0"
-            )
+            error_meta = PluginMetadata(id=plugin_id, name=plugin_id, version="0.1.0")
             error_plugin = Plugin(error_meta)
             error_plugin.on_error(e)
             self._plugins[plugin_id] = error_plugin
@@ -100,11 +96,7 @@ class PluginLoader:
         # Look for a class that subclasses Plugin
         for name in dir(module):
             obj = getattr(module, name)
-            if (
-                isinstance(obj, type)
-                and issubclass(obj, Plugin)
-                and obj is not Plugin
-            ):
+            if isinstance(obj, type) and issubclass(obj, Plugin) and obj is not Plugin:
                 return obj(metadata)
 
         return Plugin(metadata)

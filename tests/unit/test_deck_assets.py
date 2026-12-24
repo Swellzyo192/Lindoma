@@ -1,4 +1,5 @@
 """Defensive checks for explicitly configured Stream Deck image assets."""
+
 import asyncio
 import base64
 from unittest.mock import AsyncMock

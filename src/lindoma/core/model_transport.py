@@ -1,4 +1,5 @@
 """Small bounded HTTPS transport and cache helpers for trusted model assets."""
+
 from __future__ import annotations
 
 import hashlib
@@ -22,19 +23,25 @@ _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
     f"{device}{i}" for device in ("COM", "LPT") for i in range(1, 10)
 }
 
-PIPER_ORIGINS = frozenset({
-    "huggingface.co",
-    "cdn-lfs.huggingface.co",
-    "cdn-lfs.hf.co",
-    "cdn-lfs-us-1.hf.co",
-    "cdn-lfs-eu-1.hf.co",
-    "cas-bridge.xethub.hf.co",
-    "us.aws.cdn.hf.co",
-    "eu.aws.cdn.hf.co",
-})
-KOKORO_ORIGINS = frozenset({
-    "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com",
-})
+PIPER_ORIGINS = frozenset(
+    {
+        "huggingface.co",
+        "cdn-lfs.huggingface.co",
+        "cdn-lfs.hf.co",
+        "cdn-lfs-us-1.hf.co",
+        "cdn-lfs-eu-1.hf.co",
+        "cas-bridge.xethub.hf.co",
+        "us.aws.cdn.hf.co",
+        "eu.aws.cdn.hf.co",
+    }
+)
+KOKORO_ORIGINS = frozenset(
+    {
+        "github.com",
+        "release-assets.githubusercontent.com",
+        "objects.githubusercontent.com",
+    }
+)
 
 
 class DownloadError(RuntimeError):
@@ -137,8 +144,11 @@ def stream_artifact(
                 declared = int(declared)
             except (TypeError, ValueError):
                 raise DownloadError("Invalid model download length") from None
-            if (not 0 < declared <= max_bytes
-                    or expected_size is not None and declared != expected_size):
+            if (
+                not 0 < declared <= max_bytes
+                or expected_size is not None
+                and declared != expected_size
+            ):
                 raise DownloadError("Unexpected model download length")
         total = expected_size or declared
         # HTTPResponse.read1 returns after an underlying read instead of
@@ -165,8 +175,11 @@ def stream_artifact(
                 handle.write(chunk)
                 if on_progress is not None:
                     mb = 1024 * 1024
-                    on_progress(100 * written / total if total else 0, written / mb,
-                                total / mb if total else 0)
+                    on_progress(
+                        100 * written / total if total else 0,
+                        written / mb,
+                        total / mb if total else 0,
+                    )
     if not written or total and written != total:
         raise DownloadError("Incomplete model download")
     if digest is not None and digest.hexdigest() != expected_sha256:

@@ -1,4 +1,5 @@
 """Tests for OBS trigger engine: events, actions, triggers, and engine."""
+
 import asyncio
 import time
 from unittest.mock import AsyncMock, MagicMock, patch, call as mock_call
@@ -18,6 +19,7 @@ from lindoma.obs import (
 # ============================================================
 # OBSEvent Enum
 # ============================================================
+
 
 class TestOBSEvent:
     """Tests for OBSEvent enum."""
@@ -85,6 +87,7 @@ class TestOBSEvent:
 # TriggerAction Enum
 # ============================================================
 
+
 class TestTriggerAction:
     """Tests for TriggerAction enum."""
 
@@ -112,6 +115,7 @@ class TestTriggerAction:
 # ============================================================
 # OBSAction
 # ============================================================
+
 
 class TestOBSActionValidation:
     """Tests for OBSAction dataclass and validation."""
@@ -193,6 +197,7 @@ class TestOBSActionValidation:
 # OBSTrigger
 # ============================================================
 
+
 class TestOBSTrigger:
     """Tests for OBSTrigger dataclass."""
 
@@ -255,6 +260,7 @@ class TestOBSTrigger:
 # OBSTriggerEngine
 # ============================================================
 
+
 class TestOBSTriggerEngineBasic:
     """Tests for OBSTriggerEngine initialization and basic operations."""
 
@@ -301,7 +307,9 @@ class TestOBSTriggerEngineBasic:
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         engine.triggers["t1"] = trigger  # bypass validate
@@ -319,9 +327,7 @@ class TestOBSTriggerEngineAddRemove:
     def test_add_trigger_with_empty_actions(self):
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
-        trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START, actions=[]
-        )
+        trigger = OBSTrigger(id="t1", name="T1", event=OBSEvent.STREAM_START, actions=[])
         result = engine.add_trigger(trigger)
         assert result is False, "Empty actions should fail validation"
 
@@ -329,7 +335,9 @@ class TestOBSTriggerEngineAddRemove:
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         result = engine.add_trigger(trigger)
@@ -340,7 +348,9 @@ class TestOBSTriggerEngineAddRemove:
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         engine.add_trigger(trigger)
@@ -350,7 +360,9 @@ class TestOBSTriggerEngineAddRemove:
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         engine.add_trigger(trigger)
@@ -365,9 +377,7 @@ class TestOBSTriggerEngineAddRemove:
         engine = OBSTriggerEngine(obs)
         # OBSAction with SPEAK_TEXT but missing text
         action = OBSAction(TriggerAction.SPEAK_TEXT, {"voice": "test"})
-        trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START, actions=[action]
-        )
+        trigger = OBSTrigger(id="t1", name="T1", event=OBSEvent.STREAM_START, actions=[action])
         result = engine.add_trigger(trigger)
         assert result is False
 
@@ -375,7 +385,9 @@ class TestOBSTriggerEngineAddRemove:
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         engine.triggers["t1"] = trigger
@@ -656,6 +668,7 @@ class TestOBSTriggerEngineCondition:
 # Default Triggers
 # ============================================================
 
+
 class TestCreateDefaultTriggers:
     """Tests for create_default_triggers factory."""
 
@@ -739,6 +752,7 @@ class TestCreateDefaultTriggers:
 # _execute_action (action dispatch)
 # ============================================================
 
+
 class TestExecuteActions:
     """Tests for _execute_action dispatch logic."""
 
@@ -748,7 +762,9 @@ class TestExecuteActions:
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         action = OBSAction(TriggerAction.SPEAK, {"text": "hi"})
@@ -764,7 +780,9 @@ class TestExecuteActions:
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         action = OBSAction(TriggerAction.SPEAK, {"text": "hello", "voice": "test", "volume": 0.8})
@@ -780,10 +798,14 @@ class TestExecuteActions:
         obs.get_current_scene = AsyncMock(return_value="Stream")
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
-        action = OBSAction(TriggerAction.SPEAK_TEXT, {"text": "Welcome to {scene_name}", "voice": "test"})
+        action = OBSAction(
+            TriggerAction.SPEAK_TEXT, {"text": "Welcome to {scene_name}", "voice": "test"}
+        )
 
         with patch("lindoma.obs.logging.Logger.info") as mock_info:
             await engine._execute_action(trigger, action)
@@ -799,7 +821,9 @@ class TestExecuteActions:
         obs.switch_scene = AsyncMock(return_value=True)
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         action = OBSAction(TriggerAction.SWITCH_SCENE, {"scene": "Game"})
@@ -815,7 +839,9 @@ class TestExecuteActions:
         obs.toggle_media_mute = AsyncMock(return_value=True)
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         action = OBSAction(TriggerAction.TOGGLE_MEDIA, {"media_name": "Music"})
@@ -831,15 +857,20 @@ class TestExecuteActions:
         obs.switch_scene = AsyncMock(return_value=True)
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
-        action = OBSAction(TriggerAction.FLASH_SCENE, {
-            "scene": "Flash", "revert_scene": "Base", "flash_duration": 0.0
-        })
+        action = OBSAction(
+            TriggerAction.FLASH_SCENE,
+            {"scene": "Flash", "revert_scene": "Base", "flash_duration": 0.0},
+        )
 
-        with patch("lindoma.obs.logging.Logger.info"), \
-             patch("lindoma.obs.asyncio.sleep", new=AsyncMock()):
+        with (
+            patch("lindoma.obs.logging.Logger.info"),
+            patch("lindoma.obs.asyncio.sleep", new=AsyncMock()),
+        ):
             await engine._execute_action(trigger, action)
         assert obs.switch_scene.call_count == 2
 
@@ -849,7 +880,9 @@ class TestExecuteActions:
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         action = OBSAction(TriggerAction.CLEAR_QUEUE, {})
@@ -864,7 +897,9 @@ class TestExecuteActions:
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         action = OBSAction(TriggerAction.PAUSE_QUEUE, {})
@@ -878,7 +913,9 @@ class TestExecuteActions:
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         action = OBSAction(TriggerAction.RESUME_QUEUE, {})
@@ -892,7 +929,9 @@ class TestExecuteActions:
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
         trigger = OBSTrigger(
-            id="t1", name="T1", event=OBSEvent.STREAM_START,
+            id="t1",
+            name="T1",
+            event=OBSEvent.STREAM_START,
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         action = OBSAction(TriggerAction.SPEAK_TEXT, {})
@@ -905,6 +944,7 @@ class TestExecuteActions:
 # ============================================================
 # Integration: Default triggers fire correctly
 # ============================================================
+
 
 class TestDefaultTriggersIntegration:
     """Integration tests: default triggers fire correctly on events."""

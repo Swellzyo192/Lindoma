@@ -1,4 +1,5 @@
 """Slice 1D regression: all .env readers go through the resolver."""
+
 from __future__ import annotations
 
 import re
@@ -14,8 +15,12 @@ from lindoma.ui.simple_mode import twitch_status_text
 ROOT = Path(__file__).resolve().parents[1]
 K1 = "LINDOMA_TWITCH_CLIENT_ID"
 K2 = "LINDOMA_TWITCH_TOKEN"
-ALLOWED = {"core/env.py", "user_paths.py", "setup_twitch.py",
-           "scripts/e2e_long_run.py"}  # e2e: явный путь осознанно (треб. 5)
+ALLOWED = {
+    "core/env.py",
+    "user_paths.py",
+    "setup_twitch.py",
+    "scripts/e2e_long_run.py",
+}  # e2e: явный путь осознанно (треб. 5)
 
 
 def test_no_independent_env_paths():
@@ -43,12 +48,15 @@ def test_status_texts_differ():
 
 def test_listeners_pair_from_resolver_file(tmp_path, monkeypatch):
     from lindoma.chat import listeners as L
+
     f = tmp_path / ".env"
     f.write_text(f"{K1}=cidA\n{K2}=tokA\n", encoding="utf-8")
     res = ResolveResult("primary", f, "cidA", "tokA", (), {})
     import lindoma.core.twitch_auth as ta
-    monkeypatch.setattr(ta, "get_valid_token",
-                        lambda env_path=None, **kw: ta.AuthResult(True, "tokA", "cidA"))
+
+    monkeypatch.setattr(
+        ta, "get_valid_token", lambda env_path=None, **kw: ta.AuthResult(True, "tokA", "cidA")
+    )
     ln = L.TwitchListener.__new__(L.TwitchListener)
     ln._client_id = None
     ln._token = None
@@ -71,27 +79,38 @@ def test_stale_twitch_keys_removed_on_source_switch(tmp_path):
     load_env_file(a)
     load_env_file(b)
     import os
+
     assert K2 not in os.environ
 
 
 def test_missing_leaves_no_twitch_keys(tmp_path, monkeypatch):
     import os
     import lindoma.core.env as ce
-    monkeypatch.setattr(ce, "resolve_twitch_env",
-                        lambda path=None: ResolveResult("missing", None, None, None, (K1, K2), {}))
+
+    monkeypatch.setattr(
+        ce,
+        "resolve_twitch_env",
+        lambda path=None: ResolveResult("missing", None, None, None, (K1, K2), {}),
+    )
     load_env_file()
     assert K1 not in os.environ and K2 not in os.environ
 
 
 def test_imports_do_not_read_env(tmp_path):
     import os
+
     home = tmp_path / "home"
     home.mkdir()
     (home / ".env").write_text(f"{K1}=cid\n{K2}=tok\n", encoding="utf-8")
-    code = ("import os, lindoma.ui.simple_mode, lindoma.chat.listeners, "
-            "lindoma.core.runtime; print('LINDOMA_TWITCH_TOKEN' in os.environ)")
-    out = subprocess.run([sys.executable, "-c", code], cwd=tmp_path,
-                         capture_output=True, text=True,
-                         env={**os.environ, "HOME": str(home),
-                              "USERPROFILE": str(home)})
+    code = (
+        "import os, lindoma.ui.simple_mode, lindoma.chat.listeners, "
+        "lindoma.core.runtime; print('LINDOMA_TWITCH_TOKEN' in os.environ)"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
+    )
     assert out.stdout.strip() == "False"

@@ -1,4 +1,5 @@
 """The last session survives a restart of the desktop windows."""
+
 import json
 from unittest.mock import MagicMock
 
@@ -18,8 +19,9 @@ def test_save_merges_and_keeps_other_settings(tmp_path):
     assert json.loads(path.read_text(encoding="utf-8"))["output_device"] == "Speakers"
 
 
-@pytest.mark.parametrize("raw", [[], {"platform": "kick", "channel": 5, "master_volume": 900},
-                                 {"master_volume": True}])
+@pytest.mark.parametrize(
+    "raw", [[], {"platform": "kick", "channel": 5, "master_volume": 900}, {"master_volume": True}]
+)
 def test_malformed_values_fall_back(tmp_path, raw):
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"session": raw}), encoding="utf-8")

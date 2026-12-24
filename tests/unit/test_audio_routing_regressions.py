@@ -1,4 +1,5 @@
 """Offline coverage of WAV format, strict routing and experimental HTTP results."""
+
 import asyncio
 import io
 import struct
@@ -26,7 +27,11 @@ def _wav(values, rate=22050, channels=1):
 def _decode(data):
     with wave.open(io.BytesIO(data), "rb") as stream:
         samples = stream.readframes(stream.getnframes())
-        return stream.getframerate(), stream.getnchannels(), struct.unpack(f"<{len(samples)//2}h", samples)
+        return (
+            stream.getframerate(),
+            stream.getnchannels(),
+            struct.unpack(f"<{len(samples) // 2}h", samples),
+        )
 
 
 @pytest.mark.parametrize(("gain", "expected"), [(0, 0), (0.5, 400), (1, 800)])
@@ -79,15 +84,18 @@ async def test_multiple_batch_requests_for_same_explicit_instance_are_serial(mon
     async def speak(text, **_kwargs):
         # Behave like a real instance that can handle only one call at a time.
         from lindoma.tts import InstanceState
+
         assert instance.can_speak
         instance.state = InstanceState.SPEAKING
-        await asyncio.sleep(.005)
+        await asyncio.sleep(0.005)
         instance.state = InstanceState.IDLE
         return _wav([5])
 
     instance.speak = AsyncMock(side_effect=speak)
-    routes = [AudioRoute(text, "voice", VoiceSource.PIPER, instance_id=instance.id)
-              for text in ("one", "two")]
+    routes = [
+        AudioRoute(text, "voice", VoiceSource.PIPER, instance_id=instance.id)
+        for text in ("one", "two")
+    ]
     result = await manager.pipeline.speak_many(routes)
     assert result.active_count == 2 and not result.failed
     assert [call.args[0] for call in instance.speak.await_args_list] == ["one", "two"]

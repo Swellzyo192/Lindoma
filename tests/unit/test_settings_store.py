@@ -1,4 +1,5 @@
 """Regression coverage for independent writers of one settings document."""
+
 import concurrent.futures
 import json
 import os
@@ -26,7 +27,9 @@ def test_concurrent_settings_writes_preserve_fields(tmp_path):
         futures = [
             pool.submit(invoke, audio_devices.save_output_device, "device"),
             pool.submit(invoke, voice_settings.save_voice_tuning, "voice", 0.6, 1.1),
-            pool.submit(invoke, message_filters.save_filter_settings, message_filters.FilterSettings()),
+            pool.submit(
+                invoke, message_filters.save_filter_settings, message_filters.FilterSettings()
+            ),
         ]
         for future in futures:
             future.result(timeout=5)
@@ -62,9 +65,15 @@ def test_portable_preferences_save_preserves_other_sections(tmp_path):
 def test_engines_import_before_core_in_fresh_process():
     src = Path(__file__).resolve().parents[2] / "src"
     result = subprocess.run(
-        [sys.executable, "-c", "import lindoma.tts; from lindoma.core import APIServer; assert APIServer"],
+        [
+            sys.executable,
+            "-c",
+            "import lindoma.tts; from lindoma.core import APIServer; assert APIServer",
+        ],
         env={**os.environ, "PYTHONPATH": str(src)},
-        capture_output=True, text=True, timeout=15,
+        capture_output=True,
+        text=True,
+        timeout=15,
     )
     assert result.returncode == 0, result.stderr
 

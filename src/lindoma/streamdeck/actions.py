@@ -51,7 +51,6 @@ class StreamDeckActionHandler:
             "play_media": lambda k: self._handle_media(k, "play"),
             "pause_media": lambda k: self._handle_media(k, "pause"),
             "stop_media": lambda k: self._handle_media(k, "stop"),
-
             # TTS actions
             "speak_selected": self._handle_speak_selected,
             "speak_prompt": self._handle_speak_prompt,
@@ -64,7 +63,6 @@ class StreamDeckActionHandler:
             "speed_up": self._handle_speed_up,
             "speed_down": self._handle_speed_down,
             "select_voice": lambda k: self._handle_select_voice(k),
-
             # UI actions
             "open_queue_panel": self._handle_open_queue_panel,
             "open_settings": self._handle_open_settings,
@@ -244,6 +242,7 @@ class StreamDeckActionHandler:
     async def _api_post(self, path: str, body: dict | None = None) -> None:
         """POST to the local API server."""
         import aiohttp
+
         url = f"{self.api_base}{path}"
         try:
             async with aiohttp.ClientSession() as session:
@@ -254,10 +253,13 @@ class StreamDeckActionHandler:
     async def _api_json(self, path: str, body: dict | None = None) -> dict:
         """POST and return JSON response."""
         import aiohttp
+
         url = f"{self.api_base}{path}"
         try:
             async with aiohttp.ClientSession() as session:
-                async with session.post(url, json=body or {}, timeout=aiohttp.ClientTimeout(total=3)) as resp:
+                async with session.post(
+                    url, json=body or {}, timeout=aiohttp.ClientTimeout(total=3)
+                ) as resp:
                     return await resp.json()
         except Exception as e:
             logger.debug("API call %s failed: %s", path, e)

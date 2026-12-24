@@ -31,8 +31,12 @@ from typing import Any, Callable, Optional
 
 from lindoma.core.logger import get_logger
 from lindoma.core.model_transport import (
-    DownloadError, MAX_MODEL_BYTES, PIPER_ORIGINS, checked_cache_path,
-    publish_pair, stream_artifact,
+    DownloadError,
+    MAX_MODEL_BYTES,
+    PIPER_ORIGINS,
+    checked_cache_path,
+    publish_pair,
+    stream_artifact,
 )
 from lindoma.core.piper_assets import PINNED_VOICES, PIPER_REVISION
 from lindoma.user_paths import UserDataPaths
@@ -80,8 +84,12 @@ def piper_urls(voice_id: str, download_url: Optional[str] = None) -> tuple[str, 
 
     def canonical(extension: str, revision: str) -> str:
         return URL_FORMAT.format(
-            revision=revision, lang_family=lang_family, lang_code=lang_code,
-            voice_name=name, voice_quality=quality, extension=extension,
+            revision=revision,
+            lang_family=lang_family,
+            lang_code=lang_code,
+            voice_name=name,
+            voice_quality=quality,
+            extension=extension,
         )
 
     onnx_url = canonical(".onnx", PIPER_REVISION)
@@ -138,8 +146,7 @@ def is_voice_installed(voice_id: str, cache_dir: Optional[Path] = None) -> bool:
         config = config_path(voice_id, cache_dir)
         pin = PINNED_VOICES.get(voice_id)
         if pin is not None:
-            return (_matches_pin(config, pin[2], pin[3])
-                    and _matches_pin(onnx, pin[0], pin[1]))
+            return _matches_pin(config, pin[2], pin[3]) and _matches_pin(onnx, pin[0], pin[1])
         return onnx.stat().st_size > 0 and 0 < config.stat().st_size <= _MAX_CONFIG_BYTES
     except (OSError, ValueError):
         return False
@@ -150,8 +157,11 @@ def installed_piper_voices(cache_dir: Optional[Path] = None) -> list[str]:
     directory = Path(cache_dir) if cache_dir else PIPER_CACHE_DIR
     if not directory.is_dir():
         return []
-    return [onnx.stem for onnx in sorted(directory.glob("*.onnx"))
-            if is_voice_installed(onnx.stem, directory)]
+    return [
+        onnx.stem
+        for onnx in sorted(directory.glob("*.onnx"))
+        if is_voice_installed(onnx.stem, directory)
+    ]
 
 
 def _validate_config(path: Path) -> None:
@@ -186,7 +196,8 @@ def download_voice(
     onnx_dest = model_path(voice_id, directory)
     config_dest = config_path(voice_id, directory)
     model_size, model_hash, config_size, config_hash = PINNED_VOICES.get(
-        voice_id, (None, None, None, None),
+        voice_id,
+        (None, None, None, None),
     )
 
     log = get_logger("voice_downloader")
@@ -200,15 +211,24 @@ def download_voice(
             staged_model = stage / "model.onnx"
             staged_config = stage / "model.onnx.json"
             written += stream_artifact(
-                onnx_url, staged_model, origins=PIPER_ORIGINS,
-                max_bytes=_MAX_DOWNLOAD_BYTES, expected_size=model_size,
-                expected_sha256=model_hash, on_progress=on_progress, url_opener=url_opener,
+                onnx_url,
+                staged_model,
+                origins=PIPER_ORIGINS,
+                max_bytes=_MAX_DOWNLOAD_BYTES,
+                expected_size=model_size,
+                expected_sha256=model_hash,
+                on_progress=on_progress,
+                url_opener=url_opener,
                 check_cancelled=check_cancelled,
             )
             written += stream_artifact(
-                config_url, staged_config, origins=PIPER_ORIGINS,
-                max_bytes=_MAX_CONFIG_BYTES, expected_size=config_size,
-                expected_sha256=config_hash, url_opener=url_opener,
+                config_url,
+                staged_config,
+                origins=PIPER_ORIGINS,
+                max_bytes=_MAX_CONFIG_BYTES,
+                expected_size=config_size,
+                expected_sha256=config_hash,
+                url_opener=url_opener,
                 check_cancelled=check_cancelled,
             )
             _validate_config(staged_config)

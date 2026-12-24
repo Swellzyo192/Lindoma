@@ -48,7 +48,7 @@ CREATED_AT = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 def piper_entries() -> list[dict]:
     entries = []
-    for (vid, name, lang, lang_name, quality, gender, accent, size) in PIPER_VOICES:
+    for vid, name, lang, lang_name, quality, gender, accent, size in PIPER_VOICES:
         m = VOICE_PATTERN.match(vid)
         assert m, f"voice_id does not match Piper pattern: {vid}"
         lang_family = m.group("lang_family")
@@ -134,18 +134,37 @@ async def main() -> None:
     from lindoma.tts.silero_worker import SPEAKERS
 
     local = [
-        dict(voice_id=v.id, engine="kokoro", language=v.language, gender=v.gender.value,
-             quality="high", sample_rate=24000, license="Apache-2.0", preview_url=None,
-             download_url=VOICES_URL, download_size_mb=0.0,
-             tags=["kokoro", "local", v.language, "high", v.gender.value], created_at=CREATED_AT)
+        dict(
+            voice_id=v.id,
+            engine="kokoro",
+            language=v.language,
+            gender=v.gender.value,
+            quality="high",
+            sample_rate=24000,
+            license="Apache-2.0",
+            preview_url=None,
+            download_url=VOICES_URL,
+            download_size_mb=0.0,
+            tags=["kokoro", "local", v.language, "high", v.gender.value],
+            created_at=CREATED_AT,
+        )
         for v in KOKORO_VOICES
     ]
     local.extend(
-        dict(voice_id=f"silero_ru_{s}", engine="silero", language="ru",
-             gender="male" if s in ("aidar", "eugene") else "female",
-             quality="high", sample_rate=24000, license="CC-BY-NC-SA-4.0", preview_url=None,
-             download_url=None, download_size_mb=0.0,
-             tags=["silero", "local", "ru", "optional", "shared-model"], created_at=CREATED_AT)
+        dict(
+            voice_id=f"silero_ru_{s}",
+            engine="silero",
+            language="ru",
+            gender="male" if s in ("aidar", "eugene") else "female",
+            quality="high",
+            sample_rate=24000,
+            license="CC-BY-NC-SA-4.0",
+            preview_url=None,
+            download_url=None,
+            download_size_mb=0.0,
+            tags=["silero", "local", "ru", "optional", "shared-model"],
+            created_at=CREATED_AT,
+        )
         for s in SPEAKERS
     )
     all_voices = piper + edge + local
@@ -157,9 +176,7 @@ async def main() -> None:
         assert validate_voice_metadata(entry), f"pydantic rejected: {entry['voice_id']}"
         VoiceMetadata.model_validate(entry)
 
-    OUT.write_text(
-        json.dumps(all_voices, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    OUT.write_text(json.dumps(all_voices, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"WROTE={OUT.resolve()}")
 
 

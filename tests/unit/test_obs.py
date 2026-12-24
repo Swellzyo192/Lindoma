@@ -1,4 +1,5 @@
 """Tests for lindoma.obs module."""
+
 import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock

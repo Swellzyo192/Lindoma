@@ -137,9 +137,13 @@ def test_scene_label_update():
     for key in deck.key_states:
         if key.action == DeckAction.SWITCH_SCENE:
             if str(key.param) == "3":
-                assert key.label == f"▶ {key.param}", f"Active scene should have ▶ prefix, got: {key.label}"
+                assert key.label == f"▶ {key.param}", (
+                    f"Active scene should have ▶ prefix, got: {key.label}"
+                )
             else:
-                assert key.label == f"  {key.param}", f"Inactive scene should have spaces, got: {key.label}"
+                assert key.label == f"  {key.param}", (
+                    f"Inactive scene should have spaces, got: {key.label}"
+                )
 
 
 def test_queue_status_update():

@@ -1,4 +1,5 @@
 """Tests for OBS /obs/* HTTP endpoints."""
+
 import pytest
 import json
 from fastapi.testclient import TestClient
@@ -14,8 +15,10 @@ def server(test_cache):
     registry = VoiceRegistry(test_cache)
     server = APIServer(registry)
     server.obs._connected = True
+
     async def _true(*a, **k):
         return True
+
     server.obs.trigger_hotkey = _true
     server.obs.switch_scene = _true
     return server
@@ -60,12 +63,14 @@ class TestObsStatus:
 
 class TestObsSpeak:
     def test_posts_to_queue(self, client):
-        data = json.dumps({
-            "text": "OBS test message",
-            "voice": "en-US-AriaNeural",
-            "volume": 0.8,
-            "priority": "high",
-        }).encode()
+        data = json.dumps(
+            {
+                "text": "OBS test message",
+                "voice": "en-US-AriaNeural",
+                "volume": 0.8,
+                "priority": "high",
+            }
+        ).encode()
         resp = client.post("/obs/speak", data=data, headers={"Content-Type": "application/json"})
         assert resp.status_code == 200
         body = resp.json()
@@ -73,19 +78,23 @@ class TestObsSpeak:
         assert "request_id" in body
 
     def test_queue_size_increases(self, client):
-        data = json.dumps({
-            "text": "OBS test",
-            "voice": "en-US-AriaNeural",
-        }).encode()
+        data = json.dumps(
+            {
+                "text": "OBS test",
+                "voice": "en-US-AriaNeural",
+            }
+        ).encode()
         resp = client.post("/obs/speak", data=data, headers={"Content-Type": "application/json"})
         body = resp.json()
         assert "OBS speak queued" in body["message"]
 
     def test_minimal_fields(self, client):
-        data = json.dumps({
-            "text": "Minimal",
-            "voice": "en-US-AriaNeural",
-        }).encode()
+        data = json.dumps(
+            {
+                "text": "Minimal",
+                "voice": "en-US-AriaNeural",
+            }
+        ).encode()
         resp = client.post("/obs/speak", data=data, headers={"Content-Type": "application/json"})
         assert resp.status_code == 200
 

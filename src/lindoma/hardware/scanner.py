@@ -55,18 +55,20 @@ CALIBRATION_EDGE_VOICE = "ru-RU-SvetlanaNeural"
 #: it can keep up with a live chat; above that it falls behind and Edge wins.
 RTF_GOOD = 1.0
 
+
 #: Where calibration results are persisted. LAZY: current() per call,
 #: module import does not fix the path and creates no directories.
 def calibration_path() -> Path:
     from lindoma.user_paths import current
+
     return current().calibration_file
 
 
 class HardwareProfile(Enum):
-    ENTRY = "entry"         # Low-end: only cloud TTS
-    MID = "mid"             # Mid-range: cloud + Piper
-    HIGH = "high"           # High-end: + Kokoro
-    ULTRA = "ultra"         # High-end + GPU: + Bark/Coqui
+    ENTRY = "entry"  # Low-end: only cloud TTS
+    MID = "mid"  # Mid-range: cloud + Piper
+    HIGH = "high"  # High-end: + Kokoro
+    ULTRA = "ultra"  # High-end + GPU: + Bark/Coqui
 
 
 @dataclass
@@ -179,9 +181,15 @@ class HardwareScanner:
         try:
             if platform.system() == "Windows":
                 result = subprocess.run(
-                    ["powershell", "-NoProfile", "-Command",
-                     "Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name"],
-                    capture_output=True, text=True, timeout=5
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-Command",
+                        "Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
                 )
                 return result.stdout.strip() if result.returncode == 0 else "Unknown CPU"
         except Exception:
@@ -199,6 +207,7 @@ class HardwareScanner:
     def _cpu_threads() -> int:
         try:
             import psutil
+
             return psutil.cpu_count(logical=True) or os.cpu_count() or 1
         except Exception:
             return os.cpu_count() or 1
@@ -207,6 +216,7 @@ class HardwareScanner:
     def _cpu_mhz() -> float:
         try:
             import psutil
+
             freq = psutil.cpu_freq()
             return float(freq.current) if freq else 0.0
         except Exception:
@@ -216,6 +226,7 @@ class HardwareScanner:
     def _ram_total() -> float:
         try:
             import psutil
+
             total = psutil.virtual_memory().total
             return round(total / (1024**3), 1)
         except Exception:
@@ -225,6 +236,7 @@ class HardwareScanner:
     def _ram_available() -> float:
         try:
             import psutil
+
             available = psutil.virtual_memory().available
             return round(available / (1024**3), 1)
         except Exception:
@@ -235,9 +247,15 @@ class HardwareScanner:
         try:
             if platform.system() == "Windows":
                 result = subprocess.run(
-                    ["powershell", "-NoProfile", "-Command",
-                     "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"],
-                    capture_output=True, text=True, timeout=5
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-Command",
+                        "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
                 )
                 name = result.stdout.strip()
                 if name:
@@ -255,10 +273,16 @@ class HardwareScanner:
         try:
             if platform.system() == "Windows":
                 result = subprocess.run(
-                    ["powershell", "-NoProfile", "-Command",
-                     "Get-CimInstance Win32_VideoController | "
-                     "Select-Object -ExpandProperty AdapterRAM"],
-                    capture_output=True, text=True, timeout=5
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-Command",
+                        "Get-CimInstance Win32_VideoController | "
+                        "Select-Object -ExpandProperty AdapterRAM",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
                 )
                 vram_bytes = int(result.stdout.strip()) if result.returncode == 0 else 0
                 return round(vram_bytes / (1024**3), 1) if vram_bytes > 0 else 0.0
@@ -274,6 +298,7 @@ class HardwareScanner:
     def _check_internet() -> bool:
         try:
             import urllib.request
+
             urllib.request.urlopen("https://www.google.com", timeout=5)
             return True
         except Exception:
@@ -284,7 +309,9 @@ class HardwareScanner:
         try:
             result = subprocess.run(
                 ["ping", "-n", "1", "-w", "2000", "8.8.8.8"],
-                capture_output=True, text=True, timeout=5
+                capture_output=True,
+                text=True,
+                timeout=5,
             )
             if result.returncode == 0:
                 # Parse "time=XXms" from output
@@ -371,11 +398,16 @@ class HardwareScanner:
             f"CPU: {info.cpu_name}",
             f"  Ядра: {info.cpu_cores} / Потоки: {info.cpu_threads}",
             f"RAM: {info.ram_total_gb}GB (свободно: {info.ram_available_gb}GB)",
-            (f"GPU: {info.gpu_name} ({info.gpu_vram_gb}GB VRAM)"
-             if info.gpu_available else "GPU: Нет"),
+            (
+                f"GPU: {info.gpu_name} ({info.gpu_vram_gb}GB VRAM)"
+                if info.gpu_available
+                else "GPU: Нет"
+            ),
             f"OS: {info.os_name} {info.os_version}",
             f"Интернет: {'✓' if info.internet_available else '✗'}"
-            f" ({info.internet_latency_ms:.0f}ms)" if info.internet_latency_ms else "",
+            f" ({info.internet_latency_ms:.0f}ms)"
+            if info.internet_latency_ms
+            else "",
         ]
         return "\n".join(lines)
 
@@ -608,9 +640,7 @@ def recommend_engine(calibration: Calibration) -> tuple[str, str]:
             "реального времени, работает офлайн",
         )
     if edge_ok and edge_rtf is not None:
-        piper_note = (
-            f"Piper RTF {piper_rtf:.2f}" if piper_rtf is not None else "Piper не замерен"
-        )
+        piper_note = f"Piper RTF {piper_rtf:.2f}" if piper_rtf is not None else "Piper не замерен"
         verdict = "превышает" if piper_rtf is not None else "не подтвердил"
         return (
             "edge",

@@ -1,4 +1,5 @@
 """STEP 0A regressions: packer exclusion rule and GUI start with --portable."""
+
 from __future__ import annotations
 
 import os
@@ -34,12 +35,16 @@ def test_packer_keeps_package_logs_dir():
 
 def test_gui_portable_starts_without_typeerror():
     """The window must be created: the process survives to timeout (exec loop),
-not crashes with TypeError."""
+    not crashes with TypeError."""
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
     try:
         r = subprocess.run(
             [sys.executable, "-m", "lindoma.cli", "--gui", "--portable", str(ROOT)],
-            capture_output=True, text=True, timeout=20, env=env, cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=20,
+            env=env,
+            cwd=str(ROOT),
         )
         out = r.stdout + r.stderr
         assert "TypeError" not in out, out[-500:]

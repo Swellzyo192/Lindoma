@@ -34,11 +34,11 @@ from lindoma.ui.safe_text import plain, tooltip
 
 # HTML-looking payloads that must render literally, never as markup.
 PAYLOADS = [
-    '<img src=x onerror=alert(1)>',
+    "<img src=x onerror=alert(1)>",
     '<a href="http://evil">link</a>',
-    '&lt;entity&gt;&amp;',
-    'bare < and > and <<>>',
-    '<b>bold</b><i>italic</i>',
+    "&lt;entity&gt;&amp;",
+    "bare < and > and <<>>",
+    "<b>bold</b><i>italic</i>",
 ]
 
 
@@ -60,6 +60,7 @@ def _assert_plain(label):
 
 
 # ─── the helpers themselves ───────────────────────────────────────
+
 
 class TestSafeTextHelpers:
     def test_plain_pins_plaintext_format(self, qapp):
@@ -98,6 +99,7 @@ class TestSafeTextHelpers:
 
 # ─── queue_panel ──────────────────────────────────────────────────
 
+
 class _FakeMsg:
     def __init__(self, message, user="viewer", platform="twitch"):
         self.message = message
@@ -111,6 +113,7 @@ class _FakeMsg:
 class TestQueueCardPlainText:
     def _card(self, message, user="viewer", platform="twitch"):
         from lindoma.ui.queue_panel import QueueCard
+
         return QueueCard(_FakeMsg(message, user=user, platform=platform))
 
     @pytest.mark.parametrize("payload", PAYLOADS)
@@ -140,6 +143,7 @@ class TestQueueCardPlainText:
 class TestQueuePanelPlainText:
     def test_status_label_is_plain(self, qapp):
         from lindoma.ui.queue_panel import QueuePanel
+
         registry = MagicMock()
         with patch("lindoma.ui.queue_panel.QTimer"):
             panel = QueuePanel(registry)
@@ -151,8 +155,10 @@ class TestQueuePanelPlainText:
 
 # ─── toast ────────────────────────────────────────────────────────
 
+
 def _toast(message, title="title"):
     from lindoma.ui.toast import ToastWidget
+
     # A real QWidget parent: ToastWidget calls super().__init__(parent), which
     # rejects a MagicMock. Keep a Python reference to the parent on the toast so
     # GC does not delete the C++ parent (and with it the child toast) while we
@@ -184,6 +190,7 @@ class TestToastPlainText:
 
 # ─── voice_picker ─────────────────────────────────────────────────
 
+
 def _fake_voice(name):
     return SimpleNamespace(
         name=name,
@@ -197,6 +204,7 @@ def _fake_voice(name):
 class TestVoiceCardPlainText:
     def _card(self, name):
         from lindoma.ui.voice_picker import VoiceCard
+
         return VoiceCard(_fake_voice(name))
 
     @pytest.mark.parametrize("payload", PAYLOADS)
@@ -217,12 +225,21 @@ class TestVoiceCardPlainText:
 
 # ─── voice_catalog ────────────────────────────────────────────────
 
+
 class TestVoiceCatalogCardPlainText:
     def _card(self, name):
         from lindoma.ui.voice_catalog import CatalogVoice, VoiceCatalogCard
+
         voice = CatalogVoice(
-            id="v1", name=name, engine="edge", language="ru", gender="female",
-            quality="high", size_mb=0.0, download_url=None, is_local=False,
+            id="v1",
+            name=name,
+            engine="edge",
+            language="ru",
+            gender="female",
+            quality="high",
+            size_mb=0.0,
+            download_url=None,
+            is_local=False,
         )
         return VoiceCatalogCard(voice)
 
@@ -250,6 +267,7 @@ class TestSimpleModePlainText:
     def window(self, qapp, monkeypatch):
         from lindoma.core import audio_devices
         from lindoma.ui.simple_mode import SimpleModeWindow
+
         fake_devices = [
             audio_devices.OutputDevice(index=0, name="Speakers", is_default=True),
             audio_devices.OutputDevice(index=1, name="CABLE Input"),
@@ -284,16 +302,20 @@ class TestSimpleModePlainText:
 
 # ─── main_window ──────────────────────────────────────────────────
 
+
 class TestMainWindowPlainText:
     @pytest.fixture
     def window(self, qapp):
         from PyQt6.QtWidgets import QWidget
         from lindoma.ui import main_window as mw_mod
         from lindoma.ui.main_window import MainWindow
+
         registry = MagicMock()
         registry.list_voices.return_value = []
-        with patch("lindoma.ui.main_window.VoicePicker") as MockVP, \
-             patch("lindoma.ui.main_window.QueuePanel") as MockQP:
+        with (
+            patch("lindoma.ui.main_window.VoicePicker") as MockVP,
+            patch("lindoma.ui.main_window.QueuePanel") as MockQP,
+        ):
             vp = QWidget()
             qp = QWidget()
             MockVP.return_value = vp

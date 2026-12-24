@@ -9,9 +9,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _gate(*args):
     return subprocess.run(
-        [sys.executable, str(ROOT / "scripts/release_gate.py"), "--only", "C",
-         "--version", "0.5.0", *map(str, args)],
-        capture_output=True, text=True, timeout=15,
+        [
+            sys.executable,
+            str(ROOT / "scripts/release_gate.py"),
+            "--only",
+            "C",
+            "--version",
+            "0.5.0",
+            *map(str, args),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
     )
 
 

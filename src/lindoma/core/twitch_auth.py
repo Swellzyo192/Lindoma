@@ -1,4 +1,5 @@
 """Resolve Twitch OAuth credentials and rotate stored device-flow tokens."""
+
 from __future__ import annotations
 
 import errno
@@ -56,15 +57,19 @@ def profile_write_lock(path: Path):
             raise OSError("Unusable Twitch profile lock")
         if os.name == "nt":
             import msvcrt
+
             def acquire():
                 os.lseek(fd, 0, os.SEEK_SET)
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
+
             if info.st_uid != os.getuid() or info.st_nlink != 1:
                 raise OSError("Unusable Twitch profile lock")
+
             def acquire():
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
         deadline = time.monotonic() + 15
         while True:
             try:
@@ -75,7 +80,7 @@ def profile_write_lock(path: Path):
                     raise
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Twitch profile is busy") from None
-                time.sleep(.05)
+                time.sleep(0.05)
         yield
     finally:
         os.close(fd)
@@ -157,7 +162,9 @@ def get_valid_token(
     try:
         res = resolve_twitch_env(env_path)
     except (OSError, UnicodeError):
-        return AuthResult(False, status="config_error", error="Не удалось прочитать хранилище Twitch")
+        return AuthResult(
+            False, status="config_error", error="Не удалось прочитать хранилище Twitch"
+        )
     if res.source not in _SOURCES or not res.token or not res.client_id:
         return AuthResult(False, status="missing")
     token = _raw_token(res.token)
@@ -173,7 +180,9 @@ def get_valid_token(
             if isinstance(exc, httpx.HTTPStatusError):
                 status = exc.response.status_code
             if status != 401:
-                return AuthResult(False, status="temporary", error="Проверка Twitch временно недоступна")
+                return AuthResult(
+                    False, status="temporary", error="Проверка Twitch временно недоступна"
+                )
     # Re-read after acquiring the lock: another connection may already have
     # replaced the rejected/expired pair. Keep the rotating token serialized.
     if res.path is None:
@@ -183,40 +192,59 @@ def get_valid_token(
             try:
                 latest = resolve_twitch_env(env_path)
             except (OSError, UnicodeError):
-                return AuthResult(False, status="config_error", error="Не удалось прочитать хранилище Twitch")
+                return AuthResult(
+                    False, status="config_error", error="Не удалось прочитать хранилище Twitch"
+                )
             if not latest.token or not latest.client_id or latest.source not in _SOURCES:
                 return AuthResult(False, status="missing")
-            if (_raw_token(latest.token) != token and
-                    (rejected_token is None or _raw_token(latest.token) != _raw_token(rejected_token))
-                    and not _expired(latest.env, clock)):
+            if (
+                _raw_token(latest.token) != token
+                and (
+                    rejected_token is None or _raw_token(latest.token) != _raw_token(rejected_token)
+                )
+                and not _expired(latest.env, clock)
+            ):
                 return AuthResult(True, token=latest.token, client_id=latest.client_id)
             refresh = (latest.env.get(KEY_REFRESH) or "").strip()
             if not refresh or latest.path is None:
                 return AuthResult(False, status="reauth_required")
             try:
-                payload = (post or _post_refresh)({
-                    "grant_type": "refresh_token",
-                    "refresh_token": refresh,
-                    "client_id": latest.client_id,
-                })
+                payload = (post or _post_refresh)(
+                    {
+                        "grant_type": "refresh_token",
+                        "refresh_token": refresh,
+                        "client_id": latest.client_id,
+                    }
+                )
                 access = payload["access_token"]
                 rotated = payload["refresh_token"]
                 lifetime = float(payload["expires_in"])
-                if (not all(isinstance(value, str) and value and not any(c.isspace() for c in value)
-                            for value in (access, rotated)) or
-                        not math.isfinite(lifetime) or lifetime <= 0):
+                if (
+                    not all(
+                        isinstance(value, str) and value and not any(c.isspace() for c in value)
+                        for value in (access, rotated)
+                    )
+                    or not math.isfinite(lifetime)
+                    or lifetime <= 0
+                ):
                     raise ValueError("Invalid OAuth response")
             except RefreshRejected:
                 # A non-cooperating older process or external credential manager
                 # might already have replaced this single-use token.
                 current = resolve_twitch_env(env_path)
-                if (current.source in _SOURCES and current.token and current.client_id
-                        and _raw_token(current.token) != _raw_token(latest.token)
-                        and not _expired(current.env, clock)):
+                if (
+                    current.source in _SOURCES
+                    and current.token
+                    and current.client_id
+                    and _raw_token(current.token) != _raw_token(latest.token)
+                    and not _expired(current.env, clock)
+                ):
                     return AuthResult(True, token=current.token, client_id=current.client_id)
                 return AuthResult(False, status="reauth_required")
             except (httpx.HTTPError, OSError, TypeError, ValueError, KeyError, RuntimeError):
-                return AuthResult(False, status="temporary", error="Обновление Twitch временно недоступно")
+                return AuthResult(
+                    False, status="temporary", error="Обновление Twitch временно недоступно"
+                )
             try:
                 updates = {
                     KEY_ACCESS: access,
@@ -224,13 +252,19 @@ def get_valid_token(
                     KEY_EXPIRES: str(int(clock() + lifetime)),
                 }
                 if latest.source == "windows_vault":
-                    credential_store.write_windows(latest.path, {
-                        **updates, credential_store.CLIENT_KEY: latest.client_id,
-                    })
+                    credential_store.write_windows(
+                        latest.path,
+                        {
+                            **updates,
+                            credential_store.CLIENT_KEY: latest.client_id,
+                        },
+                    )
                 else:
                     _write_env_merge(latest.path, updates)
             except (OSError, UnicodeError):
-                return AuthResult(False, status="config_error", error="Не удалось сохранить данные Twitch")
+                return AuthResult(
+                    False, status="config_error", error="Не удалось сохранить данные Twitch"
+                )
     except TimeoutError:
         return AuthResult(False, status="temporary", error="Хранилище Twitch временно занято")
     except (OSError, UnicodeError):

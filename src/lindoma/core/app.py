@@ -23,7 +23,7 @@ def main():
     scanner = HardwareScanner()
     system_info = scanner.scan()
     profile = scanner.recommend(system_info)
-    
+
     print(f"🔍 Hardware profile: {profile.value}")
     print(f"CPU: {system_info.cpu_name} ({system_info.cpu_cores} cores)")
     print(f"RAM: {system_info.ram_total_gb}GB")

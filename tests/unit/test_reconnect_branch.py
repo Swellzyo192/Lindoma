@@ -56,6 +56,7 @@ async def test_midstream_drop_emits_reconnect_attempt() -> None:
     assert reconnects[0]["platform"] == "twitch"
     assert listener.connects >= 2, "после обрыва не было переподключения"
 
+
 def test_queue_full_drop_is_logged() -> None:
     """D1: queue overflow writes message_dropped(reason=queue_full)."""
     import asyncio

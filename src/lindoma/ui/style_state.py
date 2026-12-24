@@ -1,4 +1,5 @@
 """Reevaluate a dynamic Qt stylesheet property without rebuilding a widget."""
+
 from __future__ import annotations
 
 

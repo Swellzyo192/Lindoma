@@ -32,6 +32,7 @@ from lindoma.plugins.registry import PluginRegistry
 
 # ==================== PluginMetadata ====================
 
+
 class TestPluginMetadata:
     def test_defaults(self):
         meta = PluginMetadata(id="test", name="Test", version="1.0.0")
@@ -47,6 +48,7 @@ class TestPluginMetadata:
 
 
 # ==================== PluginConfig ====================
+
 
 class TestPluginConfig:
     def test_default_empty(self):
@@ -90,6 +92,7 @@ class TestPluginConfig:
 
 
 # ==================== Plugin Base ====================
+
 
 class TestPluginBase:
     def test_initial_state(self):
@@ -156,6 +159,7 @@ class TestCustomPlugin:
 
 # ==================== Hooks ====================
 
+
 class TestHookContext:
     def test_creation(self):
         ctx = HookContext(hook_type=HookType.PRE_SPEAK)
@@ -177,8 +181,10 @@ class TestHookContext:
 class TestHookCallback:
     def test_sync_hook(self):
         results = []
+
         def cb(ctx):
             results.append(ctx.hook_type)
+
         hook = Hook(
             hook_type=HookType.PRE_SPEAK,
             callback=cb,
@@ -193,6 +199,7 @@ class TestHookCallback:
     def test_hook_with_error(self):
         def cb(_):
             raise RuntimeError("boom")
+
         hook = Hook(
             hook_type=HookType.PRE_SPEAK,
             callback=cb,
@@ -207,22 +214,28 @@ class TestHookRegistry:
     def setup_method(self):
         # Clear global registry
         from lindoma.plugins import hooks
+
         hooks._hook_registry.clear()
 
     def test_register_and_call(self):
         results = []
+
         def cb(ctx):
             results.append(ctx.hook_type)
+
         register_hook(HookType.PRE_SPEAK, cb, plugin_id="p1")
         call_hooks(HookType.PRE_SPEAK, HookContext(hook_type=HookType.PRE_SPEAK))
         assert len(results) == 1
 
     def test_priority_order(self):
         order = []
+
         def make_cb(name):
             def cb(_):
                 order.append(name)
+
             return cb
+
         register_hook(HookType.CUSTOM, make_cb("low"), plugin_id="p1", priority=10)
         register_hook(HookType.CUSTOM, make_cb("high"), plugin_id="p2", priority=1)
         register_hook(HookType.CUSTOM, make_cb("normal"), plugin_id="p3", priority=5)
@@ -231,8 +244,10 @@ class TestHookRegistry:
 
     def test_unregister(self):
         results = []
+
         def cb(_):
             results.append(1)
+
         register_hook(HookType.CUSTOM, cb, plugin_id="p1")
         assert len(call_hooks(HookType.CUSTOM, HookContext(hook_type=HookType.CUSTOM))) == 1
         count = unregister_hook(HookType.CUSTOM, "p1")
@@ -242,17 +257,22 @@ class TestHookRegistry:
     @pytest.mark.asyncio
     async def test_async_hooks(self):
         results = []
+
         async def cb(ctx):
             await asyncio.sleep(0)
             results.append(ctx.hook_type)
             return "async_result"
+
         register_hook(HookType.POST_SPEAK, cb, plugin_id="p1")
-        results_list = await call_hooks_async(HookType.POST_SPEAK, HookContext(hook_type=HookType.POST_SPEAK))
+        results_list = await call_hooks_async(
+            HookType.POST_SPEAK, HookContext(hook_type=HookType.POST_SPEAK)
+        )
         assert len(results) == 1
         assert results_list[0].output == "async_result"
 
 
 # ==================== PluginLoader ====================
+
 
 class TestPluginLoader:
     def test_discover_empty(self):
@@ -303,6 +323,7 @@ class TestPluginLoader:
 
 # ==================== PluginRegistry ====================
 
+
 class TestPluginRegistry:
     def test_initial_state(self):
         registry = PluginRegistry()
@@ -314,11 +335,13 @@ class TestPluginRegistry:
             plugin_dir = Path(tmpdir) / "disc_plugin"
             plugin_dir.mkdir()
             (plugin_dir / "plugin.json").write_text(
-                json.dumps({
-                    "id": "dp",
-                    "name": "Discoverable",
-                    "version": "1.0",
-                }),
+                json.dumps(
+                    {
+                        "id": "dp",
+                        "name": "Discoverable",
+                        "version": "1.0",
+                    }
+                ),
                 encoding="utf-8",
             )
             registry = PluginRegistry(search_dirs=[tmpdir])
@@ -367,7 +390,8 @@ class TestPluginRegistry:
         registry = PluginRegistry()
         results = []
         registry.register_hook(
-            "p1", HookType.PRE_SPEAK,
+            "p1",
+            HookType.PRE_SPEAK,
             lambda ctx: results.append(1),
         )
         registry.dispatch(HookType.PRE_SPEAK, HookContext(hook_type=HookType.PRE_SPEAK))
@@ -458,6 +482,7 @@ class TestPluginRegistry:
 
 # ==================== Integration ====================
 
+
 class TestPluginIntegration:
     def test_full_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -505,6 +530,7 @@ class TestPluginIntegration:
             registry.disable("hu")
             # Hook should be removed; check only for hu's hooks
             from lindoma.plugins import hooks
+
             hooks_results = hooks.call_hooks(
                 HookType.PRE_SPEAK,
                 HookContext(hook_type=HookType.PRE_SPEAK),

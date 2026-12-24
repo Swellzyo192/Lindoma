@@ -95,8 +95,11 @@ def _read_key_image(root: Path, filename: str) -> tuple[bytes, int, int]:
 
     pixels = image.convertToFormat(QImage.Format.Format_RGBA8888)
     clean = QImage(
-        pixels.constBits().asstring(pixels.sizeInBytes()), width, height,
-        pixels.bytesPerLine(), QImage.Format.Format_RGBA8888,
+        pixels.constBits().asstring(pixels.sizeInBytes()),
+        width,
+        height,
+        pixels.bytesPerLine(),
+        QImage.Format.Format_RGBA8888,
     ).copy()
     output = QBuffer()
     if not output.open(QIODevice.OpenModeFlag.WriteOnly) or not clean.save(output, "PNG"):
@@ -109,8 +112,10 @@ def _read_key_image(root: Path, filename: str) -> tuple[bytes, int, int]:
 
 # ─── Preset key layouts ────────────────────────────────────────
 
+
 class DeckLayout(Enum):
     """Predefined key mappings for common use cases."""
+
     OBS_CONTROL = "obs_control"
     TTS_QUEUE = "tts_queue"
     MIXED = "mixed"
@@ -180,8 +185,10 @@ LAYOUTS: dict[DeckLayout, list[dict]] = {
 
 # ─── Action enum ───────────────────────────────────────────────
 
+
 class DeckAction(Enum):
     """Stream Deck button actions mapped to Lindoma operations."""
+
     # OBS actions
     SWITCH_SCENE = "switch_scene"
     TOGGLE_STREAM = "toggle_stream"
@@ -214,9 +221,11 @@ class DeckAction(Enum):
 
 # ─── Key state & callbacks ─────────────────────────────────────
 
+
 @dataclass
 class DeckKeyState:
     """Runtime state for a single key."""
+
     key_index: int
     label: str = ""
     image_path: Optional[str] = None
@@ -231,6 +240,7 @@ class DeckKeyState:
 @dataclass
 class DeckConnectionState:
     """Stream Deck device state."""
+
     device_type: str = ""  # "Stream Deck", "Stream Deck XL", "Stream Deck Mini"
     serial: str = ""
     rows: int = DEFAULT_ROWS
@@ -241,6 +251,7 @@ class DeckConnectionState:
 
 
 # ─── Deck manager ──────────────────────────────────────────────
+
 
 class StreamDeckManager:
     """Manage a physical Stream Deck device.
@@ -295,7 +306,9 @@ class StreamDeckManager:
 
         try:
             self._session = aiohttp.ClientSession()
-            self._ws = await self._session.ws_connect(self._ws_url, timeout=aiohttp.ClientTimeout(total=10))
+            self._ws = await self._session.ws_connect(
+                self._ws_url, timeout=aiohttp.ClientTimeout(total=10)
+            )
 
             # Send init message
             init = {
@@ -370,7 +383,9 @@ class StreamDeckManager:
             key = DeckKeyState(
                 key_index=item["key"],
                 label=item["label"],
-                action=DeckAction[item["action"].upper()] if item["action"].upper() in DeckAction.__members__ else None,
+                action=DeckAction[item["action"].upper()]
+                if item["action"].upper() in DeckAction.__members__
+                else None,
                 param=item.get("param"),
                 color=self._key_color,
             )
@@ -429,17 +444,21 @@ class StreamDeckManager:
 
         async def _flash():
             for i in range(times):
-                await self._send({
-                    "event": "com.elgato.streamDeck.keyUp",
-                    "target": {"uuid": self._context, "index": key_index},
-                    "payload": {"color": self._key_color},
-                })
+                await self._send(
+                    {
+                        "event": "com.elgato.streamDeck.keyUp",
+                        "target": {"uuid": self._context, "index": key_index},
+                        "payload": {"color": self._key_color},
+                    }
+                )
                 await asyncio.sleep(interval_ms / 1000)
-                await self._send({
-                    "event": "com.elgato.streamDeck.keyDown",
-                    "target": {"uuid": self._context, "index": key_index},
-                    "payload": {"color": "black"},
-                })
+                await self._send(
+                    {
+                        "event": "com.elgato.streamDeck.keyDown",
+                        "target": {"uuid": self._context, "index": key_index},
+                        "payload": {"color": "black"},
+                    }
+                )
                 await asyncio.sleep(interval_ms / 1000)
 
         asyncio.ensure_future(_flash())
@@ -505,7 +524,11 @@ class StreamDeckManager:
                 connected=True,
             )
             self._context = data.get("context", "")
-            logger.info("Stream Deck appeared: %s (serial: %s)", self._device_state.device_type, self._device_state.serial)
+            logger.info(
+                "Stream Deck appeared: %s (serial: %s)",
+                self._device_state.device_type,
+                self._device_state.serial,
+            )
             return
 
         if event == "com.elgato.streamDeck.keyDown":
@@ -532,7 +555,11 @@ class StreamDeckManager:
                         logger.error("Key release callback error: %s", e)
 
     async def _send_key_image(
-        self, key_index: int, image: bytes, width: int, height: int,
+        self,
+        key_index: int,
+        image: bytes,
+        width: int,
+        height: int,
     ) -> None:
         """Send pixels decoded from a trusted asset, not a local path."""
         if not self._connected or not self._context:
@@ -540,15 +567,17 @@ class StreamDeckManager:
         try:
             import base64
 
-            await self._send({
-                "event": "com.elgato.streamDeck.setImage",
-                "target": {"uuid": self._context, "index": key_index},
-                "payload": {
-                    "image": base64.b64encode(image).decode("ascii"),
-                    "width": width,
-                    "height": height,
-                },
-            })
+            await self._send(
+                {
+                    "event": "com.elgato.streamDeck.setImage",
+                    "target": {"uuid": self._context, "index": key_index},
+                    "payload": {
+                        "image": base64.b64encode(image).decode("ascii"),
+                        "width": width,
+                        "height": height,
+                    },
+                }
+            )
         except Exception as e:
             logger.error("Failed to set key image for key %d: %s", key_index, e)
 

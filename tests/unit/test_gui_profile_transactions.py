@@ -1,4 +1,5 @@
 """Profile transaction and favorite regressions. Requires no Qt or live profile."""
+
 import json
 import multiprocessing
 from pathlib import Path
@@ -14,9 +15,11 @@ from lindoma.voices.registry import VoiceRegistry
 def process_write(path, key, ready, start):
     ready.put(True)
     start.wait(10)
+
     def write(state):
         time.sleep(0.06)
         state[key] = True
+
     update_settings(path, write)
 
 
@@ -31,8 +34,10 @@ class ProfileTransactions(unittest.TestCase):
         self.path.write_text('{"existing": 1}')
         ctx = multiprocessing.get_context("spawn")
         ready, start = ctx.Queue(), ctx.Event()
-        ps = [ctx.Process(target=process_write, args=(self.path, key, ready, start))
-              for key in ("appearance", "filters")]
+        ps = [
+            ctx.Process(target=process_write, args=(self.path, key, ready, start))
+            for key in ("appearance", "filters")
+        ]
         for proc in ps:
             proc.start()
         try:
@@ -48,18 +53,19 @@ class ProfileTransactions(unittest.TestCase):
                     proc.terminate()
                     proc.join(5)
             ready.close()
-        self.assertEqual(json.loads(self.path.read_text()),
-                         {"existing": 1, "appearance": True, "filters": True})
+        self.assertEqual(
+            json.loads(self.path.read_text()), {"existing": 1, "appearance": True, "filters": True}
+        )
 
     def test_invalid_refused_before_mutation(self):
-        for raw in (b'{', b'[]', b'\xff'):
+        for raw in (b"{", b"[]", b"\xff"):
             self.path.write_bytes(raw)
             with self.assertRaises(SettingsFormatError):
                 update_settings(self.path, lambda _: self.fail("unexpected edit"))
             self.assertEqual(self.path.read_bytes(), raw)
 
     def test_readonly_and_unreadable_preserve_profile(self):
-        self.path.write_bytes(b'{}')
+        self.path.write_bytes(b"{}")
         self.path.chmod(0o400)
         try:
             with self.assertRaises(PermissionError):
@@ -69,7 +75,7 @@ class ProfileTransactions(unittest.TestCase):
         with patch.object(Path, "open", side_effect=PermissionError):
             with self.assertRaises(PermissionError):
                 update_settings(self.path, lambda state: state.clear())
-        self.assertEqual(self.path.read_bytes(), b'{}')
+        self.assertEqual(self.path.read_bytes(), b"{}")
 
     def test_two_registries_merge_and_failed_commit_does_not_change_memory(self):
         a, b = VoiceRegistry(self.root), VoiceRegistry(self.root)
@@ -78,8 +84,11 @@ class ProfileTransactions(unittest.TestCase):
         a.set_rating("one", 4)
         self.assertTrue(a.is_favorite("two"))
         with patch("lindoma.core.settings_store.os.replace", side_effect=PermissionError):
-            for call in (lambda: a.unfavorite_voice("one"), lambda: a.set_rating("one", 2),
-                         lambda: a.favorite_voice("three")):
+            for call in (
+                lambda: a.unfavorite_voice("one"),
+                lambda: a.set_rating("one", 2),
+                lambda: a.favorite_voice("three"),
+            ):
                 with self.assertRaises(PermissionError):
                     call()
         for reg in (a, VoiceRegistry(self.root)):

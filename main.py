@@ -22,7 +22,7 @@ def main():
     from lindoma.voices.registry import VoiceRegistry
 
     class MockEngine:
-        preview = lambda self, vid, text: type('R', (), {'voice_id': vid, 'audio_data': b''})()
+        preview = lambda self, vid, text: type("R", (), {"voice_id": vid, "audio_data": b""})()
 
     class TestRegistry(VoiceRegistry):
         def __init__(self):
@@ -34,7 +34,9 @@ def main():
             test_voices = [
                 Voice("Елена", VoiceSource.EDGE, VoiceQuality.HIGH, "ru", "ru-RU-ElenaNeural"),
                 Voice("Дмитрий", VoiceSource.EDGE, VoiceQuality.HIGH, "ru", "ru-RU-DmitryNeural"),
-                Voice("Samantha", VoiceSource.EDGE, VoiceQuality.HIGH, "en", "en-US-SamanthaNeural"),
+                Voice(
+                    "Samantha", VoiceSource.EDGE, VoiceQuality.HIGH, "en", "en-US-SamanthaNeural"
+                ),
                 Voice("Guy", VoiceSource.EDGE, VoiceQuality.HIGH, "en", "en-US-GuyNeural"),
                 Voice("test-rus", VoiceSource.PIKER, VoiceQuality.MEDIUM, "ru"),
                 Voice("test-en", VoiceSource.PIKER, VoiceQuality.MEDIUM, "en"),
@@ -88,6 +90,7 @@ def main():
 
     # Main window
     from lindoma.ui.main_window import MainWindow
+
     window = MainWindow(registry)
     window.show()
 

@@ -50,8 +50,7 @@ def describe_wav(wav_bytes: bytes) -> str:
     with wave.open(io.BytesIO(wav_bytes)) as w:
         dur = w.getnframes() / w.getframerate()
         return (
-            f"{dur:.2f}s, {w.getframerate()} Hz, {w.getnchannels()} ch, "
-            f"{w.getsampwidth() * 8} bit"
+            f"{dur:.2f}s, {w.getframerate()} Hz, {w.getnchannels()} ch, {w.getsampwidth() * 8} bit"
         )
 
 
@@ -70,7 +69,8 @@ def pick_piper_fallback_voice() -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Edge TTS vertical slice")
     parser.add_argument(
-        "--voice", default=None,
+        "--voice",
+        default=None,
         help="Edge voice ShortName (default: first Russian voice)",
     )
     parser.add_argument("--text", default=TEST_TEXT)

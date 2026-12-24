@@ -79,9 +79,7 @@ def test_merge_creates_missing_keys(mod):
 def test_merge_preserves_comments_and_other_keys(mod):
     cid_key = mod.vt_key("CLIENT_ID")
     existing = "# comment\nOTHER=keepme\n"
-    text, _, _ = mod.merge_env_text(
-        existing, {cid_key: "cid"}, confirm=lambda k, o: True
-    )
+    text, _, _ = mod.merge_env_text(existing, {cid_key: "cid"}, confirm=lambda k, o: True)
     assert "# comment" in text
     assert "OTHER=keepme" in text
     assert f"{cid_key}=cid" in text
@@ -103,9 +101,7 @@ def test_merge_replaces_when_confirm_true(mod):
     key = mod.vt_key("TOKEN")
     new_val = "fresh" + "_value"
     existing = f"{key}=old_value\n"
-    text, replaced, kept = mod.merge_env_text(
-        existing, {key: new_val}, confirm=lambda k, o: True
-    )
+    text, replaced, kept = mod.merge_env_text(existing, {key: new_val}, confirm=lambda k, o: True)
     assert f"{key}={new_val}" in text
     assert replaced == [key]
     assert kept == []

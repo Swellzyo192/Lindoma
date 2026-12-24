@@ -1,4 +1,5 @@
 """One application-wide audition channel, independent of regenerated voice cards."""
+
 from __future__ import annotations
 
 from threading import Event
@@ -83,8 +84,14 @@ class PreviewController(QObject):
         self._playback.set()
         try:
             if not cancel.is_set():
-                runtime.play_wav(audio, volume=1.0, device=index, cancel=cancel,
-                                 strict_device=bool(desired), live_volume=lambda: self._gain)
+                runtime.play_wav(
+                    audio,
+                    volume=1.0,
+                    device=index,
+                    cancel=cancel,
+                    strict_device=bool(desired),
+                    live_volume=lambda: self._gain,
+                )
         finally:
             self._playback.clear()
 

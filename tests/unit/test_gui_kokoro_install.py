@@ -1,4 +1,5 @@
 """Offline regression fixtures: no native inference, speakers or remote assets."""
+
 import io
 import tempfile
 import threading
@@ -22,13 +23,13 @@ class InstallTests(unittest.TestCase):
         deadline = time.monotonic() + 3
         while not done() and time.monotonic() < deadline:
             self.app.processEvents()
-            time.sleep(.005)
+            time.sleep(0.005)
         self.assertTrue(done())
 
     def test_explicit_download_progress_cancellation_and_no_hidden_fetch(self):
         with tempfile.TemporaryDirectory() as root:
             engine = k.KokoroEngine(root)
-            with patch.object(k, 'stream_artifact', side_effect=AssertionError):
+            with patch.object(k, "stream_artifact", side_effect=AssertionError):
                 with self.assertRaises(k.KokoroModelNotReady):
                     engine.ensure_voice("af_heart")
                 with self.assertRaises(k.KokoroModelNotReady):
@@ -37,7 +38,7 @@ class InstallTests(unittest.TestCase):
             with zipfile.ZipFile(buf, "w") as archive:
                 for voice in k.KOKORO_VOICE_IDS:
                     archive.writestr(voice + ".npy", "fixture")
-            assets = {k.MODEL_URL: b'model', k.VOICES_URL: buf.getvalue()}
+            assets = {k.MODEL_URL: b"model", k.VOICES_URL: buf.getvalue()}
             stop = threading.Event()
             events = []
 
@@ -52,38 +53,51 @@ class InstallTests(unittest.TestCase):
                 if stop.is_set():
                     raise InterruptedError
 
-            with patch.object(k, 'MODEL_BYTES', len(assets[k.MODEL_URL])), patch.object(
-                    k, 'VOICES_BYTES', len(assets[k.VOICES_URL])), patch.object(k, 'stream_artifact', transfer):
+            with (
+                patch.object(k, "MODEL_BYTES", len(assets[k.MODEL_URL])),
+                patch.object(k, "VOICES_BYTES", len(assets[k.VOICES_URL])),
+                patch.object(k, "stream_artifact", transfer),
+            ):
                 with self.assertRaises(InterruptedError):
                     engine.ensure_model(on_progress=lambda *_: stop.set(), check_cancelled=check)
                 self.assertEqual(list(Path(root).iterdir()), [])
                 stop.clear()
-                engine.ensure_model(on_progress=lambda p, d, t: events.append(p), check_cancelled=check)
+                engine.ensure_model(
+                    on_progress=lambda p, d, t: events.append(p), check_cancelled=check
+                )
                 self.assertTrue(0 < events[0] < events[1] == 100)
                 self.assertTrue(engine.is_ready())
 
     def test_gui_decline_single_job_cancel_then_install_all(self):
-        with tempfile.TemporaryDirectory() as root, patch.object(vc, '_kokoro_pack_key',
-                return_value=(Path(root), vc._KOKORO_PACK)), patch.object(
-                    vc.voice_downloader, 'ensure_voice_index_copy'):
-            ids = ['af_heart', 'af_bella']
-            voices = [vc.CatalogVoice(v, v, 'kokoro', 'en', 'female', 'high') for v in ids]
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(vc, "_kokoro_pack_key", return_value=(Path(root), vc._KOKORO_PACK)),
+            patch.object(vc.voice_downloader, "ensure_voice_index_copy"),
+        ):
+            ids = ["af_heart", "af_bella"]
+            voices = [vc.CatalogVoice(v, v, "kokoro", "en", "female", "high") for v in ids]
             win = vc.VoiceCatalogWindow(entries=voices)
             a, b = win.cards()
             self.assertFalse(a._preview_btn.isEnabled())
             self.assertTrue(a._select_btn.isHidden())
-            with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.No) as confirm:
+            with patch.object(
+                QMessageBox, "question", return_value=QMessageBox.StandardButton.No
+            ) as confirm:
                 a._download_btn.click()
-                self.assertIn('353 746 785', confirm.call_args.args[2])
+                self.assertIn("353 746 785", confirm.call_args.args[2])
                 self.assertIsNone(win._downloads.snapshot(a._download_key()))
             go = threading.Event()
+
             def install(_self, *, on_progress, check_cancelled):
                 on_progress(10, 34, 337)
-                while not go.wait(.01):
+                while not go.wait(0.01):
                     check_cancelled()
                 check_cancelled()
-            with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes), patch.object(
-                    k.KokoroEngine, 'ensure_model', install):
+
+            with (
+                patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+                patch.object(k.KokoroEngine, "ensure_model", install),
+            ):
                 try:
                     a._download_btn.click()
                     self.spin(lambda: b._progress.value() == 10)
@@ -116,8 +130,11 @@ class InstallTests(unittest.TestCase):
             release.wait(2)
             return {"p"}
 
-        with patch.object(vc, "build_catalog_entries", return_value=[voice]), patch.object(
-                vc, "_installed_entries", verify), patch.object(vc.voice_downloader, "ensure_voice_index_copy"):
+        with (
+            patch.object(vc, "build_catalog_entries", return_value=[voice]),
+            patch.object(vc, "_installed_entries", verify),
+            patch.object(vc.voice_downloader, "ensure_voice_index_copy"),
+        ):
             win = vc.VoiceCatalogWindow()
             try:
                 self.assertTrue(started.wait(1))
@@ -133,12 +150,17 @@ class InstallTests(unittest.TestCase):
     def test_shutdown_drains_without_blocking_qt(self):
         manager = vc._CatalogDownloads(self.app)
         started, release = threading.Event(), threading.Event()
+
         def install(_, *, check_cancelled, **kwargs):
             started.set()
             release.wait(2)
             check_cancelled()
-        with patch.object(self.app, "_lindoma_catalog_downloads", manager, create=True), patch.object(
-                k.KokoroEngine, 'ensure_model', install), tempfile.TemporaryDirectory() as root:
+
+        with (
+            patch.object(self.app, "_lindoma_catalog_downloads", manager, create=True),
+            patch.object(k.KokoroEngine, "ensure_model", install),
+            tempfile.TemporaryDirectory() as root,
+        ):
             try:
                 manager.start((Path(root), vc._KOKORO_PACK), None)
                 self.assertTrue(started.wait(1))

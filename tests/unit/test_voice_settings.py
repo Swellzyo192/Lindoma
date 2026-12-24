@@ -148,9 +148,7 @@ class TestMergeWithExistingSettings:
 
     def test_non_dict_entries_skipped_on_load(self, settings_file):
         settings_file.write_text(
-            json.dumps(
-                {"voice_settings": {"good": {"volume": 0.5, "speed": 1.0}, "bad": 42}}
-            ),
+            json.dumps({"voice_settings": {"good": {"volume": 0.5, "speed": 1.0}, "bad": 42}}),
             encoding="utf-8",
         )
         loaded = load_voice_settings(settings_file)
@@ -170,12 +168,8 @@ class TestMergeWithExistingSettings:
 class TestRoundTrip:
     def test_save_load_get_consistent(self, settings_file):
         save_voice_tuning("voice-x", 0.33, 1.77, settings_file)
-        assert get_voice_tuning("voice-x", settings_file) == VoiceTuning(
-            volume=0.33, speed=1.77
-        )
-        assert load_voice_settings(settings_file)["voice-x"] == VoiceTuning(
-            volume=0.33, speed=1.77
-        )
+        assert get_voice_tuning("voice-x", settings_file) == VoiceTuning(volume=0.33, speed=1.77)
+        assert load_voice_settings(settings_file)["voice-x"] == VoiceTuning(volume=0.33, speed=1.77)
 
     def test_written_json_shape(self, settings_file):
         save_voice_tuning("voice-x", 0.5, 1.5, settings_file)

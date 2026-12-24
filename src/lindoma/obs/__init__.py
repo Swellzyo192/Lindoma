@@ -239,6 +239,7 @@ setInterval(update, REFRESH_MS);
 
 # ─── OBS WebSocket Client ─────────────────────────────────────
 
+
 def _loopback_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     """Return a literal loopback address, without resolving any network name."""
     if not isinstance(host, str):
@@ -315,7 +316,9 @@ class OBSConnection:
     async def connect(self) -> bool:
         """Open legacy local control only; never send credentials."""
         if self.password:
-            logger.warning("Authenticated OBS control is unsupported; keep OBS authentication enabled")
+            logger.warning(
+                "Authenticated OBS control is unsupported; keep OBS authentication enabled"
+            )
             return False
         address = _loopback_address(self.host)
         if address is None or type(self.port) is not int or not 1 <= self.port <= 65535:
@@ -433,7 +436,9 @@ class OBSConnection:
 
     async def subscribe_all_events(self) -> bool:
         all_events = [e.value for e in OBSEvent]
-        result = await self._send_request("SubscribeToOBSEvents", {"eventSubscriptions": all_events})
+        result = await self._send_request(
+            "SubscribeToOBSEvents", {"eventSubscriptions": all_events}
+        )
         if result is not None:
             self._subscribed_events = set(all_events)
         return result is not None
@@ -554,11 +559,13 @@ class OBSConnection:
             for item in items:
                 source = item.get("sceneItemSource", {})
                 if source.get("inputKind") == "media_input":
-                    media_sources.append({
-                        "scene": scene.get("name"),
-                        "source": source.get("sourceName"),
-                        "item_id": item.get("sceneItemId"),
-                    })
+                    media_sources.append(
+                        {
+                            "scene": scene.get("name"),
+                            "source": source.get("sourceName"),
+                            "item_id": item.get("sceneItemId"),
+                        }
+                    )
         return media_sources
 
     async def media_play(self, source_name: str) -> bool:
@@ -585,34 +592,46 @@ class OBSConnection:
 
     async def set_media_volume(self, source_name: str, volume: float) -> bool:
         """Set media source volume (0.0-1.0, <0.01 means mute)."""
-        return await self.send_request(
-            "SetInputVolume",
-            {"inputName": source_name, "inputMuted": volume < 0.01},
-        ) is not None
+        return (
+            await self.send_request(
+                "SetInputVolume",
+                {"inputName": source_name, "inputMuted": volume < 0.01},
+            )
+            is not None
+        )
 
     async def set_media_volume_db(self, source_name: str, volume_db: float) -> bool:
         """Set media source volume in dB."""
-        return await self.send_request(
-            "SetInputVolumeDb",
-            {"inputName": source_name, "inputVolumeDb": volume_db},
-        ) is not None
+        return (
+            await self.send_request(
+                "SetInputVolumeDb",
+                {"inputName": source_name, "inputVolumeDb": volume_db},
+            )
+            is not None
+        )
 
     async def set_media_volume_pct(self, source_name: str, volume_pct: float) -> bool:
         """Set media source volume as percentage."""
-        return await self.send_request(
-            "SetInputVolumePercent",
-            {"inputName": source_name, "inputVolumePercent": volume_pct},
-        ) is not None
+        return (
+            await self.send_request(
+                "SetInputVolumePercent",
+                {"inputName": source_name, "inputVolumePercent": volume_pct},
+            )
+            is not None
+        )
 
     async def toggle_media_mute(self, source_name: str) -> bool:
         """Toggle mute on a media source."""
         result = await self.send_request("GetInputPropertiesList", {"inputName": source_name})
         props = result.get("properties", {}) if result else {}
         is_muted = props.get("mute", False)
-        return await self.send_request(
-            "SetInputMute",
-            {"inputName": source_name, "inputMuted": not is_muted},
-        ) is not None
+        return (
+            await self.send_request(
+                "SetInputMute",
+                {"inputName": source_name, "inputMuted": not is_muted},
+            )
+            is not None
+        )
 
     # ─── Hotkey triggering ────────────────────────────────────
 
@@ -628,10 +647,13 @@ class OBSConnection:
             if hk.get("hotkeyName") == hotkey_name:
                 seq = hk.get("keySequence", {}).get("keydowns", [])
                 if seq:
-                    return await self.send_request(
-                        "TriggerHotkeyBySequence",
-                        {"keySequence": {"keydowns": seq}},
-                    ) is not None
+                    return (
+                        await self.send_request(
+                            "TriggerHotkeyBySequence",
+                            {"keySequence": {"keydowns": seq}},
+                        )
+                        is not None
+                    )
         return False
 
     async def get_all_hotkeys(self) -> list[dict]:
@@ -714,8 +736,12 @@ class OBSConnection:
     # ─── Browser source management ────────────────────────────
 
     async def create_browser_source(
-        self, scene_name: str, source_name: str, url: str,
-        width: int = 420, height: int = 600,
+        self,
+        scene_name: str,
+        source_name: str,
+        url: str,
+        width: int = 420,
+        height: int = 600,
     ) -> bool:
         """Create a browser source in a scene."""
         items = await self.get_scene_items(scene_name)
@@ -724,28 +750,40 @@ class OBSConnection:
             for item in (items or [])
         ):
             return False
-        result = await self.send_request("CreateSceneSource", {
-            "sceneName": scene_name,
-            "sourceName": source_name,
-            "sourceSettings": {
-                "url": url, "width": width, "height": height, "render": True,
-            }
-        })
-        return result is not None
-
-    async def update_browser_source(
-        self, scene_name: str, source_name: str, url: str,
-    ) -> bool:
-        """Update browser source URL."""
-        return await self.send_request(
-            "SetSceneSourceSettings",
+        result = await self.send_request(
+            "CreateSceneSource",
             {
                 "sceneName": scene_name,
                 "sourceName": source_name,
-                "sourceSettings": {"url": url, "render": True},
-                "_force": True,
+                "sourceSettings": {
+                    "url": url,
+                    "width": width,
+                    "height": height,
+                    "render": True,
+                },
             },
-        ) is not None
+        )
+        return result is not None
+
+    async def update_browser_source(
+        self,
+        scene_name: str,
+        source_name: str,
+        url: str,
+    ) -> bool:
+        """Update browser source URL."""
+        return (
+            await self.send_request(
+                "SetSceneSourceSettings",
+                {
+                    "sceneName": scene_name,
+                    "sourceName": source_name,
+                    "sourceSettings": {"url": url, "render": True},
+                    "_force": True,
+                },
+            )
+            is not None
+        )
 
     # ─── Source visibility ────────────────────────────────────
 
@@ -809,8 +847,10 @@ class OBSConnection:
 
 # ─── OBS Event types ──────────────────────────────────────────
 
+
 class OBSEvent(str, Enum):
     """OBS WebSocket event types."""
+
     CURRENT_SCENE_CHANGED = "CurrentProgramSceneChanged"
     SCENE_LIST_CHANGED = "SceneListChanged"
     SCENE_ITEM_ACTIVE = "SceneItemActiveChanged"
@@ -837,6 +877,7 @@ class OBSEvent(str, Enum):
 
 class TriggerAction(str, Enum):
     """Actions a trigger can fire."""
+
     SPEAK = "speak"
     SPEAK_TEXT = "speak_text"
     SWITCH_SCENE = "switch_scene"
@@ -850,6 +891,7 @@ class TriggerAction(str, Enum):
 @dataclass
 class OBSAction:
     """A trigger action with parameters."""
+
     action: TriggerAction
     params: dict = field(default_factory=dict)
 
@@ -874,6 +916,7 @@ class OBSAction:
 @dataclass
 class OBSTrigger:
     """A trigger that fires on OBS events."""
+
     id: str
     name: str
     event: OBSEvent
@@ -893,6 +936,7 @@ class OBSTrigger:
 
 
 # ─── Trigger Engine ────────────────────────────────────────────
+
 
 class OBSTriggerEngine:
     """Event-driven trigger engine for OBS events → Lindoma actions."""
@@ -998,7 +1042,13 @@ class OBSTriggerEngine:
             scene = params.get("scene")
             if scene:
                 result = await self.obs.switch_scene(scene)
-                logger.info("[trigger:%s] switch_scene: %s→%s %s", trigger.name, self.obs.current_scene, scene, "OK" if result else "FAIL")
+                logger.info(
+                    "[trigger:%s] switch_scene: %s→%s %s",
+                    trigger.name,
+                    self.obs.current_scene,
+                    scene,
+                    "OK" if result else "FAIL",
+                )
         elif action.action == TriggerAction.TOGGLE_MEDIA:
             media = params.get("media_name", "")
             if media:
@@ -1028,54 +1078,83 @@ class OBSTriggerEngine:
 
 # ─── Default triggers ──────────────────────────────────────────
 
+
 def create_default_triggers(obs: OBSConnection, settings: dict = None) -> OBSTriggerEngine:
     """Create sensible default triggers."""
     engine = OBSTriggerEngine(obs, settings)
 
-    engine.add_trigger(OBSTrigger(
-        id="stream_start_greeting",
-        name="Stream Start Greeting",
-        event=OBSEvent.STREAM_START,
-        actions=[OBSAction(TriggerAction.SPEAK_TEXT, {
-            "text": "Привет всем! Стрим начался!",
-            "voice": "ru-RU-DmitryNeural",
-            "volume": 1.0,
-        })],
-        cooldown=30.0,
-    ))
+    engine.add_trigger(
+        OBSTrigger(
+            id="stream_start_greeting",
+            name="Stream Start Greeting",
+            event=OBSEvent.STREAM_START,
+            actions=[
+                OBSAction(
+                    TriggerAction.SPEAK_TEXT,
+                    {
+                        "text": "Привет всем! Стрим начался!",
+                        "voice": "ru-RU-DmitryNeural",
+                        "volume": 1.0,
+                    },
+                )
+            ],
+            cooldown=30.0,
+        )
+    )
 
-    engine.add_trigger(OBSTrigger(
-        id="stream_stop_farewell",
-        name="Stream Stop Farewell",
-        event=OBSEvent.STREAM_STOP,
-        actions=[OBSAction(TriggerAction.SPEAK_TEXT, {
-            "text": "Стрим завершён. Спасибо за просмотр!",
-            "voice": "ru-RU-DmitryNeural",
-            "volume": 1.0,
-        })],
-        cooldown=60.0,
-    ))
+    engine.add_trigger(
+        OBSTrigger(
+            id="stream_stop_farewell",
+            name="Stream Stop Farewell",
+            event=OBSEvent.STREAM_STOP,
+            actions=[
+                OBSAction(
+                    TriggerAction.SPEAK_TEXT,
+                    {
+                        "text": "Стрим завершён. Спасибо за просмотр!",
+                        "voice": "ru-RU-DmitryNeural",
+                        "volume": 1.0,
+                    },
+                )
+            ],
+            cooldown=60.0,
+        )
+    )
 
-    engine.add_trigger(OBSTrigger(
-        id="scene_change_announce",
-        name="Scene Change Announcement",
-        event=OBSEvent.CURRENT_SCENE_CHANGED,
-        actions=[OBSAction(TriggerAction.SPEAK_TEXT, {
-            "text": "Сцена изменена на: {scene_name}",
-            "voice": "ru-RU-DmitryNeural",
-            "volume": 0.7,
-        })],
-    ))
+    engine.add_trigger(
+        OBSTrigger(
+            id="scene_change_announce",
+            name="Scene Change Announcement",
+            event=OBSEvent.CURRENT_SCENE_CHANGED,
+            actions=[
+                OBSAction(
+                    TriggerAction.SPEAK_TEXT,
+                    {
+                        "text": "Сцена изменена на: {scene_name}",
+                        "voice": "ru-RU-DmitryNeural",
+                        "volume": 0.7,
+                    },
+                )
+            ],
+        )
+    )
 
-    engine.add_trigger(OBSTrigger(
-        id="recording_start_notify",
-        name="Recording Start Notification",
-        event=OBSEvent.RECORDING_START,
-        actions=[OBSAction(TriggerAction.SPEAK_TEXT, {
-            "text": "Запись началась",
-            "voice": "ru-RU-DmitryNeural",
-            "volume": 0.5,
-        })],
-    ))
+    engine.add_trigger(
+        OBSTrigger(
+            id="recording_start_notify",
+            name="Recording Start Notification",
+            event=OBSEvent.RECORDING_START,
+            actions=[
+                OBSAction(
+                    TriggerAction.SPEAK_TEXT,
+                    {
+                        "text": "Запись началась",
+                        "voice": "ru-RU-DmitryNeural",
+                        "volume": 0.5,
+                    },
+                )
+            ],
+        )
+    )
 
     return engine

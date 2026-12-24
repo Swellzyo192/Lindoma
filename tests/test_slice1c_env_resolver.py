@@ -1,4 +1,5 @@
 """Slice 1C regression: Twitch .env resolver (core/env.resolve_twitch_env)."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,7 +17,9 @@ def _file_env(monkeypatch):
     """These tests cover the plaintext .env contract; Windows vault is separate."""
     if os.name == "nt":
         from lindoma.core import twitch_credentials as cs
+
         monkeypatch.setattr(cs, "using_windows", lambda: False)
+
 
 K1 = "LINDOMA_TWITCH_CLIENT_ID"
 K2 = "LINDOMA_TWITCH_TOKEN"
@@ -30,6 +33,7 @@ def env(tmp_path, monkeypatch):
     repo.mkdir()
     monkeypatch.setattr(Path, "home", lambda: home)
     import lindoma.core.env as ce
+
     monkeypatch.setattr(ce, "_repo_root", lambda: repo)
     return home, repo
 

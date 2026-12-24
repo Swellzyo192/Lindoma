@@ -1,4 +1,5 @@
 """Regression tests for the intended direct-loopback HTTP behavior."""
+
 import asyncio
 
 import pytest
@@ -15,12 +16,15 @@ from lindoma.core.server import (
 )
 
 
-@pytest.mark.parametrize(("authority", "expected"), [
-    ("localhost:8080", ("localhost", 8080)),
-    ("[::1]:8080", ("::1", 8080)),
-    ("localhost", ("localhost", None)),
-    ("localhost:abc", ("", None)),
-])
+@pytest.mark.parametrize(
+    ("authority", "expected"),
+    [
+        ("localhost:8080", ("localhost", 8080)),
+        ("[::1]:8080", ("::1", 8080)),
+        ("localhost", ("localhost", None)),
+        ("localhost:abc", ("", None)),
+    ],
+)
 def test_split_host_port(authority, expected):
     assert _split_host_port(authority) == expected
 
@@ -62,7 +66,9 @@ def test_normal_local_health_and_private_headers(client):
 
 def test_nonloopback_peer_is_refused(api_server):
     # A transport-level peer fixture, not a network request.
-    with TestClient(api_server.app, base_url="http://127.0.0.1:8080", client=("192.168.1.2", 50000)) as c:
+    with TestClient(
+        api_server.app, base_url="http://127.0.0.1:8080", client=("192.168.1.2", 50000)
+    ) as c:
         assert c.get("/api/health").status_code == 403
 
 
@@ -72,8 +78,11 @@ def test_local_peer_with_proxy_headers_is_refused(client):
 
 
 def test_same_origin_local_json_is_accepted(client):
-    response = client.post("/api/speak", json={"text": "evening", "voice": "voice"},
-                           headers={"Origin": "http://127.0.0.1:8080"})
+    response = client.post(
+        "/api/speak",
+        json={"text": "evening", "voice": "voice"},
+        headers={"Origin": "http://127.0.0.1:8080"},
+    )
     assert response.status_code == 200
 
 
@@ -98,8 +107,11 @@ def test_ordinary_over_limit_json_never_enters_queue(client, monkeypatch):
 def test_queue_metadata_only_and_expiry(client, monkeypatch):
     now = [0.0]
     monkeypatch.setattr(server.time, "monotonic", lambda: now[0])
-    assert client.post("/api/speak", json={"text": "ordinary note", "voice": "voice"}).status_code == 200
-    first, = client.get("/api/queue").json()
+    assert (
+        client.post("/api/speak", json={"text": "ordinary note", "voice": "voice"}).status_code
+        == 200
+    )
+    (first,) = client.get("/api/queue").json()
     assert first["text_length"] == len("ordinary note")
     assert "text" not in first
     now[0] = server._QUEUE_SECONDS + 1
@@ -109,6 +121,7 @@ def test_queue_metadata_only_and_expiry(client, monkeypatch):
 def test_key_image_is_unavailable_without_calling_the_device(client, api_server, monkeypatch):
     def unexpected(*args):
         pytest.fail("HTTP should not reach the image setter")
+
     monkeypatch.setattr(api_server.deck, "set_key_image", unexpected)
     assert client.post("/deck/key-image", json={}).status_code == 501
 

@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
-    QPushButton, QLabel, QSlider, QSizePolicy,
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QLabel,
+    QSlider,
+    QSizePolicy,
     QWidget as QtWidget,
 )
 from PyQt6.QtCore import Qt, QSize, QTimer
@@ -16,6 +23,7 @@ from lindoma.ui.style_state import set_style_state
 # ============================================
 # Queue Item Card
 # ============================================
+
 
 class QueueCard(QtWidget):
     """A single queue item card with platform badge and status."""
@@ -58,11 +66,20 @@ class QueueCard(QtWidget):
         # Up to three lines on narrow panels; full literal message via tooltip.
         line = self._body.fontMetrics().lineSpacing()
         height = self._body.heightForWidth(max(60, available - 28))
-        return max(56, self._status_icon.sizeHint().height() + 11 + min(line * 3, max(line, height)))
+        return max(
+            56, self._status_icon.sizeHint().height() + 11 + min(line * 3, max(line, height))
+        )
 
     def _apply_style(self):
-        role = ("Подписчик" if self._msg.is_subscriber else "VIP" if self._msg.is_vip
-                else "Модератор" if self._msg.is_mod else "")
+        role = (
+            "Подписчик"
+            if self._msg.is_subscriber
+            else "VIP"
+            if self._msg.is_vip
+            else "Модератор"
+            if self._msg.is_mod
+            else ""
+        )
         self._status_icon.setText("Озвучивается" if self._is_current else role)
         set_style_state(self._status_icon, "role", "success" if self._is_current else "muted")
         set_style_state(self, "active", self._is_current)
@@ -75,6 +92,7 @@ class QueueCard(QtWidget):
 # ============================================
 # QueuePanel Widget
 # ============================================
+
 
 class QueuePanel(QWidget):
     """Message queue display with playback controls."""
@@ -108,7 +126,7 @@ class QueuePanel(QWidget):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
-        
+
         self.status_label = plain(QLabel("Очередь пуста"))
         self.status_label.setProperty("role", "muted")
         header.addWidget(self.status_label)
@@ -128,21 +146,23 @@ class QueuePanel(QWidget):
         controls = QHBoxLayout()
         controls.setSpacing(8)
         controls.setContentsMargins(0, 8, 0, 0)
-        
+
         self.pause_btn = QPushButton("Пауза")
         self.pause_btn.setObjectName("control-btn")
         self.pause_btn.clicked.connect(self._toggle_pause)
-        
+
         self.skip_btn = QPushButton("Пропустить")
         self.skip_btn.setObjectName("control-btn")
         self.skip_btn.clicked.connect(self._skip_message)
-        
+
         self.clear_btn = QPushButton("Очистить")
         self.clear_btn.setObjectName("control-btn")
         self.clear_btn.clicked.connect(self._clear_queue)
-        
+
         self.pause_btn.setToolTip("Приостановить очередь после текущей реплики")
-        self.skip_btn.setToolTip("Убрать следующее ожидающее сообщение; текущая реплика не прерывается")
+        self.skip_btn.setToolTip(
+            "Убрать следующее ожидающее сообщение; текущая реплика не прерывается"
+        )
         self.clear_btn.setToolTip("Убрать все ожидающие сообщения; текущая реплика не прерывается")
         controls.addWidget(self.pause_btn)
         controls.addWidget(self.skip_btn)
@@ -153,16 +173,16 @@ class QueuePanel(QWidget):
         vol_layout = QHBoxLayout()
         vol_layout.setSpacing(10)
         vol_layout.setContentsMargins(0, 12, 0, 0)
-        
+
         vol_label = QLabel("Громкость:")
         vol_label.setProperty("role", "muted")
-        
+
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
         self.volume_slider.setObjectName("volume-slider")
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(100)
         self.volume_slider.valueChanged.connect(self._set_volume)
-        
+
         self.volume_slider.setAccessibleName("Общая громкость")
         vol_label.setBuddy(self.volume_slider)
         self._volume_value = QLabel("100%")
@@ -232,8 +252,11 @@ class QueuePanel(QWidget):
         self._update_controls()
 
     def _waiting(self):
-        return [m for m in self._messages if not self._inflight_id
-                or getattr(m, "message_id", None) != self._inflight_id]
+        return [
+            m
+            for m in self._messages
+            if not self._inflight_id or getattr(m, "message_id", None) != self._inflight_id
+        ]
 
     def _update_controls(self):
         running = bool(getattr(self._controller, "running", True))
@@ -279,20 +302,34 @@ class QueuePanel(QWidget):
         active_id = getattr(self._controller, "active_message_id", None)
         inflight = getattr(self._controller, "inflight_message", None)
         self._inflight_id = getattr(inflight, "message_id", None) or active_id
-        if inflight is not None and self._inflight_id and not any(
-                getattr(m, "message_id", None) == self._inflight_id for m in pending):
+        if (
+            inflight is not None
+            and self._inflight_id
+            and not any(getattr(m, "message_id", None) == self._inflight_id for m in pending)
+        ):
             pending.insert(0, inflight)
         volume = getattr(self._controller, "volume", self._volume)
         if isinstance(volume, (float, int)):
             self.reflect_master_volume(round(volume * 100))
-        sig = ([(getattr(m, "message_id", ""), m.user, m.message) for m in pending],
-               paused, active_id, self._inflight_id, bool(getattr(self._controller, "running", True)))
+        sig = (
+            [(getattr(m, "message_id", ""), m.user, m.message) for m in pending],
+            paused,
+            active_id,
+            self._inflight_id,
+            bool(getattr(self._controller, "running", True)),
+        )
         if sig == self._controller_sig:
             return
         self._controller_sig = sig
         self._messages = pending
-        self._current_index = next((i for i, msg in enumerate(pending)
-                                    if active_id and getattr(msg, 'message_id', None) == active_id), -1)
+        self._current_index = next(
+            (
+                i
+                for i, msg in enumerate(pending)
+                if active_id and getattr(msg, "message_id", None) == active_id
+            ),
+            -1,
+        )
         self._is_playing = paused
         self.pause_btn.setText("Продолжить" if paused else "Пауза")
         self._render_queue()
@@ -353,7 +390,9 @@ class QueuePanel(QWidget):
     def _update_status(self):
         self._update_controls()
         if not self._messages:
-            self.status_label.setText("Очередь пуста · Пауза" if self._is_playing else "Очередь пуста")
+            self.status_label.setText(
+                "Очередь пуста · Пауза" if self._is_playing else "Очередь пуста"
+            )
         elif self._current_index >= 0:
             rest = " · Пауза после реплики" if self._is_playing else ""
             self.status_label.setText(f"Играет · ожидают: {len(self._waiting())}{rest}")

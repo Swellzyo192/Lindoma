@@ -9,27 +9,71 @@ import os
 import tempfile
 from pathlib import Path
 
-_EVENTS = frozenset({
-    "session_started", "session_stopped", "chat_message_received", "chat_idle",
-    "message_dropped", "synthesis_started", "synthesis_completed", "synthesis_failed",
-    "playback_started", "playback_completed", "playback_failed", "reconnect_attempt",
-    "voice_download_started", "voice_download_completed", "voice_download_failed",
-    "system_health",
-})
+_EVENTS = frozenset(
+    {
+        "session_started",
+        "session_stopped",
+        "chat_message_received",
+        "chat_idle",
+        "message_dropped",
+        "synthesis_started",
+        "synthesis_completed",
+        "synthesis_failed",
+        "playback_started",
+        "playback_completed",
+        "playback_failed",
+        "reconnect_attempt",
+        "voice_download_started",
+        "voice_download_completed",
+        "voice_download_failed",
+        "system_health",
+    }
+)
 _NUMBERS = {
-    "queue_size", "duration_ms", "audio_bytes", "silent_s", "attempt", "backoff_s",
-    "bytes", "memory_mb", "cpu_percent", "messages_processed", "uptime_s", "text_length",
+    "queue_size",
+    "duration_ms",
+    "audio_bytes",
+    "silent_s",
+    "attempt",
+    "backoff_s",
+    "bytes",
+    "memory_mb",
+    "cpu_percent",
+    "messages_processed",
+    "uptime_s",
+    "text_length",
 }
 _ENUMS = {
     "level": {"debug", "info", "warning", "error", "critical"},
     "engine": {"edge", "piper", "kokoro", "silero"},
     "fallback_to": {"edge", "piper", "kokoro", "silero"},
     "platform": {"twitch", "youtube", "kick"},
-    "reason": {"start", "stop", "user", "completed", "error", "filter", "cooldown",
-               "queue_full", "stale", "disconnected", "cleared", "skipped"},
-    "error_type": {"Timeout", "TimeoutError", "OSError", "ConnectionError", "RuntimeError",
-                   "ModuleNotFoundError", "FileNotFoundError", "ValueError",
-                   "PortAudioError", "HTTPStatusError"},
+    "reason": {
+        "start",
+        "stop",
+        "user",
+        "completed",
+        "error",
+        "filter",
+        "cooldown",
+        "queue_full",
+        "stale",
+        "disconnected",
+        "cleared",
+        "skipped",
+    },
+    "error_type": {
+        "Timeout",
+        "TimeoutError",
+        "OSError",
+        "ConnectionError",
+        "RuntimeError",
+        "ModuleNotFoundError",
+        "FileNotFoundError",
+        "ValueError",
+        "PortAudioError",
+        "HTTPStatusError",
+    },
 }
 _MAX_LOG_LINE = 1024 * 1024
 
@@ -62,8 +106,11 @@ def export_diagnostics(source: Path, destination: Path) -> int:
         with (
             source.open("rb") as incoming,
             tempfile.NamedTemporaryFile(
-                dir=destination.parent, prefix=".lindoma-diagnostics-",
-                mode="w", encoding="utf-8", delete=False,
+                dir=destination.parent,
+                prefix=".lindoma-diagnostics-",
+                mode="w",
+                encoding="utf-8",
+                delete=False,
             ) as output,
         ):
             temporary = Path(output.name)

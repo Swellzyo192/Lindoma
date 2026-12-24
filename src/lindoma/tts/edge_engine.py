@@ -18,20 +18,30 @@ import wave
 from pathlib import Path
 from typing import Optional
 
+
 def _edge():
     """Lazy import: edge_tts lives in the vendor bundle and must not be
     required at package-import time (headless / source-only runs)."""
     import edge_tts
+
     return edge_tts
+
+
 def _sf():
     """Lazy import: soundfile is a vendor-only dependency."""
     import soundfile
+
     return soundfile
+
 
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
-    Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
+    Voice,
+    VoiceSource,
+    VoiceQuality,
+    VoiceGender,
+    VoicePreview,
 )
 
 
@@ -41,6 +51,7 @@ from lindoma.voices.model import (
 # bind the path to a profile before apply_user_paths.
 def _edge_cache_dir() -> Path:
     from lindoma.user_paths import current
+
     return current().edge_cache_dir
 
 
@@ -110,6 +121,7 @@ class EdgeTTSEngine(BaseEngine):
 
     def _fetch_raw_voices(self) -> list[dict]:
         """Bound the request; this synchronous API belongs off the GUI thread."""
+
         async def fetch() -> list[dict]:
             return await asyncio.wait_for(_edge().list_voices(), timeout=8.0)
 
@@ -156,18 +168,20 @@ class EdgeTTSEngine(BaseEngine):
                 continue
             try:
                 gender = VoiceGender.from_string(entry["gender"]) if entry.get("gender") else None
-                voices.append(Voice(
-                    id=str(entry["id"]),
-                    name=str(entry["name"]),
-                    source=VoiceSource.EDGE,
-                    language=str(entry["language"]),
-                    language_name=str(entry.get("language_name") or ""),
-                    quality=VoiceQuality.NEURAL,
-                    gender=gender,
-                    accent=entry.get("accent"),
-                    is_local=False,
-                    tags=tuple(entry.get("tags") or ()),
-                ))
+                voices.append(
+                    Voice(
+                        id=str(entry["id"]),
+                        name=str(entry["name"]),
+                        source=VoiceSource.EDGE,
+                        language=str(entry["language"]),
+                        language_name=str(entry.get("language_name") or ""),
+                        quality=VoiceQuality.NEURAL,
+                        gender=gender,
+                        accent=entry.get("accent"),
+                        is_local=False,
+                        tags=tuple(entry.get("tags") or ()),
+                    )
+                )
             except (KeyError, TypeError, ValueError):
                 continue
         return voices or None
@@ -287,10 +301,20 @@ class EdgeTTSEngine(BaseEngine):
     @staticmethod
     def _get_language_name(lang: str) -> str:
         names = {
-            "en": "English", "ru": "Русский", "de": "Deutsch", "fr": "Français",
-            "es": "Español", "ja": "日本語", "zh": "中文", "ko": "한국어",
-            "pt": "Português", "it": "Italiano", "nl": "Nederlands", "pl": "Polski",
-            "ar": "العربية", "tr": "Türkçe",
+            "en": "English",
+            "ru": "Русский",
+            "de": "Deutsch",
+            "fr": "Français",
+            "es": "Español",
+            "ja": "日本語",
+            "zh": "中文",
+            "ko": "한국어",
+            "pt": "Português",
+            "it": "Italiano",
+            "nl": "Nederlands",
+            "pl": "Polski",
+            "ar": "العربية",
+            "tr": "Türkçe",
         }
         return names.get(lang, lang)
 

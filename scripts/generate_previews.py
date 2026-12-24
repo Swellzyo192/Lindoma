@@ -35,7 +35,7 @@ from lindoma.user_paths import UserDataPaths
 SAMPLE_TEXT = "This is a short preview of how this voice sounds."
 TARGET_SAMPLE_RATE = 16000
 TARGET_SAMPLE_WIDTH = 2  # bytes -> 16-bit
-TARGET_CHANNELS = 1      # mono
+TARGET_CHANNELS = 1  # mono
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PREVIEWS_DIR = REPO_ROOT / "previews"
@@ -43,6 +43,7 @@ DEFAULT_CACHE_DIR = UserDataPaths().piper_cache_dir
 
 
 # --- Engine seams (unit tests patch these) ----------------------------------
+
 
 def download_voice(voice_id: str, cache_dir: Path) -> Path:
     """Make sure the Piper model for ``voice_id`` exists; download it if not."""
@@ -89,6 +90,7 @@ def _mp3_to_wav(mp3_bytes: bytes) -> bytes:
 
 # --- WAV normalisation ------------------------------------------------------
 
+
 def convert_to_target(wav_bytes: bytes) -> bytes:
     """Normalise arbitrary WAV bytes to 16 kHz / 16-bit / mono."""
     data, src_rate = soundfile.read(io.BytesIO(wav_bytes), dtype="float32")
@@ -108,6 +110,7 @@ def convert_to_target(wav_bytes: bytes) -> bytes:
 
 
 # --- Per-voice generation ---------------------------------------------------
+
 
 def _generate_one(
     voice: VoiceMetadata,

@@ -1,4 +1,5 @@
 """Fluent-inspired dark design tokens. This is Qt Widgets, not native WinUI."""
+
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -37,25 +38,37 @@ class WinUIPalette:
     @classmethod
     def apply_to_palette(cls, palette):
         roles = {
-            "Window": cls.BG_PRIMARY, "WindowText": cls.FG_PRIMARY,
-            "Base": cls.LIST_BG, "AlternateBase": cls.BG_SECONDARY,
-            "ToolTipBase": cls.BG_TERTIARY, "ToolTipText": cls.FG_PRIMARY,
-            "Button": cls.BG_TERTIARY, "ButtonText": cls.FG_PRIMARY,
-            "Highlight": cls.ACCENT, "HighlightedText": cls.ACCENT_DARK,
-            "Text": cls.FG_PRIMARY, "PlaceholderText": cls.FG_PLACEHOLDER,
-            "Light": cls.BORDER_LIGHT, "Midlight": cls.BORDER,
-            "Dark": cls.BG_PRIMARY, "Mid": cls.BG_SECONDARY, "Shadow": "#000000",
-            "Link": cls.ACCENT, "LinkVisited": cls.ACCENT_LIGHT,
+            "Window": cls.BG_PRIMARY,
+            "WindowText": cls.FG_PRIMARY,
+            "Base": cls.LIST_BG,
+            "AlternateBase": cls.BG_SECONDARY,
+            "ToolTipBase": cls.BG_TERTIARY,
+            "ToolTipText": cls.FG_PRIMARY,
+            "Button": cls.BG_TERTIARY,
+            "ButtonText": cls.FG_PRIMARY,
+            "Highlight": cls.ACCENT,
+            "HighlightedText": cls.ACCENT_DARK,
+            "Text": cls.FG_PRIMARY,
+            "PlaceholderText": cls.FG_PLACEHOLDER,
+            "Light": cls.BORDER_LIGHT,
+            "Midlight": cls.BORDER,
+            "Dark": cls.BG_PRIMARY,
+            "Mid": cls.BG_SECONDARY,
+            "Shadow": "#000000",
+            "Link": cls.ACCENT,
+            "LinkVisited": cls.ACCENT_LIGHT,
         }
         for role, value in roles.items():
             palette.setColor(getattr(QPalette.ColorRole, role), QColor(value))
         for role in ("WindowText", "Text", "ButtonText"):
-            palette.setColor(QPalette.ColorGroup.Disabled, getattr(QPalette.ColorRole, role),
-                             QColor(cls.FG_TERTIARY))
+            palette.setColor(
+                QPalette.ColorGroup.Disabled,
+                getattr(QPalette.ColorRole, role),
+                QColor(cls.FG_TERTIARY),
+            )
         return palette
 
-
-# Tokens shared by the default stylesheet and runtime palette variants.
+    # Tokens shared by the default stylesheet and runtime palette variants.
     BUTTON_BORDER = "#515a67"
     BUTTON_HOVER = "#3a404b"
     BUTTON_PRESSED = "#282d35"
@@ -154,6 +167,7 @@ QFrame[role="toast"] { background: @BG_SECONDARY@; border: 1px solid @BORDER_LIG
 QWidget#queueCard[active="true"] { background: @LIST_SELECTED@; border: 1px solid @ACCENT@; border-radius: 5px; }
 """
 
+
 @dataclass(frozen=True)
 class Appearance:
     mode: str = "dark"
@@ -161,21 +175,35 @@ class Appearance:
 
 
 MODES = {"dark": "Ночная", "light": "Дневная"}
-ACCENTS = {"mint": "Мята", "blue": "Лазурь", "violet": "Фиолетовый", "amber": "Янтарь", "rose": "Роза"}
+ACCENTS = {
+    "mint": "Мята",
+    "blue": "Лазурь",
+    "violet": "Фиолетовый",
+    "amber": "Янтарь",
+    "rose": "Роза",
+}
 # First color is the saturated daytime tone; second is its brighter nighttime counterpart.
-_ACCENT_VALUES = {"mint": ("#00694a", "#82e3bd"), "blue": ("#005da5", "#83caff"),
-                  "violet": ("#6842a1", "#c5acff"), "amber": ("#825400", "#ffd083"),
-                  "rose": ("#9f3658", "#ffaac6")}
+_ACCENT_VALUES = {
+    "mint": ("#00694a", "#82e3bd"),
+    "blue": ("#005da5", "#83caff"),
+    "violet": ("#6842a1", "#c5acff"),
+    "amber": ("#825400", "#ffd083"),
+    "rose": ("#9f3658", "#ffaac6"),
+}
 
 
 def normalize(mode=None, accent=None):
-    return Appearance(mode if isinstance(mode, str) and mode in MODES else "dark",
-                      accent if isinstance(accent, str) and accent in ACCENTS else "mint")
+    return Appearance(
+        mode if isinstance(mode, str) and mode in MODES else "dark",
+        accent if isinstance(accent, str) and accent in ACCENTS else "mint",
+    )
 
 
 def _blend(a, b, weight):
-    rgb = lambda color: tuple(int(color[i:i+2], 16) for i in (1, 3, 5))
-    return "#" + "".join(f"{round(x*(1-weight)+y*weight):02x}" for x,y in zip(rgb(a),rgb(b)))
+    rgb = lambda color: tuple(int(color[i : i + 2], 16) for i in (1, 3, 5))
+    return "#" + "".join(
+        f"{round(x * (1 - weight) + y * weight):02x}" for x, y in zip(rgb(a), rgb(b))
+    )
 
 
 @lru_cache(maxsize=10)
@@ -184,20 +212,40 @@ def palette_for(appearance):
     accent = _ACCENT_VALUES[appearance.accent][0 if day else 1]
     values = {}
     if day:
-        values.update(CHECKMARK=(Path(__file__).resolve().parents[1] / "assets" / "check-light.png").as_posix(),
-                      BG_PRIMARY="#f5f6f8", BG_SECONDARY="#ffffff", BG_TERTIARY="#f2f3f5",
-                      FG_PRIMARY="#192129", FG_SECONDARY="#45505c", FG_TERTIARY="#596572",
-                      BORDER="#c5cad1", BORDER_LIGHT="#74808d", LIST_BG="#ffffff",
-                      LIST_HOVER="#e8ecf1", BUTTON_BORDER="#aeb6bf", BUTTON_HOVER="#e3e8ed",
-                      BUTTON_PRESSED="#d9dfe5", DISABLED_BG="#eaedf0", DISABLED_BORDER="#cbd2d9",
-                      POPUP="#ffffff", WARNING="#805000", ERROR="#aa2639", SUCCESS="#00694a")
+        values.update(
+            CHECKMARK=(
+                Path(__file__).resolve().parents[1] / "assets" / "check-light.png"
+            ).as_posix(),
+            BG_PRIMARY="#f5f6f8",
+            BG_SECONDARY="#ffffff",
+            BG_TERTIARY="#f2f3f5",
+            FG_PRIMARY="#192129",
+            FG_SECONDARY="#45505c",
+            FG_TERTIARY="#596572",
+            BORDER="#c5cad1",
+            BORDER_LIGHT="#74808d",
+            LIST_BG="#ffffff",
+            LIST_HOVER="#e8ecf1",
+            BUTTON_BORDER="#aeb6bf",
+            BUTTON_HOVER="#e3e8ed",
+            BUTTON_PRESSED="#d9dfe5",
+            DISABLED_BG="#eaedf0",
+            DISABLED_BORDER="#cbd2d9",
+            POPUP="#ffffff",
+            WARNING="#805000",
+            ERROR="#aa2639",
+            SUCCESS="#00694a",
+        )
     if day or appearance.accent != "mint":
-        values.update(ACCENT=accent, ACCENT_DARK="#ffffff" if day else "#172028",
-                      ACCENT_LIGHT=_blend(accent, "#000000" if day else "#ffffff", .12),
-                      ACCENT_HOVER=_blend(accent, "#000000" if day else "#ffffff", .12),
-                      ACCENT_PRESSED=_blend(accent, "#000000", .18),
-                      LIST_SELECTED=_blend("#ffffff" if day else "#20252b", accent, .18),
-                      PROGRESS=_blend("#ffffff" if day else "#10141a", accent, .34))
+        values.update(
+            ACCENT=accent,
+            ACCENT_DARK="#ffffff" if day else "#172028",
+            ACCENT_LIGHT=_blend(accent, "#000000" if day else "#ffffff", 0.12),
+            ACCENT_HOVER=_blend(accent, "#000000" if day else "#ffffff", 0.12),
+            ACCENT_PRESSED=_blend(accent, "#000000", 0.18),
+            LIST_SELECTED=_blend("#ffffff" if day else "#20252b", accent, 0.18),
+            PROGRESS=_blend("#ffffff" if day else "#10141a", accent, 0.34),
+        )
     values["BG_CARD"] = values.get("BG_SECONDARY", WinUIPalette.BG_CARD)
     values["FG_PLACEHOLDER"] = values.get("FG_TERTIARY", WinUIPalette.FG_TERTIARY)
     values["LIST_ACTIVE"] = values.get("LIST_SELECTED", WinUIPalette.LIST_SELECTED)
@@ -206,6 +254,7 @@ def palette_for(appearance):
 
 def stylesheet_for(tokens):
     import re
+
     return re.sub(r"@(\w+)@", lambda match: getattr(tokens, match[1]), _QSS)
 
 
@@ -237,11 +286,13 @@ class ThemeManager(QObject):
     def save(self, choice):
         choice = normalize(choice.mode, choice.accent)
         if self.path is not None:
+
             def write(data):
                 appearance = data.get("appearance")
                 if not isinstance(appearance, dict):
                     appearance = data["appearance"] = {}
                 appearance.update(mode=choice.mode, accent=choice.accent)
+
             update_settings(self.path, write)
         self.apply(choice)
 

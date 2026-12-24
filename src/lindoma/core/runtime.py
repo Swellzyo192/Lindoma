@@ -96,6 +96,7 @@ def resolve_engine_name(voice_id: str) -> str:
     """Map a voice id to its engine; unknown voices default to Piper."""
     if voice_id.startswith("silero_ru_"):
         from lindoma.tts.silero_engine import SILERO_VOICE_IDS
+
         if voice_id not in SILERO_VOICE_IDS:
             raise ValueError(f"Неизвестный голос Silero: {voice_id}")
         return "silero"
@@ -186,12 +187,22 @@ def play_wav(
     if volume != 1.0:
         data = data * volume
     target = device_index if device_index is not None else device
-    _write_to_device(sd, data, sample_rate, target, cancel=cancel, live_volume=live_volume,
-                     strict_device=strict_device)
+    _write_to_device(
+        sd,
+        data,
+        sample_rate,
+        target,
+        cancel=cancel,
+        live_volume=live_volume,
+        strict_device=strict_device,
+    )
 
 
 def _write_to_device(
-    sd: Any, data: Any, sample_rate: int, target: str | int | None,
+    sd: Any,
+    data: Any,
+    sample_rate: int,
+    target: str | int | None,
     *,
     cancel: threading.Event | None = None,
     live_volume: Callable[[], float] | None = None,
@@ -203,6 +214,7 @@ def _write_to_device(
     concrete device is requested but unavailable, playback retries on the
     system default so a vanished device never silences the stream silently.
     """
+
     def write(device):
         if cancel is not None and cancel.is_set():
             raise _StageStopped("playback stopped")
@@ -214,7 +226,7 @@ def _write_to_device(
                 if cancel is not None and cancel.is_set():
                     stream.abort()
                     raise _StageStopped("playback stopped")
-                block = data[start:start + chunk]
+                block = data[start : start + chunk]
                 gain = live_volume() if live_volume is not None else 1.0
                 stream.write(block if gain == 1.0 else block * gain)
             if cancel is not None and cancel.is_set():
@@ -448,9 +460,7 @@ class SimpleModeController:
         # D4: a deadline on every synthesis call; None means "read the setting"
         # (synthesis_timeout_s in settings.json, default 10 s).
         self._synthesis_timeout_s = (
-            synthesis_timeout_s
-            if synthesis_timeout_s is not None
-            else load_synthesis_timeout_s()
+            synthesis_timeout_s if synthesis_timeout_s is not None else load_synthesis_timeout_s()
         )
         self._model_prepare_timeout_s = model_prepare_timeout_s
         self._clock = clock
@@ -568,6 +578,7 @@ class SimpleModeController:
         registry = getattr(self, "_voice_registry", None)
         if registry is not None:
             from lindoma.voices.model import VoiceSource
+
             for voice in registry.get_voices_by_source(VoiceSource.EDGE):
                 edge_ids.add(voice.id)
                 live[voice.id] = voice
@@ -577,11 +588,7 @@ class SimpleModeController:
             meta = live.get(voice_id) or meta_by_id.get(voice_id)
             language = getattr(meta, "language", "") if meta is not None else ""
             name = _display_name(voice_id, "edge")
-            label = (
-                f"{name} (Edge, {language}, облако)"
-                if language
-                else f"{name} (Edge, облако)"
-            )
+            label = f"{name} (Edge, {language}, облако)" if language else f"{name} (Edge, облако)"
             options.append(VoiceOption(id=voice_id, label=label, engine="edge"))
         for voice_id in installed_piper_voices():
             if voice_id in seen:
@@ -591,18 +598,23 @@ class SimpleModeController:
             language = getattr(meta, "language", "") if meta is not None else ""
             name = _display_name(voice_id, "piper")
             label = (
-                f"{name} (Piper, {language}, локально)"
-                if language
-                else f"{name} (Piper, локально)"
+                f"{name} (Piper, {language}, локально)" if language else f"{name} (Piper, локально)"
             )
             options.append(VoiceOption(id=voice_id, label=label, engine="piper"))
         try:
             from lindoma.tts.silero_engine import SileroEngine, SILERO_VOICE_IDS
+
             silero_ids = SILERO_VOICE_IDS if SileroEngine().is_ready() else ()
         except ImportError:
             silero_ids = ()
         for voice_id in silero_ids:
-            options.append(VoiceOption(voice_id, f"{voice_id.removeprefix('silero_ru_').title()} (Silero, RU, локально)", "silero"))
+            options.append(
+                VoiceOption(
+                    voice_id,
+                    f"{voice_id.removeprefix('silero_ru_').title()} (Silero, RU, локально)",
+                    "silero",
+                )
+            )
         try:
             kokoro = self._engines.get("kokoro") or _default_engine("kokoro")
             if not kokoro.is_ready():
@@ -696,15 +708,17 @@ class SimpleModeController:
         """Return the persisted per-voice volume/speed for ``voice_id``."""
         return get_voice_tuning(voice_id)
 
-    def set_voice_tuning(
-        self, voice_id: str, volume: float, speed: float
-    ) -> VoiceTuning:
+    def set_voice_tuning(self, voice_id: str, volume: float, speed: float) -> VoiceTuning:
         """Persist per-voice volume/speed; applied at the next synth/play."""
         return save_voice_tuning(voice_id, volume, speed)
 
     def start(
-        self, channel: str, voice_id: str = DEFAULT_VOICE, device: str | None = None,
-        *, platform: str | None = None,
+        self,
+        channel: str,
+        voice_id: str = DEFAULT_VOICE,
+        device: str | None = None,
+        *,
+        platform: str | None = None,
     ) -> None:
         """Start the pipeline in a background thread. Raises on bad input.
 
@@ -866,8 +880,7 @@ class SimpleModeController:
         except (TypeError, ValueError):
             params = []
         wants_device = len(params) >= 3 or any(
-            p.kind is inspect.Parameter.VAR_POSITIONAL
-            or p.kind is inspect.Parameter.VAR_KEYWORD
+            p.kind is inspect.Parameter.VAR_POSITIONAL or p.kind is inspect.Parameter.VAR_KEYWORD
             for p in params
         )
         # Per-voice volume multiplies the master volume (slice 1).
@@ -876,8 +889,14 @@ class SimpleModeController:
         if self._thread_stop.is_set():
             raise _StageStopped("playback stopped")
         if player is play_wav:
-            player(wav, voice_gain, self._device, cancel=self._thread_stop,
-                   live_volume=lambda: self._volume, strict_device=self.strict_device)
+            player(
+                wav,
+                voice_gain,
+                self._device,
+                cancel=self._thread_stop,
+                live_volume=lambda: self._volume,
+                strict_device=self.strict_device,
+            )
         elif wants_device:
             player(wav, volume, self._device)
         else:
@@ -1003,9 +1022,7 @@ class SimpleModeController:
             if self._listener_factory
             else _default_listener(self._platform)
         )
-        listener.set_event_listener(
-            ChatEventListener(on_message=self._make_handler(queue))
-        )
+        listener.set_event_listener(ChatEventListener(on_message=self._make_handler(queue)))
 
         worker_task = asyncio.create_task(self._worker(queue, voice_id, stop))
         supervise_task = asyncio.create_task(self._supervise(listener, channel, stop))
@@ -1029,9 +1046,7 @@ class SimpleModeController:
             for task in (worker_task, supervise_task, health_task):
                 if not task.done():
                     task.cancel()
-            await asyncio.gather(
-                worker_task, supervise_task, health_task, return_exceptions=True
-            )
+            await asyncio.gather(worker_task, supervise_task, health_task, return_exceptions=True)
             try:
                 await listener.disconnect()
             except Exception:
@@ -1070,8 +1085,7 @@ class SimpleModeController:
                 cpu_percent=cpu_percent,
                 queue_size=queue.qsize(),
                 messages_processed=self._played + self._failure_count(),
-                uptime_s=monotonic_ms(self._run_started_at or time.perf_counter())
-                / 1000.0,
+                uptime_s=monotonic_ms(self._run_started_at or time.perf_counter()) / 1000.0,
                 dropped_by_reason=dict(self._dropped_by_reason),
             )
             # R1: a gap in chat_message_received must be explainable from the log.
@@ -1086,14 +1100,21 @@ class SimpleModeController:
         return getattr(self, "_dropped", 0)
 
     def _note_drop(
-        self, reason: str, user: str, text: str, queue_size: int | None = None,
+        self,
+        reason: str,
+        user: str,
+        text: str,
+        queue_size: int | None = None,
         message_id: str | None = None,
     ) -> None:
         """D1: count and log one dropped message. Never raises."""
         self._dropped_by_reason[reason] = self._dropped_by_reason.get(reason, 0) + 1
         try:
             self._log.message_dropped(
-                reason=reason, user=user, text=text, queue_size=queue_size,
+                reason=reason,
+                user=user,
+                text=text,
+                queue_size=queue_size,
                 message_id=message_id,
             )
         except Exception:  # noqa: BLE001
@@ -1115,7 +1136,10 @@ class SimpleModeController:
                     dropped = None
                 if dropped is not None:
                     self._note_drop(
-                        "queue_full", dropped[0], dropped[1], queue.qsize(),
+                        "queue_full",
+                        dropped[0],
+                        dropped[1],
+                        queue.qsize(),
                         message_id=dropped[2],
                     )
                     self._drop_pending(dropped[2])
@@ -1166,9 +1190,7 @@ class SimpleModeController:
 
         return handler
 
-    async def _worker(
-        self, queue: asyncio.Queue, voice_id: str, stop: asyncio.Event
-    ) -> int:
+    async def _worker(self, queue: asyncio.Queue, voice_id: str, stop: asyncio.Event) -> int:
         engine = self._engines[self._engine_name]
         played = 0
         if hasattr(engine, "ensure_voice"):
@@ -1215,9 +1237,7 @@ class SimpleModeController:
             age_s = self._active_time() - received_at
             max_age = self._filter.settings.max_message_age_s
             if age_s > max_age:
-                self._note_drop(
-                    "stale", user, text, queue.qsize(), message_id=msg_id
-                )
+                self._note_drop("stale", user, text, queue.qsize(), message_id=msg_id)
                 self._drop_pending(msg_id)
                 self._emit(f"⏱ устарело ({age_s:.1f}s > {max_age:.0f}s): {user}", "info")
                 continue
@@ -1235,9 +1255,7 @@ class SimpleModeController:
                 engine=self._engine_name, voice_id=voice_id, message_id=msg_id
             )
             try:
-                wav, fell_back = await asyncio.to_thread(
-                    self._synthesize, text, voice_id
-                )
+                wav, fell_back = await asyncio.to_thread(self._synthesize, text, voice_id)
             except _StageStopped:
                 self._drop_pending(msg_id)
                 break
@@ -1246,7 +1264,9 @@ class SimpleModeController:
                 # going; only N consecutive failures stop the stream.
                 self._log.synthesis_failed(
                     error_type=type(exc).__name__,
-                    fallback_to=getattr(self._fallback_engine, "name", None) if self._engine_name == "edge" else None,
+                    fallback_to=getattr(self._fallback_engine, "name", None)
+                    if self._engine_name == "edge"
+                    else None,
                     engine=self._engine_name,
                     message_id=msg_id,
                 )
@@ -1267,9 +1287,7 @@ class SimpleModeController:
             )
             self._emit(f"Синтез {synth_ms / 1000:.1f}s ({len(wav)} байт)", "info")
             t_play = time.perf_counter()
-            self._log.playback_started(
-                device=self._device, fallback=fell_back, message_id=msg_id
-            )
+            self._log.playback_started(device=self._device, fallback=fell_back, message_id=msg_id)
             try:
                 with self._pending_lock:
                     self._active_message_id = msg_id
@@ -1305,15 +1323,19 @@ class SimpleModeController:
                     break
                 continue
             self._log.playback_completed(
-                duration_ms=monotonic_ms(t_play), device=self._device,
-                fallback=fell_back, message_id=msg_id,
+                duration_ms=monotonic_ms(t_play),
+                device=self._device,
+                fallback=fell_back,
+                message_id=msg_id,
             )
             played += 1
             self._played = played
             # G4: a successful synth+play resets the consecutive-failure counter.
             self._consecutive_failures = 0
             self._drop_pending(msg_id)
-            self._emit("Пауза" if self.paused else "Ожидаю сообщение", "paused" if self.paused else "idle")
+            self._emit(
+                "Пауза" if self.paused else "Ожидаю сообщение", "paused" if self.paused else "idle"
+            )
 
         self._played = played
         if self._max_messages and played >= self._max_messages:
@@ -1340,15 +1362,22 @@ class SimpleModeController:
                 budget = max(45.0, budget)
             try:
                 wav = _speak_timed(
-                    lambda: engine.speak(text, voice_id, cancel_event=self._thread_stop, **speak_kwargs),
-                    budget, engine=engine, cancel=self._thread_stop,
+                    lambda: engine.speak(
+                        text, voice_id, cancel_event=self._thread_stop, **speak_kwargs
+                    ),
+                    budget,
+                    engine=engine,
+                    cancel=self._thread_stop,
                 )
             except (Timeout, _StageStopped):
                 engine.cancel()
                 raise
             return wav, False
         wav, fell_back = synthesize_with_fallback(
-            engine, self._fallback_engine if self._engine_name == "edge" else None, text, voice_id,
+            engine,
+            self._fallback_engine if self._engine_name == "edge" else None,
+            text,
+            voice_id,
             timeout_s=self._synthesis_timeout_s,
             model_prepare_timeout_s=self._model_prepare_timeout_s,
             cancel=self._thread_stop,
@@ -1389,7 +1418,9 @@ class SimpleModeController:
                     reason=type(exc).__name__,
                     backoff_s=delay,
                 )
-                self._emit(f"Не удалось подключиться: {exc} — повтор через {delay}с", "reconnecting")
+                self._emit(
+                    f"Не удалось подключиться: {exc} — повтор через {delay}с", "reconnecting"
+                )
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=delay)
                 except TimeoutError:
@@ -1400,9 +1431,7 @@ class SimpleModeController:
             disconnected = asyncio.ensure_future(listener.wait_disconnected())
             stopped = asyncio.ensure_future(stop.wait())
             try:
-                await asyncio.wait(
-                    {disconnected, stopped}, return_when=asyncio.FIRST_COMPLETED
-                )
+                await asyncio.wait({disconnected, stopped}, return_when=asyncio.FIRST_COMPLETED)
             finally:
                 disconnected.cancel()
                 stopped.cancel()

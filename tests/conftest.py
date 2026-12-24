@@ -1,4 +1,5 @@
 """Shared test fixtures for Lindoma."""
+
 import os
 import sys
 
@@ -50,7 +51,9 @@ def _hermetic_env(tmp_path_factory, monkeypatch, request):
     from lindoma import user_paths
 
     empty_root = tmp_path_factory.mktemp("no-env-here")
-    monkeypatch.setattr(user_paths, "_CURRENT", user_paths.UserDataPaths(root=empty_root, portable=True))
+    monkeypatch.setattr(
+        user_paths, "_CURRENT", user_paths.UserDataPaths(root=empty_root, portable=True)
+    )
     # apply_user_paths() rebinds these module constants for the whole process;
     # registering them here restores them after a test that calls it.
     from lindoma.core import audio_devices, message_filters, voice_downloader, voice_settings
@@ -66,7 +69,9 @@ def _hermetic_env(tmp_path_factory, monkeypatch, request):
     monkeypatch.chdir(empty_root)
     for key in [k for k in os.environ if k.startswith("LINDOMA_")]:
         monkeypatch.delenv(key, raising=False)
-    if not (request.node.get_closest_marker("network") and request.config.getoption("--run-network")):
+    if not (
+        request.node.get_closest_marker("network") and request.config.getoption("--run-network")
+    ):
         monkeypatch.setenv("LINDOMA_EDGE_CATALOG_REFRESH", "0")
 
 
@@ -159,6 +164,7 @@ def api_server(test_cache):
 def client(api_server):
     """Create a FastAPI test client for the API server."""
     from fastapi.testclient import TestClient
+
     return TestClient(api_server.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 50000))
 
 

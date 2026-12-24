@@ -1,9 +1,20 @@
 """The primary desktop workspace and ownership of its auxiliary windows."""
+
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QLabel, QHBoxLayout, QMainWindow, QPushButton, QScrollArea, QSplitter, QStatusBar, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QLabel,
+    QHBoxLayout,
+    QMainWindow,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QStatusBar,
+    QVBoxLayout,
+    QWidget,
+)
 
 from lindoma.core.session_settings import load_session, save_session
 from lindoma.ui.preview_controller import preview_controller
@@ -36,6 +47,7 @@ class MainWindow(QMainWindow):
 
     def _open_settings(self):
         from lindoma.ui.appearance import AppearanceDialog
+
         if self._appearance_window is None:
             self._appearance_window = AppearanceDialog(self)
         self._present(self._appearance_window)
@@ -58,8 +70,14 @@ class MainWindow(QMainWindow):
         logo = QLabel()
         px = QPixmap(str(Path(__file__).resolve().parents[1] / "assets" / "lindoma.png"))
         if not px.isNull():
-            logo.setPixmap(px.scaled(44, 44, Qt.AspectRatioMode.KeepAspectRatio,
-                                     Qt.TransformationMode.SmoothTransformation))
+            logo.setPixmap(
+                px.scaled(
+                    44,
+                    44,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
             masthead.addWidget(logo)
         brand = QVBoxLayout()
         brand.setSpacing(0)
@@ -98,6 +116,7 @@ class MainWindow(QMainWindow):
         self.splitter.setObjectName("main-splitter")
         self.splitter.setHandleWidth(3)
         self.splitter.setChildrenCollapsible(False)
+
         def panel(name, heading, subtitle):
             frame = QFrame()
             frame.setObjectName(name)
@@ -114,13 +133,17 @@ class MainWindow(QMainWindow):
             col.addWidget(hint)
             self.splitter.addWidget(frame)
             return col, hint
+
         left, _ = panel("left-panel", "Библиотека голосов", "Выберите голос для озвучки.")
         self.voice_picker = VoicePicker(self._registry)
         if hasattr(self.voice_picker, "selectionChanged"):
             self.voice_picker.selectionChanged.connect(self._on_catalog_voice_selected)
         left.addWidget(self.voice_picker, 1)
-        right, self._queue_hint = panel("right-panel", "Очередь озвучки",
-            "Чтобы управлять очередью, нажмите «Настроить озвучку».")
+        right, self._queue_hint = panel(
+            "right-panel",
+            "Очередь озвучки",
+            "Чтобы управлять очередью, нажмите «Настроить озвучку».",
+        )
         self.queue_panel = QueuePanel(self._registry)
         if hasattr(self.queue_panel, "set_controls_enabled"):
             self.queue_panel.set_controls_enabled(False)
@@ -158,11 +181,15 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "splitter"):
-            panels_width = sum(self.splitter.widget(i).minimumSizeHint().width()
-                               for i in range(self.splitter.count()))
+            panels_width = sum(
+                self.splitter.widget(i).minimumSizeHint().width()
+                for i in range(self.splitter.count())
+            )
             # Keep some room for scrollbar/frame on non-overlay platforms.
             threshold = max(800, panels_width + self.splitter.handleWidth() + 52)
-            orientation = Qt.Orientation.Vertical if self.width() < threshold else Qt.Orientation.Horizontal
+            orientation = (
+                Qt.Orientation.Vertical if self.width() < threshold else Qt.Orientation.Horizontal
+            )
             if self.splitter.orientation() != orientation:
                 self.splitter.setOrientation(orientation)
                 self.splitter.setSizes([1, 1])
@@ -189,7 +216,11 @@ class MainWindow(QMainWindow):
 
     def _open_simple_mode(self):
         if self._simple_window is None:
-            master = self.queue_panel.volume_slider.value() if hasattr(self.queue_panel, "volume_slider") else 80
+            master = (
+                self.queue_panel.volume_slider.value()
+                if hasattr(self.queue_panel, "volume_slider")
+                else 80
+            )
             self._simple_window = SimpleModeWindow(parent=self)
             if hasattr(self._simple_window, "set_voice_registry"):
                 self._simple_window.set_voice_registry(self._registry)
@@ -199,9 +230,13 @@ class MainWindow(QMainWindow):
                 self._simple_window.controller.set_volume(master / 100.0)
                 self._simple_window.reflect_master_volume(master)
                 self.queue_panel.set_controller(self._simple_window.controller)
-                self.queue_panel.volume_slider.valueChanged.connect(self._simple_window.reflect_master_volume)
+                self.queue_panel.volume_slider.valueChanged.connect(
+                    self._simple_window.reflect_master_volume
+                )
                 if hasattr(self._simple_window, "master_volume_changed"):
-                    self._simple_window.master_volume_changed.connect(self.queue_panel.reflect_master_volume)
+                    self._simple_window.master_volume_changed.connect(
+                        self.queue_panel.reflect_master_volume
+                    )
                 self.queue_panel.set_controls_enabled(True)
                 self._queue_hint.setText("Очередь текущей сессии из простого режима.")
             if hasattr(self._simple_window, "_bridge"):
@@ -213,10 +248,16 @@ class MainWindow(QMainWindow):
 
     def _session_status(self, text, kind):
         # Do not place unbounded chat text in the permanent status bar.
-        labels = {"connecting": "Подключение к чату", "connected": "Чат подключён",
-                  "reconnecting": "Восстанавливаем соединение", "idle": "Ожидаем сообщения",
-                  "playing": "Идёт озвучка", "error": "Ошибка сессии",
-                  "stopped": "Сессия остановлена", "paused": "Пауза"}
+        labels = {
+            "connecting": "Подключение к чату",
+            "connected": "Чат подключён",
+            "reconnecting": "Восстанавливаем соединение",
+            "idle": "Ожидаем сообщения",
+            "playing": "Идёт озвучка",
+            "error": "Ошибка сессии",
+            "stopped": "Сессия остановлена",
+            "paused": "Пауза",
+        }
         if kind in labels:
             self.set_status(labels[kind])
             self.status_bar.clearMessage()
@@ -238,8 +279,12 @@ class MainWindow(QMainWindow):
 
     def _apply_selected_voice(self, voice_id):
         accepted = self._simple_window.select_voice(voice_id)
-        self.status_bar.showMessage("Голос выбран для озвучки" if accepted else
-                                    "Голос не применён. Проверьте голос в настройках озвучки.", 6500)
+        self.status_bar.showMessage(
+            "Голос выбран для озвучки"
+            if accepted
+            else "Голос не применён. Проверьте голос в настройках озвучки.",
+            6500,
+        )
         return bool(accepted)
 
     def set_status(self, message, color=""):
@@ -247,7 +292,9 @@ class MainWindow(QMainWindow):
         self.status_label.setText(message)
         self.status_label.setToolTip(tooltip(message))
         valid = QColor(color) if color else None
-        self.status_label.setStyleSheet(f"color: {valid.name()};" if valid and valid.isValid() else "")
+        self.status_label.setStyleSheet(
+            f"color: {valid.name()};" if valid and valid.isValid() else ""
+        )
         if valid and valid.isValid():
             tone = valid.name()
         elif "ошиб" in message.lower():

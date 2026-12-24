@@ -13,6 +13,7 @@ from lindoma.voices.model import VoiceSource
 # Instance priorities
 # ============================================
 
+
 class InstancePriority(Enum):
     LOW = "low"
     NORMAL = "normal"
@@ -26,9 +27,11 @@ _PRIORITY_ORDER = {InstancePriority.HIGH: 3, InstancePriority.NORMAL: 2, Instanc
 # Audio routing
 # ============================================
 
+
 @dataclass(frozen=True)
 class AudioRoute:
     """A pending audio speak request in the routing queue."""
+
     text: str
     voice_id: str
     source: VoiceSource
@@ -41,6 +44,7 @@ class AudioRoute:
 @dataclass
 class AudioMixResult:
     """Result of mixing multiple audio streams."""
+
     mixed_audio: bytes
     active_count: int
     failed: list[str]
@@ -49,6 +53,7 @@ class AudioMixResult:
 # ============================================
 # State
 # ============================================
+
 
 class InstanceState(Enum):
     IDLE = "idle"

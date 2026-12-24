@@ -17,7 +17,10 @@ from lindoma.tts.piper_engine import PiperEngine
 from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
 from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
 from lindoma.tts.audio_utils import apply_audio_volume, mix_audio_streams
-from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
+from lindoma.tts.audio_utils import (
+    apply_volume as _apply_volume,
+    mix_pcm_streams as _mix_pcm_streams,
+)
 from lindoma.tts.audio_pipeline import AudioPipeline
 from lindoma.tts.types import (
     InstancePriority,
@@ -32,9 +35,11 @@ from lindoma.tts.types import (
 # Instance config
 # ============================================
 
+
 @dataclass
 class InstanceConfig:
     """Configuration for a single TTS instance."""
+
     name: str
     voice_id: str
     source: VoiceSource
@@ -48,6 +53,7 @@ class InstanceConfig:
 # ============================================
 # TTS Instance
 # ============================================
+
 
 class TTSInstance:
     """A single voice-speaking instance that wraps a TTS engine."""
@@ -81,7 +87,11 @@ class TTSInstance:
 
     @property
     def can_speak(self) -> bool:
-        return self.config.enabled and self.state in (InstanceState.IDLE,) and not self._silero_inflight
+        return (
+            self.config.enabled
+            and self.state in (InstanceState.IDLE,)
+            and not self._silero_inflight
+        )
 
     def _create_engine(self, config: InstanceConfig):
         """Create the appropriate TTS engine for this instance."""
@@ -96,11 +106,15 @@ class TTSInstance:
             raise ValueError(f"Unknown source: {config.source}")
         return engine_class()
 
-    async def speak(self, text: str, on_complete: Callable = None, on_error: Callable = None) -> bytes:
+    async def speak(
+        self, text: str, on_complete: Callable = None, on_error: Callable = None
+    ) -> bytes:
         """Speak a text using this instance's engine + voice."""
         if not self.can_speak:
             if on_error:
-                await on_error(f"Instance '{self.config.name}' is not available (state={self.state.value})")
+                await on_error(
+                    f"Instance '{self.config.name}' is not available (state={self.state.value})"
+                )
             raise RuntimeError(f"Instance '{self.config.name}' is not available")
 
         self.state = InstanceState.SPEAKING
@@ -122,7 +136,8 @@ class TTSInstance:
                 self._engine.speak,
                 text=text,
                 voice_id=self.config.voice_id,
-                speed=self.config.speed, **extra,
+                speed=self.config.speed,
+                **extra,
             )
 
             # Scale the decoded frames, not the WAV header.
@@ -192,6 +207,7 @@ class TTSInstance:
 # ============================================
 # Instance Manager
 # ============================================
+
 
 class InstanceManager:
     """Manages multiple TTS instances with lifecycle and routing."""
@@ -286,8 +302,11 @@ class InstanceManager:
         """Get existing instance or create new one."""
         # Try to find matching instance
         for inst in self._instances.values():
-            if (inst.config.name == name and inst.config.source == source
-                    and inst.config.voice_id == voice_id):
+            if (
+                inst.config.name == name
+                and inst.config.source == source
+                and inst.config.voice_id == voice_id
+            ):
                 return inst
 
         return self.create_instance(name, voice_id, source)
@@ -366,13 +385,14 @@ class InstanceManager:
             target = self.get_instance(instance_id)
             if target is None:
                 raise ValueError(f"Unknown TTS instance: {instance_id}")
-            if (target.config.source != source or target.config.voice_id != voice_id):
+            if target.config.source != source or target.config.voice_id != voice_id:
                 raise ValueError("Selected instance does not match the requested engine and voice")
             if not target.can_speak:
                 return None
         else:
             matching = [
-                candidate for candidate in self._instances.values()
+                candidate
+                for candidate in self._instances.values()
                 if candidate.can_speak
                 and candidate.config.source == source
                 and candidate.config.voice_id == voice_id
@@ -404,7 +424,10 @@ class InstanceManager:
                 target._engine.close()
 
     async def mix_routes(
-        self, routes: list[AudioRoute], *, max_concurrent: int = 1,
+        self,
+        routes: list[AudioRoute],
+        *,
+        max_concurrent: int = 1,
     ) -> AudioMixResult:
         """Keep a result for every route; new batch instances are temporary."""
         if not routes:

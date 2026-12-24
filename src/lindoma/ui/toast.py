@@ -7,7 +7,12 @@ from enum import Enum
 
 
 from PyQt6.QtWidgets import (
-    QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QWidget,
+    QFrame,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
     QApplication,
 )
 from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, pyqtSignal
@@ -18,6 +23,7 @@ from lindoma.ui.safe_text import plain, tooltip
 # ============================================
 # Toast Types
 # ============================================
+
 
 class ToastType(Enum):
     SUCCESS = ("success", "success", "✓")
@@ -30,6 +36,7 @@ class ToastType(Enum):
 # ============================================
 # Toast Widget
 # ============================================
+
 
 class ToastWidget(QWidget):
     """A single toast notification that slides in and fades out."""
@@ -160,6 +167,7 @@ class ToastWidget(QWidget):
 # ============================================
 # Toast Manager
 # ============================================
+
 
 class ToastManager:
     """Manages a stack of toast notifications."""

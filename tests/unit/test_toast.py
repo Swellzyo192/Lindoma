@@ -1,15 +1,26 @@
 """Use actual Qt widgets: manual dismissal, timeout and parent destruction."""
+
 import pytest
+
 QtW = pytest.importorskip("PyQt6.QtWidgets")
 from PyQt6.QtCore import Qt, QEvent
 from PyQt6.QtCore import QEventLoop, QTimer
+
 
 def wait_ms(ms):
     loop = QEventLoop()
     QTimer.singleShot(ms, loop.quit)
     loop.exec()
 
-from lindoma.ui.toast import ToastManager, ToastType, show_info, show_success, show_warning, show_error
+
+from lindoma.ui.toast import (
+    ToastManager,
+    ToastType,
+    show_info,
+    show_success,
+    show_warning,
+    show_error,
+)
 
 
 @pytest.fixture(scope="module")
@@ -39,18 +50,28 @@ def test_timeout_and_parent_deletion(qapp):
     assert not mgr._toasts
     toast = mgr.show("Ок", "<b>буквальный текст</b>", duration=10000, parent=parent)
     labels = toast.findChildren(QtW.QLabel)
-    assert any(label.text() == "<b>буквальный текст</b>"
-               and label.textFormat() == Qt.TextFormat.PlainText for label in labels)
+    assert any(
+        label.text() == "<b>буквальный текст</b>" and label.textFormat() == Qt.TextFormat.PlainText
+        for label in labels
+    )
     parent.deleteLater()
     qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert not mgr._toasts
 
 
-@pytest.mark.parametrize("send,kind", [(show_info, ToastType.INFO), (show_success, ToastType.SUCCESS),
-                                        (show_warning, ToastType.WARNING), (show_error, ToastType.ERROR)])
+@pytest.mark.parametrize(
+    "send,kind",
+    [
+        (show_info, ToastType.INFO),
+        (show_success, ToastType.SUCCESS),
+        (show_warning, ToastType.WARNING),
+        (show_error, ToastType.ERROR),
+    ],
+)
 def test_helper_routes_to_manager(qapp, monkeypatch, send, kind):
     from unittest.mock import Mock
     from lindoma.ui import toast
+
     mgr = Mock()
     monkeypatch.setattr(toast, "_manager", mgr)
     send("Заголовок", "Текст")

@@ -1,4 +1,5 @@
 """Actual subprocess/pipe tests without the optional Torch/model download."""
+
 import hashlib
 import io
 import os
@@ -15,7 +16,11 @@ from unittest.mock import patch
 
 from lindoma.tts import silero_worker
 from lindoma.tts.silero_engine import (
-    SILERO_VOICE_IDS, SileroEngine, SileroNotReadyError, SileroWorkerError, _worker_env,
+    SILERO_VOICE_IDS,
+    SileroEngine,
+    SileroNotReadyError,
+    SileroWorkerError,
+    _worker_env,
 )
 
 _FAKE = """
@@ -65,7 +70,9 @@ class EngineTests(unittest.TestCase):
     def test_voice_ids_and_lazy_catalog(self):
         self.assertEqual(len(SILERO_VOICE_IDS), 5)
         self.assertEqual({v.id for v in self.e.list_voices()}, set(SILERO_VOICE_IDS))
-        self.assertTrue(all(v.source.value == "silero" and v.language == "ru" for v in self.e.list_voices()))
+        self.assertTrue(
+            all(v.source.value == "silero" and v.language == "ru" for v in self.e.list_voices())
+        )
         self.assertIsNone(self.e._session.process)
 
     def test_missing_pack_explicit_error_no_subprocess(self):
@@ -89,8 +96,13 @@ class EngineTests(unittest.TestCase):
             self.assertEqual((w.getframerate(), w.getnchannels(), w.getsampwidth()), (24000, 1, 2))
 
     def test_bounded_request(self):
-        for text, voice, rate in [("", self.vid, 1), ("x"*1001, self.vid, 1), ("т", "bad", 1),
-                                  ("т", self.vid, float("nan")), ("т", self.vid, 3)]:
+        for text, voice, rate in [
+            ("", self.vid, 1),
+            ("x" * 1001, self.vid, 1),
+            ("т", "bad", 1),
+            ("т", self.vid, float("nan")),
+            ("т", self.vid, 3),
+        ]:
             with self.subTest(text=text[:5], voice=voice, rate=rate), self.assertRaises(ValueError):
                 self.e.speak(text, voice, rate)
         self.assertIsNone(self.e._session.process)
@@ -104,16 +116,18 @@ class EngineTests(unittest.TestCase):
 
     def test_cancel_active_and_disallow_parallel(self):
         done = []
+
         def speak():
             try:
                 self.e.speak("hang", self.vid)
             except SileroWorkerError:
                 done.append(True)
+
         t = threading.Thread(target=speak)
         t.start()
         deadline = time.monotonic() + 2
         while self.e._session.process is None and time.monotonic() < deadline:
-            time.sleep(.005)
+            time.sleep(0.005)
         process = self.e._session.process
         with self.assertRaises(SileroWorkerError):
             self.e.speak("ещё", self.vid)
@@ -127,8 +141,15 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(self.e.speak("после остановки", self.vid).startswith(b"RIFF"))
 
     def test_does_not_inherit_secrets_proxies_or_search_path(self):
-        with patch.dict(os.environ, {"TWITCH_ACCESS_TOKEN": "private", "HTTPS_PROXY": "secret",
-                                     "PYTHONPATH": "foreign", "PATH": "/untrusted"}):
+        with patch.dict(
+            os.environ,
+            {
+                "TWITCH_ACCESS_TOKEN": "private",
+                "HTTPS_PROXY": "secret",
+                "PYTHONPATH": "foreign",
+                "PATH": "/untrusted",
+            },
+        ):
             env = _worker_env()
             self.assertFalse({"TWITCH_ACCESS_TOKEN", "PYTHONPATH", "HTTPS_PROXY"} & env.keys())
             self.assertNotEqual(env.get("PATH"), "/untrusted")
@@ -136,18 +157,22 @@ class EngineTests(unittest.TestCase):
     def test_cancel_after_receiving_audio_does_not_return_stale_bytes(self):
         pending, release = threading.Event(), threading.Event()
         exchange = self.e._exchange
+
         def delayed(*args):
             data = exchange(*args)
             pending.set()
             release.wait(2)
             return data
+
         self.e._exchange = delayed
         errors = []
+
         def speak():
             try:
                 self.e.speak("поздняя реплика", self.vid)
             except SileroWorkerError:
                 errors.append(True)
+
         t = threading.Thread(target=speak)
         t.start()
         self.assertTrue(pending.wait(2))
@@ -173,7 +198,7 @@ class EngineTests(unittest.TestCase):
         self.assertIsNot(old, self.e._session.process)
 
     def test_timeout_kills_worker(self):
-        self.e._deadline = .10
+        self.e._deadline = 0.10
         with self.assertRaises(SileroWorkerError):
             self.e.speak("hang", self.vid)
         self.assertIsNone(self.e._session.process)
@@ -183,13 +208,17 @@ class EngineTests(unittest.TestCase):
             def apply_tts(self, **kw):
                 self.kw = kw
                 raise RuntimeError("intercept")
+
         from contextlib import nullcontext
+
         model = Model()
         torch = types.SimpleNamespace(inference_mode=nullcontext)
         literal = '<break time="10s"/> & привет'
         for speed in (0.5, 1, 2):
             with self.assertRaisesRegex(RuntimeError, "intercept"):
-                silero_worker._synthesize(model, torch, {"text": literal, "speaker": "baya", "speed": speed})
+                silero_worker._synthesize(
+                    model, torch, {"text": literal, "speaker": "baya", "speed": speed}
+                )
             if speed == 1:
                 self.assertEqual(model.kw["text"], literal)
             else:
@@ -203,7 +232,8 @@ class EngineTests(unittest.TestCase):
         model = self.root / "модель.pt"
         model.write_bytes(b"fixture")
         loader = self.root / "harness.py"
-        loader.write_text("""
+        loader.write_text(
+            """
 import ctypes, os, runpy, sys, types
 from contextlib import nullcontext
 class Tensor:
@@ -230,10 +260,20 @@ sys.modules['torch']=types.SimpleNamespace(set_num_threads=lambda n: None,
     package=types.SimpleNamespace(PackageImporter=Importer))
 sys.argv=sys.argv[1:]
 runpy.run_path(sys.argv[0],run_name='__main__')
-""", encoding="utf-8")
-        self.e._command = lambda: [sys.executable, "-I", "-u", str(loader),
-                                   str(Path(silero_worker.__file__).resolve()), str(model),
-                                   hashlib.sha256(b"fixture").hexdigest(), "7", "4096"]
+""",
+            encoding="utf-8",
+        )
+        self.e._command = lambda: [
+            sys.executable,
+            "-I",
+            "-u",
+            str(loader),
+            str(Path(silero_worker.__file__).resolve()),
+            str(model),
+            hashlib.sha256(b"fixture").hexdigest(),
+            "7",
+            "4096",
+        ]
         for vid, speed in (("silero_ru_baya", 1.0), ("silero_ru_aidar", 1.4)):
             with wave.open(io.BytesIO(self.e.speak("Привет!", vid, speed))) as w:
                 self.assertEqual(w.getframerate(), 24000)
@@ -241,11 +281,12 @@ runpy.run_path(sys.argv[0],run_name='__main__')
 
     def test_model_digest_checked_before_importer(self):
         from unittest.mock import MagicMock
+
         wrong = self.root / "model.pt"
         wrong.write_bytes(b"modified")
         torch = MagicMock()
         with patch.dict(sys.modules, torch=torch), self.assertRaises(ValueError):
-            silero_worker._load(wrong, "a"*64, 8)
+            silero_worker._load(wrong, "a" * 64, 8)
         torch.package.PackageImporter.assert_not_called()
 
 

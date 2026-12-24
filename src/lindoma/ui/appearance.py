@@ -1,7 +1,16 @@
 """Non-modal appearance settings; commands save and update the live application."""
+
 from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtGui import QColor, QIcon, QPixmap
-from PyQt6.QtWidgets import QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+)
 
 from lindoma.core.settings_store import SettingsFormatError
 from lindoma.ui.theme import ACCENTS, MODES, Appearance, palette_for, theme_manager
@@ -27,8 +36,9 @@ class AppearanceDialog(QDialog):
         self.mode = QComboBox()
         self.accent = QComboBox()
         for control, name, label, options in (
-                (self.mode, "appearance-mode", "&Тема", MODES),
-                (self.accent, "appearance-accent", "&Цвет акцента", ACCENTS)):
+            (self.mode, "appearance-mode", "&Тема", MODES),
+            (self.accent, "appearance-accent", "&Цвет акцента", ACCENTS),
+        ):
             control.setObjectName(name)
             for key, text in options.items():
                 control.addItem(text, key)
@@ -75,7 +85,9 @@ class AppearanceDialog(QDialog):
             self.manager.save(choice)
         except SettingsFormatError:
             self.sync()
-            self.error.setText("Файл настроек повреждён и не изменён. Сохраните его копию и восстановите корректный JSON.")
+            self.error.setText(
+                "Файл настроек повреждён и не изменён. Сохраните его копию и восстановите корректный JSON."
+            )
             self.error.show()
         except TimeoutError:
             self.sync()
@@ -83,7 +95,9 @@ class AppearanceDialog(QDialog):
             self.error.show()
         except OSError:
             self.sync()
-            self.error.setText("Не удалось сохранить оформление. Проверьте права на папку настроек.")
+            self.error.setText(
+                "Не удалось сохранить оформление. Проверьте права на папку настроек."
+            )
             self.error.show()
         else:
             self.error.hide()

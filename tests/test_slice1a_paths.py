@@ -1,4 +1,5 @@
 """Slice 1A: active UserDataPaths (_CURRENT) visible to engines; smoke hook off by default."""
+
 from __future__ import annotations
 
 import subprocess
@@ -26,6 +27,7 @@ def test_portable_engines_cache_inside_root(tmp_path):
     apply_user_paths(UserDataPaths(root=root, portable=True))
     from lindoma.tts.piper_engine import PiperEngine
     from lindoma.tts.kokoro_engine import KokoroEngine
+
     p = PiperEngine()
     k = KokoroEngine()
     assert str(p._cache_dir).startswith(str(root))
@@ -39,6 +41,7 @@ def test_engine_cache_equals_catalog_constants(tmp_path):
     from lindoma.core import voice_downloader as vd
     from lindoma.tts.piper_engine import PiperEngine
     from lindoma.tts.kokoro_engine import KokoroEngine
+
     assert PiperEngine()._cache_dir == vd.PIPER_CACHE_DIR
     assert KokoroEngine()._cache_dir == user_paths.current().kokoro_cache_dir
 
@@ -54,6 +57,7 @@ def test_isolated_home_no_new_profile_entries(tmp_path, monkeypatch):
     apply_user_paths(UserDataPaths(root=root, portable=True))
     from lindoma.tts.piper_engine import PiperEngine
     from lindoma.tts.kokoro_engine import KokoroEngine
+
     PiperEngine()
     KokoroEngine()
     post = {p.relative_to(home) for p in home.rglob("*")}
@@ -67,6 +71,7 @@ def test_profile_mode_standard_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(home))
     user_paths._CURRENT = None
     from lindoma.tts.piper_engine import PiperEngine
+
     assert PiperEngine()._cache_dir == home / ".cache" / "lindoma" / "piper"
 
 
@@ -77,7 +82,11 @@ def test_smoke_hook_off_by_default():
     try:
         r = subprocess.run(
             [sys.executable, "-m", "lindoma.cli", "--gui"],
-            capture_output=True, text=True, timeout=10, env=env, cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=env,
+            cwd=str(ROOT),
         )
         failed = False
     except subprocess.TimeoutExpired:

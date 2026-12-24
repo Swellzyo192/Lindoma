@@ -13,10 +13,10 @@ def apply_volume(audio: bytes, volume: float) -> bytes:
         return audio
     result = bytearray(samples * 2)
     for i in range(samples):
-        val = int.from_bytes(audio[i*2:(i+1)*2], 'little', signed=True)
+        val = int.from_bytes(audio[i * 2 : (i + 1) * 2], "little", signed=True)
         scaled = int(val * volume)
         scaled = max(-32768, min(32767, scaled))
-        result[i*2:(i+1)*2] = scaled.to_bytes(2, 'little', signed=True)
+        result[i * 2 : (i + 1) * 2] = scaled.to_bytes(2, "little", signed=True)
     return bytes(result)
 
 
@@ -40,10 +40,10 @@ def mix_pcm_streams(audio_streams: list[tuple[bytes, float]]) -> bytes:
     for i in range(samples):
         accumulator = 0
         for audio, vol in padded:
-            val = int.from_bytes(audio[i*2:(i+1)*2], 'little', signed=True)
+            val = int.from_bytes(audio[i * 2 : (i + 1) * 2], "little", signed=True)
             accumulator += int(val * vol)
         accumulator = max(-32768, min(32767, accumulator))
-        result[i*2:(i+1)*2] = accumulator.to_bytes(2, 'little', signed=True)
+        result[i * 2 : (i + 1) * 2] = accumulator.to_bytes(2, "little", signed=True)
     return bytes(result)
 
 
@@ -117,10 +117,11 @@ def mix_audio_streams(audio_streams: list[tuple[bytes, float]]) -> bytes:
     for samples, rate, gain in decoded:
         if rate and rate != sample_rate and len(samples):
             frames = max(1, round(len(samples) * sample_rate / rate))
-            samples = np.interp(np.arange(frames) * (rate / sample_rate),
-                                np.arange(len(samples)), samples)
+            samples = np.interp(
+                np.arange(frames) * (rate / sample_rate), np.arange(len(samples)), samples
+            )
         normalized.append(samples * max(0.0, min(1.0, gain)))
     mixed = np.zeros(max(map(len, normalized)), dtype=np.float64)
     for samples in normalized:
-        mixed[:len(samples)] += samples
+        mixed[: len(samples)] += samples
     return _encode_wav(mixed, sample_rate)
