@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   (`session` in `settings.json`).
 - The link filter also catches links without `http://` or `www.`
   (`discord.gg/abc`, `example.com`).
+- The queue panel updates only the messages that changed, so a long queue no
+  longer freezes the window for a moment on every change.
 - The voice library shrinks back in a narrow window instead of scrolling
   sideways.
 - Tests: fixed outdated expectations and a module leak that broke later tests.

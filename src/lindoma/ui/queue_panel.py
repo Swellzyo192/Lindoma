@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtWidgets import (
     QHBoxLayout,
@@ -24,12 +26,23 @@ from lindoma.ui.style_state import set_style_state
 # ============================================
 
 
+def _card_key(message: object) -> tuple[str, ...]:
+    """Identify a message by its ID and by everything its card displays.
+
+    Messages without an ID may share a key; their cards look the same, so any
+    of them can stand for any other.
+    """
+    shown = ("message_id", "platform", "user", "message", "is_subscriber", "is_vip", "is_mod")
+    return tuple(str(getattr(message, name, "")) for name in shown)
+
+
 class QueueCard(QtWidget):
     """A single queue item card with platform badge and status."""
 
     def __init__(self, message: object, is_current: bool = False, parent=None):
         super().__init__(parent)
         self._msg = message
+        self.key = _card_key(message)
         self._is_current = is_current
         self.setObjectName("queueCard")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -61,7 +74,7 @@ class QueueCard(QtWidget):
         layout.addWidget(self._body)
         self.setAccessibleName(f"{self._msg.platform}, {self._msg.user}: {self._msg.message}")
 
-    def row_height(self, available):
+    def row_height(self, available: int) -> int:
         # Up to three lines on narrow panels; full literal message via tooltip.
         line = self._body.fontMetrics().lineSpacing()
         height = self._body.heightForWidth(max(60, available - 28))
@@ -99,7 +112,7 @@ class QueuePanel(QWidget):
     def __init__(self, registry, controller=None):
         super().__init__()
         self._registry = registry
-        self._messages: list = []
+        self._messages: list[object] = []
         self._is_playing = False
         self._current_index = -1
         self._volume = 1.0
@@ -198,34 +211,75 @@ class QueuePanel(QWidget):
         self._update_controls()
 
     def _render_queue(self):
-        """Re-render the entire queue list with cards."""
+        """Show the current messages, reusing the cards that are already in the list."""
+        if not self._messages:
+            self._show_placeholder()
+            return
         scroll = self._queue_list.verticalScrollBar()
         at_end, old = scroll.value() == scroll.maximum(), scroll.value()
-        self._queue_list.clear()
-
-        if not self._messages:
-            empty = QLabel("Здесь появятся сообщения из подключённого чата")
-            empty.setWordWrap(True)
-            empty.setProperty("role", "muted")
-            empty.setContentsMargins(8, 4, 8, 4)
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            item = QListWidgetItem()
-            item.setSizeHint(QSize(0, self._empty_height(empty)))
-            self._queue_list.addItem(item)
-            self._queue_list.setItemWidget(item, empty)
-            return
-
-        for i, msg in enumerate(self._messages):
-            card = QueueCard(msg, is_current=(i == self._current_index))
-            item = QListWidgetItem()
-            item.setSizeHint(QSize(0, card.row_height(self._queue_list.viewport().width())))
-            self._queue_list.addItem(item)
-            item.setData(Qt.ItemDataRole.AccessibleTextRole, card.accessibleName())
-            self._queue_list.setItemWidget(item, card)
+        self._sync_cards()
+        self._update_row_heights()
         if at_end:
             self._queue_list.scrollToBottom()
         else:
             scroll.setValue(old)
+
+    def _show_placeholder(self) -> None:
+        self._queue_list.clear()
+        empty = QLabel("Здесь появятся сообщения из подключённого чата")
+        empty.setWordWrap(True)
+        empty.setProperty("role", "muted")
+        empty.setContentsMargins(8, 4, 8, 4)
+        empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        item = QListWidgetItem()
+        item.setSizeHint(QSize(0, self._empty_height(empty)))
+        self._queue_list.addItem(item)
+        self._queue_list.setItemWidget(item, empty)
+
+    def _sync_cards(self) -> None:
+        """Turn the rows into the cards of the current messages with few changes."""
+        keys = [_card_key(message) for message in self._messages]
+        ahead = Counter(keys)
+        for row, key in enumerate(keys):
+            # Rows that no remaining message needs, including the placeholder.
+            while (shown := self._row_key(row)) is not None and not ahead[shown]:
+                self._remove_row(row)
+            if shown != key:
+                self._insert_card(row)
+            card = self._queue_list.itemWidget(self._queue_list.item(row))
+            if isinstance(card, QueueCard):
+                card.set_current(row == self._current_index)
+            ahead[key] -= 1
+        while self._queue_list.count() > len(keys):
+            self._remove_row(len(keys))
+
+    def _row_key(self, row: int) -> tuple[str, ...] | None:
+        """Return the key of a card, () for the placeholder, None past the end."""
+        if row >= self._queue_list.count():
+            return None
+        card = self._queue_list.itemWidget(self._queue_list.item(row))
+        return card.key if isinstance(card, QueueCard) else ()
+
+    def _insert_card(self, row: int) -> None:
+        card = QueueCard(self._messages[row])
+        item = QListWidgetItem()
+        item.setData(Qt.ItemDataRole.AccessibleTextRole, card.accessibleName())
+        self._queue_list.insertItem(row, item)
+        self._queue_list.setItemWidget(item, card)
+
+    def _remove_row(self, row: int) -> None:
+        self._queue_list.removeItemWidget(self._queue_list.item(row))
+        self._queue_list.takeItem(row)
+
+    def _update_row_heights(self) -> None:
+        width = self._queue_list.viewport().width()
+        for row in range(self._queue_list.count()):
+            item = self._queue_list.item(row)
+            card = self._queue_list.itemWidget(item)
+            if isinstance(card, QueueCard):
+                item.setSizeHint(QSize(0, card.row_height(width)))
+            elif isinstance(card, QLabel):
+                item.setSizeHint(QSize(0, self._empty_height(card)))
 
     def _empty_height(self, label):
         width = max(80, self._queue_list.viewport().width() - 4)
@@ -235,14 +289,7 @@ class QueuePanel(QWidget):
         super().resizeEvent(event)
         if not hasattr(self, "_queue_list"):
             return
-        width = self._queue_list.viewport().width()
-        for i in range(self._queue_list.count()):
-            item = self._queue_list.item(i)
-            card = self._queue_list.itemWidget(item)
-            if isinstance(card, QueueCard):
-                item.setSizeHint(QSize(0, card.row_height(width)))
-            elif isinstance(card, QLabel):
-                item.setSizeHint(QSize(0, self._empty_height(card)))
+        self._update_row_heights()
 
     # -- Controller binding (slice 1) ----------------------------------------
 
