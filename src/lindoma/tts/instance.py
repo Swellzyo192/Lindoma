@@ -6,48 +6,52 @@ import asyncio
 import io
 import math
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Optional, Callable, Any
+from typing import Any, Optional
 
-from lindoma.voices.model import Voice, VoiceSource
-from lindoma.tts.edge_engine import EdgeTTSEngine
-from lindoma.tts.piper_engine import PiperEngine
-from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
-from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
-from lindoma.tts.audio_utils import apply_audio_volume, mix_audio_streams
-from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
 from lindoma.tts.audio_pipeline import AudioPipeline
+from lindoma.tts.audio_utils import apply_audio_volume, mix_audio_streams
+from lindoma.tts.audio_utils import apply_volume as _apply_volume
+from lindoma.tts.audio_utils import mix_pcm_streams as _mix_pcm_streams
+from lindoma.tts.edge_engine import EdgeTTSEngine
+from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
+from lindoma.tts.piper_engine import PiperEngine
+from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
 from lindoma.tts.types import (
+    _PRIORITY_ORDER,
+    AudioMixResult,
+    AudioRoute,
     InstancePriority,
     InstanceState,
-    AudioRoute,
-    AudioMixResult,
-    _PRIORITY_ORDER,
 )
-
+from lindoma.voices.model import Voice, VoiceSource
 
 # ============================================
 # Instance config
 # ============================================
 
+
 @dataclass
 class InstanceConfig:
     """Configuration for a single TTS instance."""
+
     name: str
     voice_id: str
     source: VoiceSource
     volume: float = 1.0
     speed: float = 1.0
     priority: InstancePriority = InstancePriority.NORMAL
-    language: Optional[str] = None
+    language: str | None = None
     enabled: bool = True
 
 
 # ============================================
 # TTS Instance
 # ============================================
+
 
 class TTSInstance:
     """A single voice-speaking instance that wraps a TTS engine."""
@@ -59,12 +63,12 @@ class TTSInstance:
         self._engine = self._create_engine(config)
         self._silero_inflight = False
         self._silero_cancel = None
-        self._current_text: Optional[str] = None
-        self._on_speak_complete: Optional[Callable] = None
-        self._on_error: Optional[Callable] = None
+        self._current_text: str | None = None
+        self._on_speak_complete: Callable | None = None
+        self._on_error: Callable | None = None
 
     @property
-    def voice(self) -> Optional[Voice]:
+    def voice(self) -> Voice | None:
         """Return the Voice object for this instance's voice_id."""
         if not self.config.voice_id:
             return None
@@ -81,7 +85,11 @@ class TTSInstance:
 
     @property
     def can_speak(self) -> bool:
-        return self.config.enabled and self.state in (InstanceState.IDLE,) and not self._silero_inflight
+        return (
+            self.config.enabled
+            and self.state in (InstanceState.IDLE,)
+            and not self._silero_inflight
+        )
 
     def _create_engine(self, config: InstanceConfig):
         """Create the appropriate TTS engine for this instance."""
@@ -96,11 +104,15 @@ class TTSInstance:
             raise ValueError(f"Unknown source: {config.source}")
         return engine_class()
 
-    async def speak(self, text: str, on_complete: Callable = None, on_error: Callable = None) -> bytes:
+    async def speak(
+        self, text: str, on_complete: Callable = None, on_error: Callable = None
+    ) -> bytes:
         """Speak a text using this instance's engine + voice."""
         if not self.can_speak:
             if on_error:
-                await on_error(f"Instance '{self.config.name}' is not available (state={self.state.value})")
+                await on_error(
+                    f"Instance '{self.config.name}' is not available (state={self.state.value})"
+                )
             raise RuntimeError(f"Instance '{self.config.name}' is not available")
 
         self.state = InstanceState.SPEAKING
@@ -122,7 +134,8 @@ class TTSInstance:
                 self._engine.speak,
                 text=text,
                 voice_id=self.config.voice_id,
-                speed=self.config.speed, **extra,
+                speed=self.config.speed,
+                **extra,
             )
 
             # Scale the decoded frames, not the WAV header.
@@ -193,6 +206,7 @@ class TTSInstance:
 # Instance Manager
 # ============================================
 
+
 class InstanceManager:
     """Manages multiple TTS instances with lifecycle and routing."""
 
@@ -201,7 +215,7 @@ class InstanceManager:
         self._routing_queue: list[AudioRoute] = []
         self._max_instances: int = 10
         self._max_queue_size: int = 50
-        self._pipeline: Optional[AudioPipeline] = None
+        self._pipeline: AudioPipeline | None = None
 
     @property
     def pipeline(self) -> AudioPipeline:
@@ -278,7 +292,7 @@ class InstanceManager:
             return True
         return False
 
-    def get_instance(self, instance_id: str) -> Optional[TTSInstance]:
+    def get_instance(self, instance_id: str) -> TTSInstance | None:
         """Get an instance by ID."""
         return self._instances.get(instance_id)
 
@@ -286,13 +300,16 @@ class InstanceManager:
         """Get existing instance or create new one."""
         # Try to find matching instance
         for inst in self._instances.values():
-            if (inst.config.name == name and inst.config.source == source
-                    and inst.config.voice_id == voice_id):
+            if (
+                inst.config.name == name
+                and inst.config.source == source
+                and inst.config.voice_id == voice_id
+            ):
                 return inst
 
         return self.create_instance(name, voice_id, source)
 
-    def get_available_instance(self) -> Optional[TTSInstance]:
+    def get_available_instance(self) -> TTSInstance | None:
         """Get the first available (idle) instance."""
         for inst in self._instances.values():
             if inst.can_speak:
@@ -301,7 +318,7 @@ class InstanceManager:
 
     def get_available_instance_by_priority(
         self, min_priority: InstancePriority = InstancePriority.NORMAL
-    ) -> Optional[TTSInstance]:
+    ) -> TTSInstance | None:
         """Get best available instance, preferring higher priority.
 
         Returns the instance with the highest priority that can speak,
@@ -332,7 +349,7 @@ class InstanceManager:
         self._routing_queue.insert(insert_idx, route)
         return True
 
-    def dequeue(self) -> Optional[AudioRoute]:
+    def dequeue(self) -> AudioRoute | None:
         """Remove and return the highest-priority queued route."""
         if self._routing_queue:
             return self._routing_queue.pop(0)
@@ -366,13 +383,14 @@ class InstanceManager:
             target = self.get_instance(instance_id)
             if target is None:
                 raise ValueError(f"Unknown TTS instance: {instance_id}")
-            if (target.config.source != source or target.config.voice_id != voice_id):
+            if target.config.source != source or target.config.voice_id != voice_id:
                 raise ValueError("Selected instance does not match the requested engine and voice")
             if not target.can_speak:
                 return None
         else:
             matching = [
-                candidate for candidate in self._instances.values()
+                candidate
+                for candidate in self._instances.values()
                 if candidate.can_speak
                 and candidate.config.source == source
                 and candidate.config.voice_id == voice_id
@@ -404,7 +422,10 @@ class InstanceManager:
                 target._engine.close()
 
     async def mix_routes(
-        self, routes: list[AudioRoute], *, max_concurrent: int = 1,
+        self,
+        routes: list[AudioRoute],
+        *,
+        max_concurrent: int = 1,
     ) -> AudioMixResult:
         """Keep a result for every route; new batch instances are temporary."""
         if not routes:
@@ -428,7 +449,7 @@ class InstanceManager:
         # Within a batch, don't run two requests on the same explicit ID at
         # once, and don't let automatic selection occupy an explicitly named
         # instance ahead of its own work.
-        results: list[bytes | None | Exception] = [None] * len(routes)
+        results: list[bytes | Exception | None] = [None] * len(routes)
         explicit: dict[str, list[int]] = {}
         automatic = []
         for i, route in enumerate(routes):

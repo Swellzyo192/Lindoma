@@ -51,9 +51,7 @@ def get_secret(name: str) -> str:
     if not value and name in credential_store.STORED_KEYS:
         value = resolve_twitch_env().env.get(name, "").strip()
     if not value:
-        raise RuntimeError(
-            f"{name} is not configured (see README — 'Twitch credentials')."
-        )
+        raise RuntimeError(f"{name} is not configured (see README — 'Twitch credentials').")
     return value
 
 
@@ -65,7 +63,7 @@ TWITCH_KEYS = (credential_store.CLIENT_KEY, credential_store.ACCESS_KEY)
 class ResolveResult:
     """Result of the Twitch .env choice: source, file, values, gaps, full dict."""
 
-    __slots__ = ("source", "path", "client_id", "token", "missing_keys", "env")
+    __slots__ = ("client_id", "env", "missing_keys", "path", "source", "token")
 
     def __init__(self, source, path, client_id, token, missing_keys, env):
         self.source = source
@@ -130,19 +128,24 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
     if path is None:
         # Only settings provided by the caller, not stale values exported from
         # a file by load_env_file(). Never combine credential halves.
-        env = {key: os.environ[key] for key in TWITCH_KEYS
-               if key not in _LOADED_KEYS and os.environ.get(key, "").strip()}
+        env = {
+            key: os.environ[key]
+            for key in TWITCH_KEYS
+            if key not in _LOADED_KEYS and os.environ.get(key, "").strip()
+        }
         if len(env) == len(TWITCH_KEYS):
-            return ResolveResult("environment", None, env[TWITCH_KEYS[0]],
-                                 env[TWITCH_KEYS[1]], (), env)
+            return ResolveResult(
+                "environment", None, env[TWITCH_KEYS[0]], env[TWITCH_KEYS[1]], (), env
+            )
     new_path = Path(path) if path is not None else current().env_file
     if path is None and credential_store.using_windows():
         # A Windows profile path identifies the vault target, never a secret
         # file. The legacy file may only be read by explicit migration.
         saved = credential_store.read_windows(new_path)
         if saved:
-            return ResolveResult("windows_vault", new_path, saved[TWITCH_KEYS[0]],
-                                 saved[TWITCH_KEYS[1]], (), saved)
+            return ResolveResult(
+                "windows_vault", new_path, saved[TWITCH_KEYS[0]], saved[TWITCH_KEYS[1]], (), saved
+            )
         if current().portable:
             # Portable mode: the vault is authoritative; plaintext is ignored
             # until an explicit migration.
@@ -153,19 +156,30 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
     portable = current().portable
 
     if len(filled_new) == 2:
-        return ResolveResult("primary", new_path,
-                             new_env[TWITCH_KEYS[0]], new_env[TWITCH_KEYS[1]], (), new_env)
+        return ResolveResult(
+            "primary", new_path, new_env[TWITCH_KEYS[0]], new_env[TWITCH_KEYS[1]], (), new_env
+        )
     if len(filled_new) == 0:
         if path is None and not portable:
             old_path = _repo_root() / ".env"
             old_env = _parse_env(read_private_env_text(old_path))
             if len(_filled(old_env)) == 2:
-                return ResolveResult("legacy", old_path,
-                                     old_env[TWITCH_KEYS[0]], old_env[TWITCH_KEYS[1]], (), old_env)
+                return ResolveResult(
+                    "legacy",
+                    old_path,
+                    old_env[TWITCH_KEYS[0]],
+                    old_env[TWITCH_KEYS[1]],
+                    (),
+                    old_env,
+                )
         return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
     # ровно один ключ: incomplete, без fallback и без слияния
     missing = tuple(k for k in TWITCH_KEYS if k not in filled_new)
-    return ResolveResult("incomplete", new_path,
-                         new_env.get(TWITCH_KEYS[0]) or None,
-                         new_env.get(TWITCH_KEYS[1]) or None,
-                         missing, new_env)
+    return ResolveResult(
+        "incomplete",
+        new_path,
+        new_env.get(TWITCH_KEYS[0]) or None,
+        new_env.get(TWITCH_KEYS[1]) or None,
+        missing,
+        new_env,
+    )

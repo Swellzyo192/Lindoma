@@ -1,4 +1,5 @@
 """Offline checks for trusted model acquisition and ordinary cache failures."""
+
 from __future__ import annotations
 
 import hashlib
@@ -25,9 +26,13 @@ def test_piper_checksums_before_publishing_a_complete_pair(tmp_path, monkeypatch
     voice = "en_US-lessac-medium"
     model = b"fixture model bytes"
     checksum = lambda data: hashlib.sha256(data).hexdigest()
-    monkeypatch.setattr(vd, "PINNED_VOICES", {
-        voice: (len(model), checksum(model), len(_CONFIG), checksum(_CONFIG)),
-    })
+    monkeypatch.setattr(
+        vd,
+        "PINNED_VOICES",
+        {
+            voice: (len(model), checksum(model), len(_CONFIG), checksum(_CONFIG)),
+        },
+    )
 
     def response(url):
         return _FixtureResponse(_CONFIG if ".onnx.json?" in url else model)
@@ -50,12 +55,22 @@ def test_redirect_policy_permits_expected_piper_cdn_only():
     redirect = mt.TrustedModelRedirect(mt.PIPER_ORIGINS)
     source = Request("https://huggingface.co/")
     request = redirect.redirect_request(
-        source, None, 302, "Found", {}, "https://us.aws.cdn.hf.co/benign-fixture",
+        source,
+        None,
+        302,
+        "Found",
+        {},
+        "https://us.aws.cdn.hf.co/benign-fixture",
     )
     assert request.host == "us.aws.cdn.hf.co"
     with pytest.raises(mt.DownloadError, match="origin"):
         redirect.redirect_request(
-            source, None, 302, "Found", {}, "https://example.com/benign-fixture",
+            source,
+            None,
+            302,
+            "Found",
+            {},
+            "https://example.com/benign-fixture",
         )
 
 

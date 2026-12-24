@@ -19,8 +19,8 @@ try:
 except ImportError as exc:  # pragma: no cover - CI without Qt libs
     pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
 
-from lindoma.ui import simple_mode  # noqa: E402
-from lindoma.ui.simple_mode import SimpleModeWindow, TwitchSetupDialog  # noqa: E402
+from lindoma.ui import simple_mode
+from lindoma.ui.simple_mode import SimpleModeWindow, TwitchSetupDialog
 
 
 @pytest.fixture(scope="module")
@@ -44,7 +44,7 @@ class _Signal:
 class FakeProcess:
     """Stand-in for QProcess recording args and replaying canned IO."""
 
-    instances: list["FakeProcess"] = []
+    instances: list[FakeProcess] = []
 
     def __init__(self, parent=None):
         self.args = None
@@ -75,14 +75,14 @@ class FakeProcess:
         return data
 
 
-@pytest.fixture()
+@pytest.fixture
 def fake_qprocess(monkeypatch):
     FakeProcess.instances = []
     monkeypatch.setattr(simple_mode, "QProcess", FakeProcess)
     return FakeProcess
 
 
-@pytest.fixture()
+@pytest.fixture
 def window(app, fake_qprocess, monkeypatch):
     from lindoma.core import audio_devices
 
@@ -110,7 +110,8 @@ def test_button_launches_qprocess_with_gui_flag(window, fake_qprocess):
 
 def test_browser_failure_shows_manual_url(app, monkeypatch):
     monkeypatch.setattr(
-        simple_mode, "QDesktopServices",
+        simple_mode,
+        "QDesktopServices",
         type("DS", (), {"openUrl": staticmethod(lambda url: False)}),
     )
     dialog = TwitchSetupDialog()
@@ -145,7 +146,9 @@ def test_full_flow_success_reloads_token(window, fake_qprocess, monkeypatch, tmp
 
     calls: list[bool] = []
     monkeypatch.setattr(
-        simple_mode.SimpleModeWindow, "_reload_twitch_token", lambda self: (calls.append(True) or "verified-token")
+        simple_mode.SimpleModeWindow,
+        "_reload_twitch_token",
+        lambda self: calls.append(True) or "verified-token",
     )
     proc.stdout = b'{"type": "success", "token_length": 42}\n'
     window._on_twitch_stdout()
@@ -160,9 +163,12 @@ def test_reload_twitch_token_reads_env(window, monkeypatch, tmp_path):
     monkeypatch.delenv("LINDOMA_TWITCH_TOKEN", raising=False)
     import lindoma.core.env as ce
     from lindoma.core.env import ResolveResult
-    monkeypatch.setattr(ce, "resolve_twitch_env",
-                        lambda path=None: ResolveResult(
-                            "primary", env_file, "cid", "tok123", (), {}))
+
+    monkeypatch.setattr(
+        ce,
+        "resolve_twitch_env",
+        lambda path=None: ResolveResult("primary", env_file, "cid", "tok123", (), {}),
+    )
 
     assert window._reload_twitch_token() == "tok123"
 
@@ -186,6 +192,7 @@ def test_crash_does_not_show_raw_stderr(window, fake_qprocess):
     assert "boom" not in status.text()
     assert "1" in status.text()
 
+
 def test_json_line_split_inside_utf8(window, fake_qprocess):
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
@@ -202,9 +209,9 @@ def test_first_run_prompts_for_client_id(window, fake_qprocess, monkeypatch):
     from lindoma.core import env
 
     monkeypatch.delenv("LINDOMA_TWITCH_CLIENT_ID")
-    monkeypatch.setattr(env, "resolve_twitch_env", lambda: env.ResolveResult(
-        "missing", None, None, None, (), {}
-    ))
+    monkeypatch.setattr(
+        env, "resolve_twitch_env", lambda: env.ResolveResult("missing", None, None, None, (), {})
+    )
     monkeypatch.setattr(simple_mode.QInputDialog, "getText", lambda *args: ("entered-id", True))
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
@@ -214,7 +221,8 @@ def test_first_run_prompts_for_client_id(window, fake_qprocess, monkeypatch):
 def test_dialog_never_opens_unapproved_activation_url(app, monkeypatch):
     attempted = []
     monkeypatch.setattr(
-        simple_mode, "QDesktopServices",
+        simple_mode,
+        "QDesktopServices",
         type("DS", (), {"openUrl": staticmethod(lambda url: attempted.append(url))}),
     )
     dialog = TwitchSetupDialog()
@@ -223,7 +231,8 @@ def test_dialog_never_opens_unapproved_activation_url(app, monkeypatch):
     dialog._open_browser()
     assert attempted == []
 
-@pytest.mark.parametrize("blob", [b'{"type":"success"}\n', b''])
+
+@pytest.mark.parametrize("blob", [b'{"type":"success"}\n', b""])
 def test_success_without_readable_token_is_not_success(window, fake_qprocess, monkeypatch, blob):
     window._twitch_button.click()
     monkeypatch.setattr(window, "_reload_twitch_token", lambda: None)
@@ -238,3 +247,18 @@ def test_oversize_child_line_fails_closed(window, fake_qprocess):
     window._on_twitch_stdout()
     assert window._twitch_stdout_buffer == b""
     assert window._twitch_bad_protocol
+
+
+def test_button_opens_the_setup_dialog(window: SimpleModeWindow) -> None:
+    window._twitch_button.click()
+    assert window._twitch_dialog.isVisible()
+    window._twitch_dialog.hide()
+
+
+def test_dialog_refuses_a_foreign_activation_address(app: QApplication) -> None:
+    dialog = TwitchSetupDialog()
+    dialog.show_code("ABC123", "https://twitch.example.com/activate")
+    app.processEvents()
+    assert "Неподдерживаемый адрес" in dialog._status_label.text()
+    assert not dialog._code_label.text()
+    assert not dialog._browser_button.isEnabled()

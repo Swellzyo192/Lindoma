@@ -20,25 +20,25 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[0] / "src"))
 
-from lindoma.chat.listeners import (  # noqa: E402
+from lindoma.chat.listeners import (
     BaseChatListener,
     ChatEventListener,
     ChatMessage,
 )
-from lindoma.core.message_filters import FilterSettings  # noqa: E402
-from lindoma.core.runtime import DEFAULT_VOICE, SimpleModeController  # noqa: E402
+from lindoma.core.message_filters import FilterSettings
+from lindoma.core.runtime import DEFAULT_VOICE, SimpleModeController
 
 CHANNEL = "stalflamma"
 
 # (user, text) — curated so each filter fires at least once.
 CURATED: list[tuple[str, str]] = [
-    ("mush", "("),                              # no letters/digits
-    ("emoji", "😂😂"),                          # no letters/digits (emoji only)
+    ("mush", "("),  # no letters/digits
+    ("emoji", "😂😂"),  # no letters/digits (emoji only)
     ("linker", "смотри https://example.com ок"),  # link (skipped by default)
-    ("anna", "привет всем на стриме"),          # passes all filters -> voiced
-    ("anna", "ещё разок"),                      # same user within cooldown -> cooldown
-    ("swearer", "это крол тут"),                # swear word (list defined below) -> skip
-    ("bob", "отличное сообщение, продолжай"),   # passes all filters -> voiced
+    ("anna", "привет всем на стриме"),  # passes all filters -> voiced
+    ("anna", "ещё разок"),  # same user within cooldown -> cooldown
+    ("swearer", "это крол тут"),  # swear word (list defined below) -> skip
+    ("bob", "отличное сообщение, продолжай"),  # passes all filters -> voiced
 ]
 
 
@@ -146,13 +146,22 @@ def main() -> int:
     print("=" * 70)
 
     reasons = {
-        "нет букв/цифр" if "нет букв" in t else
-        "ссылка" if "ссылка" in t else
-        "кулдаун" if "кулдаун" in t else
-        "мат" if "мат" in t else "?"
+        "нет букв/цифр"
+        if "нет букв" in t
+        else "ссылка"
+        if "ссылка" in t
+        else "кулдаун"
+        if "кулдаун" in t
+        else "мат"
+        if "мат" in t
+        else "?"
         for t in filtered
     }
-    ok = controller.played >= 2 and len(filtered) >= 5 and len({"нет букв/цифр", "ссылка", "кулдаун", "мат"} & reasons) == 4
+    ok = (
+        controller.played >= 2
+        and len(filtered) >= 5
+        and len({"нет букв/цифр", "ссылка", "кулдаун", "мат"} & reasons) == 4
+    )
     print(f"all four filter reasons observed: {sorted(reasons)}")
     return 0 if ok else 1
 

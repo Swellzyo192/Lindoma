@@ -23,8 +23,9 @@ import json
 import math
 import sys
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 # --------------------------------------------------------------------------
 # reading
@@ -220,9 +221,7 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
     # synthesis_completed) PLUS final synthesis failures. A successful fallback
     # emits no synthesis_failed, so counting only failures missed every
     # recovered message.
-    fallbacks = len(synth_fb) + sum(
-        1 for e in events if e.get("event") == "synthesis_failed"
-    )
+    fallbacks = len(synth_fb) + sum(1 for e in events if e.get("event") == "synthesis_failed")
 
     # D1: every drop is its own line; reconcile received = dropped + synthesized.
     drops = [e for e in events if e.get("event") == "message_dropped"]
@@ -369,9 +368,7 @@ def render_text(report: dict[str, Any]) -> str:
         lines.append(f"  {kind}: {count}")
     lines.append(f"reconnects: {report['reconnects']} {report['reconnect_reasons'] or ''}".rstrip())
     lines.append(f"fallbacks: {report['fallbacks']}")
-    lines.append(
-        f"dropped: {report['dropped']} {report['dropped_by_reason'] or ''}".rstrip()
-    )
+    lines.append(f"dropped: {report['dropped']} {report['dropped_by_reason'] or ''}".rstrip())
     lines.append(
         f"accounting: received {report['messages']} = queued-dropped "
         f"{report['dropped_by_reason'].get('queue_full', 0) + report['dropped_by_reason'].get('stale', 0)}"

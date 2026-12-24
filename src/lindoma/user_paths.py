@@ -27,10 +27,10 @@ from pathlib import Path
 
 __all__ = ["UserDataPaths", "apply_user_paths", "current"]
 
-_CURRENT: "UserDataPaths | None" = None
+_CURRENT: UserDataPaths | None = None
 
 
-def current() -> "UserDataPaths":
+def current() -> UserDataPaths:
     """The active :class:`UserDataPaths` for this run (last apply wins).
 
     Components that must honour ``--portable`` without injection (engines,
@@ -53,6 +53,7 @@ class UserDataPaths:
     portable:
         When true, all user data is placed under ``root``; when false, the
         historical per-user profile locations are used.
+
     """
 
     def __init__(self, root: Path | str | None = None, portable: bool = False) -> None:
@@ -168,8 +169,7 @@ def apply_user_paths(up: UserDataPaths) -> None:
     Imports are done lazily inside the function because the target modules import
     :mod:`lindoma.user_paths` themselves — a top-level import here would cycle.
     """
-    from lindoma.core import audio_devices, message_filters, voice_downloader
-    from lindoma.core import voice_settings
+    from lindoma.core import audio_devices, message_filters, voice_downloader, voice_settings
     from lindoma.hardware import scanner
 
     global _CURRENT

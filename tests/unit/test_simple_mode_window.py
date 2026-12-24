@@ -33,11 +33,11 @@ try:
 except ImportError as exc:  # pragma: no cover - CI without Qt libs
     pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
 
-from lindoma.core import audio_devices  # noqa: E402
-from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE  # noqa: E402
-from lindoma.core.voice_settings import VoiceTuning  # noqa: E402
-from lindoma.hardware import scanner  # noqa: E402
-from lindoma.ui.simple_mode import SimpleModeWindow  # noqa: E402
+from lindoma.core import audio_devices
+from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE
+from lindoma.core.voice_settings import VoiceTuning
+from lindoma.hardware import scanner
+from lindoma.ui.simple_mode import SimpleModeWindow
 
 
 @pytest.fixture(scope="module")
@@ -52,16 +52,14 @@ FAKE_OUTPUT_DEVICES = [
 ]
 
 
-@pytest.fixture()
+@pytest.fixture
 def window(app, monkeypatch):
     """A SimpleModeWindow with a MagicMock controller and fake audio devices."""
     monkeypatch.setattr(audio_devices, "load_output_device", lambda path=None: "")
     monkeypatch.setattr(
         audio_devices, "list_output_devices", lambda *a, **k: list(FAKE_OUTPUT_DEVICES)
     )
-    monkeypatch.setattr(
-        audio_devices, "save_output_device", lambda name, path=None: None
-    )
+    monkeypatch.setattr(audio_devices, "save_output_device", lambda name, path=None: None)
     controller = MagicMock()
     controller.running = False
     win = SimpleModeWindow(controller=controller)
@@ -149,7 +147,18 @@ class TestSimpleModeWindow:
         assert combos == 2, "dropdown устройства вывода (ШАГ A1) + переключатель платформы"
         assert buttons == 4, "Старт/Стоп, калибровка, применение рекомендации и настройка Twitch"
         assert labels >= 8  # Every adjustable control now has a visible label.
-        assert all(w[k].accessibleName() for k in ("channel", "platform", "voice_list", "volume", "voice_volume", "voice_speed", "output_device"))
+        assert all(
+            w[k].accessibleName()
+            for k in (
+                "channel",
+                "platform",
+                "voice_list",
+                "volume",
+                "voice_volume",
+                "voice_speed",
+                "output_device",
+            )
+        )
 
     def test_calibrate_button_label(self, window):
         w = _widgets(window)
@@ -172,7 +181,9 @@ class TestSimpleModeWindow:
         start = _widgets(window)["start_stop"]
         _widgets(window)["channel"].setText("testchan")
         start.click()
-        controller.start.assert_called_once_with("testchan", DEFAULT_VOICE, device=None, platform="twitch")
+        controller.start.assert_called_once_with(
+            "testchan", DEFAULT_VOICE, device=None, platform="twitch"
+        )
         assert start.text() == "Стоп"
 
     def test_platform_switch_enables_video_id_field(self, window):
@@ -189,7 +200,9 @@ class TestSimpleModeWindow:
         w["platform"].setCurrentIndex(1)  # YouTube
         w["video_id"].setText("jfKfPfyJRdk")
         w["start_stop"].click()
-        controller.start.assert_called_once_with("jfKfPfyJRdk", DEFAULT_VOICE, device=None, platform="youtube")
+        controller.start.assert_called_once_with(
+            "jfKfPfyJRdk", DEFAULT_VOICE, device=None, platform="youtube"
+        )
 
     def test_output_device_dropdown_defaults_to_system_default(self, window):
         combo = _widgets(window)["output_device"]
@@ -356,6 +369,7 @@ def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
     import threading
     import wave
     from types import SimpleNamespace
+
     from lindoma.core import runtime
     from lindoma.ui.queue_panel import QueuePanel
 
@@ -412,7 +426,9 @@ def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
     monkeypatch.setattr(audio_devices, "list_output_devices", lambda *a, **k: [])
     monkeypatch.setattr(audio_devices, "load_output_device", lambda *a, **k: "")
     monkeypatch.setattr(audio_devices, "save_output_device", lambda *a, **k: None)
-    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(OutputStream=lambda **kw: Stream()))
+    monkeypatch.setitem(
+        sys.modules, "sounddevice", SimpleNamespace(OutputStream=lambda **kw: Stream())
+    )
     win = SimpleModeWindow()
     panel = QueuePanel(None)
     try:
@@ -443,6 +459,7 @@ def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
         win.controller.stop()
         panel.close()
         win.close()
+
 
 def test_missing_device_is_not_lost(app, monkeypatch):
     saves = []

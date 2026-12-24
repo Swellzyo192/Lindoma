@@ -1,4 +1,5 @@
 """Public routing and optional-install contract. No network, audio device or model."""
+
 import io
 import threading
 import wave
@@ -48,7 +49,7 @@ def test_silero_timeout_cancels_worker_without_changing_voice():
     fallback = Mock()
     controller = runtime.SimpleModeController(engines={"silero": silero}, fallback_engine=fallback)
     controller._engine_name = "silero"
-    controller._synthesis_timeout_s = .02
+    controller._synthesis_timeout_s = 0.02
     try:
         with pytest.raises(runtime.Timeout):
             controller._synthesize("Привет", SILERO_VOICE_IDS[0])
@@ -62,38 +63,60 @@ def test_api_explicit_silero_does_not_route_elsewhere(client, monkeypatch):
     monkeypatch.setattr(SileroEngine, "is_ready", lambda self: False)
     payload = {"voice": SILERO_VOICE_IDS[0], "text": "Привет"}
     for source in ("piper", "edge", "kokoro"):
-        assert client.post("/instances/speak", json={**payload, "source": source}).status_code == 422
+        assert (
+            client.post("/instances/speak", json={**payload, "source": source}).status_code == 422
+        )
     r = client.post("/instances/speak", json={**payload, "source": "silero"})
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "silero_model_not_ready"
     for invalid_text in (" ", "x" * 1001):
-        assert client.post("/instances/speak", json={**payload, "source": "silero", "text": invalid_text}).status_code == 422
-    assert client.post("/instances/speak", json={**payload, "voice": "af_heart", "source": "silero"}).status_code == 422
+        assert (
+            client.post(
+                "/instances/speak", json={**payload, "source": "silero", "text": invalid_text}
+            ).status_code
+            == 422
+        )
+    assert (
+        client.post(
+            "/instances/speak", json={**payload, "voice": "af_heart", "source": "silero"}
+        ).status_code
+        == 422
+    )
 
 
 def test_api_temp_worker_returns_wav_and_closes(client, monkeypatch):
     wav = _wav()
     calls = []
     closed = []
+
     def synth(self, text, voice_id, speed=1, **_):
         calls.append((text, voice_id))
         return wav
+
     monkeypatch.setattr(SileroEngine, "speak", synth)
     monkeypatch.setattr(SileroEngine, "close", lambda self: closed.append(self))
-    r = client.post("/instances/speak", json={"source": "silero", "voice": SILERO_VOICE_IDS[0], "text": "Привет"})
+    r = client.post(
+        "/instances/speak",
+        json={"source": "silero", "voice": SILERO_VOICE_IDS[0], "text": "Привет"},
+    )
     assert r.status_code == 200 and r.content == wav
     assert calls == [("Привет", SILERO_VOICE_IDS[0])] and len(closed) == 1
 
 
 def test_named_api_instance_retains_configuration_not_torch_worker(client, monkeypatch):
     voice = SILERO_VOICE_IDS[1]
-    result = client.post("/instances/create", json={"source": "silero", "voice_id": voice, "name": "local"})
+    result = client.post(
+        "/instances/create", json={"source": "silero", "voice_id": voice, "name": "local"}
+    )
     assert result.status_code == 200
     ident = result.json()["id"]
     closed = Mock()
     monkeypatch.setattr(SileroEngine, "speak", lambda *args, **kwargs: _wav())
     monkeypatch.setattr(SileroEngine, "close", closed)
-    r = client.post("/instances/speak", json={"source": "silero", "voice": voice, "instance_id": ident, "text": "Да"})
+    r = client.post(
+        "/instances/speak",
+        json={"source": "silero", "voice": voice, "instance_id": ident, "text": "Да"},
+    )
     assert r.status_code == 200
     closed.assert_called_once()
     assert client.get("/instances/" + ident).json()["voice_id"] == voice

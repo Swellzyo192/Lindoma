@@ -11,7 +11,7 @@ import argparse
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -25,7 +25,7 @@ MARKER = Path(os.environ.get("E2E_MARKER", REPO / "e2e_run.log"))
 
 
 def note(text: str) -> None:
-    stamp = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    stamp = datetime.now(UTC).astimezone().isoformat(timespec="seconds")
     line = f"[{stamp}] {text}"
     print(line, flush=True)
     with MARKER.open("a", encoding="utf-8") as fh:
@@ -49,8 +49,10 @@ def main() -> int:
     load_env_file(REPO / ".env")
     os.environ.setdefault("LINDOMA_LOG_LEVEL", "INFO")
 
-    note(f"run start channel={args.channel} voice={args.voice} "
-         f"volume={args.volume} minutes={args.minutes} root={root}")
+    note(
+        f"run start channel={args.channel} voice={args.voice} "
+        f"volume={args.volume} minutes={args.minutes} root={root}"
+    )
     note(f"log_dir={paths.log_dir}")
 
     controller = SimpleModeController()
@@ -64,8 +66,10 @@ def main() -> int:
     try:
         while time.monotonic() - started < args.minutes * 60:
             time.sleep(10)
-            note(f"alive t={int(time.monotonic() - started)}s "
-                 f"pending={len(controller.pending_messages)}")
+            note(
+                f"alive t={int(time.monotonic() - started)}s "
+                f"pending={len(controller.pending_messages)}"
+            )
     except KeyboardInterrupt:
         note("interrupted by operator")
     finally:

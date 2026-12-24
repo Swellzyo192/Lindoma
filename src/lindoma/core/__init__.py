@@ -9,8 +9,9 @@ def __getattr__(name):
         return APIServer
     if name == "main":
         from lindoma.core.app import main
+
         return main
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-__all__ = ["main", "APIServer"]
+__all__ = ["APIServer", "main"]

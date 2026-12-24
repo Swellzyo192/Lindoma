@@ -1,6 +1,7 @@
 """part 3 item 10 — reconnect branch: mid-stream disconnect visible in the log.
 
-In part 2 the branch was not covered."""
+In part 2 the branch was not covered.
+"""
 
 from __future__ import annotations
 
@@ -23,7 +24,6 @@ class _FakeListener:
 
     async def wait_disconnected(self):
         self.drops += 1
-        return None
 
 
 class _FakeLog:
@@ -55,6 +55,7 @@ async def test_midstream_drop_emits_reconnect_attempt() -> None:
     assert reconnects[0]["backoff_s"] > 0
     assert reconnects[0]["platform"] == "twitch"
     assert listener.connects >= 2, "после обрыва не было переподключения"
+
 
 def test_queue_full_drop_is_logged() -> None:
     """D1: queue overflow writes message_dropped(reason=queue_full)."""

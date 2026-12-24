@@ -25,10 +25,10 @@ if str(REPO_ROOT) not in sys.path:
 
 import build_portable as bp  # noqa: E402
 
-
 # ---------------------------------------------------------------------------
 # .env secret guard
 # ---------------------------------------------------------------------------
+
 
 def test_build_aborts_when_env_present(tmp_path, monkeypatch):
     """The build must return non-zero while the secret .env is present."""
@@ -76,6 +76,7 @@ def test_build_does_not_abort_without_env(tmp_path, monkeypatch):
 # lindoma.bat launcher
 # ---------------------------------------------------------------------------
 
+
 def test_launcher_runs_gui_with_portable(tmp_path, monkeypatch):
     """lindoma.bat must launch the chat-reader GUI with --portable."""
     monkeypatch.setattr(bp, "BUILD_DIR", tmp_path)
@@ -110,6 +111,7 @@ def test_launcher_works_from_path_with_spaces(tmp_path, monkeypatch):
 # setup_twitch.bat + bundled setup script
 # ---------------------------------------------------------------------------
 
+
 def test_setup_twitch_launcher_created(tmp_path, monkeypatch):
     """setup_twitch.bat is generated and runs the bundled setup script."""
     monkeypatch.setattr(bp, "BUILD_DIR", tmp_path)
@@ -135,7 +137,10 @@ def test_bundle_setup_twitch_copies_script(tmp_path, monkeypatch):
     assert copied.exists()
     assert copied.read_text(encoding="utf-8") == "# setup\n"
 
-def test_launchers_quote_interpreter_propagate_exit_and_support_unattended_smoke(tmp_path, monkeypatch):
+
+def test_launchers_quote_interpreter_propagate_exit_and_support_unattended_smoke(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(bp, "BUILD_DIR", tmp_path)
     bp.create_launcher()
     bp.create_setup_twitch_launcher()
@@ -143,6 +148,6 @@ def test_launchers_quote_interpreter_propagate_exit_and_support_unattended_smoke
     setup = (tmp_path / "setup_twitch.bat").read_text(encoding="utf-8")
     for launcher in (gui, setup):
         assert '"%PYTHON%" ' in launcher
-        assert 'if not defined LINDOMA_LAUNCHER_SMOKE pause' in launcher
-        assert 'exit /b %RESULT%' in launcher
+        assert "if not defined LINDOMA_LAUNCHER_SMOKE pause" in launcher
+        assert "exit /b %RESULT%" in launcher
     assert '--env-file "%APP_DIR%.env"' in setup

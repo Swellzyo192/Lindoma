@@ -28,7 +28,9 @@ def paths(tmp_path: Path) -> UserDataPaths:
 
 def read_lines(paths: UserDataPaths) -> list[dict]:
     log_path = paths.log_dir / evt.LOG_FILENAME
-    return [json.loads(ln) for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    return [
+        json.loads(ln) for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()
+    ]
 
 
 class _NetFail:
@@ -86,9 +88,7 @@ def test_chain_events_carry_fallback_and_engine(paths: UserDataPaths):
     log = evt.get_logger("test", paths=paths)
     # The runtime logs synthesis_completed/playback_* with the ACTUAL engine and
     # fallback=True for a fallback message; assert the emitted JSON carries both.
-    log.synthesis_failed(
-        error_type="OSError", fallback_to="piper", detail="OSError: network down"
-    )
+    log.synthesis_failed(error_type="OSError", fallback_to="piper", detail="OSError: network down")
     log.synthesis_completed(
         engine="piper", voice_id="v", duration_ms=10.0, audio_bytes=8, fallback=True
     )
@@ -102,6 +102,7 @@ def test_chain_events_carry_fallback_and_engine(paths: UserDataPaths):
     for ev in ("playback_started", "playback_completed", "playback_failed"):
         e = [x for x in events if x["event"] == ev][0]
         assert e["fallback"] is True
+
 
 def test_timeout_raises_timeout_error():
     """D4: expired synthesis raises Timeout (error_type in the worker)."""
@@ -119,6 +120,4 @@ def test_timeout_raises_timeout_error():
             return b"RIFF"
 
     with pytest.raises(Timeout):
-        synthesize_with_fallback(
-            _SlowEngine(), None, "тест", "v", timeout_s=0.1
-        )
+        synthesize_with_fallback(_SlowEngine(), None, "тест", "v", timeout_s=0.1)

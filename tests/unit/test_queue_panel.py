@@ -1,26 +1,37 @@
 """Tests for lindoma/ui/queue_panel.py"""
 
 import sys
-import pytest
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
 
 # --- Fixtures / helpers ---
 
+
 @pytest.fixture
 def mock_app():
     """Minimal QApplication for widget tests."""
     from PyQt6.QtWidgets import QApplication
+
     app = QApplication.instance() or QApplication(sys.argv)
     return app
 
 
 class FakeMessage:
     """Minimal mock for chat messages consumed by QueueCard."""
-    def __init__(self, user="test_user", platform="twitch", message="Hello world",
-                 is_subscriber=False, is_vip=False, is_mod=False):
+
+    def __init__(
+        self,
+        user="test_user",
+        platform="twitch",
+        message="Hello world",
+        is_subscriber=False,
+        is_vip=False,
+        is_mod=False,
+    ):
         self.user = user
         self.platform = platform
         self.message = message
@@ -38,6 +49,7 @@ def mock_registry():
 def mock_queue_panel(mock_app, mock_registry):
     """Return a QueuePanel with real QWidget sub-components."""
     from lindoma.ui.queue_panel import QueuePanel
+
     with patch("lindoma.ui.queue_panel.QTimer"):
         panel = QueuePanel(mock_registry)
     return panel
@@ -47,10 +59,11 @@ def mock_queue_panel(mock_app, mock_registry):
 # QueueCard — badge colors & status icons
 # ============================================
 
-class TestQueueCard:
 
+class TestQueueCard:
     def test_card_creation(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         msg = FakeMessage()
         card = QueueCard(msg)
         assert card is not None
@@ -58,6 +71,7 @@ class TestQueueCard:
 
     def test_card_platform_badge_twitch(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         msg = FakeMessage(platform="twitch")
         card = QueueCard(msg)
         # Badge text should be platform.upper()
@@ -65,65 +79,83 @@ class TestQueueCard:
 
     def test_card_fixed_height(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         card = QueueCard(FakeMessage())
         assert card.minimumHeight() >= 56
 
     def test_card_default_is_not_current(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         card = QueueCard(FakeMessage(), is_current=False)
         assert card._is_current is False
 
     def test_card_mark_current(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         card = QueueCard(FakeMessage(), is_current=False)
         card.set_current(True)
         assert card._is_current is True
 
     def test_card_unset_current(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         card = QueueCard(FakeMessage(), is_current=True)
         card.set_current(False)
         assert card._is_current is False
 
     def test_subscriber_status_icon(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         msg = FakeMessage(is_subscriber=True)
         card = QueueCard(msg)
         # Subscriber shows ★ with gold color
-        for w in card.findChildren(type(card).__bases__[0].__bases__[0] if hasattr(type(card), '__bases__') else type(card).__bases__[0]):
+        for w in card.findChildren(
+            type(card).__bases__[0].__bases__[0]
+            if hasattr(type(card), "__bases__")
+            else type(card).__bases__[0]
+        ):
             pass
         # Just verify it renders
         assert card.width() > 0
 
     def test_vip_status_icon(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         msg = FakeMessage(is_vip=True)
         card = QueueCard(msg)
         assert card is not None
 
     def test_mod_status_icon(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         msg = FakeMessage(is_mod=True)
         card = QueueCard(msg)
         assert card is not None
 
     def test_card_unknown_platform(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         msg = FakeMessage(platform="unknown_platform")
         card = QueueCard(msg)
         assert card is not None  # Should not crash
 
     def test_card_youtube_badge_color(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         msg = FakeMessage(platform="youtube")
         card = QueueCard(msg)
         # Find QLabel widgets with red color in stylesheet
-        for w in card.findChildren(type(card).__bases__[0].__bases__[0] if hasattr(type(card), '__bases__') else type(card).__bases__[0]):
+        for w in card.findChildren(
+            type(card).__bases__[0].__bases__[0]
+            if hasattr(type(card), "__bases__")
+            else type(card).__bases__[0]
+        ):
             pass
         assert card is not None
 
     def test_card_kick_badge_color(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
+
         msg = FakeMessage(platform="kick")
         card = QueueCard(msg)
         assert card is not None
@@ -133,10 +165,11 @@ class TestQueueCard:
 # QueuePanel — construction & layout
 # ============================================
 
-class TestQueuePanelInit:
 
+class TestQueuePanelInit:
     def test_panel_class_exists(self):
         from lindoma.ui.queue_panel import QueuePanel
+
         assert QueuePanel is not None
 
     def test_panel_creation(self, mock_queue_panel):
@@ -170,7 +203,9 @@ class TestQueuePanelInit:
         assert hasattr(mock_queue_panel, "volume_slider")
 
     def test_pause_btn_initial_text(self, mock_queue_panel):
-        assert "⏸" in mock_queue_panel.pause_btn.text() or "Пауза" in mock_queue_panel.pause_btn.text()
+        assert (
+            "⏸" in mock_queue_panel.pause_btn.text() or "Пауза" in mock_queue_panel.pause_btn.text()
+        )
 
     def test_volume_slider_range(self, mock_queue_panel):
         slider = mock_queue_panel.volume_slider
@@ -183,8 +218,8 @@ class TestQueuePanelInit:
 # QueuePanel — message management
 # ============================================
 
-class TestQueuePanelMessageManagement:
 
+class TestQueuePanelMessageManagement:
     def test_add_message(self, mock_queue_panel):
         mock_queue_panel.add_message(FakeMessage(user="alice", message="Hi there"))
         assert len(mock_queue_panel._messages) == 1
@@ -228,8 +263,8 @@ class TestQueuePanelMessageManagement:
 # QueuePanel — controls
 # ============================================
 
-class TestQueuePanelControls:
 
+class TestQueuePanelControls:
     def test_toggle_pause_starts_playing(self, mock_queue_panel):
         mock_queue_panel._toggle_pause()
         assert mock_queue_panel._is_playing is True
@@ -289,8 +324,8 @@ class TestQueuePanelControls:
 # QueuePanel — status updates
 # ============================================
 
-class TestQueuePanelStatus:
 
+class TestQueuePanelStatus:
     def test_status_empty(self, mock_queue_panel):
         mock_queue_panel._render_queue()
         assert "Очередь пуста" in mock_queue_panel.status_label.text()
@@ -327,32 +362,37 @@ class TestQueuePanelStatus:
 # QueuePanel — structural
 # ============================================
 
-class TestQueuePanelStructure:
 
+class TestQueuePanelStructure:
     def test_layout_is_vertical(self, mock_queue_panel):
         from PyQt6.QtWidgets import QVBoxLayout
+
         layout = mock_queue_panel.layout()
         assert layout is not None
         assert isinstance(layout, QVBoxLayout)
 
     def test_queue_list_exists(self, mock_queue_panel):
         from PyQt6.QtWidgets import QListWidget
+
         assert mock_queue_panel._queue_list is not None
         assert isinstance(mock_queue_panel._queue_list, QListWidget)
 
     def test_queue_list_no_selection(self, mock_queue_panel):
         from PyQt6.QtWidgets import QListWidget
+
         mode = mock_queue_panel._queue_list.selectionMode()
         assert mode == QListWidget.SelectionMode.NoSelection
 
     def test_volume_slider_horizontal(self, mock_queue_panel):
         from PyQt6.QtCore import Qt
+
         assert mock_queue_panel.volume_slider.orientation() == Qt.Orientation.Horizontal
 
 
 # ============================================
 # QueuePanel - controller binding (slice 1)
 # ============================================
+
 
 class FakeController:
     """Minimal stand-in for SimpleModeController for binding tests.
@@ -397,6 +437,7 @@ class FakeController:
 def bound_panel(mock_app, mock_registry):
     """QueuePanel with QTimer patched, ready for set_controller()."""
     from lindoma.ui.queue_panel import QueuePanel
+
     with patch("lindoma.ui.queue_panel.QTimer"):
         panel = QueuePanel(mock_registry)
     return panel
@@ -446,10 +487,12 @@ class TestQueuePanelControllerBinding:
         assert len(bound_panel._messages) == 0
 
     def test_list_reflects_controller_pending(self, bound_panel):
-        ctrl = FakeController(pending=[
-            FakeMessage(user="a", message="x"),
-            FakeMessage(user="b", message="y"),
-        ])
+        ctrl = FakeController(
+            pending=[
+                FakeMessage(user="a", message="x"),
+                FakeMessage(user="b", message="y"),
+            ]
+        )
         bound_panel.set_controller(ctrl)
         assert len(bound_panel._messages) == 2
         assert bound_panel._queue_list.count() == 2
@@ -473,9 +516,7 @@ class TestQueuePanelControllerBinding:
         assert bound_panel._queue_list.count() == 1
 
     def test_paused_status_text(self, bound_panel):
-        ctrl = FakeController(
-            pending=[FakeMessage(user="a", message="x")], paused=True
-        )
+        ctrl = FakeController(pending=[FakeMessage(user="a", message="x")], paused=True)
         bound_panel.set_controller(ctrl)
         assert "Пауза" in bound_panel.status_label.text()
         assert "1" in bound_panel.status_label.text()

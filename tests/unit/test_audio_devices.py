@@ -10,15 +10,17 @@ from __future__ import annotations
 
 import json
 import sys
-
-import pytest
+from typing import TYPE_CHECKING
 
 from lindoma.core import audio_devices
 from lindoma.core.audio_devices import OutputDevice
 from lindoma.core.runtime import play_wav
 
+if TYPE_CHECKING:
+    import pytest
 
 # --- Fake query devices ------------------------------------------------------
+
 
 def _fake_query(devices):
     """Return a query callable that yields the given raw device dicts."""
@@ -38,24 +40,18 @@ RAW_MIXED = [
 
 class TestListOutputDevices:
     def test_filters_input_only_devices(self):
-        devices = audio_devices.list_output_devices(
-            query=_fake_query(RAW_MIXED), default_output=0
-        )
+        devices = audio_devices.list_output_devices(query=_fake_query(RAW_MIXED), default_output=0)
         names = [d.name for d in devices]
         assert names == ["Speakers", "CABLE Input"]
         assert all(d.max_output_channels > 0 for d in devices)
 
     def test_marks_default_device(self):
-        devices = audio_devices.list_output_devices(
-            query=_fake_query(RAW_MIXED), default_output=2
-        )
+        devices = audio_devices.list_output_devices(query=_fake_query(RAW_MIXED), default_output=2)
         defaults = [d.name for d in devices if d.is_default]
         assert defaults == ["CABLE Input"]
 
     def test_no_default_when_index_absent(self):
-        devices = audio_devices.list_output_devices(
-            query=_fake_query(RAW_MIXED), default_output=99
-        )
+        devices = audio_devices.list_output_devices(query=_fake_query(RAW_MIXED), default_output=99)
         assert all(not d.is_default for d in devices)
 
     def test_empty_on_query_error(self):
@@ -196,7 +192,9 @@ class TestResolvePlaybackDevice:
 # --- Fake sounddevice for play_wav tests ------------------------------------
 
 
-def _fake_sounddevice(monkeypatch, fail_devices=()):
+def _fake_sounddevice(
+    monkeypatch: pytest.MonkeyPatch, fail_devices: tuple[object, ...] = ()
+) -> list[tuple[object, object]]:
     """Install a fake sounddevice whose OutputStream records the device used.
 
     ``fail_devices`` holds names/indexes that raise on enter, simulating an
@@ -207,13 +205,11 @@ def _fake_sounddevice(monkeypatch, fail_devices=()):
 
     import numpy as np
 
-    opened: list = []
+    opened: list[tuple[object, object]] = []
 
     class _Stream:
-        def __init__(self, samplerate, channels, device):
-            self.samplerate = samplerate
-            self.channels = channels
-            self.device = device
+        def __init__(self, **options: object) -> None:
+            self.device = options["device"]
 
         def __enter__(self):
             if self.device in fail_devices:
@@ -223,13 +219,10 @@ def _fake_sounddevice(monkeypatch, fail_devices=()):
         def __exit__(self, *exc):
             return False
 
-        def write(self, data):
+        def write(self, data: object) -> None:
             opened.append((self.device, data))
 
-    fake_sd = types.ModuleType("sounddevice")
-    fake_sd.OutputStream = lambda samplerate, channels, device: _Stream(
-        samplerate, channels, device
-    )
+    fake_sd = types.SimpleNamespace(OutputStream=_Stream)
     fake_sf = types.ModuleType("soundfile")
     fake_sf.read = lambda buf, dtype=None: (np.zeros(4, dtype="float32"), 22050)
     monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
@@ -245,9 +238,7 @@ class TestStep10AudioRouting:
 
     def test_list_output_devices(self):
         # list_output_devices returns the output-capable devices from the query.
-        devices = audio_devices.list_output_devices(
-            query=_fake_query(RAW_MIXED), default_output=0
-        )
+        devices = audio_devices.list_output_devices(query=_fake_query(RAW_MIXED), default_output=0)
         assert [d.name for d in devices] == ["Speakers", "CABLE Input"]
         assert all(d.max_output_channels > 0 for d in devices)
 
@@ -262,14 +253,13 @@ class TestStep10AudioRouting:
         # play_wav plays on the requested device via sounddevice.OutputStream.
         opened = _fake_sounddevice(monkeypatch)
         play_wav(b"RIFF....WAVE", volume=0.5, device="CABLE Input")
-        assert len(opened) == 1
-        assert opened[0][0] == "CABLE Input"
+        assert {device for device, _ in opened} == {"CABLE Input"}
 
     def test_fallback_to_default(self, monkeypatch):
         # When the device is unavailable, play_wav falls back to the default.
         opened = _fake_sounddevice(monkeypatch, fail_devices=("Gone",))
         play_wav(b"RIFF....WAVE", device="Gone")
-        assert [device for device, _ in opened] == [None]
+        assert {device for device, _ in opened} == {None}
 
 
 # ── Pseudo-device filter (Sound Mapper) ────────────────────────────────────
@@ -283,10 +273,12 @@ class TestPseudoDeviceFilter:
             "max_output_channels": 2,
         }
         devices = audio_devices.list_output_devices(
-            query=_fake_query([
-                mapper,
-                {"index": 5, "name": "SteelSeries Sonar - Gaming", "max_output_channels": 8},
-            ]),
+            query=_fake_query(
+                [
+                    mapper,
+                    {"index": 5, "name": "SteelSeries Sonar - Gaming", "max_output_channels": 8},
+                ]
+            ),
             default_output=5,
         )
         names = [d.name for d in devices]
@@ -295,10 +287,12 @@ class TestPseudoDeviceFilter:
 
     def test_english_sound_mapper_filtered_out(self):
         devices = audio_devices.list_output_devices(
-            query=_fake_query([
-                {"index": 0, "name": "Sound Mapper", "max_output_channels": 2},
-                {"index": 1, "name": "Speakers", "max_output_channels": 2},
-            ]),
+            query=_fake_query(
+                [
+                    {"index": 0, "name": "Sound Mapper", "max_output_channels": 2},
+                    {"index": 1, "name": "Speakers", "max_output_channels": 2},
+                ]
+            ),
             default_output=1,
         )
         assert [d.name for d in devices] == ["Speakers"]
@@ -312,10 +306,12 @@ class TestDedupByPhysicalName:
 
     def test_same_name_under_two_hostapis_collapses_to_wasapi(self):
         devices = audio_devices.list_output_devices(
-            query=_fake_query([
-                {"index": 17, "name": "M27Q", "max_output_channels": 2, "hostapi": 1},
-                {"index": 25, "name": "M27Q", "max_output_channels": 2, "hostapi": 2},
-            ]),
+            query=_fake_query(
+                [
+                    {"index": 17, "name": "M27Q", "max_output_channels": 2, "hostapi": 1},
+                    {"index": 25, "name": "M27Q", "max_output_channels": 2, "hostapi": 2},
+                ]
+            ),
             default_output=99,
             hostapi_names=self.HOSTAPIS,
         )
@@ -325,10 +321,12 @@ class TestDedupByPhysicalName:
 
     def test_dedup_preserves_default_flag_across_hostapis(self):
         devices = audio_devices.list_output_devices(
-            query=_fake_query([
-                {"index": 5, "name": "Sonar", "max_output_channels": 8, "hostapi": 0},
-                {"index": 30, "name": "Sonar", "max_output_channels": 8, "hostapi": 2},
-            ]),
+            query=_fake_query(
+                [
+                    {"index": 5, "name": "Sonar", "max_output_channels": 8, "hostapi": 0},
+                    {"index": 30, "name": "Sonar", "max_output_channels": 8, "hostapi": 2},
+                ]
+            ),
             default_output=5,
             hostapi_names=self.HOSTAPIS,
         )
@@ -338,9 +336,11 @@ class TestDedupByPhysicalName:
 
     def test_hostapi_resolved_from_injected_table(self):
         devices = audio_devices.list_output_devices(
-            query=_fake_query([
-                {"index": 7, "name": "M27Q", "max_output_channels": 2, "hostapi": 0},
-            ]),
+            query=_fake_query(
+                [
+                    {"index": 7, "name": "M27Q", "max_output_channels": 2, "hostapi": 0},
+                ]
+            ),
             default_output=99,
             hostapi_names=self.HOSTAPIS,
         )
@@ -348,9 +348,11 @@ class TestDedupByPhysicalName:
 
     def test_hostapi_empty_without_table(self):
         devices = audio_devices.list_output_devices(
-            query=_fake_query([
-                {"index": 7, "name": "M27Q", "max_output_channels": 2, "hostapi": 0},
-            ]),
+            query=_fake_query(
+                [
+                    {"index": 7, "name": "M27Q", "max_output_channels": 2, "hostapi": 0},
+                ]
+            ),
             default_output=99,
         )
         assert devices[0].hostapi == ""

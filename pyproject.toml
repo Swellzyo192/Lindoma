@@ -39,6 +39,14 @@ dev = [
     "pyinstaller>=6.0",
     "ruff>=0.4.0",
 ]
+quality = [
+    "bandit==1.9.4",
+    "basedpyright==1.40.3",
+    "detect-secrets==1.5.0",
+    "pip-audit==2.10.1",
+    "ruff==0.17.8",
+    "vulture==2.16",
+]
 obs = ["obsws-python>=1.0.0", "websockets>=12.0"]
 elevenlabs = ["elevenlabs>=1.0.0"]
 azure = ["azure-cognitiveservices-speech>=1.37.0"]
@@ -49,12 +57,70 @@ lindoma = "lindoma.cli:desktop_main"
 [project.urls]
 Repository = "https://github.com/Swellzyo192/Lindoma"
 
+# Quality gates. Run everything with: python scripts/quality.py
+# Loosening anything below needs a human: see AGENTS.md.
 [tool.ruff]
 target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "W", "UP"]
+select = ["ALL"]
+ignore = [
+    # Conflict with the formatter.
+    "COM812", "D206", "D300", "E111", "E114", "E117", "Q000", "Q001", "Q002", "Q003", "W191",
+    # Mutually exclusive with D211 / D212.
+    "D203", "D213",
+    # Mandatory docstrings only breed filler text; existing ones are still checked.
+    "D100", "D101", "D102", "D103", "D104", "D105", "D106", "D107",
+    # False positives on Cyrillic text.
+    "RUF001", "RUF002", "RUF003",
+    # The project keeps its licence in LICENSE, not in file headers.
+    "CPY001",
+    # Heavy optional dependencies are imported lazily on purpose.
+    "PLC0415",
+    # Fires on every subprocess call, even safe ones; shell=True is still caught.
+    "S603",
+]
+
+# Reported, but removed by hand: the automatic fix deletes names other modules re-import.
+unfixable = ["F401"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 8
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-branches = 10
+max-returns = 5
+max-statements = 35
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["INP001", "PLR2004", "S101", "S105", "S106", "SLF001"]
+"scripts/**" = ["INP001", "T201"]
+
+[tool.basedpyright]
+include = ["src", "scripts", "tests", "*.py"]
+pythonVersion = "3.11"
+pythonPlatform = "Linux"
+typeCheckingMode = "strict"
+# A missing third-party stub is not something the author of a change can fix.
+reportMissingTypeStubs = false
+reportIgnoreCommentWithoutRule = "error"
+reportImplicitOverride = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportUnreachable = "error"
+
+[[tool.basedpyright.executionEnvironments]]
+root = "tests"
+extraPaths = ["src", "scripts"]
+reportPrivateUsage = false
+
+[tool.bandit]
+# B404/B603 fire on every use of subprocess, including the safe form.
+skips = ["B404", "B603"]
+
+[tool.vulture]
+min_confidence = 80
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

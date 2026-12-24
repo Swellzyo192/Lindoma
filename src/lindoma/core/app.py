@@ -6,10 +6,10 @@ import sys
 
 from PyQt6.QtWidgets import QApplication
 
-from lindoma.voices.registry import VoiceRegistry
 from lindoma.hardware.scanner import HardwareScanner
 from lindoma.ui.main_window import MainWindow
 from lindoma.user_paths import UserDataPaths
+from lindoma.voices.registry import VoiceRegistry
 
 
 def main():
@@ -23,7 +23,7 @@ def main():
     scanner = HardwareScanner()
     system_info = scanner.scan()
     profile = scanner.recommend(system_info)
-    
+
     print(f"🔍 Hardware profile: {profile.value}")
     print(f"CPU: {system_info.cpu_name} ({system_info.cpu_cores} cores)")
     print(f"RAM: {system_info.ram_total_gb}GB")

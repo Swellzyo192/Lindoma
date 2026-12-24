@@ -1,4 +1,5 @@
 """STEP 0A regressions: packer exclusion rule and GUI start with --portable."""
+
 from __future__ import annotations
 
 import os
@@ -32,17 +33,18 @@ def test_packer_keeps_package_logs_dir():
     assert not pack_portable._skip(p)
 
 
-def test_gui_portable_starts_without_typeerror():
-    """The window must be created: the process survives to timeout (exec loop),
-not crashes with TypeError."""
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
-    try:
-        r = subprocess.run(
-            [sys.executable, "-m", "lindoma.cli", "--gui", "--portable", str(ROOT)],
-            capture_output=True, text=True, timeout=20, env=env, cwd=str(ROOT),
-        )
-        out = r.stdout + r.stderr
-        assert "TypeError" not in out, out[-500:]
-        assert r.returncode != 1 or "TypeError" not in out
-    except subprocess.TimeoutExpired:
-        pass  # окно живёт в exec-цикле — это и есть успех
+def test_gui_portable_starts(tmp_path: Path) -> None:
+    """The window opens with --portable and the process exits cleanly."""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", LINDOMA_GUI_SMOKE="1")
+    result = subprocess.run(
+        [sys.executable, "-m", "lindoma.cli", "--gui", "--portable", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+        cwd=str(ROOT),
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr[-500:]
+    assert "GUI_READY" in result.stdout
+    assert "visible=True" in result.stdout

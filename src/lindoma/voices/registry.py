@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.index import load_voice_index
-from lindoma.voices.model import Voice, VoiceFilter, VoiceSource
+from lindoma.voices.model import Voice, VoiceFilter, VoiceSource, recommended_order
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
     from lindoma.tts.edge_engine import EdgeTTSEngine
 
 
@@ -27,7 +28,7 @@ _EXPERIMENTAL_SOURCES: set[str] = set()
 
 class VoiceRegistry:
     """Central registry for all voices from all engines.
-    
+
     Manages discovery, caching, filtering, and user preferences.
     """
 
@@ -38,9 +39,7 @@ class VoiceRegistry:
         # keeps the pre-G2 engine wiring for callers that pass no user_paths.
         self._inject = user_paths is not None
         self._user_paths = user_paths if user_paths is not None else UserDataPaths()
-        self._cache_dir = (
-            Path(cache_dir) if cache_dir else self._user_paths.registry_cache_dir
-        )
+        self._cache_dir = Path(cache_dir) if cache_dir else self._user_paths.registry_cache_dir
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         self._cache_file = self._cache_dir / "voice_cache.json"
 
@@ -69,23 +68,23 @@ class VoiceRegistry:
         if name not in self._engines:
             if name == "edge":
                 from lindoma.tts.edge_engine import EdgeTTSEngine
+
                 edge_dir = self._user_paths.edge_cache_dir if self._inject else None
                 self._engines["edge"] = EdgeTTSEngine(cache_dir=edge_dir)
             elif name == "piper":
                 from lindoma.tts.piper_engine import PiperEngine
-                piper_dir = (
-                    self._user_paths.piper_cache_dir if self._inject else self._cache_dir
-                )
+
+                piper_dir = self._user_paths.piper_cache_dir if self._inject else self._cache_dir
                 self._engines["piper"] = PiperEngine(piper_dir)
             elif name == "silero":
                 from lindoma.tts.silero_engine import SileroEngine
+
                 silero_dir = self._user_paths.cache_dir / "silero" if self._inject else None
                 self._engines["silero"] = SileroEngine(silero_dir)
             elif name == "kokoro":
                 from lindoma.tts.kokoro_engine import KokoroEngine
-                kokoro_dir = (
-                    self._user_paths.kokoro_cache_dir if self._inject else self._cache_dir
-                )
+
+                kokoro_dir = self._user_paths.kokoro_cache_dir if self._inject else self._cache_dir
                 self._engines["kokoro"] = KokoroEngine(kokoro_dir)
         return self._engines[name]
 
@@ -118,6 +117,7 @@ class VoiceRegistry:
         """Merge against current disk preferences; publish memory only on success."""
         with self._preferences_lock:
             committed = None
+
             def write(data):
                 nonlocal committed
                 favorites, ratings = self._preferences(data)
@@ -125,11 +125,12 @@ class VoiceRegistry:
                     mutate(favorites, ratings)
                 data.update(favorites=favorites, ratings=ratings)
                 committed = favorites, ratings
+
             update_settings(self._cache_file, write)
             self._favorites, self._ratings = committed
 
     @property
-    def engines(self) -> dict[str, object]:
+    def engines(self) -> dict[str, Any]:
         return {
             "edge": self._get_engine("edge"),
             "piper": self._get_engine("piper"),
@@ -146,9 +147,12 @@ class VoiceRegistry:
                 voice
                 for entry in load_voice_index()
                 if entry.engine == "edge"
-                if (voice := engine._map_voice(
-                    {"ShortName": entry.voice_id, "Gender": entry.gender}
-                )) is not None
+                if (
+                    voice := engine._map_voice(
+                        {"ShortName": entry.voice_id, "Gender": entry.gender}
+                    )
+                )
+                is not None
             ]
         return list(self._edge_seed)
 
@@ -208,53 +212,53 @@ class VoiceRegistry:
             if filter_.language:
                 lang = filter_.language.lower()
                 voices = [v for v in voices if v.language == lang]
-            
+
             if filter_.source:
                 voices = [v for v in voices if v.source == filter_.source]
-            
+
             if filter_.quality:
                 voices = [v for v in voices if v.quality == filter_.quality]
-            
+
             if filter_.gender:
                 voices = [v for v in voices if v.gender == filter_.gender]
-            
+
             if filter_.query:
                 q = filter_.query.lower()
                 voices = [v for v in voices if q in v.name.lower() or q in v.tags]
-            
+
             if filter_.show_local_only:
                 voices = [v for v in voices if v.is_local]
 
         # Apply sorting
-        sort_key = {
-            "popularity": lambda v: v.popularity + (self._ratings.get(v.id, 0) / 5 * 0.2),
+        sort_key: dict[str, Callable[[Voice], Any]] = {
+            "recommended": recommended_order,
             "rating": lambda v: self._ratings.get(v.id, 0) / 5,
             "name": lambda v: v.name.lower(),
             "downloads": lambda v: v.download_size_mb,
         }
-        if filter_:
-            key_fn = sort_key.get(filter_.sort, sort_key["popularity"])
-            reverse = filter_.sort in ("popularity", "rating", "downloads")
-            voices.sort(key=key_fn, reverse=reverse)
-        else:
-            # Default sort by popularity
-            key_fn = sort_key["popularity"]
-            voices.sort(key=key_fn, reverse=True)
+        sort = filter_.sort if filter_ else "recommended"
+        voices.sort(
+            key=sort_key.get(sort, recommended_order), reverse=sort in ("rating", "downloads")
+        )
 
         return voices
 
     def favorite_voice(self, voice_id: str):
         """Add voice to favorites."""
+
         def add(favorites, ratings):
             if voice_id not in favorites:
                 favorites.append(voice_id)
+
         self._save_cache(add)
 
     def unfavorite_voice(self, voice_id: str):
         """Remove voice from favorites."""
+
         def remove(favorites, ratings):
             if voice_id in favorites:
                 favorites.remove(voice_id)
+
         self._save_cache(remove)
 
     def is_favorite(self, voice_id: str) -> bool:

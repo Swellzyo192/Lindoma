@@ -1,5 +1,4 @@
-"""
-Lindoma — Multi-engine TTS chat reader for streamers.
+"""Lindoma — Multi-engine TTS chat reader for streamers.
 
 391 catalog voices: 17 local Piper + 54 local Kokoro + 315 live Edge TTS
 + 5 optional local Silero Russian voices.

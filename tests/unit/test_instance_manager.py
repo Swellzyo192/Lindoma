@@ -1,26 +1,27 @@
 """Tests for TTS Instance Manager — audio routing, mixing, and priorities."""
 
-import pytest
 import asyncio
+
+import pytest
 
 # Use pytest so circular imports resolve correctly
 from lindoma.tts.instance import (
-    TTSInstance,
-    InstanceManager,
-    InstanceConfig,
-    InstanceState,
-    InstancePriority,
-    AudioRoute,
     AudioMixResult,
+    AudioRoute,
+    InstanceConfig,
+    InstanceManager,
+    InstancePriority,
+    InstanceState,
+    TTSInstance,
     _apply_volume,
     _mix_pcm_streams,
 )
 from lindoma.voices.model import VoiceSource
 
-
 # ============================================
 # Audio utilities: _apply_volume
 # ============================================
+
 
 class TestApplyVolume:
     def test_identity_at_one(self):
@@ -44,14 +45,15 @@ class TestApplyVolume:
         result = _apply_volume(data, 0.5)
         # All samples should be smaller than original
         for i in range(len(data) // 2):
-            orig = int.from_bytes(data[i*2:(i+1)*2], 'little', signed=True)
-            scaled = int.from_bytes(result[i*2:(i+1)*2], 'little', signed=True)
+            orig = int.from_bytes(data[i * 2 : (i + 1) * 2], "little", signed=True)
+            scaled = int.from_bytes(result[i * 2 : (i + 1) * 2], "little", signed=True)
             assert abs(scaled) <= abs(orig) + 1  # floating-point tolerance
 
 
 # ============================================
 # Audio utilities: _mix_pcm_streams
 # ============================================
+
 
 class TestMixPCMStreams:
     def test_empty_streams(self):
@@ -76,13 +78,14 @@ class TestMixPCMStreams:
         result = _mix_pcm_streams([(s1, 1.0), (s2, 1.0)])
         assert len(result) == len(s1)
         for i in range(len(result) // 2):
-            val = int.from_bytes(result[i*2:(i+1)*2], 'little', signed=True)
+            val = int.from_bytes(result[i * 2 : (i + 1) * 2], "little", signed=True)
             assert -32768 <= val <= 32767
 
 
 # ============================================
 # InstancePriority enum
 # ============================================
+
 
 class TestInstancePriority:
     def test_priority_order(self):
@@ -99,6 +102,7 @@ class TestInstancePriority:
 # AudioRoute dataclass
 # ============================================
 
+
 class TestAudioRoute:
     def test_defaults(self):
         route = AudioRoute(text="hello", voice_id="en-US", source=VoiceSource.EDGE)
@@ -109,8 +113,12 @@ class TestAudioRoute:
 
     def test_custom_values(self):
         route = AudioRoute(
-            text="world", voice_id="test", source=VoiceSource.EDGE,
-            volume=0.8, speed=1.5, priority=InstancePriority.HIGH,
+            text="world",
+            voice_id="test",
+            source=VoiceSource.EDGE,
+            volume=0.8,
+            speed=1.5,
+            priority=InstancePriority.HIGH,
             instance_id="abc123",
         )
         assert route.volume == 0.8
@@ -122,6 +130,7 @@ class TestAudioRoute:
 # ============================================
 # AudioMixResult dataclass
 # ============================================
+
 
 class TestAudioMixResult:
     def test_creation(self):
@@ -137,6 +146,7 @@ class TestAudioMixResult:
 # ============================================
 # InstanceManager: queue operations
 # ============================================
+
 
 class TestInstanceManagerQueue:
     def setup_method(self):
@@ -155,10 +165,18 @@ class TestInstanceManagerQueue:
         assert self.manager.dequeue() is None
 
     def test_queue_priority_order(self):
-        low = AudioRoute(text="low", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE,
-                        priority=InstancePriority.LOW)
-        high = AudioRoute(text="high", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE,
-                         priority=InstancePriority.HIGH)
+        low = AudioRoute(
+            text="low",
+            voice_id="en-US-JennyNeural",
+            source=VoiceSource.EDGE,
+            priority=InstancePriority.LOW,
+        )
+        high = AudioRoute(
+            text="high",
+            voice_id="en-US-JennyNeural",
+            source=VoiceSource.EDGE,
+            priority=InstancePriority.HIGH,
+        )
         normal = AudioRoute(text="norm", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)
 
         self.manager.enqueue(low)
@@ -174,7 +192,12 @@ class TestInstanceManagerQueue:
         for i in range(3):
             route = AudioRoute(text=f"t{i}", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)
             assert self.manager.enqueue(route) is True
-        assert self.manager.enqueue(AudioRoute(text="overflow", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)) is False
+        assert (
+            self.manager.enqueue(
+                AudioRoute(text="overflow", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)
+            )
+            is False
+        )
 
     def test_clear_queue(self):
         for i in range(5):
@@ -184,10 +207,18 @@ class TestInstanceManagerQueue:
         assert self.manager.queue_size == 0
 
     def test_enqueue_preserves_order_within_priority(self):
-        r1 = AudioRoute(text="a", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE,
-                       priority=InstancePriority.LOW)
-        r2 = AudioRoute(text="b", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE,
-                       priority=InstancePriority.LOW)
+        r1 = AudioRoute(
+            text="a",
+            voice_id="en-US-JennyNeural",
+            source=VoiceSource.EDGE,
+            priority=InstancePriority.LOW,
+        )
+        r2 = AudioRoute(
+            text="b",
+            voice_id="en-US-JennyNeural",
+            source=VoiceSource.EDGE,
+            priority=InstancePriority.LOW,
+        )
         self.manager.enqueue(r1)
         self.manager.enqueue(r2)
         assert self.manager.dequeue() == r1
@@ -197,6 +228,7 @@ class TestInstanceManagerQueue:
 # ============================================
 # InstanceManager: instance creation/deletion
 # ============================================
+
 
 class TestInstanceManagerBasics:
     def test_initial_state(self):
@@ -209,8 +241,11 @@ class TestInstanceManagerBasics:
     def test_create_instance(self):
         manager = InstanceManager()
         inst = manager.create_instance(
-            name="Test", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE,
-            volume=0.8, speed=1.2,
+            name="Test",
+            voice_id="en-US-JennyNeural",
+            source=VoiceSource.EDGE,
+            volume=0.8,
+            speed=1.2,
         )
         assert len(manager.instances) == 1
         assert inst.id in manager.instance_ids
@@ -220,15 +255,23 @@ class TestInstanceManagerBasics:
     def test_max_instances(self):
         manager = InstanceManager()
         manager._max_instances = 2
-        m1 = manager.create_instance(name="m1", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)
-        m2 = manager.create_instance(name="m2", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)
+        m1 = manager.create_instance(
+            name="m1", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
+        )
+        m2 = manager.create_instance(
+            name="m2", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
+        )
         assert len(manager.instance_ids) == 2
         with pytest.raises(RuntimeError, match="Max instances"):
-            manager.create_instance(name="m3", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)
+            manager.create_instance(
+                name="m3", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
+            )
 
     def test_delete_instance(self):
         manager = InstanceManager()
-        inst = manager.create_instance(name="del", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)
+        inst = manager.create_instance(
+            name="del", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
+        )
         assert len(manager.instance_ids) == 1
         manager.remove_instance(inst.id)
         assert len(manager.instance_ids) == 0
@@ -240,7 +283,9 @@ class TestInstanceManagerBasics:
 
     def test_instance_states(self):
         manager = InstanceManager()
-        inst = manager.create_instance(name="st", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)
+        inst = manager.create_instance(
+            name="st", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
+        )
         assert inst.state == InstanceState.IDLE
 
     def test_available_instance_when_idle(self):
@@ -250,7 +295,9 @@ class TestInstanceManagerBasics:
 
     def test_available_instance_when_all_busy(self):
         manager = InstanceManager()
-        inst = manager.create_instance(name="busy", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)
+        inst = manager.create_instance(
+            name="busy", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
+        )
         inst.state = InstanceState.SPEAKING
         assert manager.get_available_instance() is None
 
@@ -259,38 +306,61 @@ class TestInstanceManagerBasics:
 # InstanceManager: get_available_instance_by_priority
 # ============================================
 
+
 class TestPriorityInstanceSelection:
     def test_returns_first_idle_high(self):
         manager = InstanceManager()
-        h1 = manager.create_instance(name="h1", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE,
-                                     priority=InstancePriority.HIGH)
+        h1 = manager.create_instance(
+            name="h1",
+            voice_id="en-US-JennyNeural",
+            source=VoiceSource.EDGE,
+            priority=InstancePriority.HIGH,
+        )
         h1.state = InstanceState.IDLE
-        l1 = manager.create_instance(name="l1", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE,
-                                     priority=InstancePriority.LOW)
+        l1 = manager.create_instance(
+            name="l1",
+            voice_id="en-US-JennyNeural",
+            source=VoiceSource.EDGE,
+            priority=InstancePriority.LOW,
+        )
         l1.state = InstanceState.IDLE
         assert manager.get_available_instance_by_priority() == h1
 
     def test_returns_idle_high_when_low_is_idle(self):
         manager = InstanceManager()
-        h = manager.create_instance(name="h", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE,
-                                    priority=InstancePriority.HIGH)
+        h = manager.create_instance(
+            name="h",
+            voice_id="en-US-JennyNeural",
+            source=VoiceSource.EDGE,
+            priority=InstancePriority.HIGH,
+        )
         h.state = InstanceState.IDLE
-        l = manager.create_instance(name="l", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE,
-                                    priority=InstancePriority.LOW)
+        l = manager.create_instance(
+            name="l",
+            voice_id="en-US-JennyNeural",
+            source=VoiceSource.EDGE,
+            priority=InstancePriority.LOW,
+        )
         l.state = InstanceState.IDLE
         result = manager.get_available_instance_by_priority(min_priority=InstancePriority.HIGH)
         assert result == h
 
     def test_returns_none_when_all_busy(self):
         manager = InstanceManager()
-        inst = manager.create_instance(name="busy", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)
+        inst = manager.create_instance(
+            name="busy", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
+        )
         inst.state = InstanceState.SPEAKING
         assert manager.get_available_instance_by_priority() is None
 
     def test_returns_idle_when_no_high(self):
         manager = InstanceManager()
-        inst = manager.create_instance(name="idle", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE,
-                                       priority=InstancePriority.NORMAL)
+        inst = manager.create_instance(
+            name="idle",
+            voice_id="en-US-JennyNeural",
+            source=VoiceSource.EDGE,
+            priority=InstancePriority.NORMAL,
+        )
         inst.state = InstanceState.IDLE
         assert manager.get_available_instance_by_priority() == inst
 
@@ -298,6 +368,7 @@ class TestPriorityInstanceSelection:
 # ============================================
 # InstanceManager: speak() routing
 # ============================================
+
 
 class TestSpeakRouting:
     @pytest.fixture
@@ -320,9 +391,7 @@ class TestSpeakRouting:
         for inst in manager.instances.values():
             inst.state = InstanceState.SPEAKING
         # Max instances is 10, we have 2, so new instance should be created
-        result = asyncio.run(
-            manager.speak("hello", "en-US-JennyNeural", VoiceSource.EDGE)
-        )
+        result = asyncio.run(manager.speak("hello", "en-US-JennyNeural", VoiceSource.EDGE))
         assert result is not None  # new instance created and spoke
         assert len(manager.instance_ids) == 3
 
@@ -335,40 +404,34 @@ class TestSpeakRouting:
         assert result is not None
 
     def test_speak_many_empty(self, manager):
-        result = asyncio.run(
-            manager.speak_many([])
-        )
+        result = asyncio.run(manager.speak_many([]))
         assert result.active_count == 0
         assert result.failed == []
         assert result.mixed_audio == b""
 
     @pytest.mark.network
     def test_speak_many_single(self, manager):
-        result = asyncio.run(
-            manager.speak_many([("hello", "en-US-JennyNeural", VoiceSource.EDGE)])
-        )
+        result = asyncio.run(manager.speak_many([("hello", "en-US-JennyNeural", VoiceSource.EDGE)]))
         assert result.mixed_audio != b""
         assert result.active_count == 1
         assert result.failed == []
 
     def test_process_queue_empty(self, manager):
-        result = asyncio.run(
-            manager.process_queue()
-        )
+        result = asyncio.run(manager.process_queue())
         assert result == []
 
     @pytest.mark.network
     def test_process_queue_populates(self, manager):
         for i in range(3):
             route = AudioRoute(
-                text=f"t{i}", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE,
+                text=f"t{i}",
+                voice_id="en-US-JennyNeural",
+                source=VoiceSource.EDGE,
                 priority=InstancePriority.HIGH,
             )
             manager.enqueue(route)
         assert manager.queue_size == 3
-        result = asyncio.run(
-            manager.process_queue(max_processes=3)
-        )
+        result = asyncio.run(manager.process_queue(max_processes=3))
         # Should process items
         assert isinstance(result, list)
         assert manager.queue_size == 0

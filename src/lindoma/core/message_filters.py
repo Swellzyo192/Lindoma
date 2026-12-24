@@ -24,9 +24,9 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
@@ -44,8 +44,27 @@ SWEAR_MODE_SKIP = "skip"
 SWEAR_MODE_REPLACE = "replace"
 SWEAR_REPLACEMENT = "***"
 
-# A URL: http(s)://... or www....  The run of non-space characters is the link.
-_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+# Endings that are recognised without a path.
+_BARE_TLDS = (
+    "com|net|org|info|biz|ru|su|рф|рус|ua|by|kz|uk|de|eu|tv|gg|cc|xyz|top|app|"
+    "site|online|shop|store|casino|bet"
+)
+# Endings that are also everyday words or parts of project names ("gg.win",
+# "socket.io") only count when a path follows.
+_PATH_TLDS = (
+    "io|me|be|gl|ly|to|co|ai|im|gd|la|us|fr|it|es|pl|cz|nl|cn|jp|br|tr|am|ge|kg|uz|"
+    "win|live|link|club|fun|pro|dev|page|space|website|world|today|vip|games|game|media|"
+    "news|blog|cloud|life|team|chat|stream|video|wiki|москва|онлайн|сайт"
+)
+# A URL: http(s)://..., www...., or a domain with a known ending. A match never
+# starts after "word.", which keeps long dotted text linear.
+_URL_RE = re.compile(
+    r"(?:https?://|www\.)\S+"
+    r"|(?<![\w-])(?<!\w\.)(?!(?:asp|ado|vb)\.net(?![\w.-]))(?:[\w-]+\.)+"
+    rf"(?:(?:{_BARE_TLDS})(?![\w-])(?::\d+)?(?:[/?#]\S*)?"
+    rf"|(?:{_PATH_TLDS})(?::\d+)?/\S+)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -192,6 +211,7 @@ class MessageFilter:
     def mark_seen(self, user: str) -> None:
         """Record that ``user``'s message was accepted now (starts the cooldown)."""
         self._last_seen[user] = self._clock()
+
 
 def load_synthesis_timeout_s(path: Path | None = None) -> float:
     """D4: top-level ``synthesis_timeout_s`` from settings.json (default 10 s)."""

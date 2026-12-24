@@ -85,7 +85,7 @@ class TestIsolatedPortableLaunch:
 
             from lindoma.core import voice_settings
 
-            assert voice_settings.SETTINGS_PATH == up.settings_file
+            assert up.settings_file == voice_settings.SETTINGS_PATH
             voice_settings.save_voice_tuning("v", 1.0, 1.0)
             assert up.settings_file.is_file()
             assert up.settings_file.is_relative_to(root)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Release checks for the portable build tree, source mode, and a relocated ZIP."""
+
 from __future__ import annotations
 
 import argparse
@@ -43,7 +44,8 @@ def _http_code(url: str) -> int:
 def _smoke(python: str, src: str, port: int) -> bool:
     """Smoke synthesis via edge (cloud): volume 0.01, buffer in tmp.
 
-Volume is a call parameter."""
+    Volume is a call parameter.
+    """
     code = (
         "import asyncio, sys, tempfile, pathlib;"
         f"sys.path.insert(0, {src!r});"
@@ -58,7 +60,10 @@ Volume is a call parameter."""
         f"p.write_bytes(wav); print('smoke_bytes', len(wav)); p.unlink()"
     )
     r = subprocess.run([python, "-c", code], capture_output=True, text=True, timeout=60)
-    print("  smoke:", (r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr) else "нет вывода")
+    print(
+        "  smoke:",
+        (r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr) else "нет вывода",
+    )
     return r.returncode == 0
 
 
@@ -71,15 +76,34 @@ def scenario_a(version: str) -> bool:
     env = dict(os.environ)
     env["PATH"] = f"{BUNDLE / 'python'};C:\\Windows\\System32"
     env["PYTHONPATH"] = f"{src};{BUNDLE / 'vendor' / 'site-packages'}"
-    r = subprocess.run([str(py), "-m", "lindoma.cli", "--version"], capture_output=True,
-                       text=True, env=env, cwd=str(BUNDLE), timeout=60)
+    r = subprocess.run(
+        [str(py), "-m", "lindoma.cli", "--version"],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=str(BUNDLE),
+        timeout=60,
+    )
     ver = (r.stdout + r.stderr).strip()
     print(f"  CLI --version: {ver}")
     ok &= version in ver
     port = 18199
-    srv = subprocess.Popen([str(py), "-m", "lindoma.cli", "--headless", "--portable", str(BUNDLE),
-                             "--port", str(port)], env=env,
-                           cwd=str(BUNDLE), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv = subprocess.Popen(
+        [
+            str(py),
+            "-m",
+            "lindoma.cli",
+            "--headless",
+            "--portable",
+            str(BUNDLE),
+            "--port",
+            str(port),
+        ],
+        env=env,
+        cwd=str(BUNDLE),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     code = 0
     for _ in range(20):
         time.sleep(1)
@@ -99,14 +123,24 @@ def scenario_b(version: str) -> bool:
     print("=== СЦЕНАРИЙ B: source-режим ===")
     ok = True
     py = sys.executable
-    r = subprocess.run([py, "-m", "lindoma.cli", "--version"], capture_output=True, text=True,
-                       cwd=str(ROOT), timeout=60)
+    r = subprocess.run(
+        [py, "-m", "lindoma.cli", "--version"],
+        capture_output=True,
+        text=True,
+        cwd=str(ROOT),
+        timeout=60,
+    )
     ver = (r.stdout + r.stderr).strip()
     print(f"  CLI --version: {ver}")
     ok &= version in ver
     port = 18198
-    srv = subprocess.Popen([py, "-m", "lindoma.cli", "--headless", "--port", str(port)], env=os.environ.copy(),
-                           cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv = subprocess.Popen(
+        [py, "-m", "lindoma.cli", "--headless", "--port", str(port)],
+        env=os.environ.copy(),
+        cwd=str(ROOT),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     code = 0
     for _ in range(20):
         time.sleep(1)
@@ -121,14 +155,20 @@ def scenario_b(version: str) -> bool:
 
     # B2: portable root + isolated HOME — catalog and reader see ONE model.
     import tempfile
+
     tmp = Path(tempfile.mkdtemp())
     home = tmp / "home"
     home.mkdir()
     root = tmp / "root"
     root.mkdir()
     pre = {p.relative_to(home) for p in home.rglob("*")}
-    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home),
-           "APPDATA": str(home), "LOCALAPPDATA": str(home)}
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "APPDATA": str(home),
+        "LOCALAPPDATA": str(home),
+    }
     code = (
         "import sys; sys.path.insert(0, 'src');"
         "from lindoma.user_paths import UserDataPaths, apply_user_paths;"
@@ -142,8 +182,14 @@ def scenario_b(version: str) -> bool:
         "print('DOWNLOADED', eng._is_model_downloaded(vid));"
         "print('MODEL_IN_ROOT', str(vd.model_path(vid)).startswith(sys.argv[1]));"
     )
-    r2 = subprocess.run([py, "-c", code, str(root)], env=env, capture_output=True,
-                        text=True, cwd=str(ROOT), timeout=300)
+    r2 = subprocess.run(
+        [py, "-c", code, str(root)],
+        env=env,
+        capture_output=True,
+        text=True,
+        cwd=str(ROOT),
+        timeout=300,
+    )
     post = {p.relative_to(home) for p in home.rglob("*")}
     out = r2.stdout
     print("  B2:", out.strip().replace("\n", " | "), r2.stderr.strip()[-200:])
@@ -185,6 +231,7 @@ def scenario_c(zip_path: Path, version: str) -> bool:
     import json
     import tempfile
     import zipfile
+
     from pack_portable import source_digest
 
     if os.name != "nt":
@@ -212,8 +259,11 @@ def scenario_c(zip_path: Path, version: str) -> bool:
                 if not (bundle / entry).is_file():
                     raise ValueError(f"{entry} is missing from the release")
             info = json.loads((bundle / "BUILD_INFO.json").read_text(encoding="utf-8"))
-            if (not isinstance(info, dict) or info.get("version") != version
-                    or info.get("source_sha256") != source_digest(bundle / "src" / "lindoma")):
+            if (
+                not isinstance(info, dict)
+                or info.get("version") != version
+                or info.get("source_sha256") != source_digest(bundle / "src" / "lindoma")
+            ):
                 raise ValueError("Build info does not match the shipped application source")
             home = tmp / "clean user"
             env = {
@@ -239,7 +289,11 @@ def scenario_c(zip_path: Path, version: str) -> bool:
             checks = (
                 ("version", version_run, f"Lindoma {version}" in version_run.stdout.splitlines()),
                 ("dependencies", deps_run, "0 missing" in deps_run.stdout),
-                ("GUI", gui_run, "GUI_READY" in gui_run.stdout and "visible=True" in gui_run.stdout),
+                (
+                    "GUI",
+                    gui_run,
+                    "GUI_READY" in gui_run.stdout and "visible=True" in gui_run.stdout,
+                ),
                 ("Twitch setup CLI", setup_run, "--client-id" in setup_run.stdout),
             )
             ok = True

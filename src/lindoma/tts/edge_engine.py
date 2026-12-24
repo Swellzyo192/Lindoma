@@ -1,5 +1,4 @@
-"""
-edge-tts engine adapter — Microsoft Edge TTS voices.
+"""edge-tts engine adapter — Microsoft Edge TTS voices.
 
 Cloud engine for weak hardware: 300+ real voices from
 ``edge_tts.list_voices()``, mapped to the unified :class:`Voice` model
@@ -18,20 +17,31 @@ import wave
 from pathlib import Path
 from typing import Optional
 
+
 def _edge():
     """Lazy import: edge_tts lives in the vendor bundle and must not be
-    required at package-import time (headless / source-only runs)."""
+    required at package-import time (headless / source-only runs).
+    """
     import edge_tts
+
     return edge_tts
+
+
 def _sf():
     """Lazy import: soundfile is a vendor-only dependency."""
     import soundfile
+
     return soundfile
+
 
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
-    Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
+    Voice,
+    VoiceGender,
+    VoicePreview,
+    VoiceQuality,
+    VoiceSource,
 )
 
 
@@ -41,6 +51,7 @@ from lindoma.voices.model import (
 # bind the path to a profile before apply_user_paths.
 def _edge_cache_dir() -> Path:
     from lindoma.user_paths import current
+
     return current().edge_cache_dir
 
 
@@ -110,21 +121,22 @@ class EdgeTTSEngine(BaseEngine):
 
     def _fetch_raw_voices(self) -> list[dict]:
         """Bound the request; this synchronous API belongs off the GUI thread."""
+
         async def fetch() -> list[dict]:
             return await asyncio.wait_for(_edge().list_voices(), timeout=8.0)
 
         return asyncio.run(fetch())
 
     @staticmethod
-    def _map_voice(item: dict) -> Optional[Voice]:
+    def _map_voice(item: dict) -> Voice | None:
         """Map one ``edge_tts.list_voices()`` dict entry to a unified Voice."""
         short_name = str(item.get("ShortName") or "").strip()
         if not short_name:
             return None
         locale = str(item.get("Locale") or short_name)
-        lang = locale.split("-")[0].lower()
+        lang = locale.split("-", maxsplit=1)[0].lower()
         try:
-            gender: Optional[VoiceGender] = VoiceGender.from_string(str(item.get("Gender") or ""))
+            gender: VoiceGender | None = VoiceGender.from_string(str(item.get("Gender") or ""))
         except ValueError:
             gender = None
         name = str(item.get("FriendlyName") or "").strip() or EdgeTTSEngine._format_name(short_name)
@@ -141,7 +153,7 @@ class EdgeTTSEngine(BaseEngine):
             tags=tuple(EdgeTTSEngine._guess_tags(short_name, lang)),
         )
 
-    def _load_disk_cache(self) -> Optional[list[Voice]]:
+    def _load_disk_cache(self) -> list[Voice] | None:
         """Load previously cached voices; None when absent or unreadable."""
         try:
             data = json.loads(self._voices_cache_file().read_text(encoding="utf-8"))
@@ -156,18 +168,20 @@ class EdgeTTSEngine(BaseEngine):
                 continue
             try:
                 gender = VoiceGender.from_string(entry["gender"]) if entry.get("gender") else None
-                voices.append(Voice(
-                    id=str(entry["id"]),
-                    name=str(entry["name"]),
-                    source=VoiceSource.EDGE,
-                    language=str(entry["language"]),
-                    language_name=str(entry.get("language_name") or ""),
-                    quality=VoiceQuality.NEURAL,
-                    gender=gender,
-                    accent=entry.get("accent"),
-                    is_local=False,
-                    tags=tuple(entry.get("tags") or ()),
-                ))
+                voices.append(
+                    Voice(
+                        id=str(entry["id"]),
+                        name=str(entry["name"]),
+                        source=VoiceSource.EDGE,
+                        language=str(entry["language"]),
+                        language_name=str(entry.get("language_name") or ""),
+                        quality=VoiceQuality.NEURAL,
+                        gender=gender,
+                        accent=entry.get("accent"),
+                        is_local=False,
+                        tags=tuple(entry.get("tags") or ()),
+                    )
+                )
             except (KeyError, TypeError, ValueError):
                 continue
         return voices or None
@@ -233,7 +247,7 @@ class EdgeTTSEngine(BaseEngine):
         """Decode MP3 to 16-bit PCM WAV via soundfile (libsndfile >= 1.1)."""
         try:
             data, sample_rate = _sf().read(io.BytesIO(mp3_bytes))
-        except Exception as exc:  # noqa: BLE001 — libsndfile raises various types
+        except Exception as exc:
             raise RuntimeError(f"Failed to decode Edge TTS MP3: {exc}") from exc
         buf = io.BytesIO()
         _sf().write(buf, data, sample_rate, format="WAV", subtype="PCM_16")
@@ -278,7 +292,7 @@ class EdgeTTSEngine(BaseEngine):
         return f"{parts[2]} ({parts[0]}-{parts[1]})"
 
     @staticmethod
-    def _extract_accent(voice_id: str) -> Optional[str]:
+    def _extract_accent(voice_id: str) -> str | None:
         parts = voice_id.split("-")
         if len(parts) >= 2:
             return parts[1].lower()
@@ -287,10 +301,20 @@ class EdgeTTSEngine(BaseEngine):
     @staticmethod
     def _get_language_name(lang: str) -> str:
         names = {
-            "en": "English", "ru": "Русский", "de": "Deutsch", "fr": "Français",
-            "es": "Español", "ja": "日本語", "zh": "中文", "ko": "한국어",
-            "pt": "Português", "it": "Italiano", "nl": "Nederlands", "pl": "Polski",
-            "ar": "العربية", "tr": "Türkçe",
+            "en": "English",
+            "ru": "Русский",
+            "de": "Deutsch",
+            "fr": "Français",
+            "es": "Español",
+            "ja": "日本語",
+            "zh": "中文",
+            "ko": "한국어",
+            "pt": "Português",
+            "it": "Italiano",
+            "nl": "Nederlands",
+            "pl": "Polski",
+            "ar": "العربية",
+            "tr": "Türkçe",
         }
         return names.get(lang, lang)
 

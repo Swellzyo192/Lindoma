@@ -6,17 +6,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from lindoma.streamdeck import (
-    StreamDeckManager,
-    DeckLayout,
-    DeckAction,
-    DeckKeyState,
-    DeckConnectionState,
+    DEFAULT_COLS,
+    DEFAULT_ROWS,
+    KEY_IMAGE_HEIGHT,
+    KEY_IMAGE_WIDTH,
     LAYOUTS,
     TOTAL_KEYS,
-    DEFAULT_ROWS,
-    DEFAULT_COLS,
-    KEY_IMAGE_WIDTH,
-    KEY_IMAGE_HEIGHT,
+    DeckAction,
+    DeckConnectionState,
+    DeckKeyState,
+    DeckLayout,
+    StreamDeckManager,
 )
 
 
@@ -137,9 +137,13 @@ def test_scene_label_update():
     for key in deck.key_states:
         if key.action == DeckAction.SWITCH_SCENE:
             if str(key.param) == "3":
-                assert key.label == f"▶ {key.param}", f"Active scene should have ▶ prefix, got: {key.label}"
+                assert key.label == f"▶ {key.param}", (
+                    f"Active scene should have ▶ prefix, got: {key.label}"
+                )
             else:
-                assert key.label == f"  {key.param}", f"Inactive scene should have spaces, got: {key.label}"
+                assert key.label == f"  {key.param}", (
+                    f"Inactive scene should have spaces, got: {key.label}"
+                )
 
 
 def test_queue_status_update():

@@ -200,8 +200,7 @@ class TestFilterVoices:
         result = filter_voices(engine="piper", language="ru", quality="medium")
         assert len(result) == 3
         assert all(
-            v.engine == "piper" and v.language == "ru" and v.quality == "medium"
-            for v in result
+            v.engine == "piper" and v.language == "ru" and v.quality == "medium" for v in result
         )
 
     def test_filter_all_three_no_match(self):
@@ -250,6 +249,7 @@ class TestGetVoice:
 
     def test_get_voice_case_sensitive(self):
         assert get_voice("RU_RU-IRINA-MEDIUM") is None
+
 
 def test_get_voice_rejects_non_identifier_ids():
     """Low-trio: voice_id — only [A-Za-z0-9_-]+, else None."""

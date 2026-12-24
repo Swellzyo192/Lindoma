@@ -5,8 +5,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
+from unittest.mock import MagicMock, call, patch
+
 import pytest
-from unittest.mock import patch, MagicMock, call
 
 Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
@@ -18,10 +19,15 @@ class TestMain:
     def test_version_flag_exits(self, mock_parse):
         """--version prints version and returns 0."""
         mock_parse.return_value = MagicMock(
-            portable=None, check_deps=False, gui=False,
-            host="127.0.0.1", port=8080, version=True,
+            portable=None,
+            check_deps=False,
+            gui=False,
+            host="127.0.0.1",
+            port=8080,
+            version=True,
         )
         from lindoma.cli import main
+
         result = main()
         assert result == 0
 
@@ -29,11 +35,19 @@ class TestMain:
     def test_defaults(self, mock_parse):
         """Without --headless the CLI launches the desktop."""
         mock_parse.return_value = MagicMock(
-            portable=None, check_deps=False, gui=False,
-            host="127.0.0.1", port=8080, version=False,
+            portable=None,
+            check_deps=False,
+            gui=False,
+            host="127.0.0.1",
+            port=8080,
+            version=False,
         )
-        with patch("lindoma.cli.launch_gui") as mock_gui, patch("lindoma.cli.launch_server") as mock_server:
+        with (
+            patch("lindoma.cli.launch_gui") as mock_gui,
+            patch("lindoma.cli.launch_server") as mock_server,
+        ):
             from lindoma.cli import main
+
             main()
             mock_gui.assert_called_once()
             mock_server.assert_not_called()
@@ -41,16 +55,23 @@ class TestMain:
     @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_check_deps_delegates(self, mock_parse):
         mock_parse.return_value = MagicMock(
-            portable=None, check_deps=True, gui=False,
-            host="127.0.0.1", port=8080, version=False,
+            portable=None,
+            check_deps=True,
+            gui=False,
+            host="127.0.0.1",
+            port=8080,
+            version=False,
         )
         with patch("lindoma.cli.DependencyChecker") as mock_checker_cls:
             mock_checker = MagicMock()
             mock_checker_cls.return_value = mock_checker
             mock_result_ok = MagicMock(status=MagicMock(value="ok"))
-            mock_result_missing = MagicMock(status=MagicMock(value="missing"), install_command="pip install x")
+            mock_result_missing = MagicMock(
+                status=MagicMock(value="missing"), install_command="pip install x"
+            )
             mock_checker.check_all.return_value = [mock_result_ok, mock_result_missing]
             from lindoma.cli import main
+
             result = main()
             assert result == 1  # has missing
             mock_checker.check_all.assert_called_once()
@@ -58,8 +79,12 @@ class TestMain:
     @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_check_deps_all_ok(self, mock_parse):
         mock_parse.return_value = MagicMock(
-            portable=None, check_deps=True, gui=False,
-            host="127.0.0.1", port=8080, version=False,
+            portable=None,
+            check_deps=True,
+            gui=False,
+            host="127.0.0.1",
+            port=8080,
+            version=False,
         )
         with patch("lindoma.cli.DependencyChecker") as mock_checker_cls:
             mock_checker = MagicMock()
@@ -67,17 +92,23 @@ class TestMain:
             mock_result = MagicMock(status=MagicMock(value="ok"))
             mock_checker.check_all.return_value = [mock_result, mock_result]
             from lindoma.cli import main
+
             result = main()
             assert result == 0  # all ok
 
     @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_gui_flag(self, mock_parse):
         mock_parse.return_value = MagicMock(
-            portable=None, check_deps=False, gui=True,
-            host="127.0.0.1", port=8080, version=False,
+            portable=None,
+            check_deps=False,
+            gui=True,
+            host="127.0.0.1",
+            port=8080,
+            version=False,
         )
         with patch("lindoma.cli.launch_gui") as mock_gui:
             from lindoma.cli import main
+
             main()
             # paths should be passed
             assert mock_gui.call_args is not None
@@ -91,6 +122,7 @@ class TestLaunchFunctions:
     @patch("lindoma.cli.sys.exit")
     def test_launch_gui(self, mock_exit, mock_qapp, mock_app_cls):
         from lindoma.cli import launch_gui
+
         paths = MagicMock()
         mock_app_cls.return_value = MagicMock()
         launch_gui(paths)
@@ -102,6 +134,7 @@ class TestLaunchFunctions:
     @patch("lindoma.portable.PortableAPIServer")
     def test_launch_server(self, mock_server_cls):
         from lindoma.cli import launch_server
+
         paths = MagicMock()
         server = MagicMock()
         mock_server_cls.return_value = server
@@ -115,12 +148,15 @@ class TestLaunchFunctions:
         receives the cache dir. Passing cache_dir=... raised TypeError and broke
         the portable server launch (found during the v0.2.0 launch check).
         """
-        from lindoma.portable import PortableAPIServer, LindomaPaths
+        from lindoma.portable import LindomaPaths, PortableAPIServer
+
         paths = LindomaPaths(tmp_path)
-        with patch("lindoma.core.server.APIServer") as mock_api, \
-             patch("lindoma.voices.registry.VoiceRegistry"), \
-             patch("uvicorn.Config"), \
-             patch("uvicorn.Server") as mock_srv:
+        with (
+            patch("lindoma.core.server.APIServer") as mock_api,
+            patch("lindoma.voices.registry.VoiceRegistry"),
+            patch("uvicorn.Config"),
+            patch("uvicorn.Server") as mock_srv,
+        ):
             PortableAPIServer(paths).start("127.0.0.1", 8123)
         mock_api.assert_called_once()
         _args, kwargs = mock_api.call_args
@@ -134,8 +170,12 @@ class TestPortabilityDetection:
     @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_portable_auto_detects_vendor(self, mock_parse, tmp_path):
         mock_parse.return_value = MagicMock(
-            portable="auto", check_deps=False, gui=False,
-            host="127.0.0.1", port=8080, version=False,
+            portable="auto",
+            check_deps=False,
+            gui=False,
+            host="127.0.0.1",
+            port=8080,
+            version=False,
         )
         # Create fake vendor dir next to the module
         vendor_dir = tmp_path / "vendor"
@@ -154,13 +194,16 @@ class TestPortabilityDetection:
             # (parent_chain / "vendor").is_dir() = True
             vendor_path = MagicMock()
             vendor_path.is_dir.return_value = True
-            fake_cli_py.__truediv__ = lambda self, other: vendor_path if other == "vendor" else vendor_path
+            fake_cli_py.__truediv__ = lambda self, other: (
+                vendor_path if other == "vendor" else vendor_path
+            )
 
             mock_Path_cls.return_value = fake_cli_py
 
             with patch("lindoma.cli.LindomaPaths") as mock_paths:
                 with patch("lindoma.cli.launch_gui"):
                     from lindoma.cli import main
+
                     main()
                     mock_paths.assert_called_once_with(app_root=tmp_path)
 
@@ -169,33 +212,22 @@ class TestLaunchGuiImportError:
     """Test graceful PyQt6 import error in launch_gui."""
 
     def test_pyqt6_missing_prints_error(self):
-        import sys as _sys
-        import importlib
-        import io
+        # A child process: dropping lindoma.ui modules here would leave later
+        # tests patching different module objects than the ones they imported.
+        import subprocess
+        import sys
 
-        # Remove cached lindoma modules so re-import triggers fresh PyQt6 lookup
-        saved_app = _sys.modules.pop("lindoma.ui.app", None)
-        saved_main = _sys.modules.pop("lindoma.cli.main", None)
-        saved_launch_gui = _sys.modules.pop("lindoma.cli.launch_gui", None)
-        saved_portable = _sys.modules.pop("lindoma.portable", None)
-        # Also remove submodules that might be cached
-        for key in list(_sys.modules.keys()):
-            if key.startswith("lindoma.ui."):
-                _sys.modules.pop(key, None)
-
-        captured = io.StringIO()
-
-        # patch.dict with None blocks the import of PyQt6.QtWidgets
-        with patch.dict(_sys.modules, {"PyQt6.QtWidgets": None}):
-            with patch("lindoma.cli.sys.stderr", new_callable=lambda: MagicMock(write=lambda msg: captured.write(msg))):
-                import lindoma.cli
-                importlib.reload(lindoma.cli)
-                launch_gui = lindoma.cli.launch_gui
-                launch_gui(MagicMock())
-
-        if saved_app: _sys.modules["lindoma.ui.app"] = saved_app
-        if saved_main: _sys.modules["lindoma.cli.main"] = saved_main
-        if saved_launch_gui: _sys.modules["lindoma.cli.launch_gui"] = saved_launch_gui
-        if saved_portable: _sys.modules["lindoma.portable"] = saved_portable
-
-        assert "GUI component unavailable" in captured.getvalue() and "--check-deps" in captured.getvalue()
+        code = (
+            "import sys; sys.modules['PyQt6.QtWidgets'] = None; "
+            "from lindoma.cli import launch_gui; raise SystemExit(launch_gui(None))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+        assert result.returncode == 1
+        assert "GUI component unavailable (PyQt6.QtWidgets)" in result.stderr
+        assert "--check-deps" in result.stderr

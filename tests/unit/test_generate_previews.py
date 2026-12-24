@@ -30,7 +30,7 @@ def _load_module():
     return module
 
 
-@pytest.fixture()
+@pytest.fixture
 def mod():
     return _load_module()
 
@@ -46,9 +46,7 @@ def _make_wav(rate: int = 22050, channels: int = 1, seconds: float = 1.0) -> byt
     return buf.getvalue()
 
 
-def _voice(
-    voice_id: str, engine: Literal["piper", "edge", "kokoro"] = "piper"
-) -> VoiceMetadata:
+def _voice(voice_id: str, engine: Literal["piper", "edge", "kokoro"] = "piper") -> VoiceMetadata:
     return VoiceMetadata(
         voice_id=voice_id,
         engine=engine,
@@ -72,6 +70,7 @@ def _wav_format(data: bytes) -> tuple[int, int, int]:
 
 # --- 1. main() reads the index through load_voice_index() -------------------
 
+
 def test_main_reads_index_via_load_voice_index(mod, monkeypatch):
     calls: list[int] = []
     monkeypatch.setattr(mod, "load_voice_index", lambda: calls.append(1) or [])
@@ -81,6 +80,7 @@ def test_main_reads_index_via_load_voice_index(mod, monkeypatch):
 
 
 # --- 2. Piper voice triggers download_voice() + synthesize() ----------------
+
 
 def test_piper_voice_calls_download_and_synthesize(mod, monkeypatch, tmp_path):
     dl: list[str] = []
@@ -96,6 +96,7 @@ def test_piper_voice_calls_download_and_synthesize(mod, monkeypatch, tmp_path):
 
 
 # --- 3. Edge voice triggers edge_tts.Communicate() --------------------------
+
 
 def test_edge_voice_calls_communicate(mod, monkeypatch, tmp_path):
     calls: list[tuple[str, str]] = []
@@ -118,6 +119,7 @@ def test_edge_voice_calls_communicate(mod, monkeypatch, tmp_path):
 
 
 # --- 4. Output WAV is 16 kHz / 16-bit / mono --------------------------------
+
 
 def test_convert_to_target_is_16k_mono_16bit(mod):
     src = _make_wav(rate=22050, channels=2, seconds=1.0)
@@ -145,6 +147,7 @@ def test_generated_preview_file_is_16k_mono_16bit(mod, monkeypatch, tmp_path):
 
 # --- 5. Existing previews are skipped unless --force ------------------------
 
+
 def test_existing_preview_skipped_unless_force(mod, monkeypatch, tmp_path):
     wav = _make_wav(rate=22050, channels=1)
     monkeypatch.setattr(mod, "download_voice", lambda vid, cd: cd)
@@ -167,6 +170,7 @@ def test_existing_preview_skipped_unless_force(mod, monkeypatch, tmp_path):
 
 # --- 6. A failing voice is logged but does not abort the run ----------------
 
+
 def test_one_voice_error_does_not_abort_run(mod, monkeypatch, tmp_path):
     wav = _make_wav(rate=22050, channels=1)
 
@@ -188,6 +192,7 @@ def test_one_voice_error_does_not_abort_run(mod, monkeypatch, tmp_path):
 
 
 # --- 7. Unsupported engine is treated as a failure, not a crash -------------
+
 
 def test_unsupported_engine_is_logged_as_failed(mod, tmp_path):
     voice = _voice("kokoro-voice", engine="kokoro")

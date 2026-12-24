@@ -33,13 +33,20 @@ import numpy as np
 
 from lindoma.core.logger import get_logger
 from lindoma.core.model_transport import (
-    DownloadError, KOKORO_ORIGINS, checked_cache_path, publish_pair, stream_artifact,
+    KOKORO_ORIGINS,
+    DownloadError,
+    checked_cache_path,
+    publish_pair,
+    stream_artifact,
 )
-
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
-    Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
+    Voice,
+    VoiceGender,
+    VoicePreview,
+    VoiceQuality,
+    VoiceSource,
 )
 
 # ---------------------------------------------------------------------------
@@ -50,8 +57,7 @@ MODEL_URL = (
     "model-files-v1.0/kokoro-v1.0.onnx"
 )
 VOICES_URL = (
-    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
-    "model-files-v1.0/voices-v1.0.bin"
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
 )
 MODEL_FILENAME = "kokoro-v1.0.onnx"
 VOICES_FILENAME = "voices-v1.0.bin"
@@ -71,15 +77,64 @@ MIN_SPEED, MAX_SPEED = 0.5, 2.0
 # The 54 REAL voice ids — exact keys of voices-v1.0.bin (sorted), verified
 # against the downloaded file on 2026-12-10. Do not invent ids.
 KOKORO_VOICE_IDS: tuple[str, ...] = (
-    "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky",
-    "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa", "bf_alice", "bf_emma",
-    "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis", "ef_dora", "em_alex", "em_santa", "ff_siwis", "hf_alpha",
-    "hf_beta", "hm_omega", "hm_psi", "if_sara", "im_nicola", "jf_alpha", "jf_gongitsune", "jf_nezumi", "jf_tebukuro", "jm_kumo", "pf_dora",
-    "pm_alex", "pm_santa", "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi", "zm_yunjian", "zm_yunxi", "zm_yunxia", "zm_yunyang",
+    "af_alloy",
+    "af_aoede",
+    "af_bella",
+    "af_heart",
+    "af_jessica",
+    "af_kore",
+    "af_nicole",
+    "af_nova",
+    "af_river",
+    "af_sarah",
+    "af_sky",
+    "am_adam",
+    "am_echo",
+    "am_eric",
+    "am_fenrir",
+    "am_liam",
+    "am_michael",
+    "am_onyx",
+    "am_puck",
+    "am_santa",
+    "bf_alice",
+    "bf_emma",
+    "bf_isabella",
+    "bf_lily",
+    "bm_daniel",
+    "bm_fable",
+    "bm_george",
+    "bm_lewis",
+    "ef_dora",
+    "em_alex",
+    "em_santa",
+    "ff_siwis",
+    "hf_alpha",
+    "hf_beta",
+    "hm_omega",
+    "hm_psi",
+    "if_sara",
+    "im_nicola",
+    "jf_alpha",
+    "jf_gongitsune",
+    "jf_nezumi",
+    "jf_tebukuro",
+    "jm_kumo",
+    "pf_dora",
+    "pm_alex",
+    "pm_santa",
+    "zf_xiaobei",
+    "zf_xiaoni",
+    "zf_xiaoxiao",
+    "zf_xiaoyi",
+    "zm_yunjian",
+    "zm_yunxi",
+    "zm_yunxia",
+    "zm_yunyang",
 )
 
 # First character of a voice id -> (language, accent).
-_KOKORO_LANG: dict[str, tuple[str, Optional[str]]] = {
+_KOKORO_LANG: dict[str, tuple[str, str | None]] = {
     "a": ("en", "us"),
     "b": ("en", "gb"),
     "e": ("es", None),
@@ -93,8 +148,15 @@ _KOKORO_LANG: dict[str, tuple[str, Optional[str]]] = {
 
 # Voice id prefix -> espeak language code passed to Kokoro.create(lang=...).
 _KOKORO_ESPEAK_LANG: dict[str, str] = {
-    "a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi",
-    "i": "it", "j": "ja", "p": "pt-br", "z": "zh",
+    "a": "en-us",
+    "b": "en-gb",
+    "e": "es",
+    "f": "fr-fr",
+    "h": "hi",
+    "i": "it",
+    "j": "ja",
+    "p": "pt-br",
+    "z": "zh",
 }
 
 
@@ -103,7 +165,7 @@ def kokoro_lang(voice_id: str) -> str:
     return _KOKORO_ESPEAK_LANG.get(voice_id[:1], "en-us")
 
 
-def kokoro_language(voice_id: str) -> tuple[str, Optional[str]]:
+def kokoro_language(voice_id: str) -> tuple[str, str | None]:
     """Return ``(language, accent)`` for a Kokoro voice id."""
     return _KOKORO_LANG.get(voice_id[:1], ("en", "us"))
 
@@ -161,11 +223,13 @@ def _check_styles_archive(path: Path) -> None:
             members = archive.infolist()
             expected = {f"{voice}.npy" for voice in KOKORO_VOICE_IDS}
             names = {member.filename for member in members}
-            if (not expected.issubset(names) or len(members) != len(names)
-                    or len(members) > 128
-                    or any("/" in name or "\\" in name or not name.endswith(".npy")
-                           for name in names)
-                    or sum(member.file_size for member in members) > 64 * 1024 * 1024):
+            if (
+                not expected.issubset(names)
+                or len(members) != len(names)
+                or len(members) > 128
+                or any("/" in name or "\\" in name or not name.endswith(".npy") for name in names)
+                or sum(member.file_size for member in members) > 64 * 1024 * 1024
+            ):
                 raise DownloadError("Kokoro voice styles contain unexpected NumPy members")
     except (zipfile.BadZipFile, OSError):
         raise DownloadError("Kokoro voice styles are not a valid NumPy archive") from None
@@ -212,6 +276,7 @@ class KokoroEngine(BaseEngine):
     def _default_cache(self) -> Path:
         # Default Kokoro cache dir (via the active user-data paths object).
         from lindoma.user_paths import current
+
         cache = current().kokoro_cache_dir
         cache.mkdir(parents=True, exist_ok=True)
         return cache
@@ -222,11 +287,13 @@ class KokoroEngine(BaseEngine):
     def _voices_path(self) -> Path:
         return checked_cache_path(self._cache_dir, VOICES_FILENAME)
 
-    def _is_model_downloaded(self, voice_id: Optional[str] = None) -> bool:
+    def _is_model_downloaded(self, voice_id: str | None = None) -> bool:
         """True only for a complete, size-matching model and styles pair."""
         try:
-            return (self._model_path().stat().st_size == MODEL_BYTES
-                    and self._voices_path().stat().st_size == VOICES_BYTES)
+            return (
+                self._model_path().stat().st_size == MODEL_BYTES
+                and self._voices_path().stat().st_size == VOICES_BYTES
+            )
         except (OSError, ValueError):
             return False
 
@@ -248,10 +315,12 @@ class KokoroEngine(BaseEngine):
             self._cache_dir.mkdir(parents=True, exist_ok=True)
             try:
                 with tempfile.TemporaryDirectory(
-                    prefix=".kokoro-download-", dir=self._cache_dir,
+                    prefix=".kokoro-download-",
+                    dir=self._cache_dir,
                 ) as work:
                     model = Path(work) / MODEL_FILENAME
                     voices = Path(work) / VOICES_FILENAME
+
                     def progress(_percent, mib, _total):
                         if on_progress is not None:
                             size = (MODEL_BYTES + VOICES_BYTES) / (1024 * 1024)
@@ -259,12 +328,20 @@ class KokoroEngine(BaseEngine):
                             on_progress(100 * done / size, done, size)
 
                     written += stream_artifact(
-                        MODEL_URL, model, origins=KOKORO_ORIGINS, expected_size=MODEL_BYTES,
-                        on_progress=progress, check_cancelled=check_cancelled,
+                        MODEL_URL,
+                        model,
+                        origins=KOKORO_ORIGINS,
+                        expected_size=MODEL_BYTES,
+                        on_progress=progress,
+                        check_cancelled=check_cancelled,
                     )
                     written += stream_artifact(
-                        VOICES_URL, voices, origins=KOKORO_ORIGINS, expected_size=VOICES_BYTES,
-                        on_progress=progress, check_cancelled=check_cancelled,
+                        VOICES_URL,
+                        voices,
+                        origins=KOKORO_ORIGINS,
+                        expected_size=VOICES_BYTES,
+                        on_progress=progress,
+                        check_cancelled=check_cancelled,
                     )
                     _check_styles_archive(voices)
                     if check_cancelled is not None:
@@ -276,12 +353,13 @@ class KokoroEngine(BaseEngine):
                 )
                 raise
             log.voice_download_completed(
-                voice_id=voice_id, bytes_written=written,
+                voice_id=voice_id,
+                bytes_written=written,
                 duration_ms=(time.perf_counter() - started) * 1000.0,
             )
         return model_path, voices_path
 
-    def ensure_voice(self, voice_id: Optional[str] = None) -> None:
+    def ensure_voice(self, voice_id: str | None = None) -> None:
         """Ensure the shared assets, rejecting unknown voice IDs before a fetch."""
         if voice_id is not None and voice_id not in KOKORO_VOICE_IDS:
             raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
@@ -298,6 +376,7 @@ class KokoroEngine(BaseEngine):
             self.ensure_voice()
             model_path, voices_path = self._model_path(), self._voices_path()
             from kokoro_onnx import Kokoro
+
             self._engine = Kokoro(str(model_path), str(voices_path))
             return self._engine
 
@@ -323,13 +402,9 @@ class KokoroEngine(BaseEngine):
         engine = self._ensure_engine()
         available = engine.get_voices()
         if voice_id not in available:
-            raise ValueError(
-                f"Kokoro voice '{voice_id}' not found. Available: {available}"
-            )
+            raise ValueError(f"Kokoro voice '{voice_id}' not found. Available: {available}")
 
-        audio, sr = engine.create(
-            text, voice=voice_id, speed=speed, lang=kokoro_lang(voice_id)
-        )
+        audio, sr = engine.create(text, voice=voice_id, speed=speed, lang=kokoro_lang(voice_id))
         # audio is float32 in [-1, 1] -> 16-bit PCM, mono.
         pcm = (np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0) * 32767.0).astype(np.int16)
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Deterministic packing of the portable bundle into a zip.
 
-Fixed mtime, sorted entries, fixed compression; BUILD_INFO.json with the commit."""
+Fixed mtime, sorted entries, fixed compression; BUILD_INFO.json with the commit.
+"""
+
 from __future__ import annotations
 
 import hashlib
@@ -40,9 +42,13 @@ def _skip(p: pathlib.Path) -> bool:
 
 def _clean_record(data: bytes) -> bytes:
     """RECORD keeps hashes of shipped files; lines about console scripts
-(site-packages/bin/*) are removed because those exes are not shipped."""
-    keep = [l for l in data.decode("utf-8", "replace").splitlines()
-            if not re.match(r"\.\./\.\./bin/[^,]+\.exe,", l.strip())]
+    (site-packages/bin/*) are removed because those exes are not shipped.
+    """
+    keep = [
+        l
+        for l in data.decode("utf-8", "replace").splitlines()
+        if not re.match(r"\.\./\.\./bin/[^,]+\.exe,", l.strip())
+    ]
     return ("\n".join(keep) + "\n").encode("utf-8")
 
 
@@ -78,8 +84,11 @@ def write_build_info(root: pathlib.Path, *, source_root: pathlib.Path | None = N
     if (source_root / ".git").exists():
         try:
             result = subprocess.run(
-                ["git", "rev-parse", "HEAD"], cwd=source_root,
-                capture_output=True, text=True, timeout=10,
+                ["git", "rev-parse", "HEAD"],
+                cwd=source_root,
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
         except (OSError, subprocess.TimeoutExpired):
             pass
@@ -92,12 +101,16 @@ def write_build_info(root: pathlib.Path, *, source_root: pathlib.Path | None = N
     if m is None:
         raise ValueError("Missing version in pyproject.toml")
     (root / "BUILD_INFO.json").write_text(
-        json.dumps({
-            "commit": commit,
-            "version": m.group(1),
-            "source_sha256": source_digest(root / "src" / "lindoma"),
-        }) + "\n",
-        encoding="utf-8")
+        json.dumps(
+            {
+                "commit": commit,
+                "version": m.group(1),
+                "source_sha256": source_digest(root / "src" / "lindoma"),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
 
 
 def main() -> int:

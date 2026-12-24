@@ -5,11 +5,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
+from unittest.mock import MagicMock, patch
+
 import pytest
-from unittest.mock import patch, MagicMock
+
 from lindoma.tts.base import BaseEngine, TTSEngine
 from lindoma.voices.model import (
-    Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
+    Voice,
+    VoiceGender,
+    VoicePreview,
+    VoiceQuality,
+    VoiceSource,
 )
 
 
@@ -19,16 +25,19 @@ class TestTTSEngineProtocol:
 
     def test_protocol_matches_edge(self):
         from lindoma.tts.edge_engine import EdgeTTSEngine
+
         engine = EdgeTTSEngine()
         assert isinstance(engine, TTSEngine)
 
     def test_protocol_matches_kokoro(self):
         from lindoma.tts.kokoro_engine import KokoroEngine
+
         engine = KokoroEngine()
         assert isinstance(engine, TTSEngine)
 
     def test_protocol_matches_piper(self):
         from lindoma.tts.piper_engine import PiperEngine
+
         engine = PiperEngine()
         assert isinstance(engine, TTSEngine)
 
@@ -38,26 +47,30 @@ class TestBaseEngineDefaults:
     def test_cloud_engine_default_cpu_impact(self):
         """Cloud engines default to 'none' CPU impact."""
         from lindoma.tts.edge_engine import EdgeTTSEngine
+
         engine = EdgeTTSEngine()
         assert engine.cpu_impact == "none"
 
     def test_cloud_engine_default_ram_impact(self):
         """Cloud engines default to 10 MB RAM impact."""
         from lindoma.tts.edge_engine import EdgeTTSEngine
+
         engine = EdgeTTSEngine()
         assert engine.ram_impact_mb == 10
 
     def test_local_engine_default_cpu_impact(self):
         """Local engines default to 'medium' CPU impact via base."""
         from lindoma.tts.kokoro_engine import KokoroEngine
+
         engine = KokoroEngine()
         assert engine.cpu_impact == "medium"
 
     def test_local_engine_default_ram_impact(self):
         """Base default is 100 MB RAM (both Piper and Kokoro override)."""
         # Piper overrides to 200, Kokoro to 800 — base default is 100
-        from lindoma.tts.piper_engine import PiperEngine
         from lindoma.tts.kokoro_engine import KokoroEngine
+        from lindoma.tts.piper_engine import PiperEngine
+
         assert PiperEngine().ram_impact_mb == 200
         assert KokoroEngine().ram_impact_mb == 800
 
@@ -69,21 +82,37 @@ class TestEdgeTTSEngine:
     @pytest.fixture
     def edge_mod(self):
         import lindoma.tts.edge_engine as mod
+
         return mod
 
     @pytest.fixture
     def engine(self, edge_mod, monkeypatch, tmp_path):
         """Hermetic engine: fake network fetch, isolated disk cache."""
         raw = [
-            {"ShortName": "ru-RU-SvetlanaNeural", "Gender": "Female", "Locale": "ru-RU",
-             "FriendlyName": "Microsoft Svetlana Online (Natural) - Russian (Russia)",
-             "SuggestedCodec": "audio-24khz-48kbitrate-mono-mp3", "Status": "GA"},
-            {"ShortName": "ru-RU-DmitryNeural", "Gender": "Male", "Locale": "ru-RU",
-             "FriendlyName": "Microsoft Dmitry Online (Natural) - Russian (Russia)",
-             "SuggestedCodec": "audio-24khz-48kbitrate-mono-mp3", "Status": "GA"},
-            {"ShortName": "en-US-AndrewMultilingualNeural", "Gender": "Male", "Locale": "en-US",
-             "FriendlyName": "Microsoft Andrew Online (Natural) - English (United States)",
-             "SuggestedCodec": "audio-24khz-48kbitrate-mono-mp3", "Status": "GA"},
+            {
+                "ShortName": "ru-RU-SvetlanaNeural",
+                "Gender": "Female",
+                "Locale": "ru-RU",
+                "FriendlyName": "Microsoft Svetlana Online (Natural) - Russian (Russia)",
+                "SuggestedCodec": "audio-24khz-48kbitrate-mono-mp3",
+                "Status": "GA",
+            },
+            {
+                "ShortName": "ru-RU-DmitryNeural",
+                "Gender": "Male",
+                "Locale": "ru-RU",
+                "FriendlyName": "Microsoft Dmitry Online (Natural) - Russian (Russia)",
+                "SuggestedCodec": "audio-24khz-48kbitrate-mono-mp3",
+                "Status": "GA",
+            },
+            {
+                "ShortName": "en-US-AndrewMultilingualNeural",
+                "Gender": "Male",
+                "Locale": "en-US",
+                "FriendlyName": "Microsoft Andrew Online (Natural) - English (United States)",
+                "SuggestedCodec": "audio-24khz-48kbitrate-mono-mp3",
+                "Status": "GA",
+            },
         ]
         calls = {"fetch": 0}
 
@@ -164,27 +193,35 @@ class TestEdgeTTSEngine:
         with pytest.raises(ConnectionError):
             edge_mod.EdgeTTSEngine().list_voices()
 
-    @pytest.mark.parametrize("speed,expected", [
-        (1.0, "+0%"),
-        (0.5, "-50%"),
-        (0.75, "-25%"),
-        (1.25, "+25%"),
-        (2.0, "+100%"),
-    ])
+    @pytest.mark.parametrize(
+        "speed,expected",
+        [
+            (1.0, "+0%"),
+            (0.5, "-50%"),
+            (0.75, "-25%"),
+            (1.25, "+25%"),
+            (2.0, "+100%"),
+        ],
+    )
     def test_format_rate(self, speed, expected):
         from lindoma.tts.edge_engine import EdgeTTSEngine
+
         assert EdgeTTSEngine._format_rate(speed) == expected
 
     def test_mp3_to_wav_rejects_garbage(self):
         from lindoma.tts.edge_engine import EdgeTTSEngine
+
         with pytest.raises(RuntimeError, match="decode"):
             EdgeTTSEngine._mp3_to_wav(b"not-an-mp3")
 
     def test_mp3_to_wav_decodes(self, monkeypatch):
         import io
         import wave
+
         import numpy as np
+
         from lindoma.tts.edge_engine import EdgeTTSEngine
+
         monkeypatch.setattr(
             "soundfile.read",
             lambda source: (np.zeros(24000, dtype=np.float32), 24000),
@@ -199,6 +236,7 @@ class TestEdgeTTSEngine:
     def test_preview_duration_from_wav(self, engine, monkeypatch):
         import io
         import wave
+
         buf = io.BytesIO()
         with wave.open(buf, "wb") as w:
             w.setnchannels(1)
@@ -215,6 +253,7 @@ class TestEdgeTTSEngine:
     def test_generate_file_writes_wav(self, engine, monkeypatch, tmp_path):
         import io
         import wave
+
         buf = io.BytesIO()
         with wave.open(buf, "wb") as w:
             w.setnchannels(1)
@@ -227,45 +266,61 @@ class TestEdgeTTSEngine:
         assert result == out
         assert out.read_bytes() == buf.getvalue()
 
-    @pytest.mark.parametrize("voice_id,expected_parts", [
-        ("en-US-AvaMultilingualNeural", ["Ava", "en-US"]),
-        ("ru-RU-SvetlanaNeural", ["Svetlana", "ru-RU"]),
-        ("de-DE-FlorianMultilingualNeural", ["Florian", "de-DE"]),
-    ])
+    @pytest.mark.parametrize(
+        "voice_id,expected_parts",
+        [
+            ("en-US-AvaMultilingualNeural", ["Ava", "en-US"]),
+            ("ru-RU-SvetlanaNeural", ["Svetlana", "ru-RU"]),
+            ("de-DE-FlorianMultilingualNeural", ["Florian", "de-DE"]),
+        ],
+    )
     def test_format_name(self, voice_id, expected_parts):
         from lindoma.tts.edge_engine import EdgeTTSEngine
+
         name = EdgeTTSEngine._format_name(voice_id)
         assert expected_parts[0] in name
         assert expected_parts[1] in name
 
-    @pytest.mark.parametrize("voice_id,expected_accent", [
-        ("en-US-AvaNeural", "us"),
-        ("en-GB-SoniaNeural", "gb"),
-        ("ru-RU-SvetlanaNeural", "ru"),
-        ("invalid", None),
-    ])
+    @pytest.mark.parametrize(
+        "voice_id,expected_accent",
+        [
+            ("en-US-AvaNeural", "us"),
+            ("en-GB-SoniaNeural", "gb"),
+            ("ru-RU-SvetlanaNeural", "ru"),
+            ("invalid", None),
+        ],
+    )
     def test_extract_accent(self, voice_id, expected_accent):
         from lindoma.tts.edge_engine import EdgeTTSEngine
+
         assert EdgeTTSEngine._extract_accent(voice_id) == expected_accent
 
-    @pytest.mark.parametrize("lang,expected_name", [
-        ("en", "English"),
-        ("ru", "Русский"),
-        ("de", "Deutsch"),
-        ("fr", "Français"),
-        ("es", "Español"),
-    ])
+    @pytest.mark.parametrize(
+        "lang,expected_name",
+        [
+            ("en", "English"),
+            ("ru", "Русский"),
+            ("de", "Deutsch"),
+            ("fr", "Français"),
+            ("es", "Español"),
+        ],
+    )
     def test_get_language_name(self, lang, expected_name):
         from lindoma.tts.edge_engine import EdgeTTSEngine
+
         assert EdgeTTSEngine._get_language_name(lang) == expected_name
 
-    @pytest.mark.parametrize("voice_id,lang,expected_tags", [
-        ("en-US-AndrewMultilingualNeural", "en", ["multilingual", "american"]),
-        ("en-GB-RyanMultilingualNeural", "en", ["multilingual", "british"]),
-        ("ru-RU-SvetlanaNeural", "ru", []),
-    ])
+    @pytest.mark.parametrize(
+        "voice_id,lang,expected_tags",
+        [
+            ("en-US-AndrewMultilingualNeural", "en", ["multilingual", "american"]),
+            ("en-GB-RyanMultilingualNeural", "en", ["multilingual", "british"]),
+            ("ru-RU-SvetlanaNeural", "ru", []),
+        ],
+    )
     def test_guess_tags(self, voice_id, lang, expected_tags):
         from lindoma.tts.edge_engine import EdgeTTSEngine
+
         assert EdgeTTSEngine._guess_tags(voice_id, lang) == expected_tags
 
 
@@ -276,6 +331,7 @@ class TestKokoroEngine:
     @pytest.fixture
     def engine(self):
         from lindoma.tts.kokoro_engine import KokoroEngine
+
         return KokoroEngine()
 
     def test_engine_id(self, engine):
@@ -295,6 +351,7 @@ class TestKokoroEngine:
 
     def test_list_voices_count(self, engine):
         from lindoma.tts.kokoro_engine import KOKORO_VOICES
+
         voices = engine.list_voices()
         assert len(voices) == len(KOKORO_VOICES)
 
@@ -316,11 +373,14 @@ class TestKokoroEngine:
         ja_voices = [v for v in voices if v.language == "ja"]
         assert len(ja_voices) == 5
 
-    @pytest.mark.parametrize("voice_id,expected_tags", [
-        ("af_heart", ["high", "female", "neural"]),
-        ("bm_george", ["high", "male", "neural"]),
-        ("jf_alpha", ["high", "female", "neural"]),
-    ])
+    @pytest.mark.parametrize(
+        "voice_id,expected_tags",
+        [
+            ("af_heart", ["high", "female", "neural"]),
+            ("bm_george", ["high", "male", "neural"]),
+            ("jf_alpha", ["high", "female", "neural"]),
+        ],
+    )
     def test_voice_tags(self, engine, voice_id, expected_tags):
         voices = engine.list_voices()
         v = next(v for v in voices if v.id == voice_id)
@@ -328,22 +388,31 @@ class TestKokoroEngine:
 
     def test_custom_cache_dir(self):
         from lindoma.tts.kokoro_engine import KokoroEngine
+
         cache = Path("/tmp/lindoma_test_kokoro")
         engine = KokoroEngine(cache_dir=cache)
         assert engine._cache_dir == cache
 
-    @patch.object(Path, "exists")
-    def test_is_model_downloaded_true(self, mock_exists):
-        from lindoma.tts.kokoro_engine import KokoroEngine
-        mock_exists.return_value = True
-        engine = KokoroEngine(cache_dir="/tmp/lindoma_test")
-        with patch.object(Path, "exists", mock_exists):
-            # Override both model and voices path checks
-            pass
+    def test_is_model_downloaded_needs_both_files_in_full(self, tmp_path: Path) -> None:
+        from lindoma.tts.kokoro_engine import MODEL_BYTES, VOICES_BYTES, KokoroEngine
+
+        engine = KokoroEngine(cache_dir=tmp_path)
+        for path, size in (
+            (engine._model_path(), MODEL_BYTES),
+            (engine._voices_path(), VOICES_BYTES),
+        ):
+            assert engine._is_model_downloaded() is False
+            with path.open("wb") as stream:
+                stream.truncate(size)  # sparse, takes no disk space
+        assert engine._is_model_downloaded() is True
+        with engine._voices_path().open("r+b") as stream:
+            stream.truncate(VOICES_BYTES - 1)
+        assert engine._is_model_downloaded() is False
 
     @patch("pathlib.Path.exists")
     def test_is_model_downloaded_false(self, mock_exists):
         from lindoma.tts.kokoro_engine import KokoroEngine
+
         mock_exists.return_value = False
         engine = KokoroEngine(cache_dir="/tmp/lindoma_test")
         assert engine._is_model_downloaded("af") is False
@@ -363,7 +432,9 @@ class TestKokoroEngineHeadless:
     @pytest.fixture
     def fake_engine(self, tmp_path, monkeypatch):
         import types
+
         import numpy as np
+
         from lindoma.tts.kokoro_engine import KOKORO_VOICE_IDS, KokoroEngine
 
         class FakeKokoro:
@@ -374,8 +445,9 @@ class TestKokoroEngineHeadless:
             def get_voices(self):
                 return list(KOKORO_VOICE_IDS)
 
-            def create(self, text, voice=None, speed=1.0, lang="en-us",
-                       is_phonemes=False, trim=True):
+            def create(
+                self, text, voice=None, speed=1.0, lang="en-us", is_phonemes=False, trim=True
+            ):
                 # 0.1 s of deterministic float32 audio at 24 kHz.
                 n = 2400
                 audio = (np.sin(np.linspace(0.0, 8.0 * np.pi, n)) * 0.5).astype(np.float32)
@@ -400,6 +472,7 @@ class TestKokoroEngineHeadless:
     def test_speak_returns_pcm_wav_24khz(self, fake_engine):
         import io
         import wave
+
         audio = fake_engine.speak("привет", "af_heart")
         assert isinstance(audio, bytes)
         with wave.open(io.BytesIO(audio)) as wav:
@@ -414,6 +487,7 @@ class TestKokoroEngineHeadless:
 
     def test_generate_file_writes_wav(self, fake_engine, tmp_path):
         import wave
+
         out = tmp_path / "out.wav"
         path = fake_engine.generate_file("привет", "af_heart", out)
         assert path.exists()
@@ -435,6 +509,7 @@ class TestKokoroEngineHeadless:
 
     def test_catalog_shows_kokoro_voices(self, tmp_path):
         from lindoma.voices.registry import VoiceRegistry
+
         reg = VoiceRegistry(cache_dir=tmp_path / "reg_cache")
         assert VoiceSource.KOKORO in reg.available_sources
         kokoro = reg.get_voices_by_source(VoiceSource.KOKORO)
@@ -449,6 +524,7 @@ class TestPiperEngine:
     @pytest.fixture
     def engine(self):
         from lindoma.tts.piper_engine import PiperEngine
+
         return PiperEngine()
 
     def test_engine_id(self, engine):
@@ -468,6 +544,7 @@ class TestPiperEngine:
 
     def test_list_voices_count(self, engine):
         from lindoma.tts.piper_engine import PIPER_VOICES
+
         voices = engine.list_voices()
         assert len(voices) == len(PIPER_VOICES)
 
@@ -496,12 +573,14 @@ class TestPiperEngine:
     @patch("pathlib.Path.exists")
     def test_is_model_downloaded_false(self, mock_exists):
         from lindoma.tts.piper_engine import PiperEngine
+
         mock_exists.return_value = False
         engine = PiperEngine(cache_dir="/tmp/lindoma_test")
         assert engine._is_model_downloaded("en_US-lessac_male") is False
 
     def test_custom_cache_dir(self):
         from lindoma.tts.piper_engine import PiperEngine
+
         cache = Path("/tmp/lindoma_test_piper")
         engine = PiperEngine(cache_dir=cache)
         assert engine._cache_dir == cache

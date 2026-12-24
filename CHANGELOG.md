@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- Pause no longer discards the messages it holds: paused time does not count
+  towards `max_message_age_s`.
+- Channel, platform, voice and master volume are restored on the next launch
+  (`session` in `settings.json`). A saved voice that is not available yet is
+  kept and selected as soon as it appears.
+- The link filter also catches links without `http://` or `www.`
+  (`discord.gg/abc`, `example.com`), but not `node.js/React` or `main.py/main.js`.
+- Speech no longer crackles when synthesis keeps the CPU busy: the playback
+  buffer grew from about 35 to 200 ms.
+- The queue panel updates only the messages that changed, so a long queue no
+  longer freezes the window for a moment on every change.
+- Language filters and voice cards show Russian names, Russian and English come
+  first, and the list no longer covers the whole screen.
+- The voice library sorts by "Recommended" (Russian, English, then the rest)
+  instead of "Popularity", which had no data behind it.
+- The voice library shrinks back in a narrow window instead of scrolling
+  sideways.
+- Tests: fixed outdated expectations and a module leak that broke later tests.
+- `/api/voices` reports favourite voices correctly (`is_favorite` was always
+  false) and no longer rebuilds the voice catalog for every voice.
+
 ## [0.5.0] - 2026-12-21
 
 - Twitch refresh token: auto-renewal with rotation (the NEW refresh token is

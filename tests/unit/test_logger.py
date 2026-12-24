@@ -17,7 +17,7 @@ from lindoma.core import logger as evt
 from lindoma.user_paths import UserDataPaths
 
 
-@pytest.fixture()
+@pytest.fixture
 def paths(tmp_path: Path) -> UserDataPaths:
     """A throwaway user-data root with its own logs dir.
 
@@ -210,7 +210,9 @@ def test_full_text_only_with_optin_and_debug(paths: UserDataPaths, monkeypatch):
 
 
 @pytest.mark.parametrize("nested", [False, True], ids=["legacy", "logging-section"])
-@pytest.mark.parametrize("value", [False, None, "false", "true", 1, [True], {"enabled": True}, True])
+@pytest.mark.parametrize(
+    "value", [False, None, "false", "true", 1, [True], {"enabled": True}, True]
+)
 def test_debug_logging_requires_literal_json_true(paths, monkeypatch, nested, value):
     monkeypatch.setenv("LINDOMA_LOG_LEVEL", "debug")
     evt.reset_logging()
@@ -226,7 +228,7 @@ def test_debug_logging_requires_literal_json_true(paths, monkeypatch, nested, va
     evt.get_logger("test", paths=paths).chat_message_received(
         platform="twitch", channel="c", user="u", text=marker, queue_size=1
     )
-    event, = read_lines(paths)
+    (event,) = read_lines(paths)
     assert event["text_hash"] == evt.hash_text(marker)["text_hash"]
     if value is True:
         assert event["text"] == marker and event["text_full"] is True
@@ -402,7 +404,9 @@ def test_reset_logging_drops_the_cached_logger(paths: UserDataPaths):
 def test_synthesis_failed_logs_type_not_raw_detail(paths: UserDataPaths):
     log = evt.get_logger("test", paths=paths)
     log.synthesis_failed(
-        error_type="ModuleNotFoundError", engine="edge", detail="ModuleNotFoundError: No module named 'x'"
+        error_type="ModuleNotFoundError",
+        engine="edge",
+        detail="ModuleNotFoundError: No module named 'x'",
     )
     line = read_lines(paths)[0]
     assert "detail" not in line
@@ -448,12 +452,25 @@ def test_chat_idle_event(paths: UserDataPaths):
     assert line["silent_s"] == 137.4
     assert line["level"] == "warning"
 
+
 def test_nested_metadata_keeps_only_safe_content(paths: UserDataPaths):
     log = evt.get_logger("test", paths=paths)
-    extra = {"items": [{"authorization": "fake-secret", "url": "private-url",
-                         "message": "chat message", "count": 2}]}
+    extra = {
+        "items": [
+            {
+                "authorization": "fake-secret",
+                "url": "private-url",
+                "message": "chat message",
+                "count": 2,
+            }
+        ]
+    }
     log.log("test_event", extra=extra)
     entry = read_lines(paths)[0]["extra"]["items"][0]
-    assert entry == {"authorization": evt.REDACTED, "url": evt.REDACTED,
-                     "message": evt.REDACTED, "count": 2}
+    assert entry == {
+        "authorization": evt.REDACTED,
+        "url": evt.REDACTED,
+        "message": evt.REDACTED,
+        "count": 2,
+    }
     assert extra["items"][0]["authorization"] == "fake-secret"

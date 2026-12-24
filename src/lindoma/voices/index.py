@@ -13,8 +13,8 @@ exposes the read-only API required by the B1 spec:
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -40,8 +40,8 @@ class VoiceMetadata(BaseModel):
     quality: Literal["low", "medium", "high"]
     sample_rate: int = Field(gt=0)
     license: str = Field(min_length=1)
-    preview_url: Optional[str] = None
-    download_url: Optional[str] = None
+    preview_url: str | None = None
+    download_url: str | None = None
     download_size_mb: float = Field(ge=0)
     tags: list[str] = Field(default_factory=list)
     created_at: str
@@ -72,9 +72,9 @@ def load_voice_index() -> list[VoiceMetadata]:
 
 
 def filter_voices(
-    engine: Optional[str] = None,
-    language: Optional[str] = None,
-    quality: Optional[str] = None,
+    engine: str | None = None,
+    language: str | None = None,
+    quality: str | None = None,
 ) -> list[VoiceMetadata]:
     """Filter the voice index by engine, language and/or quality.
 
@@ -91,7 +91,7 @@ def filter_voices(
     return voices
 
 
-def get_voice(voice_id: str) -> Optional[VoiceMetadata]:
+def get_voice(voice_id: str) -> VoiceMetadata | None:
     """Return the voice with ``voice_id``, or ``None`` if it is not in the index."""
     if not validate_voice_id(voice_id):
         return None
@@ -99,6 +99,7 @@ def get_voice(voice_id: str) -> Optional[VoiceMetadata]:
         if voice.voice_id == voice_id:
             return voice
     return None
+
 
 VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 

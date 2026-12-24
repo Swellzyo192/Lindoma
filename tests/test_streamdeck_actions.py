@@ -5,14 +5,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
+from lindoma.streamdeck import DeckLayout, StreamDeckManager
 from lindoma.streamdeck.actions import StreamDeckActionHandler
-from lindoma.streamdeck import StreamDeckManager, DeckLayout
 
 
 def test_handler_init():
     """Handler initializes without errors."""
+
     class MockObs:
         pass
+
     handler = StreamDeckActionHandler(deck=StreamDeckManager(), obs_connection=MockObs())
     assert handler.deck is not None
     assert handler.obs is not None
@@ -22,12 +24,12 @@ def test_handler_init():
 
 def test_handler_custom_api_base():
     """Custom API base URL is respected."""
+
     class MockObs:
         pass
+
     handler = StreamDeckActionHandler(
-        deck=StreamDeckManager(),
-        obs_connection=MockObs(),
-        api_base_url="http://localhost:9090"
+        deck=StreamDeckManager(), obs_connection=MockObs(), api_base_url="http://localhost:9090"
     )
     assert handler.api_base == "http://localhost:9090"
     print("✓ test_handler_custom_api_base")
@@ -35,12 +37,12 @@ def test_handler_custom_api_base():
 
 def test_handler_trims_api_base():
     """Trailing slash is stripped from API base."""
+
     class MockObs:
         pass
+
     handler = StreamDeckActionHandler(
-        deck=StreamDeckManager(),
-        obs_connection=MockObs(),
-        api_base_url="http://localhost:9090/"
+        deck=StreamDeckManager(), obs_connection=MockObs(), api_base_url="http://localhost:9090/"
     )
     assert handler.api_base == "http://localhost:9090"
     print("✓ test_handler_trims_api_base")
@@ -48,8 +50,10 @@ def test_handler_trims_api_base():
 
 def test_register_all_maps_all_observations():
     """_register_all maps every action in OBS_CONTROL layout."""
+
     class MockObs:
         pass
+
     deck = StreamDeckManager()
     deck.apply_layout(DeckLayout.OBS_CONTROL)
 
@@ -63,8 +67,10 @@ def test_register_all_maps_all_observations():
 
 def test_register_all_tts_layout():
     """TTS queue layout gets all callbacks."""
+
     class MockObs:
         pass
+
     deck = StreamDeckManager()
     deck.apply_layout(DeckLayout.TTS_QUEUE)
 
@@ -77,8 +83,10 @@ def test_register_all_tts_layout():
 
 def test_register_all_mixed_layout():
     """Mixed layout gets all callbacks."""
+
     class MockObs:
         pass
+
     deck = StreamDeckManager()
     deck.apply_layout(DeckLayout.MIXED)
 
@@ -99,10 +107,13 @@ def test_handler_with_no_obs():
 
 def test_handler_with_all_optional_deps():
     """Handler accepts all optional dependencies."""
+
     class MockObs:
         pass
+
     class MockTTS:
         pass
+
     class MockRegistry:
         pass
 
@@ -110,7 +121,7 @@ def test_handler_with_all_optional_deps():
         deck=StreamDeckManager(),
         obs_connection=MockObs(),
         tts_engine=MockTTS(),
-        voice_registry=MockRegistry()
+        voice_registry=MockRegistry(),
     )
     assert handler.tts is not None
     assert handler.registry is not None

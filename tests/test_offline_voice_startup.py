@@ -1,4 +1,5 @@
 """The cold catalog and startup do not require a live Edge connection."""
+
 from __future__ import annotations
 
 import os
@@ -21,7 +22,12 @@ def test_empty_cache_has_edge_seed_and_local_engines_without_network(tmp_path, m
 
     monkeypatch.setattr(EdgeTTSEngine, "_fetch_raw_voices", unexpected_request)
     voices = VoiceRegistry(user_paths=UserDataPaths(root=tmp_path, portable=True))
-    assert set(voices.available_sources) == {VoiceSource.PIPER, VoiceSource.KOKORO, VoiceSource.EDGE, VoiceSource.SILERO}
+    assert set(voices.available_sources) == {
+        VoiceSource.PIPER,
+        VoiceSource.KOKORO,
+        VoiceSource.EDGE,
+        VoiceSource.SILERO,
+    }
     assert voices.get_voices_by_source(VoiceSource.EDGE)
     assert voices.get_voices_by_source(VoiceSource.PIPER)
     assert voices.get_voices_by_source(VoiceSource.KOKORO)

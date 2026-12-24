@@ -1,4 +1,5 @@
 """Release-path determinism regressions (STEP R-FINISH, items 4 and 6)."""
+
 import hashlib
 import runpy
 from pathlib import Path
@@ -26,6 +27,7 @@ def test_bat_quotes_script_path(tmp_path):
 
 def test_pack_double_run_same_sha(tmp_path):
     import sys
+
     sys.path.insert(0, str(REPO / "scripts"))
     import pack_portable
 

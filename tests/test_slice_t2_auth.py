@@ -1,5 +1,7 @@
 """STEP T2 regressions: lock around refresh (one HTTP for two threads) and legacy branch
-without refresh."""
+without refresh.
+"""
+
 import os
 import threading
 import time
@@ -14,7 +16,9 @@ def _file_env(monkeypatch):
     """These tests cover the plaintext .env contract; Windows vault is separate."""
     if os.name == "nt":
         from lindoma.core import twitch_credentials as cs
+
         monkeypatch.setattr(cs, "using_windows", lambda: False)
+
 
 NEW_TOKEN = "tok_new"
 NEW_REFRESH = "ref_new"
@@ -42,8 +46,12 @@ def test_two_threads_one_http_call(tmp_path):
         return {"access_token": NEW_TOKEN, "refresh_token": NEW_REFRESH, "expires_in": 3600}
 
     results = []
-    threads = [threading.Thread(target=lambda: results.append(
-        get_valid_token(p, post=post, now=lambda: 2000.0))) for _ in range(2)]
+    threads = [
+        threading.Thread(
+            target=lambda: results.append(get_valid_token(p, post=post, now=lambda: 2000.0))
+        )
+        for _ in range(2)
+    ]
     for t in threads:
         t.start()
     for t in threads:
@@ -58,12 +66,12 @@ def test_two_threads_one_http_call(tmp_path):
 
 def test_legacy_token_only_401_reauth_no_http(tmp_path):
     p = tmp_path / ".env"
-    p.write_text("LINDOMA_TWITCH_CLIENT_ID=cid\nLINDOMA_TWITCH_TOKEN=tok_old\n",
-                 encoding="utf-8")
+    p.write_text("LINDOMA_TWITCH_CLIENT_ID=cid\nLINDOMA_TWITCH_TOKEN=tok_old\n", encoding="utf-8")
     before = p.read_bytes()
     calls = []
-    res = get_valid_token(p, post=lambda b: calls.append(1),
-                          validate=lambda t: False, now=lambda: 2000.0)
+    res = get_valid_token(
+        p, post=lambda b: calls.append(1), validate=lambda t: False, now=lambda: 2000.0
+    )
     assert not res.ok and res.status == "reauth_required"
     assert calls == []
     assert p.read_bytes() == before

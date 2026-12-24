@@ -1,4 +1,5 @@
 """Packer reproducibility regressions (red at 172fd0e: broken RECORD regex)."""
+
 from __future__ import annotations
 
 import json
@@ -20,7 +21,9 @@ def _synthetic_bundle(tmp_path: Path) -> Path:
     (bundle / "dist-info" / "RECORD").write_text(
         "../../bin/pybabel.exe,sha256=abc,123890\n"
         "../../bin/tabulate.exe,sha256=def,1\n"
-        "a.txt,sha256=aaa,1\n", encoding="utf-8")
+        "a.txt,sha256=aaa,1\n",
+        encoding="utf-8",
+    )
     return bundle
 
 
@@ -52,17 +55,23 @@ def test_build_info_commit_matches_head(tmp_path):
     (repo / "pyproject.toml").write_text('version = "0.4.2"\n', encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
-    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t",
-                    "commit", "-qm", "x"], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"],
+        cwd=repo,
+        check=True,
+    )
     pp.write_build_info(bundle)
     info = json.loads((bundle / "BUILD_INFO.json").read_text(encoding="utf-8"))
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
-                          capture_output=True, text=True).stdout.strip()
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
+    ).stdout.strip()
     assert info["commit"] == head
     assert info["version"] == "0.4.2"
 
+
 def test_pack_ignores_other_dist_artifacts_and_preserves_bundle_root(tmp_path):
     import zipfile
+
     import pack_portable
 
     dist = tmp_path / "dist"

@@ -3,6 +3,7 @@
 On Windows the worker has its own pinned CPython. Only this installer downloads
 anything; neither a system Python nor pip in Lindoma's interpreter is required.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -34,7 +35,9 @@ MODEL_SHA256 = "04cc9b1d08ce38bcaa9d02c488d80d3e6806d17f7eaa7c95982f36a3cbf50b2e
 MODEL_BYTES = None  # upstream has no signed exact-size manifest; never infer a size
 MODEL_MAX_BYTES = 500 * 1024**2
 MODEL_ORIGINS = frozenset({"models.silero.ai"})
-PYTHON_ORIGINS = frozenset({"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"})
+PYTHON_ORIGINS = frozenset(
+    {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+)
 TORCH_ORIGINS = frozenset({"download-r2.pytorch.org", "download.pytorch.org"})
 PYPI_ORIGINS = frozenset({"files.pythonhosted.org"})
 _STAGE_PREFIX = "runtime-"
@@ -110,6 +113,7 @@ def _exclusive(root):
         with lockfile.open("a+b") as lock:
             if os.name == "nt":
                 import msvcrt
+
                 if not lock.seek(0, os.SEEK_END):
                     lock.write(b"0")
                     lock.flush()
@@ -120,6 +124,7 @@ def _exclusive(root):
                     raise RuntimeError("Установка Silero уже выполняется") from None
             else:
                 import fcntl
+
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
@@ -132,7 +137,9 @@ def _exclusive(root):
 def _unpack_python(archive, target, check):
     # The pinned Windows archive is an install-only python/ tree. No links,
     # absolute names, drive names, NT streams, device names, or extraction escapes.
-    reserved = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1,10)}
+    reserved = {"CON", "PRN", "AUX", "NUL"} | {
+        f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)
+    }
     count = total = 0
     with tarfile.open(archive, "r|gz") as tar:
         for member in tar:
@@ -140,11 +147,24 @@ def _unpack_python(archive, target, check):
             count += 1
             total += member.size
             parts = PurePosixPath(member.name).parts
-            if (not parts or parts[0] != "python" or len(parts) > 64
-                    or any(p in (".", "..") or not p or ":" in p or "\\" in p
-                           or p.rstrip(". ") != p or p.split(".")[0].upper() in reserved for p in parts)
-                    or not (member.isdir() or member.isfile()) or member.size < 0
-                    or count > 100000 or total > 800 * 1024**2):
+            if (
+                not parts
+                or parts[0] != "python"
+                or len(parts) > 64
+                or any(
+                    p in (".", "..")
+                    or not p
+                    or ":" in p
+                    or "\\" in p
+                    or p.rstrip(". ") != p
+                    or p.split(".")[0].upper() in reserved
+                    for p in parts
+                )
+                or not (member.isdir() or member.isfile())
+                or member.size < 0
+                or count > 100000
+                or total > 800 * 1024**2
+            ):
                 raise ValueError("Unexpected archive member in the Silero Python runtime")
             dest = target.joinpath(*parts[1:])
             if member.isdir():
@@ -159,24 +179,49 @@ def _unpack_python(archive, target, check):
 
 def _run(args, check, cwd, timeout):
     # No shell, system/user PYTHONPATH, pip mirror/configuration or inherited chat secrets.
-    keep = {"SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "LANG",
-            "LC_ALL", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"}
-    env = {k:v for k,v in os.environ.items() if k.upper() in keep}
-    env.update(PIP_CONFIG_FILE=os.devnull, PIP_DISABLE_PIP_VERSION_CHECK="1",
-               OMP_NUM_THREADS="2", MKL_NUM_THREADS="2", TORCH_HOME=str(cwd / ".torch"))
+    keep = {
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+    }
+    env = {k: v for k, v in os.environ.items() if k.upper() in keep}
+    env.update(
+        PIP_CONFIG_FILE=os.devnull,
+        PIP_DISABLE_PIP_VERSION_CHECK="1",
+        OMP_NUM_THREADS="2",
+        MKL_NUM_THREADS="2",
+        TORCH_HOME=str(cwd / ".torch"),
+    )
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    with subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                          creationflags=flags) as proc:
+    with subprocess.Popen(
+        args,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+    ) as proc:
         try:
             deadline = time.monotonic() + timeout
             while proc.poll() is None:
                 check()
                 if time.monotonic() >= deadline:
                     raise RuntimeError("Истекло время проверки локального пакета Silero")
-                time.sleep(.08)
+                time.sleep(0.08)
             if proc.returncode:
-                raise RuntimeError(f"Не удалось подготовить локальный пакет Silero (код {proc.returncode})")
+                raise RuntimeError(
+                    f"Не удалось подготовить локальный пакет Silero (код {proc.returncode})"
+                )
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -224,7 +269,7 @@ def _tree_hash(root, lock, check):
         dirs[:] = sorted(n for n in dirs if n != "__pycache__")
         for name in sorted([*dirs, *filenames]):
             path = Path(directory) / name
-            if (path == root / _RECEIPT or path.suffix == ".pyc"):
+            if path == root / _RECEIPT or path.suffix == ".pyc":
                 continue
             digest.update(path.relative_to(root).as_posix().encode("utf-8") + b"\0")
             if _is_redirect(path):
@@ -256,7 +301,10 @@ def _intact(generation, lock, check):
         receipt = checked_cache_path(generation, _RECEIPT)
         with receipt.open("rb") as stream:
             expected = stream.read(80).decode("ascii").strip()
-        return bool(re.fullmatch(r"[a-f0-9]{64}", expected)) and _tree_hash(generation, lock, check) == expected
+        return (
+            bool(re.fullmatch(r"[a-f0-9]{64}", expected))
+            and _tree_hash(generation, lock, check) == expected
+        )
     except (OSError, UnicodeError, ValueError):
         return False
 
@@ -269,23 +317,37 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
     target = "windows" if os.name == "nt" else "linux" if sys.platform == "linux" else ""
     if machine not in ("amd64", "x86_64") or not target or struct.calcsize("P") != 8:
         raise RuntimeError("Пакет Silero доступен для Windows x64 и Linux x86_64")
-    if target == "linux" and (sys.version_info[:2] != (3, 12) or sys.implementation.name != "cpython"):
+    if target == "linux" and (
+        sys.version_info[:2] != (3, 12) or sys.implementation.name != "cpython"
+    ):
         raise RuntimeError("Для изолированной среды Silero под Linux требуется CPython 3.12")
     root = _private_dir(Path(cache_dir).absolute())
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     check = check_cancelled or (lambda: None)
-    lock = json.loads(files("lindoma.tts").joinpath("assets", "silero-runtime.json").read_text("utf8"))
+    lock = json.loads(
+        files("lindoma.tts").joinpath("assets", "silero-runtime.json").read_text("utf8")
+    )
     wheels = [w for w in lock["wheels"] if w["platform"] in (target, "any")]
     steps = len(wheels) + 4
     idx = 0
 
-    def fetch(url, dest, origins, digest, size=None, limit=500*1024**2):
+    def fetch(url, dest, origins, digest, size=None, limit=500 * 1024**2):
         nonlocal idx
+
         def report(pct, mb, total_mb):
             if on_progress:
-                on_progress(100 * (idx + pct/100) / steps, mb, total_mb)
-        stream_artifact(url, dest, origins=origins, expected_sha256=digest, expected_size=size,
-                        max_bytes=limit, check_cancelled=check, on_progress=report)
+                on_progress(100 * (idx + pct / 100) / steps, mb, total_mb)
+
+        stream_artifact(
+            url,
+            dest,
+            origins=origins,
+            expected_sha256=digest,
+            expected_size=size,
+            max_bytes=limit,
+            check_cancelled=check,
+            on_progress=report,
+        )
         idx += 1
 
     with _exclusive(root), tempfile.TemporaryDirectory(prefix="stage-", dir=root) as tmp:
@@ -302,8 +364,21 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
         if _intact(active, lock, check):
             # Repair a corrupt model without re-downloading hundreds of MiB of
             # untouched dependencies. Never probe a runtime that failed its receipt.
-            _run([_exe(active), "-I", "-B", "-c", _SMOKE, str(chosen_model), MODEL_SHA256, str(MODEL_MAX_BYTES)],
-                 check, tmp, 180)
+            _run(
+                [
+                    _exe(active),
+                    "-I",
+                    "-B",
+                    "-c",
+                    _SMOKE,
+                    str(chosen_model),
+                    MODEL_SHA256,
+                    str(MODEL_MAX_BYTES),
+                ],
+                check,
+                tmp,
+                180,
+            )
             check()
             if chosen_model == stage_model:
                 stage_model.replace(model_path(root))
@@ -317,10 +392,11 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
             if target == "windows":
                 archive = tmp / "python.tar.gz"
                 info = lock["python"]
-                fetch(info["url"], archive, PYTHON_ORIGINS, info["sha256"], limit=60*1024**2)
+                fetch(info["url"], archive, PYTHON_ORIGINS, info["sha256"], limit=60 * 1024**2)
                 _unpack_python(archive, generation, check)
             else:
                 import venv  # absent from some Windows embedded distributions
+
                 venv.EnvBuilder(symlinks=False, with_pip=False).create(generation)
                 idx += 1
             exe = _exe(generation)
@@ -335,13 +411,37 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
                 pins.append(f"{pkg}=={version} --hash=sha256:{item['sha256']}")
             req = tmp / "runtime.lock"
             req.write_text("\n".join(pins) + "\n", encoding="ascii")
-            _run([exe, "-I", "-c", _PIP_BOOTSTRAP, "--isolated", "install", "--no-index",
-                  "--no-deps", "--no-input", "--disable-pip-version-check", "--no-compile",
-                  "--require-hashes", "--only-binary=:all:", "--find-links", str(house),
-                  "-r", str(req)], check, tmp, 600)
+            _run(
+                [
+                    exe,
+                    "-I",
+                    "-c",
+                    _PIP_BOOTSTRAP,
+                    "--isolated",
+                    "install",
+                    "--no-index",
+                    "--no-deps",
+                    "--no-input",
+                    "--disable-pip-version-check",
+                    "--no-compile",
+                    "--require-hashes",
+                    "--only-binary=:all:",
+                    "--find-links",
+                    str(house),
+                    "-r",
+                    str(req),
+                ],
+                check,
+                tmp,
+                600,
+            )
             idx += 1
-            _run([exe, "-I", "-c", _SMOKE, str(chosen_model), MODEL_SHA256, str(MODEL_MAX_BYTES)],
-                 check, tmp, 180)
+            _run(
+                [exe, "-I", "-c", _SMOKE, str(chosen_model), MODEL_SHA256, str(MODEL_MAX_BYTES)],
+                check,
+                tmp,
+                180,
+            )
             check()
             tree = _tree_hash(generation, lock, check)
             (generation / _RECEIPT).write_text(tree, encoding="ascii")
@@ -361,11 +461,18 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Установка официальной модели Silero RU и отдельной CPU-среды")
-    parser.add_argument("--accept-license", action="store_true", help="Принимаю CC BY-NC-SA 4.0 (некоммерческая модель)")
+    parser = argparse.ArgumentParser(
+        description="Установка официальной модели Silero RU и отдельной CPU-среды"
+    )
+    parser.add_argument(
+        "--accept-license",
+        action="store_true",
+        help="Принимаю CC BY-NC-SA 4.0 (некоммерческая модель)",
+    )
     parser.add_argument("--portable", type=Path, metavar="ROOT")
     args = parser.parse_args(argv)
     from lindoma.user_paths import UserDataPaths
+
     up = UserDataPaths(args.portable, portable=args.portable is not None)
     try:
         install(up.cache_dir / "silero", accept_license=args.accept_license)

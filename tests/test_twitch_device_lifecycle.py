@@ -1,9 +1,9 @@
 """Offline regression tests at the actual Twitch listener/setup entry points."""
+
+import os
 import stat
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-
-import os
 
 import pytest
 
@@ -17,11 +17,14 @@ def _file_env(monkeypatch):
     """These tests cover the plaintext .env contract; Windows vault is separate."""
     if os.name == "nt":
         from lindoma.core import twitch_credentials as cs
+
         monkeypatch.setattr(cs, "using_windows", lambda: False)
+
 
 CID = "app-test"
 OLD = "old-test"
 ROTATED = "rotated-test"
+
 
 @pytest.fixture
 def profile(tmp_path, monkeypatch):
@@ -34,7 +37,8 @@ def save_profile(path, expiry):
     path.write_text(
         f"LINDOMA_TWITCH_CLIENT_ID={CID}\nLINDOMA_TWITCH_TOKEN={OLD}\n"
         f"LINDOMA_TWITCH_REFRESH_TOKEN={OLD}\nLINDOMA_TWITCH_EXPIRES_AT={expiry}\n"
-        "UNRELATED=keep\n", encoding="utf-8"
+        "UNRELATED=keep\n",
+        encoding="utf-8",
     )
 
 
@@ -42,8 +46,10 @@ def _seed_vault(profile):
     """On Windows the resolver reads the vault, not the plaintext file."""
     if os.name == "nt":
         from lindoma.core import twitch_credentials as _cs
-        vals = dict(l.split("=", 1) for l in
-                    profile.read_text(encoding="utf-8").splitlines() if "=" in l)
+
+        vals = dict(
+            l.split("=", 1) for l in profile.read_text(encoding="utf-8").splitlines() if "=" in l
+        )
         _cs.write_windows(profile, vals)
 
 
@@ -114,6 +120,7 @@ def test_env_only_manual_pair_survives_load(profile, monkeypatch):
 @pytest.mark.parametrize("outcome", ["success", "validation_error", "write_error"])
 async def test_setup_only_reports_success_after_validated_commit(tmp_path, monkeypatch, outcome):
     from lindoma.core import setup_twitch as mod
+
     path = tmp_path / ".env"
     save_profile(path, 1)
     original = path.read_bytes()
@@ -140,10 +147,14 @@ async def test_setup_only_reports_success_after_validated_commit(tmp_path, monke
 
     monkeypatch.setattr("twitchio.authentication.oauth.OAuth", OAuth)
     if outcome == "write_error":
+
         def fail(*args, **kwargs):
             raise OSError("permission")
+
         monkeypatch.setattr(mod, "write_env_atomic", fail)
-    monkeypatch.setattr(mod, "gui_emit", lambda kind, **fields: events.append((kind, path.read_bytes())))
+    monkeypatch.setattr(
+        mod, "gui_emit", lambda kind, **fields: events.append((kind, path.read_bytes()))
+    )
     rc = await mod.run_setup(CID, env_path=path, gui=True)
     if outcome == "success":
         assert rc == 0 and events[-1][0] == "success"

@@ -1,12 +1,12 @@
 """Entrypoint checks that do not require a Git checkout or live accounts."""
+
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import zipfile
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -17,7 +17,8 @@ def test_portable_bootstrap_uses_checkout_in_isolated_python(tmp_path):
     for filename in ("build_portable.py", "pyproject.toml", "LICENSE", "PORTABLE.md"):
         shutil.copyfile(ROOT / filename, source / filename)
     shutil.copytree(
-        ROOT / "src", source / "src",
+        ROOT / "src",
+        source / "src",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
     shutil.copytree(ROOT / "scripts", source / "scripts")
@@ -34,7 +35,9 @@ for step in ('create_directory_structure', 'bundle_source_code',
 """
     result = subprocess.run(
         [sys.executable, "-I", "-S", "-c", runner, str(source / "build_portable.py")],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     assert result.returncode == 0, result.stderr
     dist = source / "dist"
@@ -65,8 +68,13 @@ for step in ('create_directory_structure', 'bundle_source_code',
 def test_profile_path_does_not_depend_on_package_location(tmp_path):
     home = tmp_path / "empty profile"
     home.mkdir()
-    env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "HOME": str(home),
-           "USERPROFILE": str(home), "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(ROOT / "src"),
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
     # Isolate application logic from machine-specific installed prerequisites.
     # Assert at the mkdir boundary so this regression also catches root/admin.
     runner = """
@@ -88,8 +96,12 @@ cli.launch_gui = launch_gui
 raise SystemExit(cli.main([]))
 """
     result = subprocess.run(
-        [sys.executable, "-c", runner], cwd=tmp_path, env=env,
-        capture_output=True, text=True, timeout=15,
+        [sys.executable, "-c", runner],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
     )
     assert result.returncode == 0, result.stderr
     assert (home / ".config" / "lindoma").is_dir()
@@ -107,8 +119,11 @@ from lindoma.core.setup_twitch import gui_emit
 gui_emit('polling', message='\u0416\u0434\u0443')
 """
     result = subprocess.run(
-        [sys.executable, "-c", runner], cwd=tmp_path, env=env,
-        capture_output=True, timeout=15,
+        [sys.executable, "-c", runner],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        timeout=15,
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.decode("utf-8")) == {"type": "polling", "message": "Жду"}

@@ -9,46 +9,53 @@ OBS and deck connections, so treat them as work in progress.
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 import ipaddress
+import logging
 import re
 import time
 import uuid
-from typing import Optional
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Optional
 from urllib.parse import urlparse
 
-import logging
 logger = logging.getLogger(__name__)
 
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
-from starlette.datastructures import Headers
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
+from starlette.datastructures import Headers
 
 from lindoma import __version__
 from lindoma.obs import (
-    OBSConnection, OBSEvent, OBSTriggerEngine,
-    OBSTrigger, OBSAction, TriggerAction, create_default_triggers,
     BROWSER_SOURCE_HTML,
+    OBSAction,
+    OBSConnection,
+    OBSEvent,
+    OBSTrigger,
+    OBSTriggerEngine,
+    TriggerAction,
+    create_default_triggers,
 )
 from lindoma.streamdeck import (
-    StreamDeckManager,
     DeckLayout,
     StreamDeckActionHandler,
+    StreamDeckManager,
 )
-from lindoma.tts.piper_engine import PiperModelNotReady
-from lindoma.tts.kokoro_engine import KokoroModelNotReady
-from lindoma.tts.silero_engine import SILERO_VOICE_IDS, SileroNotReadyError
-from lindoma.tts.silero_worker import MAX_TEXT as SILERO_MAX_TEXT
 from lindoma.tts import (
-    InstanceManager,
     InstanceConfig,
-    InstanceState,
+    InstanceManager,
     InstancePriority,
+    InstanceState,
     VoiceSource,
 )
+from lindoma.tts.kokoro_engine import KokoroModelNotReady
+from lindoma.tts.piper_engine import PiperModelNotReady
+from lindoma.tts.silero_engine import SILERO_VOICE_IDS, SileroNotReadyError
+from lindoma.tts.silero_worker import MAX_TEXT as SILERO_MAX_TEXT
 
+if TYPE_CHECKING:
+    from lindoma.voices.registry import VoiceRegistry
 
 # ============================================
 # Origin / Host guard (G6 / M1)
@@ -101,8 +108,15 @@ def _host_allowed(host_header: str) -> bool:
 def _origin_trusted(origin: str, host_header: str) -> bool:
     try:
         parsed = urlparse(origin)
-        if (parsed.scheme != "http" or parsed.path or parsed.params or parsed.query
-                or parsed.fragment or parsed.username is not None or not parsed.hostname):
+        if (
+            parsed.scheme != "http"
+            or parsed.path
+            or parsed.params
+            or parsed.query
+            or parsed.fragment
+            or parsed.username is not None
+            or not parsed.hostname
+        ):
             return False
         host, port = _split_host_port(host_header)
         return parsed.hostname.lower() == host and (parsed.port or 80) == (port or 80)
@@ -131,10 +145,14 @@ class _LocalAPI:
             nonlocal response_started
             if message["type"] == "http.response.start":
                 response_started = True
-                fields = [(k, v) for k, v in message.get("headers", [])
-                          if k.lower() not in (b"cache-control", b"x-content-type-options")]
-                fields.extend([(b"cache-control", b"no-store"),
-                               (b"x-content-type-options", b"nosniff")])
+                fields = [
+                    (k, v)
+                    for k, v in message.get("headers", [])
+                    if k.lower() not in (b"cache-control", b"x-content-type-options")
+                ]
+                fields.extend(
+                    [(b"cache-control", b"no-store"), (b"x-content-type-options", b"nosniff")]
+                )
                 message = {**message, "headers": fields}
             await send(message)
 
@@ -144,17 +162,21 @@ class _LocalAPI:
         peer = scope.get("client")
         headers = Headers(scope=scope)
         hosts = headers.getlist("host")
-        if (not peer or not _loopback_ip(peer[0]) or len(hosts) != 1
-                or not _host_allowed(hosts[0])):
+        if not peer or not _loopback_ip(peer[0]) or len(hosts) != 1 or not _host_allowed(hosts[0]):
             await reject(403, "Direct local connections only")
             return
-        if any(name in {"forwarded", "via"} or name.startswith("x-forwarded-")
-               for name in headers.keys()):
+        if any(
+            name in {"forwarded", "via"} or name.startswith("x-forwarded-")
+            for name in headers.keys()
+        ):
             await reject(403, "Forwarded connections are not supported")
             return
         origins = headers.getlist("origin")
-        if (len(origins) > 1 or (origins and not _origin_trusted(origins[0], hosts[0]))
-                or headers.get("sec-fetch-site") not in (None, "same-origin", "none")):
+        if (
+            len(origins) > 1
+            or (origins and not _origin_trusted(origins[0], hosts[0]))
+            or headers.get("sec-fetch-site") not in (None, "same-origin", "none")
+        ):
             await reject(403, "Same-origin requests only")
             return
 
@@ -205,7 +227,11 @@ class _LocalAPI:
                 if over_limit:
                     await reject(413, "Request body is too large")
                     return
-                if body and headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+                if (
+                    body
+                    and headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                    != "application/json"
+                ):
                     await reject(415, "Expected application/json")
                     return
 
@@ -230,14 +256,22 @@ def local_uvicorn_config(app, host: str, port: int, *, log_level: str = "warning
     import uvicorn
 
     return uvicorn.Config(
-        app, host=host, port=port, log_level=log_level, proxy_headers=False,
-        ws="none", access_log=False, timeout_keep_alive=3, limit_concurrency=24,
+        app,
+        host=host,
+        port=port,
+        log_level=log_level,
+        proxy_headers=False,
+        ws="none",
+        access_log=False,
+        timeout_keep_alive=3,
+        limit_concurrency=24,
     )
 
 
 # ============================================
 # API Models
 # ============================================
+
 
 def _validate_silero_route(source: str, voice: str, speed: float = 1.0) -> None:
     if source == VoiceSource.SILERO:
@@ -249,12 +283,13 @@ def _validate_silero_route(source: str, voice: str, speed: float = 1.0) -> None:
 
 class SpeakRequest(BaseModel):
     """Request to speak a text."""
+
     text: str = Field(..., min_length=1, max_length=5000)
     voice: str = Field(..., pattern=_VOICE_ID)
     volume: float = Field(default=1.0, ge=0.0, le=1.0)
     priority: str = Field(default="normal", pattern="^(low|normal|high)$")
-    instance_id: Optional[str] = Field(default=None, max_length=64)
-    source: Optional[str] = Field(default=None, max_length=16)
+    instance_id: str | None = Field(default=None, max_length=64)
+    source: str | None = Field(default=None, max_length=16)
 
 
 class SpeakResponse(BaseModel):
@@ -283,27 +318,29 @@ class VoiceResponse(BaseModel):
 
 class SettingsRequest(BaseModel):
     default_volume: float = Field(default=1.0, ge=0.0, le=1.0)
-    language: Optional[str] = Field(default=None, max_length=64)
-    source: Optional[str] = Field(default=None, max_length=16)
+    language: str | None = Field(default=None, max_length=64)
+    source: str | None = Field(default=None, max_length=16)
 
 
 class InstanceCreateRequest(BaseModel):
     """Request to create a new TTS instance."""
+
     name: str = Field(..., min_length=1, max_length=64)
     voice_id: str = Field(..., pattern=_VOICE_ID)
     source: str = Field(default="edge", pattern="^(edge|piper|kokoro|silero)$")
     volume: float = Field(default=1.0, ge=0.0, le=1.0)
     speed: float = Field(default=1.0, ge=0.25, le=4.0)
     priority: str = Field(default="normal", pattern="^(low|normal|high)$")
-    language: Optional[str] = Field(default=None, max_length=64)
+    language: str | None = Field(default=None, max_length=64)
 
 
 class InstanceUpdateRequest(BaseModel):
     """Request to update an existing TTS instance."""
-    voice_id: Optional[str] = Field(default=None, pattern=_VOICE_ID)
-    volume: Optional[float] = Field(default=None, ge=0.0, le=1.0)
-    speed: Optional[float] = Field(default=None, ge=0.25, le=4.0)
-    enabled: Optional[bool] = None
+
+    voice_id: str | None = Field(default=None, pattern=_VOICE_ID)
+    volume: float | None = Field(default=None, ge=0.0, le=1.0)
+    speed: float | None = Field(default=None, ge=0.25, le=4.0)
+    enabled: bool | None = None
 
 
 class DeckFlashRequest(BaseModel):
@@ -328,18 +365,19 @@ class TriggerRequest(BaseModel):
     actions: list[TriggerActionRequest] = Field(min_length=1, max_length=8)
     enabled: bool = True
     cooldown: float = Field(default=0.0, ge=0, le=3600)
-    condition: Optional[str] = Field(default=None, max_length=96)
+    condition: str | None = Field(default=None, max_length=96)
 
 
 # ============================================
 # Server state
 # ============================================
 
+
 class APIServer:
     """HTTP API server for OBS/Stream Deck."""
 
     def __init__(self, registry, obs_config: dict = None, deck_config: dict = None):
-        self.registry = registry
+        self.registry: VoiceRegistry = registry
         self.obs_config = obs_config or {}
         self.deck_config = deck_config or {}
         self.obs = OBSConnection(
@@ -356,7 +394,7 @@ class APIServer:
             port=self.deck_config.get("port", 5250),
             layout=DeckLayout(self.deck_config.get("layout", "mixed")),
         )
-        self._deck_handler: Optional[StreamDeckActionHandler] = None
+        self._deck_handler: StreamDeckActionHandler | None = None
         if self.deck_config.get("auto_start"):
             self._setup_streamdeck()
 
@@ -375,7 +413,9 @@ class APIServer:
             title="Lindoma API",
             version=__version__,
             description="Experimental TTS API; the desktop playback queue is not connected.",
-            docs_url=None, redoc_url=None, openapi_url=None,
+            docs_url=None,
+            redoc_url=None,
+            openapi_url=None,
         )
         self.app.add_middleware(_LocalAPI)
 
@@ -386,7 +426,7 @@ class APIServer:
 
         self._setup_routes()
         self._queue: list[QueueItem] = []
-        self._current: Optional[QueueItem] = None
+        self._current: QueueItem | None = None
         self._queue_paused = False
         self._deck_flash_ready = 0.0
         self._api_queue_limit = 50
@@ -433,15 +473,21 @@ class APIServer:
     def _prune_queue(self):
         now = time.monotonic()
         self._queue[:] = [item for item in self._queue if self._queue_expiry[item.request_id] > now]
-        self._queue_expiry = {item.request_id: self._queue_expiry[item.request_id] for item in self._queue}
+        self._queue_expiry = {
+            item.request_id: self._queue_expiry[item.request_id] for item in self._queue
+        }
 
     def _queue_summary(self, request: SpeakRequest) -> QueueItem:
         self._prune_queue()
         if len(self._queue) >= self._api_queue_limit:
             raise HTTPException(status_code=409, detail="Experimental API queue is full")
         item = QueueItem(
-            request_id=str(uuid.uuid4())[:8], voice=request.voice, text_length=len(request.text),
-            volume=request.volume, status="queued", priority=request.priority,
+            request_id=str(uuid.uuid4())[:8],
+            voice=request.voice,
+            text_length=len(request.text),
+            volume=request.volume,
+            status="queued",
+            priority=request.priority,
         )
         self._queue.append(item)
         self._queue_expiry[item.request_id] = time.monotonic() + _QUEUE_SECONDS
@@ -466,11 +512,17 @@ class APIServer:
         async def list_voices():
             try:
                 voices = self.registry.filter_voices(None)
-                return [VoiceResponse(
-                    id=v.id, name=v.name, language=v.language,
-                    source=v.source.value, quality=v.quality.value,
-                    is_favorite=v.id in self.registry.get_favorites(),
-                ) for v in voices]
+                return [
+                    VoiceResponse(
+                        id=v.id,
+                        name=v.name,
+                        language=v.language,
+                        source=v.source.value,
+                        quality=v.quality.value,
+                        is_favorite=self.registry.is_favorite(v.id),
+                    )
+                    for v in voices
+                ]
             except Exception as e:
                 # Only failures reach the log — a successful request says nothing.
                 logger.warning("list_voices failed: %s", e)
@@ -480,11 +532,17 @@ class APIServer:
         async def list_voices_by_language(language: str):
             try:
                 voices = self.registry.get_voices_by_language(language)
-                return [VoiceResponse(
-                    id=v.id, name=v.name, language=v.language,
-                    source=v.source.value, quality=v.quality.value,
-                    is_favorite=v.id in self.registry.get_favorites(),
-                ) for v in voices]
+                return [
+                    VoiceResponse(
+                        id=v.id,
+                        name=v.name,
+                        language=v.language,
+                        source=v.source.value,
+                        quality=v.quality.value,
+                        is_favorite=self.registry.is_favorite(v.id),
+                    )
+                    for v in voices
+                ]
             except Exception as e:
                 logger.warning("list_voices_by_language failed: %s", e)
                 raise HTTPException(status_code=500, detail=str(e))
@@ -511,12 +569,18 @@ class APIServer:
         @self.app.post("/api/queue/pause")
         async def pause_queue():
             self._queue_paused = True
-            return {"status": "paused", "message": "Experimental API queue marked paused; desktop playback is unchanged."}
+            return {
+                "status": "paused",
+                "message": "Experimental API queue marked paused; desktop playback is unchanged.",
+            }
 
         @self.app.post("/api/queue/resume")
         async def resume_queue():
             self._queue_paused = False
-            return {"status": "resumed", "message": "Experimental API queue marked resumed; desktop playback is unchanged."}
+            return {
+                "status": "resumed",
+                "message": "Experimental API queue marked resumed; desktop playback is unchanged.",
+            }
 
         @self.app.post("/api/queue/clear")
         async def clear_queue():
@@ -527,7 +591,10 @@ class APIServer:
         @self.app.post("/api/queue/skip")
         async def skip_queue():
             if self._current:
-                return {"status": "unsupported", "message": "The API cannot interrupt current playback."}
+                return {
+                    "status": "unsupported",
+                    "message": "The API cannot interrupt current playback.",
+                }
             self._prune_queue()
             if self._queue:
                 removed = self._queue.pop(0)
@@ -586,11 +653,15 @@ class APIServer:
         async def mobile_panel():
             """Mobile-friendly queue control panel."""
             from pathlib import Path
+
             panel_path = Path(__file__).resolve().parents[1] / "ui" / "static" / "mobile-panel.html"
-            return HTMLResponse(content=panel_path.read_text(encoding="utf-8"), headers={
-                "Content-Security-Policy": "frame-ancestors 'none'",
-                "Referrer-Policy": "no-referrer",
-            })
+            return HTMLResponse(
+                content=panel_path.read_text(encoding="utf-8"),
+                headers={
+                    "Content-Security-Policy": "frame-ancestors 'none'",
+                    "Referrer-Policy": "no-referrer",
+                },
+            )
 
         @self.app.get("/obs/status/json")
         async def obs_status_json():
@@ -745,12 +816,19 @@ class APIServer:
         @self.app.get("/obs/trigger-list")
         async def obs_trigger_list():
             """List trigger metadata without echoing action inputs."""
-            return {"triggers": [
-                {"id": trigger.id, "name": trigger.name, "event": trigger.event.value,
-                 "actions": [{"action": action.action.value} for action in trigger.actions],
-                 "enabled": trigger.enabled, "cooldown": trigger.cooldown}
-                for trigger in self.trigger_engine.triggers.values()
-            ]}
+            return {
+                "triggers": [
+                    {
+                        "id": trigger.id,
+                        "name": trigger.name,
+                        "event": trigger.event.value,
+                        "actions": [{"action": action.action.value} for action in trigger.actions],
+                        "enabled": trigger.enabled,
+                        "cooldown": trigger.cooldown,
+                    }
+                    for trigger in self.trigger_engine.triggers.values()
+                ]
+            }
 
         @self.app.post("/obs/trigger/add")
         async def obs_trigger_add(req: TriggerRequest):
@@ -760,9 +838,13 @@ class APIServer:
             if len(self.trigger_engine.triggers) >= _MAX_TRIGGERS:
                 raise HTTPException(status_code=409, detail="Too many OBS triggers")
             trigger = OBSTrigger(
-                id=req.id, name=req.name, event=req.event,
+                id=req.id,
+                name=req.name,
+                event=req.event,
                 actions=[OBSAction(action.action, action.params) for action in req.actions],
-                enabled=req.enabled, cooldown=req.cooldown, condition=req.condition,
+                enabled=req.enabled,
+                cooldown=req.cooldown,
+                condition=req.condition,
             )
             return {"ok": self.trigger_engine.add_trigger(trigger)}
 
@@ -780,13 +862,18 @@ class APIServer:
         @self.app.get("/instances", response_model=list[dict])
         async def list_instances():
             """List all TTS instances and their status."""
-            return [self._public_instance(status) for status in self.instance_manager.get_all_statuses()]
+            return [
+                self._public_instance(status) for status in self.instance_manager.get_all_statuses()
+            ]
 
         @self.app.get("/instances/available")
         async def available_instances():
             """List instances that can speak (idle)."""
-            available = [self._public_instance(s) for s in self.instance_manager.get_all_statuses()
-                         if s["enabled"] and s["state"] == "idle"]
+            available = [
+                self._public_instance(s)
+                for s in self.instance_manager.get_all_statuses()
+                if s["enabled"] and s["state"] == "idle"
+            ]
             return {"count": len(available), "instances": available}
 
         @self.app.post("/instances/create", response_model=dict)
@@ -832,8 +919,11 @@ class APIServer:
             inst = self.instance_manager.get_instance(instance_id)
             if not inst:
                 raise HTTPException(status_code=404, detail="Instance not found")
-            _validate_silero_route(inst.config.source, req.voice_id or inst.config.voice_id,
-                                   req.speed if req.speed is not None else inst.config.speed)
+            _validate_silero_route(
+                inst.config.source,
+                req.voice_id or inst.config.voice_id,
+                req.speed if req.speed is not None else inst.config.speed,
+            )
             if req.voice_id is not None:
                 inst.config.voice_id = req.voice_id
             if req.volume is not None:
@@ -855,7 +945,8 @@ class APIServer:
             return {"ok": True, "instance_id": instance_id}
 
         @self.app.post(
-            "/instances/speak", response_class=Response,
+            "/instances/speak",
+            response_class=Response,
             responses={200: {"content": {"audio/wav": {}}, "description": "Synthesized WAV"}},
         )
         async def speak_with_instance(req: SpeakRequest):
@@ -871,14 +962,23 @@ class APIServer:
             if source is None:
                 raise HTTPException(status_code=422, detail="Unknown TTS engine")
             _validate_silero_route(source, req.voice)
-            if source == VoiceSource.SILERO and (not req.text.strip() or len(req.text) > SILERO_MAX_TEXT):
+            if source == VoiceSource.SILERO and (
+                not req.text.strip() or len(req.text) > SILERO_MAX_TEXT
+            ):
                 raise HTTPException(status_code=422, detail="Invalid text length for Silero")
             if len(self._synthesis) >= _MAX_SYNTH:
                 raise HTTPException(status_code=503, detail="Local synthesis is busy")
-            job = asyncio.create_task(self.instance_manager.speak(
-                text=req.text, voice_id=req.voice, source=source, volume=req.volume,
-                priority=InstancePriority(req.priority), instance_id=req.instance_id, temporary=True,
-            ))
+            job = asyncio.create_task(
+                self.instance_manager.speak(
+                    text=req.text,
+                    voice_id=req.voice,
+                    source=source,
+                    volume=req.volume,
+                    priority=InstancePriority(req.priority),
+                    instance_id=req.instance_id,
+                    temporary=True,
+                )
+            )
             self._synthesis.add(job)
             job.add_done_callback(self._finish_synthesis)
             try:
@@ -887,35 +987,52 @@ class APIServer:
             except TimeoutError:
                 raise HTTPException(status_code=504, detail="Local synthesis timed out") from None
             except SileroNotReadyError:
-                raise HTTPException(status_code=409, detail={
-                    "code": "silero_model_not_ready",
-                    "message": "Install Silero RU in the desktop voice catalog, then retry.",
-                }) from None
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "silero_model_not_ready",
+                        "message": "Install Silero RU in the desktop voice catalog, then retry.",
+                    },
+                ) from None
             except KokoroModelNotReady:
-                raise HTTPException(status_code=409, detail={
-                    "code": "kokoro_model_not_ready",
-                    "message": "Install the shared Kokoro package in the desktop voice catalog, then retry.",
-                }) from None
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "kokoro_model_not_ready",
+                        "message": "Install the shared Kokoro package in the desktop voice catalog, then retry.",
+                    },
+                ) from None
             except PiperModelNotReady:
-                raise HTTPException(status_code=409, detail={
-                    "code": "piper_model_not_ready",
-                    "message": "Install or repair the selected Piper voice in the desktop voice catalog, then retry.",
-                }) from None
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "piper_model_not_ready",
+                        "message": "Install or repair the selected Piper voice in the desktop voice catalog, then retry.",
+                    },
+                ) from None
             except ValueError as exc:
-                raise HTTPException(status_code=422, detail="Invalid TTS engine, voice or instance") from exc
+                raise HTTPException(
+                    status_code=422, detail="Invalid TTS engine, voice or instance"
+                ) from exc
             except Exception:
                 logger.warning("Instance synthesis failed (id=%s)", request_id)
                 raise HTTPException(status_code=502, detail="TTS synthesis failed") from None
             if audio is None:
-                raise HTTPException(status_code=409, detail="Requested TTS instance is busy or no capacity remains")
+                raise HTTPException(
+                    status_code=409, detail="Requested TTS instance is busy or no capacity remains"
+                )
             if len(audio) > _MAX_AUDIO_BYTES:
                 raise HTTPException(status_code=502, detail="Audio output is too large")
             if audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
                 raise HTTPException(status_code=502, detail="TTS did not return WAV audio")
-            return Response(content=audio, media_type="audio/wav", headers={
-                "X-Request-ID": request_id,
-                "Cache-Control": "no-store",
-            })
+            return Response(
+                content=audio,
+                media_type="audio/wav",
+                headers={
+                    "X-Request-ID": request_id,
+                    "Cache-Control": "no-store",
+                },
+            )
 
         # ─── Stream Deck endpoints ────────────────────────────────
 
@@ -952,7 +1069,11 @@ class APIServer:
             return {
                 "layout": self.deck._layout.value,
                 "keys": [
-                    {"key": k.key_index, "label": k.label, "action": k.action.value if k.action else None}
+                    {
+                        "key": k.key_index,
+                        "label": k.label,
+                        "action": k.action.value if k.action else None,
+                    }
                     for k in self.deck.key_states
                 ],
             }
@@ -983,7 +1104,9 @@ class APIServer:
 
         @self.app.post("/deck/key-image", include_in_schema=False)
         async def deck_key_image():
-            raise HTTPException(status_code=501, detail="Setting key images over HTTP is unavailable")
+            raise HTTPException(
+                status_code=501, detail="Setting key images over HTTP is unavailable"
+            )
 
         @self.app.post("/deck/key-label")
         async def deck_key_label(req: DeckLabelRequest):
@@ -1011,6 +1134,7 @@ class APIServer:
     async def run(self, host: str = "127.0.0.1", port: int = 8080):
         """Run the API server (blocking)."""
         import uvicorn
+
         config = local_uvicorn_config(self.app, host, port)
         server = uvicorn.Server(config)
         await server.serve()
@@ -1018,6 +1142,7 @@ class APIServer:
     def run_sync(self, host: str = "127.0.0.1", port: int = 8080):
         """Run the API server (non-blocking via thread)."""
         import threading
+
         require_loopback_bind(host)
 
         async def _run():

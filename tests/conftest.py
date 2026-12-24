@@ -1,9 +1,10 @@
 """Shared test fixtures for Lindoma."""
+
 import os
 import sys
+from pathlib import Path
 
 import pytest
-from pathlib import Path
 
 # The portable build leaves dist/Lindoma-Portable/src first on a global
 # PYTHONPATH; without this, the imports below would resolve to that build copy
@@ -11,8 +12,25 @@ from pathlib import Path
 # suite always exercises the source, not a build artifact.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from lindoma.voices import VoiceRegistry
 from lindoma.core.server import APIServer
+from lindoma.voices import VoiceRegistry
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _one_qapplication():
+    """Keep one QApplication alive for the whole run, as the real app does.
+
+    When a test's own instance is garbage collected, PyQt also deletes every
+    unparented QObject, including module-level signal buses used by later tests.
+    """
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PyQt6.QtWidgets import QApplication
+    except ImportError:
+        yield None
+        return
+    app = QApplication.instance() or QApplication([])
+    yield app
 
 
 @pytest.fixture(autouse=True)
@@ -28,17 +46,31 @@ def _hermetic_env(tmp_path_factory, monkeypatch, request):
     - all ``LINDOMA_*`` environment variables are cleared for the duration
       of the test (monkeypatch restores them on teardown).
     """
+    from lindoma import user_paths
     from lindoma.core import env as env_mod
 
-    from lindoma import user_paths
-
     empty_root = tmp_path_factory.mktemp("no-env-here")
-    monkeypatch.setattr(user_paths, "_CURRENT", user_paths.UserDataPaths(root=empty_root, portable=True))
+    monkeypatch.setattr(
+        user_paths, "_CURRENT", user_paths.UserDataPaths(root=empty_root, portable=True)
+    )
+    # apply_user_paths() rebinds these module constants for the whole process;
+    # registering them here restores them after a test that calls it.
+    from lindoma.core import audio_devices, message_filters, voice_downloader, voice_settings
+
+    isolated = user_paths.current()
+    for module in (audio_devices, message_filters, voice_settings):
+        monkeypatch.setattr(module, "SETTINGS_PATH", isolated.settings_file)
+    monkeypatch.setattr(voice_downloader, "PIPER_CACHE_DIR", isolated.piper_cache_dir)
+    monkeypatch.setattr(voice_downloader, "PREVIEWS_DIR", isolated.previews_dir)
+    monkeypatch.setattr(voice_downloader, "CONFIG_DIR", isolated.config_dir)
+    monkeypatch.setattr(voice_downloader, "VOICE_INDEX_COPY", isolated.voice_index_file)
     monkeypatch.setattr(env_mod, "_repo_root", lambda: empty_root)
     monkeypatch.chdir(empty_root)
     for key in [k for k in os.environ if k.startswith("LINDOMA_")]:
         monkeypatch.delenv(key, raising=False)
-    if not (request.node.get_closest_marker("network") and request.config.getoption("--run-network")):
+    if not (
+        request.node.get_closest_marker("network") and request.config.getoption("--run-network")
+    ):
         monkeypatch.setenv("LINDOMA_EDGE_CATALOG_REFRESH", "0")
 
 
@@ -131,6 +163,7 @@ def api_server(test_cache):
 def client(api_server):
     """Create a FastAPI test client for the API server."""
     from fastapi.testclient import TestClient
+
     return TestClient(api_server.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 50000))
 
 

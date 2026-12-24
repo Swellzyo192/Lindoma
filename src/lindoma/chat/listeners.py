@@ -6,9 +6,10 @@ import asyncio
 import math
 import threading
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Optional, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
+from typing import Optional
 
 from lindoma.core.logger import get_logger
 
@@ -16,11 +17,12 @@ from lindoma.core.logger import get_logger
 @dataclass
 class ChatMessage:
     """Normalized chat message from any platform."""
+
     user: str
     message: str
     timestamp: datetime
     platform: str  # "twitch", "youtube", "kick"
-    user_color: Optional[str] = None
+    user_color: str | None = None
     is_subscriber: bool = False
     is_vip: bool = False
     is_mod: bool = False
@@ -38,9 +40,10 @@ def clamp_text(text: str, limit: int = 200) -> str:
 @dataclass
 class ChatEventListener:
     """Callback container for chat events."""
-    on_message: Optional[Callable[[ChatMessage], None]] = None
-    on_disconnect: Optional[Callable[[], None]] = None
-    on_connect: Optional[Callable[[], None]] = None
+
+    on_message: Callable[[ChatMessage], None] | None = None
+    on_disconnect: Callable[[], None] | None = None
+    on_connect: Callable[[], None] | None = None
 
 
 class BaseChatListener(ABC):
@@ -106,9 +109,7 @@ def _twitch_connect_error(exc: BaseException) -> RuntimeError | None:
             error_type="forbidden",
             fatal=True,
         )
-        return RuntimeError(
-            "Twitch отказал в доступе (403) — проверь права и scopes токена канала"
-        )
+        return RuntimeError("Twitch отказал в доступе (403) — проверь права и scopes токена канала")
     if status is not None and (status == 429 or status >= 500):
         log.log(
             "connect_failed",
@@ -176,8 +177,10 @@ class TwitchListener(BaseChatListener):
         if self._client_id or self._token:
             if rejected_token is not None:
                 raise RuntimeError("Токен Twitch недействителен — обнови его: setup_twitch(.bat)")
-            return ((self._client_id or "").strip(),
-                    (self._token or "").strip().removeprefix("oauth:").strip())
+            return (
+                (self._client_id or "").strip(),
+                (self._token or "").strip().removeprefix("oauth:").strip(),
+            )
         from lindoma.core.twitch_auth import get_valid_token
 
         auth = get_valid_token(rejected_token=rejected_token)
@@ -187,7 +190,9 @@ class TwitchListener(BaseChatListener):
             if auth.status == "config_error":
                 raise RuntimeError(auth.error or "Ошибка настроек Twitch")
             if auth.status == "reauth_required":
-                raise RuntimeError("Требуется повторная авторизация Twitch: обнови токен через setup_twitch(.bat)")
+                raise RuntimeError(
+                    "Требуется повторная авторизация Twitch: обнови токен через setup_twitch(.bat)"
+                )
             raise RuntimeError(
                 "Twitch credentials missing: set LINDOMA_TWITCH_CLIENT_ID and "
                 "LINDOMA_TWITCH_TOKEN (user access token, scope user:read:chat) "
@@ -244,6 +249,7 @@ class TwitchListener(BaseChatListener):
         # The managed HTTP client may intercept a 401 for a DCF token and
         # try its own refresh. Lindoma is the sole owner of refresh rotation.
         from twitchio.authentication.oauth import OAuth
+
         oauth = OAuth(client_id=client_id)
         try:
             result = await asyncio.wait_for(oauth.validate_token(access_token), timeout=15)
@@ -252,7 +258,9 @@ class TwitchListener(BaseChatListener):
         if not result.user_id:
             raise _TwitchConnectionConfigError("LINDOMA_TWITCH_TOKEN is not a user access token.")
         if result.client_id != client_id or "user:read:chat" not in {str(x) for x in result.scopes}:
-            raise _TwitchConnectionConfigError("Токен Twitch не соответствует приложению или правам чата.")
+            raise _TwitchConnectionConfigError(
+                "Токен Twitch не соответствует приложению или правам чата."
+            )
         return result
 
     def _validation_delay(self, validated) -> float:
@@ -337,11 +345,7 @@ class TwitchListener(BaseChatListener):
                 return
             badges = getattr(event, "badges", None) or []
             chatter = getattr(event, "chatter", None)
-            user = (
-                getattr(chatter, "display_name", None)
-                or getattr(chatter, "name", None)
-                or "?"
-            )
+            user = getattr(chatter, "display_name", None) or getattr(chatter, "name", None) or "?"
             colour = getattr(event, "colour", None)
             msg = ChatMessage(
                 user=user,
@@ -457,13 +461,13 @@ class YouTubeListener(BaseChatListener):
         self._listener = ChatEventListener()
         self._connected = False
         self._chat = None
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
         self._stop = threading.Event()
-        self._disconnected: Optional[asyncio.Event] = None
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._disconnected: asyncio.Event | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
         # M2: why the chat died, surfaced as a clear status instead of an
         # endless reconnect loop into a finished stream / broken ID.
-        self._fatal_reason: Optional[str] = None
+        self._fatal_reason: str | None = None
         self._poll_failures = 0
         self._seen_message_ids: dict[str, None] = {}
 
@@ -472,11 +476,11 @@ class YouTubeListener(BaseChatListener):
         return self._connected
 
     @property
-    def fatal_disconnect_reason(self) -> Optional[str]:
+    def fatal_disconnect_reason(self) -> str | None:
         """M2: non-None once the chat is dead for good (stream over / bad ID)."""
         return self._fatal_reason
 
-    async def connect(self, channel: str, video_id: Optional[str] = None):
+    async def connect(self, channel: str, video_id: str | None = None):
         """Start polling the live chat of ``video_id`` (or ``channel`` URL)."""
         import pytchat
 
@@ -498,9 +502,7 @@ class YouTubeListener(BaseChatListener):
         # from its worker thread.
         self._chat = pytchat.create(target, interruptable=False, hold_exception=False)
         self._connected = True
-        self._thread = threading.Thread(
-            target=self._pump, name="lindoma-youtube-chat", daemon=True
-        )
+        self._thread = threading.Thread(target=self._pump, name="lindoma-youtube-chat", daemon=True)
         self._thread.start()
         if self._listener.on_connect:
             self._listener.on_connect()
@@ -508,7 +510,6 @@ class YouTubeListener(BaseChatListener):
     def _pump(self) -> None:
         """Poll ``pytchat`` for new messages until stopped or the chat dies."""
         import httpx
-
         from pytchat.exceptions import RetryExceedMaxCount
 
         while not self._stop.is_set():
@@ -539,10 +540,12 @@ class YouTubeListener(BaseChatListener):
                 if self._stop.is_set():
                     break
                 self._poll_failures += 1
-                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-                transient = isinstance(exc, (OSError, httpx.TransportError, RetryExceedMaxCount)) or (
-                    status is not None and (status == 429 or status >= 500)
+                status = (
+                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
                 )
+                transient = isinstance(
+                    exc, (OSError, httpx.TransportError, RetryExceedMaxCount)
+                ) or (status is not None and (status == 429 or status >= 500))
                 if not transient or self._poll_failures >= 3:
                     self._fatal_reason = f"YouTube-чат: ошибка опроса: {type(exc).__name__}"
                 break
@@ -569,7 +572,7 @@ class YouTubeListener(BaseChatListener):
         msg = ChatMessage(
             user=user,
             message=text,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             platform="youtube",
             channel=self._channel,
         )
@@ -636,17 +639,22 @@ class KickListener(BaseChatListener):
 
     async def connect(self, channel: str):
         """Connect to Kick chat via WebSocket."""
-        import websockets
         import json
+
+        import websockets
 
         self._channel = channel
         self._ws = await websockets.connect("wss://ws.kick.com")
-        
-        await self._ws.send(json.dumps({
-            "type": "subscribe",
-            "identifier": f"RoomChannel,{self._channel}",
-            "params": {"room_id": self._room_id(channel)}
-        }))
+
+        await self._ws.send(
+            json.dumps(
+                {
+                    "type": "subscribe",
+                    "identifier": f"RoomChannel,{self._channel}",
+                    "params": {"room_id": self._room_id(channel)},
+                }
+            )
+        )
         self._connected = True
 
         async for message in self._ws:

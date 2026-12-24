@@ -23,6 +23,7 @@ from lindoma.core.runtime import (
     CURATED_VOICES,
     DEFAULT_VOICE,
     FALLBACK_VOICE,
+    PLAYBACK_LATENCY_S,
     QUEUE_SIZE,
     SimpleModeController,
     play_wav,
@@ -131,7 +132,7 @@ class FakeListener:
             self._disconnected.set()
 
     def revoke(self, reason: str) -> None:
-# the snapshot is a copy; the controller must not change
+        # the snapshot is a copy; the controller must not change
         self.fatal_disconnect_reason = reason
         self.drop()
 
@@ -263,9 +264,7 @@ class TestSynthesizeWithFallback:
     def test_network_error_uses_fallback_once(self):
         engine = FakeEngine(fail_with=OSError("net down"))
         fallback = FakeEngine()
-        wav, fell_back = synthesize_with_fallback(
-            engine, fallback, "привет", "v1", FALLBACK_VOICE
-        )
+        wav, fell_back = synthesize_with_fallback(engine, fallback, "привет", "v1", FALLBACK_VOICE)
         assert fell_back is True
         assert fallback.speak_calls == [("привет", FALLBACK_VOICE)]
         assert fallback.ensure_calls == [FALLBACK_VOICE]
@@ -618,8 +617,10 @@ class TestHandler:
         long_text = "а" * 50
         handler(
             ChatMessage(
-                user="u", message=long_text,
-                timestamp=datetime.now(UTC), platform="twitch",
+                user="u",
+                message=long_text,
+                timestamp=datetime.now(UTC),
+                platform="twitch",
             )
         )
         user, text, _msg_id, _recv = queue.get_nowait()
@@ -632,8 +633,10 @@ class TestHandler:
         handler = controller._make_handler(queue)
         handler(
             ChatMessage(
-                user="u", message="   ",
-                timestamp=datetime.now(UTC), platform="twitch",
+                user="u",
+                message="   ",
+                timestamp=datetime.now(UTC),
+                platform="twitch",
             )
         )
         assert queue.empty()
@@ -646,8 +649,10 @@ class TestHandler:
         def push(text):
             handler(
                 ChatMessage(
-                    user="u", message=text,
-                    timestamp=datetime.now(UTC), platform="twitch",
+                    user="u",
+                    message=text,
+                    timestamp=datetime.now(UTC),
+                    platform="twitch",
                 )
             )
 
@@ -687,8 +692,10 @@ def _handler_for(controller, **filter_kwargs):
 
 def _msg(user, text):
     return ChatMessage(
-        user=user, message=text,
-        timestamp=datetime.now(UTC), platform="twitch",
+        user=user,
+        message=text,
+        timestamp=datetime.now(UTC),
+        platform="twitch",
     )
 
 
@@ -764,7 +771,7 @@ class TestHandlerFilters:
         )
         queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
         handler = controller._make_handler(queue)
-# "krol" lands in the first 10 chars -> filtered out.
+        # "krol" lands in the first 10 chars -> filtered out.
         handler(_msg("u", "крол " + "х" * 50))
         assert queue.empty()
         assert any("отфильтровано" in t and "мат" in t for t, _ in statuses)
@@ -789,8 +796,10 @@ def _device_controller(played, statuses=None, devices=None, **kwargs):
         engines=kwargs.pop("engines", None) or {"piper": FakeEngine(), "edge": FakeEngine()},
         listener_factory=listener_factory,
         player=player,
-        list_devices=(devices if devices is not None else lambda: []),
-        on_status=(lambda text, kind: statuses.append((text, kind))) if statuses is not None else None,
+        list_devices=(devices if devices is not None else list),
+        on_status=(lambda text, kind: statuses.append((text, kind)))
+        if statuses is not None
+        else None,
         join_timeout=5.0,
         reconnect_delay=0.05,
         **kwargs,
@@ -844,7 +853,7 @@ class TestOutputDeviceRouting:
     def test_unverifiable_device_kept_as_is(self):
         # No enumerated devices -> selection cannot be verified, keep it.
         played: list = []
-        controller = _device_controller(played, devices=lambda: [])
+        controller = _device_controller(played, devices=list)
         controller.start("chan", DEFAULT_VOICE, device="CABLE Input")
         listener = wait_listener(controller)
         listener.push("user", "привет")
@@ -857,14 +866,15 @@ class TestPlayWavDevice:
     """play_wav forwards ``device`` to sounddevice.OutputStream (mocked)."""
 
     def test_play_wav_passes_device_to_output_stream(self, monkeypatch):
-        import numpy as np
         import types
 
-        opened: list = []
+        import numpy as np
+
+        opened: list[tuple[object, object]] = []
 
         class _Stream:
-            def __init__(self, samplerate, channels, device):
-                self.device = device
+            def __init__(self, **options: object) -> None:
+                self.device = options["device"]
 
             def __enter__(self):
                 return self
@@ -872,13 +882,10 @@ class TestPlayWavDevice:
             def __exit__(self, *exc):
                 return False
 
-            def write(self, data):
+            def write(self, data: object) -> None:
                 opened.append((self.device, data))
 
-        fake_sd = types.ModuleType("sounddevice")
-        fake_sd.OutputStream = lambda samplerate, channels, device: _Stream(
-            samplerate, channels, device
-        )
+        fake_sd = types.SimpleNamespace(OutputStream=_Stream)
         fake_sf = types.ModuleType("soundfile")
         fake_sf.read = lambda buf, dtype=None: (np.zeros(4, dtype="float32"), 22050)
 
@@ -886,18 +893,18 @@ class TestPlayWavDevice:
         monkeypatch.setitem(sys.modules, "soundfile", fake_sf)
 
         play_wav(b"RIFF....WAVE", volume=0.5, device="CABLE Input")
-        assert len(opened) == 1
-        assert opened[0][0] == "CABLE Input", "device передан в OutputStream"
+        assert {device for device, _ in opened} == {"CABLE Input"}, "device передан в OutputStream"
 
     def test_play_wav_default_device_is_none(self, monkeypatch):
-        import numpy as np
         import types
 
-        opened: list = []
+        import numpy as np
+
+        opened: list[tuple[object, object]] = []
 
         class _Stream:
-            def __init__(self, samplerate, channels, device):
-                self.device = device
+            def __init__(self, **options: object) -> None:
+                self.device = options["device"]
 
             def __enter__(self):
                 return self
@@ -905,13 +912,10 @@ class TestPlayWavDevice:
             def __exit__(self, *exc):
                 return False
 
-            def write(self, data):
+            def write(self, data: object) -> None:
                 opened.append((self.device, data))
 
-        fake_sd = types.ModuleType("sounddevice")
-        fake_sd.OutputStream = lambda samplerate, channels, device: _Stream(
-            samplerate, channels, device
-        )
+        fake_sd = types.SimpleNamespace(OutputStream=_Stream)
         fake_sf = types.ModuleType("soundfile")
         fake_sf.read = lambda buf, dtype=None: (np.zeros(4, dtype="float32"), 22050)
 
@@ -919,8 +923,7 @@ class TestPlayWavDevice:
         monkeypatch.setitem(sys.modules, "soundfile", fake_sf)
 
         play_wav(b"RIFF....WAVE")  # no device -> None
-        assert len(opened) == 1
-        assert opened[0][0] is None, "без device -> None"
+        assert {device for device, _ in opened} == {None}, "без device -> None"
 
 
 # --- slice 1: real queue - pause/resume/skip/clear + visibility -------------
@@ -1019,6 +1022,7 @@ class TestQueuePauseResumeSkip:
         assert wait_for(lambda: len(controller.pending_messages) == 2)
         time.sleep(0.3)
         assert player.played == [], "пауза должна была удержать первое сообщение"
+        player.release()
         controller.resume()
         assert wait_for(lambda: len(player.played) >= 2, timeout=8.0)
         controller.stop()
@@ -1078,8 +1082,7 @@ class TestQueuePauseResumeSkip:
             # Pending is nonempty but the asyncio queue is empty: the worker
             # already holds this item while paused.
             assert wait_for(
-                lambda: len(controller.pending_messages) == 1
-                and controller._queue.qsize() == 0
+                lambda: len(controller.pending_messages) == 1 and controller._queue.qsize() == 0
             )
             controller.clear()
             assert wait_for(lambda: not controller.pending_messages)
@@ -1127,6 +1130,7 @@ class TestQueuePauseResumeSkip:
         ]
         snap.clear()  # the snapshot is a copy; the controller must not change
         assert len(controller.pending_messages) == 2
+        player.release()
         controller.resume()
         assert wait_for(lambda: len(player.played) >= 2, timeout=8.0)
         controller.stop()
@@ -1172,9 +1176,7 @@ class TestPerVoiceSettings:
 
         monkeypatch.setattr(voice_settings, "SETTINGS_PATH", tmp_path / "settings.json")
         piper = FakeEngine()
-        controller, played, _ = make_controller(
-            engines={"piper": piper, "edge": FakeEngine()}
-        )
+        controller, played, _ = make_controller(engines={"piper": piper, "edge": FakeEngine()})
         controller.set_voice_tuning(DEFAULT_VOICE, 1.0, 1.5)
         controller.start("chan", DEFAULT_VOICE)
         listener = wait_listener(controller)
@@ -1189,9 +1191,7 @@ class TestPerVoiceSettings:
 
         monkeypatch.setattr(voice_settings, "SETTINGS_PATH", tmp_path / "settings.json")
         piper = FakeEngine()
-        controller, played, _ = make_controller(
-            engines={"piper": piper, "edge": FakeEngine()}
-        )
+        controller, played, _ = make_controller(engines={"piper": piper, "edge": FakeEngine()})
         controller.start("chan", DEFAULT_VOICE)
         listener = wait_listener(controller)
         listener.push("u", "обычно")
@@ -1227,8 +1227,7 @@ class TestStaleSkipPolicy:
             controller.pause()
             listener.push("u", "old after pause")
             assert wait_for(
-                lambda: len(controller.pending_messages) == 1
-                and controller._queue.qsize() == 0
+                lambda: len(controller.pending_messages) == 1 and controller._queue.qsize() == 0
             )
             # Tighten the age budget after dequeue to make the age change
             # deterministic, without relying on a narrowly timed sleep.
@@ -1236,6 +1235,25 @@ class TestStaleSkipPolicy:
             controller.resume()
             assert wait_for(lambda: controller._dropped_by_reason.get("stale") == 1)
             assert played == []
+        finally:
+            controller.stop()
+
+    def test_pause_does_not_expire_held_messages(self):
+        controller, played, _ = make_controller(
+            filter_settings=FilterSettings(cooldown_seconds=0.0, max_message_age_s=0.4)
+        )
+        controller.start("chan", DEFAULT_VOICE)
+        try:
+            listener = wait_listener(controller)
+            controller.pause()
+            controller.pause()  # a repeated pause must not restart the clock
+            for i in range(3):
+                listener.push(f"u{i}", "сообщение на паузе")
+            assert wait_for(lambda: len(controller.pending_messages) == 3)
+            time.sleep(0.6)
+            controller.resume()
+            assert wait_for(lambda: len(played) == 3)
+            assert "stale" not in controller._dropped_by_reason
         finally:
             controller.stop()
 
@@ -1285,10 +1303,18 @@ class TestMessageIdChain:
                 "playback_completed",
             ):
                 assert by_event.get(name), f"missing {name}"
-            ids = {e["message_id"] for name in (
-                "chat_message_received", "synthesis_started", "synthesis_completed",
-                "playback_started", "playback_completed") for e in by_event[name]
-                if e.get("message_id")}
+            ids = {
+                e["message_id"]
+                for name in (
+                    "chat_message_received",
+                    "synthesis_started",
+                    "synthesis_completed",
+                    "playback_started",
+                    "playback_completed",
+                )
+                for e in by_event[name]
+                if e.get("message_id")
+            }
             assert len(ids) == 1, f"message_id not consistent across chain: {ids}"
             mid = ids.pop()
             assert mid, "empty message_id"
@@ -1357,6 +1383,7 @@ class TestSynthesisDeadline:
         # Do not call the same engine concurrently with an abandoned attempt.
         # Once the engine really finishes, a fresh message can recover normally.
         from lindoma.core import runtime
+
         assert wait_for(lambda: id(slow) not in runtime._ACTIVE_ENGINES)
         listener.push("u", "короткое")
         assert wait_for(lambda: len(played) >= 1)
@@ -1366,7 +1393,6 @@ class TestSynthesisDeadline:
             ("короткое", FALLBACK_VOICE),  # следующее сообщение прошло
         ]
         controller.stop()
-
 
     def test_hung_primary_call_keeps_slot_but_fallback_still_works(self, monkeypatch):
         from lindoma.core import runtime
@@ -1389,12 +1415,20 @@ class TestSynthesisDeadline:
         fallback = FakeEngine()
         try:
             assert synthesize_with_fallback(
-                hanging, fallback, "first", "voice", timeout_s=0.1,
+                hanging,
+                fallback,
+                "first",
+                "voice",
+                timeout_s=0.1,
             )[1]
             assert entered.is_set() and workers[0].is_alive() and workers[0].daemon
             for primary in (hanging, other, hanging):
                 assert synthesize_with_fallback(
-                    primary, fallback, "next", "voice", timeout_s=0.1,
+                    primary,
+                    fallback,
+                    "next",
+                    "voice",
+                    timeout_s=0.1,
                 )[1]
             assert len(workers) == 1
             assert not other.speak_attempts
@@ -1476,7 +1510,10 @@ class TestSynthesisDeadline:
         try:
             with pytest.raises(Timeout, match="подготовка резервного голоса"):
                 synthesize_with_fallback(
-                    FakeEngine(fail_with=OSError("network down")), fallback, "text", "voice",
+                    FakeEngine(fail_with=OSError("network down")),
+                    fallback,
+                    "text",
+                    "voice",
                     model_prepare_timeout_s=0.1,
                 )
             assert workers[0].is_alive() and workers[0].daemon
@@ -1512,6 +1549,7 @@ async def test_youtube_stops_after_3_attempts() -> None:
 
 def test_offline_voice_dropdown_only_offers_installed_kokoro_voices():
     from types import SimpleNamespace
+
     from lindoma.voices.index import load_voice_index
 
     controller, _, _ = make_controller()
@@ -1571,6 +1609,7 @@ def test_completed_clip_count_is_live_before_session_finishes():
 
 def test_cancelled_output_discards_buffer_without_reopening_default():
     from types import SimpleNamespace
+
     from lindoma.core.runtime import _StageStopped, _write_to_device
 
     stopped = threading.Event()
@@ -1594,22 +1633,29 @@ def test_cancelled_output_discards_buffer_without_reopening_default():
             aborted.append(True)
 
     with pytest.raises(_StageStopped):
-        _write_to_device(SimpleNamespace(OutputStream=Stream), range(3000), 1000,
-                         "usb", cancel=stopped)
+        _write_to_device(
+            SimpleNamespace(OutputStream=Stream), range(3000), 1000, "usb", cancel=stopped
+        )
     assert wrote == list(range(20))
     assert opened == ["usb"]
     assert aborted == [True]
 
 
 def test_output_applies_master_volume_changes_to_current_clip():
-    import numpy as np
     from types import SimpleNamespace
+
+    import numpy as np
+
     from lindoma.core.runtime import _write_to_device
 
-    blocks = []
+    blocks: list[list[float]] = []
+    latencies: list[object] = []
     volume = [1.0]
 
     class Stream:
+        def __init__(self, **options: object) -> None:
+            latencies.append(options["latency"])
+
         def __enter__(self):
             return self
 
@@ -1620,17 +1666,29 @@ def test_output_applies_master_volume_changes_to_current_clip():
             blocks.append(list(block))
             volume[0] = 0.25
 
-    _write_to_device(SimpleNamespace(OutputStream=lambda **kwargs: Stream()),
-                     np.ones(40), 1000, None, live_volume=lambda: volume[0])
-    assert blocks == [[1.0] * 20, [0.25] * 20]
+    _write_to_device(
+        SimpleNamespace(OutputStream=Stream),
+        np.ones(40),
+        1000,
+        None,
+        live_volume=lambda: volume[0],
+    )
+    samples = [sample for block in blocks for sample in block]
+    assert samples[:40] == [1.0] * 20 + [0.25] * 20
+    assert latencies == [PLAYBACK_LATENCY_S]
+    # Silence longer than the buffer pushes the end of the speech out.
+    assert len(samples) - 40 >= 1000 * PLAYBACK_LATENCY_S
+    assert not any(samples[40:])
 
 
 def test_latest_registry_edge_voice_can_be_selected_and_routed():
     from types import SimpleNamespace
+
     controller = SimpleModeController()
     fresh = "ru-RU-NewVoiceNeural"
-    controller.set_voice_registry(SimpleNamespace(
-        get_voices_by_source=lambda _: [SimpleNamespace(id=fresh, language="ru")]))
+    controller.set_voice_registry(
+        SimpleNamespace(get_voices_by_source=lambda _: [SimpleNamespace(id=fresh, language="ru")])
+    )
     labels = {v.id: v.label for v in controller.list_voices()}
     assert fresh in labels
     assert controller._resolve_engine(fresh) == "edge"
@@ -1639,7 +1697,9 @@ def test_latest_registry_edge_voice_can_be_selected_and_routed():
 
 def test_strict_output_does_not_retry_system_device():
     from types import SimpleNamespace
+
     from lindoma.core.runtime import _write_to_device
+
     called = []
 
     def fail(**kw):
@@ -1659,6 +1719,7 @@ def test_playing_is_emitted_before_output_and_idle_after():
         entered.set()
         release.wait(2)
         played.append(args)
+
     controller._player = hold
     controller.start("chan", DEFAULT_VOICE)
     try:

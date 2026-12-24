@@ -1,13 +1,16 @@
 """Comprehensive tests for APIServer HTTP routes (Block 2)."""
-import pytest
+
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
 from lindoma import __version__
 from lindoma.tts import InstanceState
-
 
 # ============================================================
 # Core API Routes
 # ============================================================
+
 
 class TestHealthEndpoint:
     """Tests for /api/health endpoint."""
@@ -70,12 +73,15 @@ class TestSpeakEndpoint:
 
     def test_speak_basic(self, client):
         """Basic speak request should queue text."""
-        response = client.post("/api/speak", json={
-            "text": "Hello world",
-            "voice": "en-US-AriaNeural",
-            "volume": 1.0,
-            "priority": "normal"
-        })
+        response = client.post(
+            "/api/speak",
+            json={
+                "text": "Hello world",
+                "voice": "en-US-AriaNeural",
+                "volume": 1.0,
+                "priority": "normal",
+            },
+        )
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "queued"
@@ -84,31 +90,29 @@ class TestSpeakEndpoint:
 
     def test_speak_with_all_params(self, client):
         """Speak with all optional params."""
-        response = client.post("/api/speak", json={
-            "text": "Full params test",
-            "voice": "ru-RU-DmitryNeural",
-            "volume": 0.5,
-            "priority": "high"
-        })
+        response = client.post(
+            "/api/speak",
+            json={
+                "text": "Full params test",
+                "voice": "ru-RU-DmitryNeural",
+                "volume": 0.5,
+                "priority": "high",
+            },
+        )
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "queued"
 
     def test_speak_invalid_priority(self, client):
         """Speak with invalid priority should fail."""
-        response = client.post("/api/speak", json={
-            "text": "test",
-            "voice": "en-US-AriaNeural",
-            "priority": "critical"
-        })
+        response = client.post(
+            "/api/speak", json={"text": "test", "voice": "en-US-AriaNeural", "priority": "critical"}
+        )
         assert response.status_code == 422  # Pydantic validation
 
     def test_speak_empty_text(self, client):
         """Speak with empty text should fail validation."""
-        response = client.post("/api/speak", json={
-            "text": "",
-            "voice": "en-US-AriaNeural"
-        })
+        response = client.post("/api/speak", json={"text": "", "voice": "en-US-AriaNeural"})
         assert response.status_code == 422
 
 
@@ -123,9 +127,7 @@ class TestQueueEndpoints:
 
     def test_queue_after_speak(self, client):
         """Queue should grow after speak."""
-        client.post("/api/speak", json={
-            "text": "test1", "voice": "en-US-AriaNeural"
-        })
+        client.post("/api/speak", json={"text": "test1", "voice": "en-US-AriaNeural"})
         response = client.get("/api/queue")
         data = response.json()
         assert len(data) == 1
@@ -153,9 +155,7 @@ class TestQueueEndpoints:
 
     def test_clear_queue(self, client):
         """Clear should empty the queue."""
-        client.post("/api/speak", json={
-            "text": "test", "voice": "en-US-AriaNeural"
-        })
+        client.post("/api/speak", json={"text": "test", "voice": "en-US-AriaNeural"})
         response = client.post("/api/queue/clear")
         assert response.status_code == 200
         data = response.json()
@@ -186,29 +186,23 @@ class TestSettingsEndpoints:
 
     def test_update_settings_volume(self, client):
         """Update volume should persist."""
-        response = client.post("/api/settings", json={
-            "default_volume": 0.75
-        })
+        response = client.post("/api/settings", json={"default_volume": 0.75})
         assert response.status_code == 200
         data = response.json()
         assert data["default_volume"] == 0.75
 
     def test_update_settings_language(self, client):
         """Update language should persist."""
-        response = client.post("/api/settings", json={
-            "language": "en-US"
-        })
+        response = client.post("/api/settings", json={"language": "en-US"})
         assert response.status_code == 200
         data = response.json()
         assert data["default_language"] == "en-US"
 
     def test_update_multiple_settings(self, client):
         """Update multiple settings at once."""
-        response = client.post("/api/settings", json={
-            "default_volume": 0.5,
-            "language": "ru-RU",
-            "source": "edge"
-        })
+        response = client.post(
+            "/api/settings", json={"default_volume": 0.5, "language": "ru-RU", "source": "edge"}
+        )
         assert response.status_code == 200
         data = response.json()
         assert data["default_volume"] == 0.5
@@ -217,9 +211,7 @@ class TestSettingsEndpoints:
 
     def test_update_settings_invalid_volume(self, client):
         """Invalid volume should be rejected."""
-        response = client.post("/api/settings", json={
-            "default_volume": 1.5
-        })
+        response = client.post("/api/settings", json={"default_volume": 1.5})
         assert response.status_code == 422
 
 
@@ -228,10 +220,9 @@ class TestPreviewEndpoint:
 
     def test_preview_basic(self, client):
         """Preview should return preview status."""
-        response = client.post("/api/preview", json={
-            "text": "Preview text",
-            "voice": "en-US-AriaNeural"
-        })
+        response = client.post(
+            "/api/preview", json={"text": "Preview text", "voice": "en-US-AriaNeural"}
+        )
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "preview"
@@ -258,6 +249,7 @@ class TestStatsEndpoint:
 # OBS Routes
 # ============================================================
 
+
 class TestOBSStatusEndpoints:
     """Tests for /obs/status endpoints."""
 
@@ -282,7 +274,7 @@ class TestOBSConnectEndpoints:
 
     def test_obs_connect(self, client, api_server):
         """Connect should attempt OBS connection."""
-        with patch.object(api_server.obs, 'connect', new_callable=AsyncMock) as mock:
+        with patch.object(api_server.obs, "connect", new_callable=AsyncMock) as mock:
             mock.return_value = True
             response = client.post("/obs/connect")
             assert response.status_code == 200
@@ -302,10 +294,7 @@ class TestOBSSpeakEndpoint:
 
     def test_obs_speak(self, client):
         """OBS speak should queue text."""
-        response = client.post("/obs/speak", json={
-            "text": "OBS test",
-            "voice": "en-US-AriaNeural"
-        })
+        response = client.post("/obs/speak", json={"text": "OBS test", "voice": "en-US-AriaNeural"})
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "queued"
@@ -331,6 +320,7 @@ class TestOBSSceneEndpoints:
 # ============================================================
 # Stream Deck Routes
 # ============================================================
+
 
 class TestDeckStatusEndpoint:
     """Tests for /deck/status endpoint."""
@@ -382,7 +372,7 @@ class TestDeckKeyEndpoints:
     def test_key_label(self, client, api_server):
         """Set a label on a configured key."""
         assert client.post("/deck/layout/switch", json={"layout": "mixed"}).status_code == 200
-        with patch.object(api_server.deck, 'set_key_label') as mock:
+        with patch.object(api_server.deck, "set_key_label") as mock:
             response = client.post("/deck/key-label", json={"key": 0, "label": "Test"})
             assert response.status_code == 200
             data = response.json()
@@ -400,6 +390,7 @@ class TestDeckKeyEndpoints:
 # ============================================================
 # Instance Management Routes
 # ============================================================
+
 
 class TestInstanceRoutes:
     """Tests for /instances routes (core API layer)."""
@@ -420,22 +411,20 @@ class TestInstanceRoutes:
 
     def test_create_instance(self, client):
         """Create instance should succeed."""
-        response = client.post("/instances/create", json={
-            "name": "test-inst",
-            "voice_id": "en-US-AriaNeural",
-            "source": "edge"
-        })
+        response = client.post(
+            "/instances/create",
+            json={"name": "test-inst", "voice_id": "en-US-AriaNeural", "source": "edge"},
+        )
         assert response.status_code == 200
         data = response.json()
         assert "id" in data
 
     def test_create_instance_invalid_source(self, client):
         """Create with invalid source should fail."""
-        response = client.post("/instances/create", json={
-            "name": "test",
-            "voice_id": "en-US-AriaNeural",
-            "source": "invalid"
-        })
+        response = client.post(
+            "/instances/create",
+            json={"name": "test", "voice_id": "en-US-AriaNeural", "source": "invalid"},
+        )
         assert response.status_code == 422
 
     def test_get_instance_not_found(self, client):
@@ -452,6 +441,7 @@ class TestInstanceRoutes:
 # ============================================================
 # Error Handling
 # ============================================================
+
 
 class TestErrorHandling:
     """Tests for server error handling."""

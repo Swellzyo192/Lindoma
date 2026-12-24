@@ -1,4 +1,5 @@
 """One real top-level Qt window for both installed and portable Lindoma."""
+
 from pathlib import Path
 
 from PyQt6.QtGui import QIcon
@@ -17,11 +18,16 @@ class LindomaApp(MainWindow):
         from lindoma.voices.registry import VoiceRegistry
 
         resolved = paths if paths is not None else LindomaPaths(user_paths=user_paths)
-        deps = DependencyChecker(resolved).check_python_packages(only=("PyQt6", "fastapi", "uvicorn"))
+        deps = DependencyChecker(resolved).check_python_packages(
+            only=("PyQt6", "fastapi", "uvicorn")
+        )
         missing = [d.name for d in deps if d.status.value == "missing"]
         if missing:
-            raise GuiStartupError("Не хватает обязательных компонентов: " + ", ".join(missing)
-                                  + ". Проверьте установку командой --check-deps.")
+            raise GuiStartupError(
+                "Не хватает обязательных компонентов: "
+                + ", ".join(missing)
+                + ". Проверьте установку командой --check-deps."
+            )
         profile = user_paths if user_paths is not None else resolved.user_paths
         profile.ensure_dirs()
         super().__init__(VoiceRegistry(user_paths=profile), settings_path=profile.settings_file)

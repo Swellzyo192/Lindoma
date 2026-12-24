@@ -35,21 +35,21 @@ import os
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from lindoma.user_paths import UserDataPaths
 
 __all__ = [
-    "EventLogger",
-    "get_logger",
-    "get_event_logger",
-    "monotonic_ms",
-    "hash_text",
-    "configure_logging",
-    "reset_logging",
     "LOG_FILENAME",
+    "EventLogger",
+    "configure_logging",
+    "get_event_logger",
+    "get_logger",
+    "hash_text",
+    "monotonic_ms",
+    "reset_logging",
 ]
 
 LOG_FILENAME = "runtime.log"
@@ -96,6 +96,7 @@ REDACTED = "[REDACTED]"
 
 def _redact_secrets(payload: dict[str, Any]) -> dict[str, Any]:
     """Redact secret fields recursively without mutating caller data."""
+
     def clean(value: Any, *, depth: int) -> Any:
         if depth > 12:
             return REDACTED
@@ -109,8 +110,11 @@ def _redact_secrets(payload: dict[str, Any]) -> dict[str, Any]:
                 # The root text field already went through the debug opt-in
                 # policy. Do not retain nested text, raw error bodies or URLs.
                 raw_nested = hint in {"text", "message", "body", "detail", "url"}
-                safe[key] = (REDACTED if sensitive or (depth and raw_nested)
-                             else clean(entry, depth=depth + 1))
+                safe[key] = (
+                    REDACTED
+                    if sensitive or (depth and raw_nested)
+                    else clean(entry, depth=depth + 1)
+                )
             return safe
         if isinstance(value, (tuple, list)):
             return [clean(x, depth=depth + 1) for x in value]
@@ -138,18 +142,12 @@ class _JsonFormatter(logging.Formatter):
         # default=str keeps the line alive when a caller passes something odd
         # (a Path, an exception, a numpy scalar): stringifying one field is
         # always better than losing the whole event.
-        return json.dumps(
-            payload, ensure_ascii=False, separators=(",", ":"), default=str
-        )
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def _now() -> str:
     """UTC ISO-8601 with milliseconds and a ``Z`` suffix."""
-    return (
-        datetime.now(timezone.utc)
-        .isoformat(timespec="milliseconds")
-        .replace("+00:00", "Z")
-    )
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 # --------------------------------------------------------------------------
@@ -386,9 +384,7 @@ class EventLogger:
                 payload.update(hash_text(text))
                 # DEBUG first: the settings read hits the disk, so skip it when
                 # full-text could not be emitted anyway.
-                if logger.isEnabledFor(logging.DEBUG) and _settings_allow_full_text(
-                    paths
-                ):
+                if logger.isEnabledFor(logging.DEBUG) and _settings_allow_full_text(paths):
                     payload["text"] = text
                     payload["text_full"] = True
 
@@ -401,7 +397,12 @@ class EventLogger:
     # -- named events ------------------------------------------------------
 
     def chat_message_received(
-        self, platform: str, channel: str, user: str, text: str, queue_size: int,
+        self,
+        platform: str,
+        channel: str,
+        user: str,
+        text: str,
+        queue_size: int,
         message_id: str | None = None,
     ) -> None:
         self.log(
@@ -414,17 +415,22 @@ class EventLogger:
             **({"message_id": message_id} if message_id else {}),
         )
 
-    def synthesis_started(
-        self, engine: str, voice_id: str, message_id: str | None = None
-    ) -> None:
+    def synthesis_started(self, engine: str, voice_id: str, message_id: str | None = None) -> None:
         self.log(
-            "synthesis_started", engine=engine, voice_id=voice_id,
+            "synthesis_started",
+            engine=engine,
+            voice_id=voice_id,
             **({"message_id": message_id} if message_id else {}),
         )
 
     def synthesis_completed(
-        self, engine: str, voice_id: str, duration_ms: float, audio_bytes: int,
-        fallback: bool = False, message_id: str | None = None,
+        self,
+        engine: str,
+        voice_id: str,
+        duration_ms: float,
+        audio_bytes: int,
+        fallback: bool = False,
+        message_id: str | None = None,
     ) -> None:
         self.log(
             "synthesis_completed",
@@ -464,7 +470,10 @@ class EventLogger:
         )
 
     def playback_completed(
-        self, duration_ms: float, device: Any, fallback: bool = False,
+        self,
+        duration_ms: float,
+        device: Any,
+        fallback: bool = False,
         message_id: str | None = None,
     ) -> None:
         self.log(
@@ -476,8 +485,12 @@ class EventLogger:
         )
 
     def playback_failed(
-        self, error_type: str, device: Any = None, detail: str | None = None,
-        fallback: bool = False, message_id: str | None = None,
+        self,
+        error_type: str,
+        device: Any = None,
+        detail: str | None = None,
+        fallback: bool = False,
+        message_id: str | None = None,
     ) -> None:
         self.log(
             "playback_failed",
@@ -489,7 +502,11 @@ class EventLogger:
         )
 
     def message_dropped(
-        self, reason: str, user: str, text: str, queue_size: int | None = None,
+        self,
+        reason: str,
+        user: str,
+        text: str,
+        queue_size: int | None = None,
         message_id: str | None = None,
     ) -> None:
         """One line per dropped message: ``reason`` is queue_full|filter|stale."""
@@ -511,9 +528,7 @@ class EventLogger:
             silent_s=round(float(silent_s), 1),
         )
 
-    def reconnect_attempt(
-        self, platform: str, attempt: int, reason: str, backoff_s: float
-    ) -> None:
+    def reconnect_attempt(self, platform: str, attempt: int, reason: str, backoff_s: float) -> None:
         self.log(
             "reconnect_attempt",
             level="warning",

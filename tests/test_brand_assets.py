@@ -1,4 +1,5 @@
 """Lindoma branding must work at standard Windows icon sizes."""
+
 import struct
 from pathlib import Path
 
@@ -16,7 +17,7 @@ def test_icon_contains_all_windows_sizes():
             "<BBBBHHII", data, 6 + 16 * i
         )
         dimensions.add((width or 256, height or 256))
-        assert 0 < length and 6 + 16 * count <= offset <= len(data) - length
+        assert length > 0 and 6 + 16 * count <= offset <= len(data) - length
     assert dimensions == {(n, n) for n in (16, 24, 32, 48, 64, 128, 256)}
 
 

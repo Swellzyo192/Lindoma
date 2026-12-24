@@ -1,4 +1,5 @@
 """Optional local Russian Silero adapter. The app never imports torch."""
+
 from __future__ import annotations
 
 import io
@@ -13,7 +14,14 @@ import weakref
 from pathlib import Path
 
 from lindoma.tts._base_types import BaseEngine
-from lindoma.tts.silero_worker import MAX_REQUEST, MAX_TEXT, MAX_WAV, SAMPLE_RATE, SPEAKERS, write_all
+from lindoma.tts.silero_worker import (
+    MAX_REQUEST,
+    MAX_TEXT,
+    MAX_WAV,
+    SAMPLE_RATE,
+    SPEAKERS,
+    write_all,
+)
 from lindoma.user_paths import current
 from lindoma.voices.model import Voice, VoiceGender, VoicePreview, VoiceQuality, VoiceSource
 
@@ -43,8 +51,19 @@ def _worker_env():
     """Only nonsecret OS/runtime necessities; do not inherit Twitch credentials,
     proxies, Python injection variables or a user-controlled PATH.
     """
-    allowed = ("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "TEMP", "TMP", "TMPDIR",
-               "USERPROFILE", "HOME", "LANG", "LC_ALL", "LC_CTYPE")
+    allowed = (
+        "SYSTEMROOT",
+        "WINDIR",
+        "SYSTEMDRIVE",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "USERPROFILE",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+    )
     env = {k: os.environ[k] for k in allowed if k in os.environ}
     if os.name == "nt":
         windir = env.get("SYSTEMROOT") or env.get("WINDIR")
@@ -58,6 +77,7 @@ def _worker_env():
 
 class _Session:
     """One owned process; cancel may interrupt blocking pipe I/O from any thread."""
+
     def __init__(self):
         self.lock = threading.Lock()
         self.process = None
@@ -103,29 +123,47 @@ class SileroEngine(BaseEngine):
     @property
     def has_warm_worker(self):
         with self._session.lock:
-            return (self._session.warm and self._session.process is not None
-                    and self._session.process.poll() is None)
+            return (
+                self._session.warm
+                and self._session.process is not None
+                and self._session.process.poll() is None
+            )
 
     def is_ready(self):
         from lindoma.tts import silero_assets as assets
+
         try:
             path = assets.model_path(self._cache)
             size = path.stat().st_size
-            return (bool(assets.MODEL_SHA256) and path.is_file()
-                    and (size == assets.MODEL_BYTES if assets.MODEL_BYTES is not None
-                         else 0 < size <= assets.MODEL_MAX_BYTES)
-                    and assets.python_path(self._cache).is_file())
+            return (
+                bool(assets.MODEL_SHA256)
+                and path.is_file()
+                and (
+                    size == assets.MODEL_BYTES
+                    if assets.MODEL_BYTES is not None
+                    else 0 < size <= assets.MODEL_MAX_BYTES
+                )
+                and assets.python_path(self._cache).is_file()
+            )
         except (OSError, ValueError):
             return False
 
     def list_voices(self):
         ready = self.is_ready()
-        return [Voice(id=vid, name=name, source=VoiceSource.SILERO, language="ru",
-                      language_name="Русский", quality=VoiceQuality.HIGH,
-                      gender=(VoiceGender.MALE if speaker in ("aidar", "eugene")
-                              else VoiceGender.FEMALE), is_local=ready,
-                      tags=("neural", "offline", "CC BY-NC-SA 4.0"))
-                for vid, name, speaker in zip(SILERO_VOICE_IDS, _NAMES, SPEAKERS)]
+        return [
+            Voice(
+                id=vid,
+                name=name,
+                source=VoiceSource.SILERO,
+                language="ru",
+                language_name="Русский",
+                quality=VoiceQuality.HIGH,
+                gender=(VoiceGender.MALE if speaker in ("aidar", "eugene") else VoiceGender.FEMALE),
+                is_local=ready,
+                tags=("neural", "offline", "CC BY-NC-SA 4.0"),
+            )
+            for vid, name, speaker in zip(SILERO_VOICE_IDS, _NAMES, SPEAKERS)
+        ]
 
     def ensure_voice(self, voice_id):
         if voice_id not in SILERO_VOICE_IDS:
@@ -135,21 +173,33 @@ class SileroEngine(BaseEngine):
 
     def _command(self):
         from lindoma.tts import silero_assets as assets
-        return [str(assets.python_path(self._cache)), "-I", "-u",
-                str(Path(__file__).with_name("silero_worker.py").resolve()),
-                str(assets.model_path(self._cache)), assets.MODEL_SHA256,
-                str(assets.MODEL_BYTES or 0), str(assets.MODEL_MAX_BYTES)]
+
+        return [
+            str(assets.python_path(self._cache)),
+            "-I",
+            "-u",
+            str(Path(__file__).with_name("silero_worker.py").resolve()),
+            str(assets.model_path(self._cache)),
+            assets.MODEL_SHA256,
+            str(assets.MODEL_BYTES or 0),
+            str(assets.MODEL_MAX_BYTES),
+        ]
 
     def _exchange(self, p, payload):
         write_all(p.stdin, struct.pack(">I", len(payload)) + payload)
         p.stdin.flush()
         status, n = struct.unpack(">BI", _read_exact(p.stdout, 5))
         if status != 0 or not 44 < n <= MAX_WAV:
-            raise SileroWorkerError("Ошибка синтеза Silero. Проверьте установку модели и пакета CPU.")
+            raise SileroWorkerError(
+                "Ошибка синтеза Silero. Проверьте установку модели и пакета CPU."
+            )
         data = _read_exact(p.stdout, n)
         with wave.open(io.BytesIO(data)) as w:
-            if ((w.getframerate(), w.getsampwidth(), w.getnchannels()) != (SAMPLE_RATE, 2, 1)
-                    or w.getcomptype() != "NONE" or n != 44 + 2 * w.getnframes()):
+            if (
+                (w.getframerate(), w.getsampwidth(), w.getnchannels()) != (SAMPLE_RATE, 2, 1)
+                or w.getcomptype() != "NONE"
+                or n != 44 + 2 * w.getnframes()
+            ):
                 raise SileroWorkerError("Некорректный формат WAV Silero")
         return data
 
@@ -160,15 +210,19 @@ class SileroEngine(BaseEngine):
             raise ValueError(f"Silero: требуется текст от 1 до {MAX_TEXT} символов")
         if not math.isfinite(speed) or not 0.5 <= speed <= 2.0:
             raise ValueError("Silero: скорость от 0.5 до 2.0")
-        payload = json.dumps({"text": text, "speaker": voice_id.removeprefix("silero_ru_"),
-                              "speed": speed}, ensure_ascii=False).encode("utf-8")
+        payload = json.dumps(
+            {"text": text, "speaker": voice_id.removeprefix("silero_ru_"), "speed": speed},
+            ensure_ascii=False,
+        ).encode("utf-8")
         if len(payload) > MAX_REQUEST:
             raise ValueError("Silero: превышен размер запроса")
         if not self._active.acquire(blocking=False):
             raise SileroWorkerError("Silero занят предыдущим запросом")
         try:
             with self._session.lock:
-                if (cancel_event is not None and cancel_event.is_set()) or generation != self._session.generation:
+                if (
+                    cancel_event is not None and cancel_event.is_set()
+                ) or generation != self._session.generation:
                     raise SileroWorkerError("Синтез Silero отменён")
                 p = self._session.process
                 if p is not None and p.poll() is not None:
@@ -181,12 +235,19 @@ class SileroEngine(BaseEngine):
                     self._session.warm = False
                 if p is None:
                     try:
-                        p = subprocess.Popen(self._command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                             stderr=subprocess.DEVNULL, bufsize=0,
-                                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                                             env=_worker_env())
+                        p = subprocess.Popen(
+                            self._command(),
+                            stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL,
+                            bufsize=0,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                            env=_worker_env(),
+                        )
                     except OSError:
-                        raise SileroNotReadyError("Не удалось запустить локальный модуль Silero.") from None
+                        raise SileroNotReadyError(
+                            "Не удалось запустить локальный модуль Silero."
+                        ) from None
                     self._session.process = p
             result = []
             done = threading.Event()
@@ -205,10 +266,15 @@ class SileroEngine(BaseEngine):
                 raise SileroWorkerError("Истекло время ожидания Silero")
             if not result or not isinstance(result[0], bytes):
                 self._session.stop(p)
-                raise SileroWorkerError("Silero не создал WAV. Если ошибка повторяется, переустановите дополнительный пакет.") from None
+                raise SileroWorkerError(
+                    "Silero не создал WAV. Если ошибка повторяется, переустановите дополнительный пакет."
+                ) from None
             with self._session.lock:
-                if ((cancel_event is not None and cancel_event.is_set())
-                        or generation != self._session.generation or self._session.process is not p):
+                if (
+                    (cancel_event is not None and cancel_event.is_set())
+                    or generation != self._session.generation
+                    or self._session.process is not p
+                ):
                     raise SileroWorkerError("Синтез Silero отменён")
                 self._session.warm = True
                 return result[0]

@@ -10,22 +10,23 @@ import pytest
 from lindoma.tts.audio_mixer import AudioMixer, DuckMode, MixSlot
 from lindoma.tts.audio_pipeline import (
     AudioPipeline,
-    PipelineState,
     PipelineEvent,
+    PipelineState,
     PipelineStatus,
 )
-from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
+from lindoma.tts.audio_utils import apply_volume as _apply_volume
+from lindoma.tts.audio_utils import mix_pcm_streams as _mix_pcm_streams
 from lindoma.tts.instance import InstanceManager
 from lindoma.tts.types import (
+    AudioMixResult,
+    AudioRoute,
     InstancePriority,
     InstanceState,
-    AudioRoute,
-    AudioMixResult,
 )
 from lindoma.voices.model import VoiceSource as VS
 
-
 # ==================== _apply_volume ====================
+
 
 class TestApplyVolume:
     def test_no_change_at_1x(self):
@@ -49,6 +50,7 @@ class TestApplyVolume:
 
 # ==================== _mix_pcm_streams ====================
 
+
 class TestMixPCMSstreams:
     def test_empty(self):
         assert _mix_pcm_streams([]) == b""
@@ -66,6 +68,7 @@ class TestMixPCMSstreams:
 
 
 # ==================== AudioMixer ====================
+
 
 class TestAudioMixer:
     def test_initial_state(self):
@@ -116,6 +119,7 @@ class TestAudioMixer:
 
 # ==================== AudioPipeline ====================
 
+
 class TestAudioPipeline:
     def setup_method(self):
         self.im = InstanceManager()
@@ -128,9 +132,9 @@ class TestAudioPipeline:
         assert s.active_instances == 0
 
     def test_status_reflects_queue(self):
-        self.im.enqueue(AudioRoute(
-            text="test", voice_id="v1", source=VS.EDGE, priority=InstancePriority.NORMAL
-        ))
+        self.im.enqueue(
+            AudioRoute(text="test", voice_id="v1", source=VS.EDGE, priority=InstancePriority.NORMAL)
+        )
         s = self.pipeline.status
         assert s.queue_size == 1
 
@@ -179,6 +183,7 @@ class TestAudioPipeline:
 
 
 # ==================== Integration ====================
+
 
 class TestPipelineIntegration:
     def test_pipeline_with_instance_manager(self):

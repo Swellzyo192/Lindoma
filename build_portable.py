@@ -20,7 +20,6 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-
 # ─── Configuration ─────────────────────────────────────────────
 
 ROOT = Path(__file__).resolve().parent
@@ -66,7 +65,7 @@ def sha256_file(path: Path) -> str:
 
 def download_verified_python(dest: Path, *, open_response=None) -> None:
     """Download only the pinned publisher's artifact; verify before use."""
-    from urllib.request import build_opener, HTTPRedirectHandler
+    from urllib.request import HTTPRedirectHandler, build_opener
 
     class NoRedirects(HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -91,12 +90,12 @@ def download_verified_python(dest: Path, *, open_response=None) -> None:
 def size_mb(path):
     """Get size of path in MB."""
     if path.is_file():
-        return path.stat().st_size / (1024 ** 2)
+        return path.stat().st_size / (1024**2)
     total = 0
     for f in path.rglob("*"):
         if f.is_file():
             total += f.stat().st_size
-    return total / (1024 ** 2)
+    return total / (1024**2)
 
 
 def cleanup():
@@ -149,31 +148,45 @@ def bundle_python_packages(lock: Path) -> None:
     options = ["--require-hashes", "--only-binary=:all:", "-r", str(lock)]
     wheelhouse = VENDOR_DIR / "wheelhouse"
     wheelhouse.mkdir(parents=True, exist_ok=False)
-    subprocess.run(base + ["download", "--index-url", PYPI_INDEX, "--dest", str(wheelhouse)]
-                   + options, env=env, check=True)
+    subprocess.run(
+        base + ["download", "--index-url", PYPI_INDEX, "--dest", str(wheelhouse)] + options,
+        env=env,
+        check=True,
+    )
     wheels = sorted(wheelhouse.glob("*.whl"))
     inventory = [{"filename": wheel.name, "sha256": sha256_file(wheel)} for wheel in wheels]
     if not inventory or any(wheel["sha256"] not in expected_hashes for wheel in inventory):
         raise RuntimeError("Downloaded wheels do not match the portable lock")
     vendor_sp = VENDOR_DIR / "site-packages"
-    subprocess.run(base + ["install", "--no-index", "--find-links", str(wheelhouse),
-                           "--target", str(vendor_sp)] + options, env=env, check=True)
+    subprocess.run(
+        base
+        + ["install", "--no-index", "--find-links", str(wheelhouse), "--target", str(vendor_sp)]
+        + options,
+        env=env,
+        check=True,
+    )
     packages = sorted(
-        ({"name": dist.metadata["Name"], "version": dist.version}
-         for dist in distributions(path=[str(vendor_sp)])),
+        (
+            {"name": dist.metadata["Name"], "version": dist.version}
+            for dist in distributions(path=[str(vendor_sp)])
+        ),
         key=lambda dist: dist["name"].lower(),
     )
     manifest = {
         "platform": "win_amd64",
-        "python": {"version": EMBEDDED_PYTHON_VERSION, "url": EMBEDDED_PYTHON_URL,
-                   "sha256": EMBEDDED_PYTHON_SHA256},
+        "python": {
+            "version": EMBEDDED_PYTHON_VERSION,
+            "url": EMBEDDED_PYTHON_URL,
+            "sha256": EMBEDDED_PYTHON_SHA256,
+        },
         "index": PYPI_INDEX,
         "lock_sha256": sha256_file(lock),
         "wheels": inventory,
         "packages": packages,
     }
-    (BUILD_DIR / "DEPENDENCIES.json").write_text(json.dumps(manifest, indent=2) + "\n",
-                                                  encoding="utf-8")
+    (BUILD_DIR / "DEPENDENCIES.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
     shutil.rmtree(wheelhouse)
 
 
@@ -194,14 +207,16 @@ def bundle_source_code():
         shutil.copy2(ROOT / "docs" / "silero-supply.md", BUILD_DIR / "docs" / "silero-supply.md")
         shutil.copy2(ROOT / "docs" / "gui-controls.md", BUILD_DIR / "docs" / "gui-controls.md")
         (BUILD_DIR / "scripts").mkdir(exist_ok=True)
-        shutil.copy2(ROOT / "scripts" / "benchmark_silero.py", BUILD_DIR / "scripts" / "benchmark_silero.py")
+        shutil.copy2(
+            ROOT / "scripts" / "benchmark_silero.py", BUILD_DIR / "scripts" / "benchmark_silero.py"
+        )
         for f in ROOT.glob("*.toml"):
             shutil.copy(f, BUILD_DIR)
         for d in ("tests", "assets"):
             srcd = ROOT / d
             if srcd.exists():
                 shutil.copytree(srcd, BUILD_DIR / d)
-    total = sum(f.stat().st_size for f in dst.rglob("*") if f.is_file()) / (1024 ** 2)
+    total = sum(f.stat().st_size for f in dst.rglob("*") if f.is_file()) / (1024**2)
     print(f"Source bundled ({total:.1f} MB)")
 
 
@@ -209,7 +224,12 @@ def _portable_build_helpers():
     """Load stdlib-only helpers from this checkout, not a preinstalled Lindoma."""
     sys.path.insert(0, str(ROOT / "src"))
     try:
-        from lindoma.portable import LindomaPaths, LindomaSettings, ModelManager, register_core_models
+        from lindoma.portable import (
+            LindomaPaths,
+            LindomaSettings,
+            ModelManager,
+            register_core_models,
+        )
     finally:
         sys.path.pop(0)
     return LindomaPaths, LindomaSettings, ModelManager, register_core_models
@@ -243,9 +263,9 @@ def create_launcher():
         "@echo off",
         "setlocal DisableDelayedExpansion",
         "rem Lindoma Portable Launcher",
-        "set \"APP_DIR=%~dp0\"",
-        "set \"PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages\"",
-        "set \"PATH=%APP_DIR%bin;%PATH%\"",
+        'set "APP_DIR=%~dp0"',
+        'set "PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages"',
+        'set "PATH=%APP_DIR%bin;%PATH%"',
         "",
         "echo ================================",
         "echo   Lindoma Portable Launcher",
@@ -253,20 +273,20 @@ def create_launcher():
         "echo.",
         "",
         "rem Try to find Python",
-        "if exist \"%APP_DIR%python\\python.exe\" (",
-        "    set \"PYTHON=%APP_DIR%python\\python.exe\"",
-        ") else if exist \"%APP_DIR%python314\\python.exe\" (",
-        "    set \"PYTHON=%APP_DIR%python314\\python.exe\"",
+        'if exist "%APP_DIR%python\\python.exe" (',
+        '    set "PYTHON=%APP_DIR%python\\python.exe"',
+        ') else if exist "%APP_DIR%python314\\python.exe" (',
+        '    set "PYTHON=%APP_DIR%python314\\python.exe"',
         ") else (",
-        "    set \"PYTHON=python\"",
+        '    set "PYTHON=python"',
         ")",
         "",
         "rem Run the app (chat-reader GUI; --portable keeps every write inside the bundle)",
         "rem Strip the trailing backslash so the quoted --portable path cannot escape its quotes.",
-        "set \"APP_ROOT=%APP_DIR:~0,-1%\"",
-        "\"%PYTHON%\" -X utf8 -m lindoma.cli --gui --portable \"%APP_ROOT%\" %*",
+        'set "APP_ROOT=%APP_DIR:~0,-1%"',
+        '"%PYTHON%" -X utf8 -m lindoma.cli --gui --portable "%APP_ROOT%" %*',
         "",
-        "set \"RESULT=%ERRORLEVEL%\"",
+        'set "RESULT=%ERRORLEVEL%"',
         "if not defined LINDOMA_LAUNCHER_SMOKE pause",
         "exit /b %RESULT%",
     ]
@@ -288,27 +308,28 @@ def bundle_setup_twitch():
 
 def create_setup_twitch_launcher():
     """Create setup_twitch.bat in the portable root — runs the bundled
-    Device-Code-Flow setup with the embedded Python and Credential Manager."""
+    Device-Code-Flow setup with the embedded Python and Credential Manager.
+    """
     launcher = BUILD_DIR / "setup_twitch.bat"
     lines = [
         "@echo off",
         "setlocal DisableDelayedExpansion",
         "rem Lindoma Portable - Twitch setup (Device Code Flow)",
-        "set \"APP_DIR=%~dp0\"",
-        "set \"PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages\"",
+        'set "APP_DIR=%~dp0"',
+        'set "PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages"',
         "",
-        "if exist \"%APP_DIR%python\\python.exe\" (",
-        "    set \"PYTHON=%APP_DIR%python\\python.exe\"",
-        ") else if exist \"%APP_DIR%python314\\python.exe\" (",
-        "    set \"PYTHON=%APP_DIR%python314\\python.exe\"",
+        'if exist "%APP_DIR%python\\python.exe" (',
+        '    set "PYTHON=%APP_DIR%python\\python.exe"',
+        ') else if exist "%APP_DIR%python314\\python.exe" (',
+        '    set "PYTHON=%APP_DIR%python314\\python.exe"',
         ") else (",
-        "    set \"PYTHON=python\"",
+        '    set "PYTHON=python"',
         ")",
         "",
         "rem The path identifies the Credential Manager profile, not a secret file.",
-        "\"%PYTHON%\" -X utf8 \"%APP_DIR%scripts\\setup_twitch.py\" --env-file \"%APP_DIR%.env\" %*",
+        '"%PYTHON%" -X utf8 "%APP_DIR%scripts\\setup_twitch.py" --env-file "%APP_DIR%.env" %*',
         "",
-        "set \"RESULT=%ERRORLEVEL%\"",
+        'set "RESULT=%ERRORLEVEL%"',
         "if not defined LINDOMA_LAUNCHER_SMOKE pause",
         "exit /b %RESULT%",
     ]
@@ -344,11 +365,7 @@ def bundle_embedded_python():
     pth_file = pth_files[0]
     stdlib_zip = pth_file.name[: -len("._pth")] + ".zip"  # python314.zip
     pth_file.write_text(
-        f"{stdlib_zip}\n"
-        ".\n"
-        "..\\vendor\\site-packages\n"
-        "..\\src\n"
-        "import site\n",
+        f"{stdlib_zip}\n.\n..\\vendor\\site-packages\n..\\src\nimport site\n",
         encoding="utf-8",
     )
     print(f"  rewrote {pth_file.name}: site on, +src +vendor/site-packages")
@@ -399,6 +416,7 @@ def create_zip():
     # shutil.make_archive плывёт по mtime — воспроизводимость терялась.
     sys.path.insert(0, str(ROOT / "scripts"))
     import pack_portable
+
     pack_portable.write_build_info(BUILD_DIR, source_root=ROOT)
     # Restrict the input to this bundle, not other artifacts in dist/.
     fd, name = tempfile.mkstemp(prefix=".pack-", suffix=".zip", dir=zip_path.parent)
@@ -417,10 +435,10 @@ def print_summary():
     """Print build summary."""
     total = size_mb(BUILD_DIR)
     print("\n" + "=" * 60)
-    print(f"  Lindoma Portable build complete!")
+    print("  Lindoma Portable build complete!")
     print(f"  Location: {BUILD_DIR}")
     print(f"  Total size: {total:.1f} MB")
-    print(f"  Directories:")
+    print("  Directories:")
     for d in ("vendor", "bin", "models", "config", "cache", "logs"):
         sub = BUILD_DIR / d
         if sub.exists():
@@ -444,9 +462,12 @@ def supports_build_host() -> bool:
         and not sysconfig.get_config_var("Py_GIL_DISABLED")
     )
 
+
 def main():
     parser = argparse.ArgumentParser(description="Build Lindoma Portable")
-    parser.add_argument("--clean", action="store_true", help="Clean build dir first (now always done)")
+    parser.add_argument(
+        "--clean", action="store_true", help="Clean build dir first (now always done)"
+    )
     parser.add_argument("--no-exe", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--core-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--with-models", action="store_true", help=argparse.SUPPRESS)
@@ -454,16 +475,19 @@ def main():
     args = parser.parse_args()
 
     if args.with_models or args.core_only:
-        parser.error("Only the complete locked bundle is supported; unlocked models are not shipped")
+        parser.error(
+            "Only the complete locked bundle is supported; unlocked models are not shipped"
+        )
     # v0.3.1 G2: the repo-root .env holds the Twitch token - a secret. Abort the
     # build while it is present so it can never leak into the bundle, the log
     # archives or the diagnostic reports.
     env_file = ROOT / ".env"
     if env_file.exists():
-        print(f"[env] ERROR: secret file {env_file} must not be included in the release.",
-              file=sys.stderr)
-        print("      Move .env out of the checkout and rerun the build.",
-              file=sys.stderr)
+        print(
+            f"[env] ERROR: secret file {env_file} must not be included in the release.",
+            file=sys.stderr,
+        )
+        print("      Move .env out of the checkout and rerun the build.", file=sys.stderr)
         return 1
     if not supports_build_host():
         parser.error(f"Build requires standard Windows x64 CPython {EMBEDDED_PYTHON_VERSION}")

@@ -8,6 +8,7 @@ and an empty swear list is proven to block nothing. No Qt, no network, no audio.
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -76,6 +77,73 @@ def test_link_skip_is_default():
 def test_link_skip_www():
     f, _ = make_filter()
     assert f.check("u", "вот www.example.com путь").action == "skip"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "заходи discord.gg/abc",
+        "casino-win.com бонус",
+        "пиши t.me/name",
+        "сайт.рф",
+        "play.example.co.uk",
+        "(example.ru)",
+        "x.win/promo",
+        "EXAMPLE.COM:8080/a",
+        "casino.top",
+        "казино.рус",
+        "сайт.москва/акция",
+        "youtu.be/abc",
+        "evil.io/x",
+        "смотри...site.com",
+        "a.b.c.site.com",
+    ],
+)
+def test_link_without_scheme_is_a_link(text):
+    f, _ = make_filter()
+    assert f.check("u", text).reason == "ссылка"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "привет.как дела",
+        "и т.д. и т.п.",
+        "версия 3.14",
+        "gg.win",
+        "да/нет",
+        "node.js топ",
+        "24.12/25.12",
+        "ну...ru",
+        "конец.",
+        "запусти main.py",
+        "wow.community",
+        "node.js/React",
+        "main.py/main.js",
+        "config.json/yaml",
+        "cs.go/dota",
+        "etc.and/or",
+        "ASP.NET топ",
+        "socket.io лагает",
+    ],
+)
+def test_ordinary_text_is_not_a_link(text):
+    f, _ = make_filter()
+    assert f.check("u", text).action == "keep"
+
+
+def test_link_search_visits_every_label_once() -> None:
+    """Long dotted text must not take quadratic time."""
+    text = "a." * 10_000
+    started = time.process_time()
+    f, _ = make_filter()
+    assert f.check("u", text).action == "keep"
+    assert time.process_time() - started < 1  # took 12 s before
+
+
+def test_link_replace_bare_domain_keeps_surrounding_text():
+    f, _ = make_filter(link_mode=LINK_MODE_REPLACE)
+    assert f.check("u", "глянь discord.gg/abc и site.com, ок").text == "глянь ссылка и ссылка, ок"
 
 
 def test_link_replace_replaces_url_with_word():
@@ -186,7 +254,7 @@ def test_swear_multiple_words():
 
 def test_swear_word_with_regex_chars_is_literal():
     f, _ = make_filter(swear_words=["а.b"], swear_mode=SWEAR_MODE_REPLACE)
-# "a.b" must match literally, not as a regex dot.
+    # "a.b" must match literally, not as a regex dot.
     assert f.check("u", "а.b").text == "***"
     assert f.check("u", "аxb").action == "keep"
 
@@ -285,6 +353,7 @@ def test_roundtrip_settings(tmp_path):
     loaded = load_filter_settings(p)
     assert loaded == original
 
+
 class TestSynthesisTimeoutSetting:
     """D4: synthesis_timeout_s — key in settings.json, default 10 s."""
 
@@ -304,9 +373,7 @@ class TestSynthesisTimeoutSetting:
 
         p = tmp_path / "settings.json"
         p.write_text('{"synthesis_timeout_s": 3}', encoding="utf-8")
-        monkeypatch.setattr(
-            "lindoma.core.message_filters.SETTINGS_PATH", p
-        )
+        monkeypatch.setattr("lindoma.core.message_filters.SETTINGS_PATH", p)
         assert load_synthesis_timeout_s() == 3.0
 
     def test_invalid_value_falls_back_to_default(self, monkeypatch, tmp_path):
@@ -314,7 +381,5 @@ class TestSynthesisTimeoutSetting:
 
         p = tmp_path / "settings.json"
         p.write_text('{"synthesis_timeout_s": "нет"}', encoding="utf-8")
-        monkeypatch.setattr(
-            "lindoma.core.message_filters.SETTINGS_PATH", p
-        )
+        monkeypatch.setattr("lindoma.core.message_filters.SETTINGS_PATH", p)
         assert load_synthesis_timeout_s() == 10.0

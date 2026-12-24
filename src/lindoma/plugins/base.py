@@ -10,6 +10,7 @@ from typing import Any
 
 class PluginState(Enum):
     """Lifecycle state of a plugin."""
+
     DISCOVERED = auto()
     LOADED = auto()
     ENABLED = auto()
@@ -19,6 +20,7 @@ class PluginState(Enum):
 
 class PluginStatus(Enum):
     """Human-readable status."""
+
     UNKNOWN = "unknown"
     ACTIVE = "active"
     INACTIVE = "inactive"
@@ -29,6 +31,7 @@ class PluginStatus(Enum):
 @dataclass(frozen=True)
 class PluginMetadata:
     """Immutable metadata about a plugin."""
+
     id: str
     name: str
     version: str
@@ -41,6 +44,7 @@ class PluginMetadata:
 @dataclass
 class PluginConfig:
     """Mutable configuration for a plugin."""
+
     data: dict[str, Any] = field(default_factory=dict)
 
     def get(self, key: str, default: Any = None) -> Any:

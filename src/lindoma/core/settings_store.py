@@ -5,12 +5,12 @@ from __future__ import annotations
 import errno
 import json
 import os
-import tempfile
 import stat
+import tempfile
 import threading
 import time
-from contextlib import contextmanager
 from collections.abc import Callable
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -51,23 +51,30 @@ def _read_for_update(path: Path) -> dict[str, Any]:
 def _writer_lock(target: Path):
     # Stable sidecar: replacing target changes its inode, so never lock the
     # target itself or unlink the lock file. Closing fd releases the OS lock.
-    fd = os.open(target.with_name(target.name + ".lock"),
-                 os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    fd = os.open(
+        target.with_name(target.name + ".lock"),
+        os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise OSError("Unusable settings lock")
         if os.name == "nt":
             import msvcrt
+
             def acquire():
                 os.lseek(fd, 0, os.SEEK_SET)
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
+
             if info.st_uid != os.getuid() or info.st_nlink != 1:
                 raise OSError("Unusable settings lock")
+
             def acquire():
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
         deadline = time.monotonic() + 0.4
         while True:
             try:
@@ -95,8 +102,12 @@ def update_settings(path: Path | str, update: Callable[[dict[str, Any]], None]) 
         temporary: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=target.parent,
-                prefix=f".{target.name}.", suffix=".part", delete=False,
+                mode="w",
+                encoding="utf-8",
+                dir=target.parent,
+                prefix=f".{target.name}.",
+                suffix=".part",
+                delete=False,
             ) as stream:
                 temporary = Path(stream.name)
                 stream.write(encoded)

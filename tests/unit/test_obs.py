@@ -1,12 +1,14 @@
 """Tests for lindoma.obs module."""
+
 import asyncio
-import pytest
 from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
 from lindoma.obs import (
     BROWSER_SOURCE_HTML,
     OBS_DEFAULT_PORT,
 )
-
 
 # ─── Browser Source HTML ───────────────────────────────────────
 

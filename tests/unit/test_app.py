@@ -1,4 +1,5 @@
 """Desktop entrypoint owns one real visible shell and the shared voice catalog."""
+
 import pytest
 
 Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
@@ -11,9 +12,11 @@ def qapp():
 
 def test_portable_entrypoint_uses_one_window(qapp, tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QMainWindow
+
+    from lindoma.portable import DependencyChecker
     from lindoma.ui.app import LindomaApp
     from lindoma.user_paths import UserDataPaths
-    from lindoma.portable import DependencyChecker
+
     monkeypatch.setenv("LINDOMA_EDGE_CATALOG_REFRESH", "0")
     monkeypatch.setattr(DependencyChecker, "check_python_packages", lambda *a, **k: [])
     up = UserDataPaths(tmp_path, portable=True)
@@ -30,9 +33,11 @@ def test_portable_entrypoint_uses_one_window(qapp, tmp_path, monkeypatch):
 
 def test_missing_dependency_is_not_an_empty_window(qapp, tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from lindoma.ui.app import LindomaApp, GuiStartupError
-    from lindoma.user_paths import UserDataPaths
+
     from lindoma.portable import DependencyChecker
+    from lindoma.ui.app import GuiStartupError, LindomaApp
+    from lindoma.user_paths import UserDataPaths
+
     missing = SimpleNamespace(name="fastapi", status=SimpleNamespace(value="missing"))
     monkeypatch.setattr(DependencyChecker, "check_python_packages", lambda *a, **k: [missing])
     with pytest.raises(GuiStartupError, match="fastapi"):
@@ -41,4 +46,5 @@ def test_missing_dependency_is_not_an_empty_window(qapp, tmp_path, monkeypatch):
 
 def test_no_alternate_model_download_from_shell():
     from lindoma.ui import app
+
     assert not hasattr(app, "DownloadWorker") and not hasattr(app, "ModelManagerDialog")

@@ -47,10 +47,7 @@ class TestEnvLoader:
     def test_loads_file_without_overriding_env(self, tmp_path, monkeypatch):
         env_file = tmp_path / ".env"
         env_file.write_text(
-            "# comment line\n"
-            "LINDOMA_TEST_A=1\n"
-            'LINDOMA_TEST_B="quoted value"\n'
-            "\n",
+            '# comment line\nLINDOMA_TEST_A=1\nLINDOMA_TEST_B="quoted value"\n\n',
             encoding="utf-8",
         )
         monkeypatch.setenv("LINDOMA_TEST_B", "from-env")
@@ -76,17 +73,25 @@ class TestTwitchCredentials:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         import lindoma.core.env as ce
-        from lindoma.core.env import ResolveResult
         import lindoma.core.twitch_auth as ta
-        monkeypatch.setattr(ta, "get_valid_token",
-                            lambda env_path=None, **kw: ta.AuthResult(False, status="missing"))
+        from lindoma.core.env import ResolveResult
+
+        monkeypatch.setattr(
+            ta,
+            "get_valid_token",
+            lambda env_path=None, **kw: ta.AuthResult(False, status="missing"),
+        )
         with pytest.raises(RuntimeError, match="LINDOMA_TWITCH_CLIENT_ID"):
             TwitchListener()._resolve_credentials()
 
     def test_oauth_prefix_is_stripped(self, monkeypatch):
         import lindoma.core.twitch_auth as ta
-        monkeypatch.setattr(ta, "get_valid_token",
-                            lambda env_path=None, **kw: ta.AuthResult(True, "oauth:abc123", "cid123"))
+
+        monkeypatch.setattr(
+            ta,
+            "get_valid_token",
+            lambda env_path=None, **kw: ta.AuthResult(True, "oauth:abc123", "cid123"),
+        )
         client_id, access = TwitchListener()._resolve_credentials()
         assert client_id == "cid123"
         assert access == "abc123"
@@ -113,8 +118,12 @@ class TestSliceScript:
         monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         monkeypatch.setattr(sys, "argv", ["test_twitch_slice.py", "--channel", "test"])
         import lindoma.core.twitch_auth as ta
-        monkeypatch.setattr(ta, "get_valid_token",
-                            lambda env_path=None, **kw: ta.AuthResult(False, status="missing"))
+
+        monkeypatch.setattr(
+            ta,
+            "get_valid_token",
+            lambda env_path=None, **kw: ta.AuthResult(False, status="missing"),
+        )
         assert mod.main() == 1
 
     def test_empty_channel_exit_1(self, monkeypatch):

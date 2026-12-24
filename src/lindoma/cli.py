@@ -13,23 +13,30 @@ from lindoma.user_paths import apply_user_paths
 
 def main(argv: list[str] | None = None, *, default_gui: bool = True):
     parser = argparse.ArgumentParser(description="Lindoma — Text-to-Speech queue")
-    parser.add_argument("--portable", type=str, nargs="?", const="auto",
-                        help="Run in portable mode. Optional path to app root.")
-    parser.add_argument("--check-deps", action="store_true",
-                        help="Check dependencies and exit.")
-    parser.add_argument("--host", default="127.0.0.1",
-                        choices=("127.0.0.1", "::1"), help="Loopback bind for --headless")
-    parser.add_argument("--port", type=int, default=8080,
-                        help="API server port (default: 8080)")
+    parser.add_argument(
+        "--portable",
+        type=str,
+        nargs="?",
+        const="auto",
+        help="Run in portable mode. Optional path to app root.",
+    )
+    parser.add_argument("--check-deps", action="store_true", help="Check dependencies and exit.")
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        choices=("127.0.0.1", "::1"),
+        help="Loopback bind for --headless",
+    )
+    parser.add_argument("--port", type=int, default=8080, help="API server port (default: 8080)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--gui", action="store_true", help="Launch the desktop GUI")
     mode.add_argument("--headless", action="store_true", help="Launch the experimental local API")
-    parser.add_argument("--version", action="store_true",
-                        help="Show version")
+    parser.add_argument("--version", action="store_true", help="Show version")
     args = parser.parse_args() if argv is None else parser.parse_args(argv)
 
     if args.version:
         from lindoma import __version__
+
         print(f"Lindoma {__version__}")
         return 0
 
@@ -79,16 +86,17 @@ def launch_gui(paths, user_paths=None):
         from lindoma.ui.app import GuiStartupError, LindomaApp
     except ImportError as exc:
         missing = getattr(exc, "name", None) or "GUI"
-        print(f"Error: GUI component unavailable ({missing}). Run --check-deps.",
-              file=sys.stderr)
+        print(f"Error: GUI component unavailable ({missing}). Run --check-deps.", file=sys.stderr)
         return 1
 
-    from PyQt6.QtWidgets import QApplication
     import sys as _sys
+
+    from PyQt6.QtWidgets import QApplication
 
     if _sys.platform == "win32":
         try:
             import ctypes
+
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Swellzyo.Lindoma")
         except (AttributeError, OSError):
             pass
@@ -98,12 +106,14 @@ def launch_gui(paths, user_paths=None):
         window = LindomaApp(paths=paths, user_paths=user_paths)
     except GuiStartupError as exc:
         from PyQt6.QtWidgets import QMessageBox
+
         QMessageBox.critical(None, "Lindoma", str(exc))
         return 1
     window.show()
     if os.environ.get("LINDOMA_GUI_SMOKE"):
         # Gate smoke-hook: marker + auto-exit, no-op by default.
         from PyQt6.QtCore import QTimer
+
         print(f"GUI_READY window={type(window).__name__} visible={window.isVisible()}", flush=True)
         QTimer.singleShot(1500, app.quit)
     _sys.exit(app.exec())
@@ -113,6 +123,7 @@ def launch_server(paths, host, port, user_paths=None):
     """Launch the HTTP API server."""
     from lindoma.core.server import require_loopback_bind
     from lindoma.portable import PortableAPIServer
+
     require_loopback_bind(host)
     server = PortableAPIServer(paths, user_paths=user_paths)
     server.start(host, port)

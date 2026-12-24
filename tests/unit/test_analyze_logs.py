@@ -198,14 +198,40 @@ def test_drops_and_accounting_in_report(tmp_path: Path):
     write_log(
         tmp_path,
         [
-            _event(event="chat_message_received", platform="twitch", channel="c", user="a",
-                   text_hash="1" * 12, text_length=3, queue_size=1),
-            _event(event="chat_message_received", platform="twitch", channel="c", user="b",
-                   text_hash="2" * 12, text_length=4, queue_size=2),
-            _event(event="message_dropped", reason="queue_full", user="b",
-                   text_hash="2" * 12, text_length=4, queue_size=1),
-            _event(event="message_dropped", reason="filter", user="c",
-                   text_hash="3" * 12, text_length=2, queue_size=1),
+            _event(
+                event="chat_message_received",
+                platform="twitch",
+                channel="c",
+                user="a",
+                text_hash="1" * 12,
+                text_length=3,
+                queue_size=1,
+            ),
+            _event(
+                event="chat_message_received",
+                platform="twitch",
+                channel="c",
+                user="b",
+                text_hash="2" * 12,
+                text_length=4,
+                queue_size=2,
+            ),
+            _event(
+                event="message_dropped",
+                reason="queue_full",
+                user="b",
+                text_hash="2" * 12,
+                text_length=4,
+                queue_size=1,
+            ),
+            _event(
+                event="message_dropped",
+                reason="filter",
+                user="c",
+                text_hash="3" * 12,
+                text_length=2,
+                queue_size=1,
+            ),
             _event(event="synthesis_completed", duration_ms=10, engine="edge", voice="v"),
         ],
     )
@@ -225,22 +251,53 @@ def test_accounting_ignores_filter_drops(tmp_path: Path):
     events: list[dict] = []
     for i in range(10):
         events.append(
-            _event(ts="2026-12-12T10:00:00.000Z", event="chat_message_received",
-                   platform="twitch", channel="c", user=f"u{i}",
-                   text_hash="0" * 12, text_length=5, queue_size=i)
+            _event(
+                ts="2026-12-12T10:00:00.000Z",
+                event="chat_message_received",
+                platform="twitch",
+                channel="c",
+                user=f"u{i}",
+                text_hash="0" * 12,
+                text_length=5,
+                queue_size=i,
+            )
         )
     for _ in range(3):
-        events.append(_event(event="message_dropped", reason="filter",
-                             user="x", text_hash="f" * 12, text_length=5))
+        events.append(
+            _event(
+                event="message_dropped",
+                reason="filter",
+                user="x",
+                text_hash="f" * 12,
+                text_length=5,
+            )
+        )
     for _ in range(2):
-        events.append(_event(event="message_dropped", reason="queue_full",
-                             user="y", text_hash="q" * 12, text_length=5))
+        events.append(
+            _event(
+                event="message_dropped",
+                reason="queue_full",
+                user="y",
+                text_hash="q" * 12,
+                text_length=5,
+            )
+        )
     for _ in range(1):
-        events.append(_event(event="message_dropped", reason="stale",
-                             user="z", text_hash="s" * 12, text_length=5))
+        events.append(
+            _event(
+                event="message_dropped", reason="stale", user="z", text_hash="s" * 12, text_length=5
+            )
+        )
     for _ in range(5):
-        events.append(_event(event="synthesis_completed", engine="edge",
-                             voice_id="v", duration_ms=100, audio_bytes=10))
+        events.append(
+            _event(
+                event="synthesis_completed",
+                engine="edge",
+                voice_id="v",
+                duration_ms=100,
+                audio_bytes=10,
+            )
+        )
     report = analyze_logs.summarize(events, 0)
     assert report["messages"] == 10
     # in-flight = received - queue drops (queue_full + stale) - synthesized
@@ -253,17 +310,31 @@ def test_fallbacks_metric_counts_successful_fallbacks(tmp_path: Path):
     # A successful fallback emits synthesis_completed{fallback:true} and NO
     # synthesis_failed — it must still count towards `fallbacks`.
     events = [
-        _event(event="synthesis_completed", engine="piper", voice_id="v",
-               duration_ms=100, audio_bytes=10, fallback=True),
-        _event(event="synthesis_completed", engine="edge", voice_id="v",
-               duration_ms=100, audio_bytes=10),
+        _event(
+            event="synthesis_completed",
+            engine="piper",
+            voice_id="v",
+            duration_ms=100,
+            audio_bytes=10,
+            fallback=True,
+        ),
+        _event(
+            event="synthesis_completed",
+            engine="edge",
+            voice_id="v",
+            duration_ms=100,
+            audio_bytes=10,
+        ),
     ]
     report = analyze_logs.summarize(events, 0)
     assert report["fallbacks"] == 1  # successful fallback, no synthesis_failed
 
     # A final synthesis failure adds one more.
-    events.append(_event(event="synthesis_failed", error_type="OSError",
-                         engine="edge", detail="OSError: down"))
+    events.append(
+        _event(
+            event="synthesis_failed", error_type="OSError", engine="edge", detail="OSError: down"
+        )
+    )
     report = analyze_logs.summarize(events, 0)
     assert report["fallbacks"] == 2
 
@@ -271,14 +342,33 @@ def test_fallbacks_metric_counts_successful_fallbacks(tmp_path: Path):
 def test_message_age_joined_by_message_id(tmp_path: Path):
     base = "2026-12-12T10:00:00.000Z"
     events = [
-        _event(ts=base, event="chat_message_received", platform="twitch",
-               channel="c", user="u", text_hash="a" * 12, text_length=5,
-               queue_size=1, message_id="s:1"),
-        _event(ts="2026-12-12T10:00:02.000Z", event="synthesis_started",
-               engine="edge", voice_id="v", message_id="s:1"),
-        _event(ts="2026-12-12T10:00:02.500Z", event="synthesis_completed",
-               engine="edge", voice_id="v", duration_ms=100, audio_bytes=10,
-               message_id="s:1"),
+        _event(
+            ts=base,
+            event="chat_message_received",
+            platform="twitch",
+            channel="c",
+            user="u",
+            text_hash="a" * 12,
+            text_length=5,
+            queue_size=1,
+            message_id="s:1",
+        ),
+        _event(
+            ts="2026-12-12T10:00:02.000Z",
+            event="synthesis_started",
+            engine="edge",
+            voice_id="v",
+            message_id="s:1",
+        ),
+        _event(
+            ts="2026-12-12T10:00:02.500Z",
+            event="synthesis_completed",
+            engine="edge",
+            voice_id="v",
+            duration_ms=100,
+            audio_bytes=10,
+            message_id="s:1",
+        ),
     ]
     report = analyze_logs.summarize(events, 0)
     # age_at_dequeue = started - received = 2.0s; total = completed - received = 2.5s

@@ -16,7 +16,11 @@ from pathlib import Path
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
-    Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
+    Voice,
+    VoiceGender,
+    VoicePreview,
+    VoiceQuality,
+    VoiceSource,
 )
 
 # Real Piper voices (rhasspy/piper-voices on HuggingFace, medium/high quality).
@@ -26,37 +30,183 @@ from lindoma.voices.model import (
 # Format: (voice_id, name, language, language_name, quality, gender, accent, download_size_mb)
 PIPER_VOICES = [
     # Russian
-    ("ru_RU-irina-medium", "Irina (female)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
-    ("ru_RU-denis-medium", "Denis (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.2),
-    ("ru_RU-dmitri-medium", "Dmitri (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.2),
-
+    (
+        "ru_RU-irina-medium",
+        "Irina (female)",
+        "ru",
+        "Русский",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.2,
+    ),
+    (
+        "ru_RU-denis-medium",
+        "Denis (male)",
+        "ru",
+        "Русский",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        None,
+        63.2,
+    ),
+    (
+        "ru_RU-dmitri-medium",
+        "Dmitri (male)",
+        "ru",
+        "Русский",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        None,
+        63.2,
+    ),
     # English
-    ("en_US-lessac-medium", "Lessac (male)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.MALE, "us", 63.2),
-    ("en_US-kathleen-medium", "Kathleen (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "us", 63.2),
-    ("en_GB-alba-medium", "Alba (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "gb", 63.2),
-
+    (
+        "en_US-lessac-medium",
+        "Lessac (male)",
+        "en",
+        "English",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        "us",
+        63.2,
+    ),
+    (
+        "en_US-kathleen-medium",
+        "Kathleen (female)",
+        "en",
+        "English",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        "us",
+        63.2,
+    ),
+    (
+        "en_GB-alba-medium",
+        "Alba (female)",
+        "en",
+        "English",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        "gb",
+        63.2,
+    ),
     # German
-    ("de_DE-thorsten-high", "Thorsten (male)", "de", "Deutsch", VoiceQuality.HIGH, VoiceGender.MALE, None, 113.9),
-    ("de_DE-kerstin-medium", "Kerstin (female)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
-    ("de_DE-thorsten_emotional-medium", "Thorsten emotional (male)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 76.7),
-
+    (
+        "de_DE-thorsten-high",
+        "Thorsten (male)",
+        "de",
+        "Deutsch",
+        VoiceQuality.HIGH,
+        VoiceGender.MALE,
+        None,
+        113.9,
+    ),
+    (
+        "de_DE-kerstin-medium",
+        "Kerstin (female)",
+        "de",
+        "Deutsch",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.2,
+    ),
+    (
+        "de_DE-thorsten_emotional-medium",
+        "Thorsten emotional (male)",
+        "de",
+        "Deutsch",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        None,
+        76.7,
+    ),
     # French
-    ("fr_FR-siwis-medium", "Siwis (female)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
-    ("fr_FR-tom-medium", "Tom (male)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.5),
-
+    (
+        "fr_FR-siwis-medium",
+        "Siwis (female)",
+        "fr",
+        "Français",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.2,
+    ),
+    (
+        "fr_FR-tom-medium",
+        "Tom (male)",
+        "fr",
+        "Français",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        None,
+        63.5,
+    ),
     # Spanish
-    ("es_MX-claude-high", "Claude (male)", "es", "Español", VoiceQuality.HIGH, VoiceGender.MALE, "mx", 63.1),
-
+    (
+        "es_MX-claude-high",
+        "Claude (male)",
+        "es",
+        "Español",
+        VoiceQuality.HIGH,
+        VoiceGender.MALE,
+        "mx",
+        63.1,
+    ),
     # Italian
-    ("it_IT-serena-medium", "Serena (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.5),
-    ("it_IT-paola-medium", "Paola (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
-
+    (
+        "it_IT-serena-medium",
+        "Serena (female)",
+        "it",
+        "Italiano",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.5,
+    ),
+    (
+        "it_IT-paola-medium",
+        "Paola (female)",
+        "it",
+        "Italiano",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.2,
+    ),
     # Dutch
-    ("nl_BE-nathalie-medium", "Nathalie (female)", "nl", "Nederlands", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
-
+    (
+        "nl_BE-nathalie-medium",
+        "Nathalie (female)",
+        "nl",
+        "Nederlands",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.2,
+    ),
     # Portuguese (Brazil)
-    ("pt_BR-cadu-medium", "Cadu (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
-    ("pt_BR-faber-medium", "Faber (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
+    (
+        "pt_BR-cadu-medium",
+        "Cadu (male)",
+        "pt",
+        "Português",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        "br",
+        63.2,
+    ),
+    (
+        "pt_BR-faber-medium",
+        "Faber (male)",
+        "pt",
+        "Português",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        "br",
+        63.2,
+    ),
 ]
 
 
@@ -95,6 +245,7 @@ class PiperEngine(BaseEngine):
     def _default_cache(self) -> Path:
         """Default Piper cache dir (via the active user-data paths object)."""
         from lindoma.user_paths import current
+
         cache = current().piper_cache_dir
         cache.mkdir(parents=True, exist_ok=True)
         return cache
@@ -102,22 +253,24 @@ class PiperEngine(BaseEngine):
     def list_voices(self) -> list[Voice]:
         """List all known Piper voices."""
         voices = []
-        for (vid, name, lang, lang_name, quality, gender, accent, size) in PIPER_VOICES:
+        for vid, name, lang, lang_name, quality, gender, accent, size in PIPER_VOICES:
             # Check if model is downloaded
             is_local = self._is_model_downloaded(vid)
-            voices.append(Voice(
-                id=vid,
-                name=name,
-                source=VoiceSource.PIPER,
-                language=lang,
-                language_name=lang_name,
-                quality=quality,
-                gender=gender,
-                accent=accent,
-                is_local=is_local,
-                download_size_mb=size if not is_local else 0,
-                tags=[quality.value, gender.value],
-            ))
+            voices.append(
+                Voice(
+                    id=vid,
+                    name=name,
+                    source=VoiceSource.PIPER,
+                    language=lang,
+                    language_name=lang_name,
+                    quality=quality,
+                    gender=gender,
+                    accent=accent,
+                    is_local=is_local,
+                    download_size_mb=size if not is_local else 0,
+                    tags=[quality.value, gender.value],
+                )
+            )
         return voices
 
     # ------------------------------------------------------------------
@@ -154,7 +307,9 @@ class PiperEngine(BaseEngine):
         if vd.is_voice_installed(voice_id, self._cache_dir):
             return model_path
 
-        if voice_id not in vd.PINNED_VOICES and (model_path.exists() or self._config_path(voice_id).exists()):
+        if voice_id not in vd.PINNED_VOICES and (
+            model_path.exists() or self._config_path(voice_id).exists()
+        ):
             raise PiperModelNotReady("Incomplete custom Piper pair; restore both files manually")
 
         self._cache_dir.mkdir(parents=True, exist_ok=True)
@@ -208,9 +363,7 @@ class PiperEngine(BaseEngine):
         voice = self._load_voice(voice_id)
         # Piper's length_scale is the inverse of speech speed:
         # speed=2.0 -> length_scale=0.5 (twice as fast).
-        syn_config = (
-            SynthesisConfig(length_scale=1.0 / speed) if speed != 1.0 else None
-        )
+        syn_config = SynthesisConfig(length_scale=1.0 / speed) if speed != 1.0 else None
 
         pcm = bytearray()
         sample_rate = sample_width = channels = None
