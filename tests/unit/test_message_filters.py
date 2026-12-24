@@ -8,6 +8,7 @@ and an empty swear list is proven to block nothing. No Qt, no network, no audio.
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -89,6 +90,13 @@ def test_link_skip_www():
         "(example.ru)",
         "x.win/promo",
         "EXAMPLE.COM:8080/a",
+        "casino.top",
+        "казино.рус",
+        "сайт.москва/акция",
+        "youtu.be/abc",
+        "evil.io/x",
+        "смотри...site.com",
+        "a.b.c.site.com",
     ],
 )
 def test_link_without_scheme_is_a_link(text):
@@ -110,11 +118,27 @@ def test_link_without_scheme_is_a_link(text):
         "конец.",
         "запусти main.py",
         "wow.community",
+        "node.js/React",
+        "main.py/main.js",
+        "config.json/yaml",
+        "cs.go/dota",
+        "etc.and/or",
+        "ASP.NET топ",
+        "socket.io лагает",
     ],
 )
 def test_ordinary_text_is_not_a_link(text):
     f, _ = make_filter()
     assert f.check("u", text).action == "keep"
+
+
+def test_link_search_visits_every_label_once() -> None:
+    """Long dotted text must not take quadratic time."""
+    text = "a." * 10_000
+    started = time.process_time()
+    f, _ = make_filter()
+    assert f.check("u", text).action == "keep"
+    assert time.process_time() - started < 1  # took 12 s before
 
 
 def test_link_replace_bare_domain_keeps_surrounding_text():

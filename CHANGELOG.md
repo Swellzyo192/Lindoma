@@ -12,7 +12,7 @@ All notable changes to this project are documented here. The format follows
   (`session` in `settings.json`). A saved voice that is not available yet is
   kept and selected as soon as it appears.
 - The link filter also catches links without `http://` or `www.`
-  (`discord.gg/abc`, `example.com`).
+  (`discord.gg/abc`, `example.com`), but not `node.js/React` or `main.py/main.js`.
 - Speech no longer crackles when synthesis keeps the CPU busy: the playback
   buffer grew from about 35 to 200 ms.
 - The queue panel updates only the messages that changed, so a long queue no
