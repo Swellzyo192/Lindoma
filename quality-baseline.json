@@ -5532,14 +5532,11 @@
 "ANN001:c6ff7db7285f": 2,
 "ANN001:d0f3b8c787fd": 2,
 "ANN001:ed152f1fe5e5": 1,
-"ANN201:5924dfc9a25f": 1,
 "ANN201:7b082d249f6d": 1,
 "ANN201:c6ff7db7285f": 1,
 "ANN201:d0f3b8c787fd": 1,
 "ANN201:ed152f1fe5e5": 1,
 "ANN202:98b45ad38ddd": 1,
-"F841:59c9b684e998": 1,
-"PLW1510:59c9b684e998": 1,
 "reportMissingParameterType:7b082d249f6d": 1,
 "reportMissingParameterType:c6ff7db7285f": 2,
 "reportMissingParameterType:d0f3b8c787fd": 2,
@@ -5562,8 +5559,7 @@
 "reportUnknownVariableType:0423898b993a": 2,
 "reportUnknownVariableType:15d60ee8393f": 2,
 "reportUnknownVariableType:bcacde0cd247": 2,
-"reportUnknownVariableType:ccc670fdbb0f": 3,
-"reportUnusedVariable:59c9b684e998": 1
+"reportUnknownVariableType:ccc670fdbb0f": 3
 },
 "tests/test_slice1b_import_hygiene.py": {
 "ANN001:0d8b367eda04": 2,
@@ -5971,11 +5967,8 @@
 "tests/test_step0a_regressions.py": {
 "ANN201:03763c016507": 1,
 "ANN201:457736e0126b": 1,
-"ANN201:59a2ac3efee3": 1,
 "ANN201:c586f20243c0": 1,
 "ANN201:cc78f6e9923c": 1,
-"D205:36d181303980": 1,
-"PLW1510:59c9b684e998": 1,
 "suppression:9d5201b0b54d": 1
 },
 "tests/test_step1_dependencies.py": {

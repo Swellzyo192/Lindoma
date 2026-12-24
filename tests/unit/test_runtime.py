@@ -1029,6 +1029,7 @@ class TestQueuePauseResumeSkip:
         assert wait_for(lambda: len(controller.pending_messages) == 2)
         time.sleep(0.3)
         assert player.played == [], "пауза должна была удержать первое сообщение"
+        player.release()
         controller.resume()
         assert wait_for(lambda: len(player.played) >= 2, timeout=8.0)
         controller.stop()
@@ -1136,6 +1137,7 @@ class TestQueuePauseResumeSkip:
         ]
         snap.clear()  # the snapshot is a copy; the controller must not change
         assert len(controller.pending_messages) == 2
+        player.release()
         controller.resume()
         assert wait_for(lambda: len(player.played) >= 2, timeout=8.0)
         controller.stop()
