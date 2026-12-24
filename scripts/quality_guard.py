@@ -68,12 +68,14 @@ def grown_debt(base: str, head: str) -> list[str]:
 
 def violations(base: str, head: str) -> list[str]:
     """Describe everything that needs human approval."""
-    names = git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}").split("\0")
+    # Compare with the fork point: later changes of the target branch are not the author's.
+    base = git("merge-base", base, head).strip()
+    names = git("diff", "--name-only", "--no-renames", "-z", base, head).split("\0")
     found = [f"protected file changed: {name}" for name in names if name.startswith(PROTECTED)]
     found += [
         f"settings override changed: {name}"
         for name in names
-        if name.rsplit("/", 1)[-1] in OVERRIDES
+        if name.rsplit("/", 1)[-1] in OVERRIDES or name.endswith("/pyproject.toml")
     ]
     if tool_settings(base) != tool_settings(head):
         found.append("tool settings changed: pyproject.toml")
