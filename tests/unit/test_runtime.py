@@ -1239,6 +1239,25 @@ class TestStaleSkipPolicy:
         finally:
             controller.stop()
 
+    def test_pause_does_not_expire_held_messages(self):
+        controller, played, _ = make_controller(
+            filter_settings=FilterSettings(cooldown_seconds=0.0, max_message_age_s=0.4)
+        )
+        controller.start("chan", DEFAULT_VOICE)
+        try:
+            listener = wait_listener(controller)
+            controller.pause()
+            controller.pause()  # a repeated pause must not restart the clock
+            for i in range(3):
+                listener.push(f"u{i}", "сообщение на паузе")
+            assert wait_for(lambda: len(controller.pending_messages) == 3)
+            time.sleep(0.6)
+            controller.resume()
+            assert wait_for(lambda: len(played) == 3)
+            assert "stale" not in controller._dropped_by_reason
+        finally:
+            controller.stop()
+
     def test_fresh_message_still_synthesized(self):
         controller, played, _ = make_controller(
             filter_settings=FilterSettings(cooldown_seconds=0.0, max_message_age_s=20.0)

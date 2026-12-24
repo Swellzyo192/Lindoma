@@ -5,6 +5,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QLabel, QHBoxLayout, QMainWindow, QPushButton, QScrollArea, QSplitter, QStatusBar, QVBoxLayout, QWidget
 
+from lindoma.core.session_settings import load_session, save_session
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.queue_panel import QueuePanel
 from lindoma.ui.safe_text import plain, tooltip
@@ -124,7 +125,9 @@ class MainWindow(QMainWindow):
         if hasattr(self.queue_panel, "set_controls_enabled"):
             self.queue_panel.set_controls_enabled(False)
             # Same initial master gain as SimpleMode and the preview channel.
-            self.queue_panel.reflect_master_volume(80)
+            master = load_session().master_volume
+            self.queue_panel.reflect_master_volume(master)
+            preview_controller().set_gain(master / 100.0)
             self.queue_panel.volume_slider.valueChanged.connect(
                 lambda value: preview_controller().set_gain(value / 100.0)
             )
@@ -285,6 +288,11 @@ class MainWindow(QMainWindow):
         if self._appearance_window is not None:
             self._appearance_window.close()
         self.voice_picker.close()
+        if hasattr(self.queue_panel, "volume_slider"):
+            try:
+                save_session(master_volume=self.queue_panel.volume_slider.value())
+            except OSError:
+                pass  # An unwritable profile must not keep the window open.
         if self._waiting_for_children:
             self._close_timer.stop()
             self._waiting_for_children = False

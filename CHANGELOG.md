@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- Pause no longer discards the messages it holds: paused time does not count
+  towards `max_message_age_s`.
+- Channel, platform, voice and master volume are restored on the next launch
+  (`session` in `settings.json`).
+- The link filter also catches links without `http://` or `www.`
+  (`discord.gg/abc`, `example.com`).
+- The voice library shrinks back in a narrow window instead of scrolling
+  sideways.
+- Tests: fixed outdated expectations and a module leak that broke later tests.
+
 ## [0.5.0] - 2026-12-21
 
 - Twitch refresh token: auto-renewal with rotation (the NEW refresh token is

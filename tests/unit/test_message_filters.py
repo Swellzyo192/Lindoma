@@ -78,6 +78,29 @@ def test_link_skip_www():
     assert f.check("u", "вот www.example.com путь").action == "skip"
 
 
+@pytest.mark.parametrize("text", [
+    "заходи discord.gg/abc", "casino-win.com бонус", "пиши t.me/name", "сайт.рф",
+    "play.example.co.uk", "(example.ru)", "x.win/promo", "EXAMPLE.COM:8080/a",
+])
+def test_link_without_scheme_is_a_link(text):
+    f, _ = make_filter()
+    assert f.check("u", text).reason == "ссылка"
+
+
+@pytest.mark.parametrize("text", [
+    "привет.как дела", "и т.д. и т.п.", "версия 3.14", "gg.win", "да/нет", "node.js топ",
+    "24.12/25.12", "ну...ru", "конец.", "запусти main.py", "wow.community",
+])
+def test_ordinary_text_is_not_a_link(text):
+    f, _ = make_filter()
+    assert f.check("u", text).action == "keep"
+
+
+def test_link_replace_bare_domain_keeps_surrounding_text():
+    f, _ = make_filter(link_mode=LINK_MODE_REPLACE)
+    assert f.check("u", "глянь discord.gg/abc и site.com, ок").text == "глянь ссылка и ссылка, ок"
+
+
 def test_link_replace_replaces_url_with_word():
     f, _ = make_filter(link_mode=LINK_MODE_REPLACE)
     d = f.check("u", "смотри https://example.com ок")

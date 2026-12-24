@@ -493,6 +493,10 @@ class SimpleModeController:
         # Queue control (slice 1): pause holds the worker BETWEEN messages,
         # skip drops the next queued message without interrupting playback.
         self._paused = threading.Event()
+        # Time spent paused does not count towards a message's age.
+        self._pause_lock = threading.Lock()
+        self._pause_started: float | None = None
+        self._paused_total = 0.0
         self._skip_lock = threading.Lock()
         self._skip_count = 0
         self._pending: dict[str, PendingMessage] = {}
@@ -646,13 +650,26 @@ class SimpleModeController:
         The message currently being synthesized or played finishes first;
         everything behind it waits until :meth:`resume` is called.
         """
-        self._paused.set()
+        with self._pause_lock:
+            if self._pause_started is None:
+                self._pause_started = time.perf_counter()
+            self._paused.set()
         self._emit("Пауза: следующее сообщение не будет запущено", "paused")
 
     def resume(self) -> None:
         """Release the worker held by :meth:`pause`."""
-        self._paused.clear()
+        with self._pause_lock:
+            if self._pause_started is not None:
+                self._paused_total += time.perf_counter() - self._pause_started
+                self._pause_started = None
+            self._paused.clear()
         self._emit("Возобновлено", "playing" if self.active_message_id else "idle")
+
+    def _active_time(self) -> float:
+        """Monotonic clock that stands still while the queue is paused."""
+        with self._pause_lock:
+            now = time.perf_counter() if self._pause_started is None else self._pause_started
+            return now - self._paused_total
 
     def skip(self) -> None:
         """Drop the next queued message; current playback is not interrupted.
@@ -710,7 +727,10 @@ class SimpleModeController:
         self._consecutive_failures = 0
         self._played = 0
         self._dropped = 0
-        self._paused.clear()
+        with self._pause_lock:
+            self._pause_started = None
+            self._paused_total = 0.0
+            self._paused.clear()
         with self._skip_lock:
             self._skip_count = 0
         with self._pending_lock:
@@ -1087,7 +1107,7 @@ class SimpleModeController:
                 return
             self._msg_seq += 1
             msg_id = f"{self._session_id}:{self._msg_seq}"
-            received_at = time.perf_counter()
+            received_at = self._active_time()
             if queue.full():
                 try:
                     dropped = queue.get_nowait()  # drop oldest
@@ -1191,8 +1211,8 @@ class SimpleModeController:
                 break
             if not self._has_pending(msg_id):
                 continue
-            # Include time spent prefetched behind Pause in the freshness budget.
-            age_s = time.perf_counter() - received_at
+            # A deliberate pause must not expire the messages it is holding.
+            age_s = self._active_time() - received_at
             max_age = self._filter.settings.max_message_age_s
             if age_s > max_age:
                 self._note_drop(

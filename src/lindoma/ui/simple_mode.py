@@ -51,6 +51,7 @@ from lindoma.core.runtime import (
     SimpleModeController,
     VoiceOption,
 )
+from lindoma.core.session_settings import load_session, save_session
 from lindoma.hardware import scanner
 from lindoma.ui.safe_text import plain, tooltip
 
@@ -206,6 +207,7 @@ class SimpleModeWindow(QMainWindow):
         if isinstance(controller, SimpleModeController):
             controller.strict_device = True
         self._setup_ui()
+        self._restore_session()
         self._on_volume_changed(self._volume_slider.value())
 
     @property
@@ -423,6 +425,30 @@ class SimpleModeWindow(QMainWindow):
         self._update_tuning_captions()
         self._refresh_twitch_status()
         self._refresh_recommendation()
+
+    def _restore_session(self) -> None:
+        """Bring back the previous channel, platform, voice and master volume."""
+        saved = load_session()
+        self._channel_edit.setText(saved.channel)
+        self._video_id_edit.setText(saved.video_id)
+        self._platform_combo.setCurrentIndex(self._platform_combo.findData(saved.platform))
+        self._volume_slider.setValue(saved.master_volume)
+        for row in range(self._voice_list.count()):
+            if self._voice_list.item(row).data(Qt.ItemDataRole.UserRole) == saved.voice_id:
+                self._voice_list.setCurrentRow(row)
+                break
+
+    def _save_session(self) -> None:
+        changes = {
+            "platform": self._platform_combo.currentData(),
+            "channel": self._channel_edit.text().strip(),
+            "video_id": self._video_id_edit.text().strip(),
+            "master_volume": self._volume_slider.value(),
+        }
+        # Without a selection keep the saved voice: its model may only be missing.
+        if self._voice_list.currentItem() is not None:
+            changes["voice_id"] = self._selected_voice_id()
+        save_session(**changes)
 
     def _select_default_voice(self) -> None:
         for row in range(self._voice_list.count()):
@@ -869,8 +895,9 @@ class SimpleModeWindow(QMainWindow):
             try:
                 if self._device_combo.currentIndex() != self._temporary_device_row:
                     audio_devices.save_output_device(device or "")
+                self._save_session()
             except OSError:
-                self._on_status("Озвучка запущена; выбор устройства не удалось сохранить.", "info")
+                self._on_status("Озвучка запущена; настройки не удалось сохранить.", "info")
         else:
             self._stop_without_blocking_ui()
 
@@ -915,4 +942,8 @@ class SimpleModeWindow(QMainWindow):
             if self._running:
                 event.ignore()
                 return
+        try:
+            self._save_session()
+        except OSError:
+            pass  # An unwritable profile must not keep the window open.
         super().closeEvent(event)

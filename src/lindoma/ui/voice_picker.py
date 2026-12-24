@@ -349,8 +349,17 @@ class VoicePicker(QWidget):
                           preview_layout, (self.preview_btn, self._stop_preview, speed_label,
                                            self.preview_speed, self._favorite))
         self._wide_controls = False
+        self._compact_min_width = super().minimumSizeHint().width()
         # Initial population so the list is not empty on start
         self._filter_voices()
+
+    def minimumSizeHint(self):  # noqa: N802 - Qt naming
+        # The wide row needs more room than the point where it collapses. If it
+        # reported its own minimum, a parent could never shrink the picker back.
+        hint = super().minimumSizeHint()
+        if getattr(self, "_wide_controls", False):
+            hint.setWidth(min(hint.width(), self._compact_min_width))
+        return hint
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

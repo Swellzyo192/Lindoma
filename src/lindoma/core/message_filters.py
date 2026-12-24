@@ -44,8 +44,21 @@ SWEAR_MODE_SKIP = "skip"
 SWEAR_MODE_REPLACE = "replace"
 SWEAR_REPLACEMENT = "***"
 
-# A URL: http(s)://... or www....  The run of non-space characters is the link.
-_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+# Endings that are recognised without a path. Endings that are also everyday
+# English words ("gg.win", "yes.live") only count when a path follows.
+_BARE_TLDS = (
+    "com|net|org|info|biz|ru|su|рф|ua|by|kz|uk|de|eu|tv|io|gg|cc|xyz|"
+    "site|online|shop|store|casino|bet"
+)
+# A URL: http(s)://..., www...., a bare domain with a known ending, or any
+# domain followed by a path (discord.gg/abc, t.me/name).
+_URL_RE = re.compile(
+    r"(?:https?://|www\.)\S+"
+    r"|(?<![\w-])(?:[\w-]+\.)+"
+    rf"(?:(?:{_BARE_TLDS})(?![\w-])(?::\d+)?(?:[/?#]\S*)?"
+    r"|[a-z]{2,24}(?::\d+)?/\S+)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
