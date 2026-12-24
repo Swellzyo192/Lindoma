@@ -3,7 +3,7 @@
 Setup, once per clone:
 
     python -m venv .venv
-    .venv/bin/pip install -e ".[dev,quality]" -c requirements/quality-constraints.txt
+    .venv/bin/pip install -e ".[dev,obs,quality]" -c requirements/quality-constraints.txt
     .venv/bin/python scripts/quality.py install-hooks
 
 On Windows use `.venv\Scripts\` instead of `.venv/bin/`.

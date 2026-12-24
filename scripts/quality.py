@@ -38,6 +38,7 @@ SECRETS = ROOT / ".secrets.baseline"
 LOCK = "requirements/portable-win.lock"
 MAX_SHOWN = 60
 SECRETS_MOVED = 3
+SETUP_HINT = "Set up the environment as described in AGENTS.md."
 
 METRIC = re.compile(r"\((\d+) > \d+\)")
 VULTURE = re.compile(r"^(.*?):(\d+): (.*) \(\d+% confidence\)$")
@@ -75,7 +76,7 @@ def run(*command: str, ok: tuple[int, ...] = (0,)) -> subprocess.CompletedProces
     found = (shutil.which(command[0], path=str(folder)) for folder in folders)
     program = next((item for item in found if item), None) or shutil.which(command[0])
     if program is None:
-        message = f"{command[0]} is not installed; run: pip install -e .[quality]"
+        message = f"{command[0]} is not installed. {SETUP_HINT}"
         raise ToolError(message)
     result = subprocess.run(
         [program, *command[1:]],
@@ -273,6 +274,8 @@ def report(new: list[Finding]) -> None:
         print(item.render())
     if len(new) > MAX_SHOWN:
         print(f"... and {len(new) - MAX_SHOWN} more")
+    if any(item.rule == "reportMissingImports" for item in new):
+        print(f"\nUnresolved imports: is a package missing? {SETUP_HINT}")
     print(f"\nFAILED: {len(new)} new problem(s). Fix the code; do not silence the checker.")
 
 
