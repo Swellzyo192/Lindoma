@@ -17,6 +17,8 @@ All notable changes to this project are documented here. The format follows
 - The voice library shrinks back in a narrow window instead of scrolling
   sideways.
 - Tests: fixed outdated expectations and a module leak that broke later tests.
+- `/api/voices` reports favourite voices correctly (`is_favorite` was always
+  false) and no longer rebuilds the voice catalog for every voice.
 
 ## [0.5.0] - 2026-12-21
 

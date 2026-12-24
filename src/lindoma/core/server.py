@@ -15,7 +15,7 @@ import re
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -53,6 +53,9 @@ from lindoma.tts.kokoro_engine import KokoroModelNotReady
 from lindoma.tts.piper_engine import PiperModelNotReady
 from lindoma.tts.silero_engine import SILERO_VOICE_IDS, SileroNotReadyError
 from lindoma.tts.silero_worker import MAX_TEXT as SILERO_MAX_TEXT
+
+if TYPE_CHECKING:
+    from lindoma.voices.registry import VoiceRegistry
 
 # ============================================
 # Origin / Host guard (G6 / M1)
@@ -374,7 +377,7 @@ class APIServer:
     """HTTP API server for OBS/Stream Deck."""
 
     def __init__(self, registry, obs_config: dict = None, deck_config: dict = None):
-        self.registry = registry
+        self.registry: VoiceRegistry = registry
         self.obs_config = obs_config or {}
         self.deck_config = deck_config or {}
         self.obs = OBSConnection(
@@ -516,7 +519,7 @@ class APIServer:
                         language=v.language,
                         source=v.source.value,
                         quality=v.quality.value,
-                        is_favorite=v.id in self.registry.get_favorites(),
+                        is_favorite=self.registry.is_favorite(v.id),
                     )
                     for v in voices
                 ]
@@ -536,7 +539,7 @@ class APIServer:
                         language=v.language,
                         source=v.source.value,
                         quality=v.quality.value,
-                        is_favorite=v.id in self.registry.get_favorites(),
+                        is_favorite=self.registry.is_favorite(v.id),
                     )
                     for v in voices
                 ]
