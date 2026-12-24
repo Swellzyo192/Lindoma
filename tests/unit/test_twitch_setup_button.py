@@ -247,3 +247,18 @@ def test_oversize_child_line_fails_closed(window, fake_qprocess):
     window._on_twitch_stdout()
     assert window._twitch_stdout_buffer == b""
     assert window._twitch_bad_protocol
+
+
+def test_button_opens_the_setup_dialog(window: SimpleModeWindow) -> None:
+    window._twitch_button.click()
+    assert window._twitch_dialog.isVisible()
+    window._twitch_dialog.hide()
+
+
+def test_dialog_refuses_a_foreign_activation_address(app: QApplication) -> None:
+    dialog = TwitchSetupDialog()
+    dialog.show_code("ABC123", "https://twitch.example.com/activate")
+    app.processEvents()
+    assert "Неподдерживаемый адрес" in dialog._status_label.text()
+    assert not dialog._code_label.text()
+    assert not dialog._browser_button.isEnabled()

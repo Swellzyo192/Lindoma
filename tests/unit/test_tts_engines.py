@@ -393,15 +393,21 @@ class TestKokoroEngine:
         engine = KokoroEngine(cache_dir=cache)
         assert engine._cache_dir == cache
 
-    @patch.object(Path, "exists")
-    def test_is_model_downloaded_true(self, mock_exists):
-        from lindoma.tts.kokoro_engine import KokoroEngine
+    def test_is_model_downloaded_needs_both_files_in_full(self, tmp_path: Path) -> None:
+        from lindoma.tts.kokoro_engine import MODEL_BYTES, VOICES_BYTES, KokoroEngine
 
-        mock_exists.return_value = True
-        engine = KokoroEngine(cache_dir="/tmp/lindoma_test")
-        with patch.object(Path, "exists", mock_exists):
-            # Override both model and voices path checks
-            pass
+        engine = KokoroEngine(cache_dir=tmp_path)
+        for path, size in (
+            (engine._model_path(), MODEL_BYTES),
+            (engine._voices_path(), VOICES_BYTES),
+        ):
+            assert engine._is_model_downloaded() is False
+            with path.open("wb") as stream:
+                stream.truncate(size)  # sparse, takes no disk space
+        assert engine._is_model_downloaded() is True
+        with engine._voices_path().open("r+b") as stream:
+            stream.truncate(VOICES_BYTES - 1)
+        assert engine._is_model_downloaded() is False
 
     @patch("pathlib.Path.exists")
     def test_is_model_downloaded_false(self, mock_exists):

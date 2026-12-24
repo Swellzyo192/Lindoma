@@ -272,7 +272,7 @@ class TestTwitchListener:
         await l.disconnect()
 
 
-class TestYouTubeListener:
+class TestYouTubeListenerDefaults:
     def test_initial_state(self):
         l = YouTubeListener()
         assert l._connected is False
