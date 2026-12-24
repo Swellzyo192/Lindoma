@@ -61,7 +61,7 @@ async def test_twitch_rotates_after_hourly_rejection_and_resubscribes(monkeypatc
         # Never use the real Windows vault during a test run.
         store = twitch_auth.credential_store
         values = {
-            store.CLIENT_KEY: "app",
+            store.CLIENT_KEY: "app",  # pragma: allowlist secret
             store.ACCESS_KEY: "initial",  # pragma: allowlist secret (dummy in-memory test credentials)
             store.REFRESH_KEY: "initial-refresh",
             store.EXPIRES_KEY: "9999999999",
