@@ -27,10 +27,10 @@ from PyQt6.QtWidgets import QWidget as QtWidget
 
 from lindoma.ui.languages import language_label, language_options
 from lindoma.ui.safe_text import plain
-from lindoma.voices.registry import VoiceRegistry
 
 if TYPE_CHECKING:
     from lindoma.voices.model import Voice, VoiceFilter
+    from lindoma.voices.registry import VoiceRegistry
 
 # ============================================
 # Voice Card Widget
@@ -218,10 +218,10 @@ class VoicePicker(QWidget):
     selectionChanged = pyqtSignal(str)
     _sileroFinished = pyqtSignal(object)
 
-    def __init__(self, registry):
+    def __init__(self, registry: VoiceRegistry) -> None:
         super().__init__()
         self._registry = registry
-        self._current_voice_id = None
+        self._current_voice_id: str | None = None
         self._preview_busy = False
         self._page = 0
         self._setup_ui()
@@ -236,10 +236,7 @@ class VoicePicker(QWidget):
         state = self._silero_preview
         self.destroyed.connect(lambda _obj=None: _cancel_silero_preview(state))
         QApplication.instance().aboutToQuit.connect(self._cancel_silero_preview)
-        if (
-            isinstance(registry, VoiceRegistry)
-            and os.environ.get("LINDOMA_EDGE_CATALOG_REFRESH", "1") != "0"
-        ):
+        if os.environ.get("LINDOMA_EDGE_CATALOG_REFRESH", "1") != "0":
             # Use a normal Python daemon thread for I/O; no widget owns
             # a running QThread. Only this GUI timer updates widgets.
             self._edge_refresh_done = registry.start_edge_refresh()
@@ -254,13 +251,8 @@ class VoicePicker(QWidget):
         for label, value in options:
             combo.addItem(label, value)
 
-    def _language_options(self) -> list[tuple[str, str]]:
-        registry: VoiceRegistry = self._registry
-        return language_options(registry.languages)
-
     def _source_options(self) -> list[tuple[str, str]]:
-        registry: VoiceRegistry = self._registry
-        return [(source.value, source.value) for source in registry.available_sources]
+        return [(source.value, source.value) for source in self._registry.available_sources]
 
     def _apply_edge_refresh(self):
         if not self._edge_refresh_done.is_set():
@@ -269,7 +261,7 @@ class VoicePicker(QWidget):
         if not self._registry.edge_catalog_refreshed:
             return
         for combo, options in (
-            (self.lang_combo, self._language_options()),
+            (self.lang_combo, language_options(self._registry.languages)),
             (self.source_combo, self._source_options()),
         ):
             previous = combo.currentText()
@@ -302,16 +294,14 @@ class VoicePicker(QWidget):
         lang_label.setProperty("role", "muted")
         self.lang_combo = QComboBox()
         self.lang_combo.setObjectName("filter-combo")
-        self._fill_combo(self.lang_combo, self._language_options())
+        self._fill_combo(self.lang_combo, language_options(self._registry.languages))
         self.lang_combo.currentTextChanged.connect(self._filter_voices)
 
         source_label = QLabel("Движок:")
         source_label.setProperty("role", "muted")
         self.source_combo = QComboBox()
         self.source_combo.setObjectName("filter-combo")
-        self.source_combo.addItems(["Все"])
-        for src in self._registry.available_sources:
-            self.source_combo.addItem(src.value)
+        self._fill_combo(self.source_combo, self._source_options())
         self.source_combo.currentTextChanged.connect(self._filter_voices)
 
         sort_label = QLabel("Сортировка:")
@@ -478,8 +468,7 @@ class VoicePicker(QWidget):
         self._filter_voices(reset_page=False)
 
     def _find_voices(self, filter_: VoiceFilter, search: str) -> list[Voice]:
-        registry: VoiceRegistry = self._registry
-        return [v for v in registry.filter_voices(filter_) if search in _search_text(v)]
+        return [v for v in self._registry.filter_voices(filter_) if search in _search_text(v)]
 
     def _filter_voices(self, *_changed, reset_page=True):
         """Apply current filters and update card list."""

@@ -70,11 +70,14 @@ class VoiceGender(str, Enum):
 FIRST_LANGUAGES = ("ru", "en")
 
 
+def language_rank(code: str) -> int:
+    """Sort key that puts the first languages before all the others."""
+    return FIRST_LANGUAGES.index(code) if code in FIRST_LANGUAGES else len(FIRST_LANGUAGES)
+
+
 def recommended_order(voice: Voice) -> tuple[int, str, str]:
     """Sort key: first languages, then the rest by code; by name inside a language."""
-    first = voice.language in FIRST_LANGUAGES
-    rank = FIRST_LANGUAGES.index(voice.language) if first else len(FIRST_LANGUAGES)
-    return rank, voice.language, voice.name.lower()
+    return language_rank(voice.language), voice.language, voice.name.lower()
 
 
 @dataclass(frozen=True)

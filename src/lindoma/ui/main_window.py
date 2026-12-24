@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from lindoma.core.session_settings import load_session, save_session
+from lindoma.core.session_settings import DEFAULT_MASTER_VOLUME, load_session, save_session
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.queue_panel import QueuePanel
 from lindoma.ui.safe_text import plain, tooltip
@@ -220,7 +220,7 @@ class MainWindow(QMainWindow):
             master = (
                 self.queue_panel.volume_slider.value()
                 if hasattr(self.queue_panel, "volume_slider")
-                else 80
+                else DEFAULT_MASTER_VOLUME
             )
             self._simple_window = SimpleModeWindow(parent=self)
             if hasattr(self._simple_window, "set_voice_registry"):

@@ -130,7 +130,7 @@ class VoiceRegistry:
             self._favorites, self._ratings = committed
 
     @property
-    def engines(self) -> dict[str, object]:
+    def engines(self) -> dict[str, Any]:
         return {
             "edge": self._get_engine("edge"),
             "piper": self._get_engine("piper"),
