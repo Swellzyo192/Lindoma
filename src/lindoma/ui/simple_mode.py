@@ -48,7 +48,7 @@ from lindoma.core.runtime import (
     SimpleModeController,
     VoiceOption,
 )
-from lindoma.core.session_settings import load_session, save_session
+from lindoma.core.session_settings import DEFAULT_MASTER_VOLUME, load_session, save_session
 from lindoma.hardware import scanner
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.safe_text import plain, tooltip
@@ -185,6 +185,7 @@ class SimpleModeWindow(QMainWindow):
         self._temporary_device_row = -1
         self._closing_after_stop = False
         self._run_number = 0
+        self._missing_voice = ""
         self._deferred_voice = None
         self._calibrating = False
         self._setup_busy = False
@@ -279,7 +280,7 @@ class SimpleModeWindow(QMainWindow):
         self._volume_slider = QSlider(Qt.Orientation.Horizontal)
         self._volume_slider.setObjectName("volume")
         self._volume_slider.setRange(0, 100)
-        self._volume_slider.setValue(80)
+        self._volume_slider.setValue(DEFAULT_MASTER_VOLUME)
         self._volume_slider.setToolTip(tooltip("Громкость воспроизведения"))
         self._volume_slider.valueChanged.connect(self._on_volume_changed)
 
@@ -426,10 +427,11 @@ class SimpleModeWindow(QMainWindow):
         self._video_id_edit.setText(saved.video_id)
         self._platform_combo.setCurrentIndex(self._platform_combo.findData(saved.platform))
         self._volume_slider.setValue(saved.master_volume)
-        for row in range(self._voice_list.count()):
-            if self._voice_list.item(row).data(Qt.ItemDataRole.UserRole) == saved.voice_id:
-                self._voice_list.setCurrentRow(row)
-                break
+        # The saved voice may appear later: after a catalog refresh or a download.
+        self._missing_voice = saved.voice_id
+        self._populate_voices()
+        self._voice_list.currentRowChanged.connect(self._forget_missing_voice)
+        self._voice_list.itemClicked.connect(self._forget_missing_voice)
 
     def _save_session(self) -> None:
         changes = {
@@ -438,8 +440,8 @@ class SimpleModeWindow(QMainWindow):
             "video_id": self._video_id_edit.text().strip(),
             "master_volume": self._volume_slider.value(),
         }
-        # Without a selection keep the saved voice: its model may only be missing.
-        if self._voice_list.currentItem() is not None:
+        # While the saved voice is missing, its stand-in must not replace it.
+        if self._voice_list.currentItem() is not None and not self._missing_voice:
             changes["voice_id"] = self._selected_voice_id()
         save_session(**changes)
 
@@ -467,7 +469,9 @@ class SimpleModeWindow(QMainWindow):
             options = [o for o in result if isinstance(o, VoiceOption)]
         if not options:
             options = list(CURATED_VOICES)
-        previous = self._selected_voice_id()
+        # A running session keeps showing the voice it speaks with.
+        missing = "" if self._running else self._missing_voice
+        previous = missing or self._selected_voice_id()
         blocked = self._voice_list.blockSignals(True)
         self._voice_list.clear()
         for option in options:
@@ -486,10 +490,16 @@ class SimpleModeWindow(QMainWindow):
         )
         if match is not None:
             self._voice_list.setCurrentRow(match)
+            if missing:
+                self._missing_voice = ""
         else:
             self._select_default_voice()
         self._voice_list.blockSignals(blocked)
         self._on_voice_selection_changed(self._voice_list.currentRow())
+
+    def _forget_missing_voice(self, _choice: object) -> None:
+        """Stop waiting for the saved voice: the user chose another one."""
+        self._missing_voice = ""
 
     def set_voice_registry(self, registry) -> None:
         bind = getattr(self._controller, "set_voice_registry", None)
@@ -521,6 +531,7 @@ class SimpleModeWindow(QMainWindow):
                     self._on_status("Новый голос выбран для следующего запуска.", "info")
                 else:
                     self._voice_list.setCurrentRow(row)
+                    self._missing_voice = ""
                 return True
         self._on_status("Этот голос недоступен. Текущий голос не изменён.", "error")
         return False

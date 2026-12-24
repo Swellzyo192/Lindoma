@@ -1,13 +1,23 @@
 """The last session survives a restart of the desktop windows."""
 
+from __future__ import annotations
+
 import json
+from typing import TYPE_CHECKING, Protocol
 from unittest.mock import MagicMock
 
 import pytest
 
-from lindoma.core.runtime import VoiceOption
+from lindoma.core.runtime import DEFAULT_VOICE, VoiceOption
 from lindoma.core.session_settings import SessionSettings, load_session, save_session
 from lindoma.user_paths import current
+
+if TYPE_CHECKING:
+    from lindoma.ui.simple_mode import SimpleModeWindow
+
+
+class MakeWindow(Protocol):
+    def __call__(self, voices: tuple[str, ...] = ...) -> SimpleModeWindow: ...
 
 
 def test_save_merges_and_keeps_other_settings(tmp_path):
@@ -70,10 +80,31 @@ def test_window_restores_previous_session(make_window):
     second.close()
 
 
-def test_missing_voice_is_not_forgotten(make_window):
+@pytest.mark.parametrize("voices", [("a", "c"), ("a", DEFAULT_VOICE)])
+def test_missing_voice_is_not_forgotten(make_window: MakeWindow, voices: tuple[str, ...]) -> None:
     save_session(voice_id="b")
-    make_window(voices=("a", "c")).close()
+    make_window(voices=voices).close()
     assert load_session().voice_id == "b"
+
+
+def test_missing_voice_is_selected_once_it_appears(make_window: MakeWindow) -> None:
+    save_session(voice_id="b")
+    window = make_window(voices=("a", DEFAULT_VOICE))
+    assert window._selected_voice_id() == DEFAULT_VOICE
+    voices = [VoiceOption(name, name, "edge") for name in ("a", DEFAULT_VOICE, "b")]
+    window._controller = MagicMock(list_voices=lambda: voices)
+    window.refresh_voices()
+    assert window._selected_voice_id() == "b"
+    window.close()
+
+
+@pytest.mark.parametrize("choice", ["a", DEFAULT_VOICE])
+def test_choosing_a_voice_replaces_the_missing_one(make_window: MakeWindow, choice: str) -> None:
+    save_session(voice_id="b")
+    window = make_window(voices=("a", DEFAULT_VOICE))
+    assert window.select_voice(choice)
+    window.close()
+    assert load_session().voice_id == choice
 
 
 def test_corrupt_settings_do_not_block_closing(make_window):
