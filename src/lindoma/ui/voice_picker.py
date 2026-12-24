@@ -318,7 +318,7 @@ class VoicePicker(QWidget):
         sort_label.setProperty("role", "muted")
         self.sort_combo = QComboBox()
         self.sort_combo.setObjectName("filter-combo")
-        self.sort_combo.addItems(["Популярность", "Имя"])
+        self.sort_combo.addItems(["Рекомендуемые", "Имя"])
         self.sort_combo.currentTextChanged.connect(self._filter_voices)
 
         for row, (label, combo) in enumerate(
@@ -494,9 +494,9 @@ class VoicePicker(QWidget):
             source=source if source != "Все" else None,
             query=None,
             sort={
-                "Популярность": "popularity",
+                "Рекомендуемые": "recommended",
                 "Имя": "name",
-            }.get(sort, "popularity"),
+            }.get(sort, "recommended"),
         )
 
         voices = self._find_voices(filter_, search)

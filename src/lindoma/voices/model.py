@@ -66,6 +66,17 @@ class VoiceGender(str, Enum):
         return self.value
 
 
+# Languages of the main audience, shown before the others.
+FIRST_LANGUAGES = ("ru", "en")
+
+
+def recommended_order(voice: Voice) -> tuple[int, str, str]:
+    """Sort key: first languages, then the rest by code; by name inside a language."""
+    first = voice.language in FIRST_LANGUAGES
+    rank = FIRST_LANGUAGES.index(voice.language) if first else len(FIRST_LANGUAGES)
+    return rank, voice.language, voice.name.lower()
+
+
 @dataclass(frozen=True)
 class Voice:
     """Unified voice model — works across all TTS engines."""
@@ -118,7 +129,7 @@ class VoiceFilter:
     quality: VoiceQuality | None = None
     gender: VoiceGender | None = None
     query: str | None = None  # full-text search
-    sort: str = "popularity"  # "popularity" | "rating" | "name" | "downloads"
+    sort: str = "recommended"  # "recommended" | "rating" | "name" | "downloads"
     show_local_only: bool = False  # filter to local voices only
 
 

@@ -29,11 +29,11 @@ def test_voice_model():
 
 def test_voice_filter():
     """Test VoiceFilter dataclass."""
-    from lindoma.voices.model import VoiceFilter
+    from lindoma.voices.model import VoiceFilter, VoiceSource
 
-    f = VoiceFilter(language="ru", source="edge", sort="popularity")
+    f = VoiceFilter(language="ru", source=VoiceSource.EDGE, sort="recommended")
     assert f.language == "ru"
-    assert f.sort == "popularity"
+    assert f.sort == "recommended"
 
 
 def test_hardware_scanner():

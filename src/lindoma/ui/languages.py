@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from lindoma.voices.model import FIRST_LANGUAGES
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
-
-FIRST = ("ru", "en")
 
 NAMES = {
     "af": "Африкаанс",
@@ -101,5 +101,5 @@ def language_options(codes: Iterable[str]) -> list[tuple[str, str]]:
     """Return (name, code) pairs: Russian and English first, then by name."""
     options = [(language_label(code), code) for code in codes]
     options.sort()
-    first = [option for code in FIRST for option in options if option[1] == code]
-    return first + [option for option in options if option[1] not in FIRST]
+    first = [option for code in FIRST_LANGUAGES for option in options if option[1] == code]
+    return first + [option for option in options if option[1] not in FIRST_LANGUAGES]

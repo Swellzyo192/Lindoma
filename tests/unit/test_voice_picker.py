@@ -191,7 +191,7 @@ class TestVoicePickerInit:
 
         picker = VoicePicker(mock_registry)
         texts = [picker.sort_combo.itemText(i) for i in range(picker.sort_combo.count())]
-        assert "Популярность" in texts
+        assert "Рекомендуемые" in texts
         assert "Рейтинг" not in texts
         assert "Имя" in texts
 

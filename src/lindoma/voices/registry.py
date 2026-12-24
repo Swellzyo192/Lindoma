@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.index import load_voice_index
-from lindoma.voices.model import Voice, VoiceFilter, VoiceSource
+from lindoma.voices.model import Voice, VoiceFilter, VoiceSource, recommended_order
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
     from lindoma.tts.edge_engine import EdgeTTSEngine
 
 
@@ -229,20 +230,16 @@ class VoiceRegistry:
                 voices = [v for v in voices if v.is_local]
 
         # Apply sorting
-        sort_key = {
-            "popularity": lambda v: v.popularity + (self._ratings.get(v.id, 0) / 5 * 0.2),
+        sort_key: dict[str, Callable[[Voice], Any]] = {
+            "recommended": recommended_order,
             "rating": lambda v: self._ratings.get(v.id, 0) / 5,
             "name": lambda v: v.name.lower(),
             "downloads": lambda v: v.download_size_mb,
         }
-        if filter_:
-            key_fn = sort_key.get(filter_.sort, sort_key["popularity"])
-            reverse = filter_.sort in ("popularity", "rating", "downloads")
-            voices.sort(key=key_fn, reverse=reverse)
-        else:
-            # Default sort by popularity
-            key_fn = sort_key["popularity"]
-            voices.sort(key=key_fn, reverse=True)
+        sort = filter_.sort if filter_ else "recommended"
+        voices.sort(
+            key=sort_key.get(sort, recommended_order), reverse=sort in ("rating", "downloads")
+        )
 
         return voices
 

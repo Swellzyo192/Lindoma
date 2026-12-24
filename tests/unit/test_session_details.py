@@ -89,15 +89,17 @@ def test_edge_voice_label_names_the_language() -> None:
     assert labels["ru-RU-SvetlanaNeural"] == "Svetlana (Edge, ru, облако)"
 
 
-def test_voices_come_most_popular_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_recommended_voices_start_with_russian_then_english(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     registry = VoiceRegistry(tmp_path)
-    voices = registry.get_all_voices()[:3]
-    ranked = [
-        replace(voice, popularity=rank) for voice, rank in zip(voices, (2, 3, 1), strict=True)
-    ]
-    monkeypatch.setattr(registry, "get_all_voices", lambda: list(ranked))
-    for chosen in (None, VoiceFilter(sort="popularity")):
-        assert [voice.popularity for voice in registry.filter_voices(chosen)] == [3, 2, 1]
+    sample = registry.get_all_voices()[0]
+    wanted = [("ru", "Anna"), ("ru", "boris"), ("en", "Adam"), ("af", "Zed"), ("ja", "Aoi")]
+    voices = [replace(sample, language=language, name=name) for language, name in wanted]
+    monkeypatch.setattr(registry, "get_all_voices", lambda: voices[::-1])
+    for chosen in (None, VoiceFilter()):
+        found = [(voice.language, voice.name) for voice in registry.filter_voices(chosen)]
+        assert found == wanted
 
 
 def test_zero_message_age_falls_back_to_the_default(tmp_path: Path) -> None:

@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format follows
   longer freezes the window for a moment on every change.
 - Language filters and voice cards show Russian names, Russian and English come
   first, and the list no longer covers the whole screen.
+- The voice library sorts by "Recommended" (Russian, English, then the rest)
+  instead of "Popularity", which had no data behind it.
 - The voice library shrinks back in a narrow window instead of scrolling
   sideways.
 - Tests: fixed outdated expectations and a module leak that broke later tests.

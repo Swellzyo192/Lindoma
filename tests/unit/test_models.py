@@ -239,7 +239,7 @@ class TestVoiceFilter:
         assert f.gender is None
         assert f.query is None
         assert f.show_local_only is False
-        assert f.sort == "popularity"
+        assert f.sort == "recommended"
 
     def test_custom_filter(self):
         f = VoiceFilter(
@@ -259,5 +259,5 @@ class TestVoiceFilter:
         assert f.show_local_only is True
         assert f.sort == "rating"
 
-    def test_default_sort_is_popularity(self):
-        assert VoiceFilter().sort == "popularity"
+    def test_default_sort_is_recommended(self) -> None:
+        assert VoiceFilter().sort == "recommended"
