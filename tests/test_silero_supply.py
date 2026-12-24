@@ -136,6 +136,8 @@ class TestSileroSupply(unittest.TestCase):
         assert not assets._intact(tmp_path, lock, lambda: None)
 
     def test_tar_failure_keeps_previous_runtime(self):
+        if sys.platform == "linux" and sys.version_info[:2] != (3, 12):
+            self.skipTest("Silero needs CPython 3.12 on Linux")
         tmp_path = self.tmp
         old = tmp_path / ("runtime-" + "1" * 32)
         old.mkdir()
