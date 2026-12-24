@@ -1,22 +1,22 @@
 """Tests for TTS Instance Manager — audio routing, mixing, and priorities."""
 
-import pytest
 import asyncio
+
+import pytest
 
 # Use pytest so circular imports resolve correctly
 from lindoma.tts.instance import (
-    TTSInstance,
-    InstanceManager,
-    InstanceConfig,
-    InstanceState,
-    InstancePriority,
-    AudioRoute,
     AudioMixResult,
+    AudioRoute,
+    InstanceConfig,
+    InstanceManager,
+    InstancePriority,
+    InstanceState,
+    TTSInstance,
     _apply_volume,
     _mix_pcm_streams,
 )
 from lindoma.voices.model import VoiceSource
-
 
 # ============================================
 # Audio utilities: _apply_volume

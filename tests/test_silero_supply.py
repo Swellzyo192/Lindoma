@@ -3,15 +3,14 @@
 import hashlib
 import io
 import json
-import tarfile
-from pathlib import Path
-from unittest import mock
-
-import tempfile
 import subprocess
 import sys
+import tarfile
+import tempfile
 import unittest
 import venv
+from pathlib import Path
+from unittest import mock
 
 from lindoma.tts import silero_assets as assets
 
@@ -143,11 +142,13 @@ class TestSileroSupply(unittest.TestCase):
         (tmp_path / "active.txt").write_text(old.name)
         model = assets.model_path(tmp_path)
         model.write_bytes(b"old")
-        with mock.patch.object(
-            assets, "stream_artifact", side_effect=assets.DownloadError("bad digest")
+        with (
+            mock.patch.object(
+                assets, "stream_artifact", side_effect=assets.DownloadError("bad digest")
+            ),
+            self.assertRaises(assets.DownloadError),
         ):
-            with self.assertRaises(assets.DownloadError):
-                assets.install(tmp_path, accept_license=True)
+            assets.install(tmp_path, accept_license=True)
         assert model.read_bytes() == b"old"
         assert (tmp_path / "active.txt").read_text() == old.name
         assert not list(tmp_path.glob("stage-*"))

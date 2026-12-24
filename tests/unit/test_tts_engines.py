@@ -5,15 +5,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
+from unittest.mock import MagicMock, patch
+
 import pytest
-from unittest.mock import patch, MagicMock
+
 from lindoma.tts.base import BaseEngine, TTSEngine
 from lindoma.voices.model import (
     Voice,
-    VoiceSource,
-    VoiceQuality,
     VoiceGender,
     VoicePreview,
+    VoiceQuality,
+    VoiceSource,
 )
 
 
@@ -66,8 +68,8 @@ class TestBaseEngineDefaults:
     def test_local_engine_default_ram_impact(self):
         """Base default is 100 MB RAM (both Piper and Kokoro override)."""
         # Piper overrides to 200, Kokoro to 800 — base default is 100
-        from lindoma.tts.piper_engine import PiperEngine
         from lindoma.tts.kokoro_engine import KokoroEngine
+        from lindoma.tts.piper_engine import PiperEngine
 
         assert PiperEngine().ram_impact_mb == 200
         assert KokoroEngine().ram_impact_mb == 800
@@ -215,7 +217,9 @@ class TestEdgeTTSEngine:
     def test_mp3_to_wav_decodes(self, monkeypatch):
         import io
         import wave
+
         import numpy as np
+
         from lindoma.tts.edge_engine import EdgeTTSEngine
 
         monkeypatch.setattr(
@@ -422,7 +426,9 @@ class TestKokoroEngineHeadless:
     @pytest.fixture
     def fake_engine(self, tmp_path, monkeypatch):
         import types
+
         import numpy as np
+
         from lindoma.tts.kokoro_engine import KOKORO_VOICE_IDS, KokoroEngine
 
         class FakeKokoro:

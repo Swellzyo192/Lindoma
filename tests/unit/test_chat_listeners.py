@@ -1,12 +1,13 @@
 """Unit tests for chat/listeners.py."""
 
 import asyncio
-import pytest
 import sys
-from pathlib import Path
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from importlib import util as importlib_util
+from pathlib import Path
 from unittest.mock import MagicMock
+
+import pytest
 
 _p = Path(__file__).parent.parent.parent / "src" / "lindoma" / "chat" / "listeners.py"
 _s = importlib_util.spec_from_file_location("lindoma.chat.listeners", str(_p))
@@ -23,7 +24,8 @@ KickListener = _m.KickListener
 
 class _FakeHTTPError(Exception):
     """G5: stand-in for twitchio.exceptions.HTTPException - carries ``.status``
-    so :func:`_twitch_connect_error` can classify it without a live twitchio."""
+    so :func:`_twitch_connect_error` can classify it without a live twitchio.
+    """
 
     def __init__(self, status: int):
         super().__init__(f"HTTP {status}")
@@ -35,7 +37,7 @@ class TestChatMessage:
         msg = ChatMessage(
             user="testuser",
             message="hello",
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             platform="twitch",
         )
         assert msg.user == "testuser"
@@ -53,7 +55,7 @@ class TestChatMessage:
         msg = ChatMessage(
             user="vipmod",
             message="stream!",
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             platform="twitch",
             user_color="#FF0000",
             is_subscriber=True,
@@ -71,9 +73,7 @@ class TestChatMessage:
 
     def test_platforms(self):
         for p in ("twitch", "youtube", "kick"):
-            msg = ChatMessage(
-                user="u", message="m", timestamp=datetime.now(timezone.utc), platform=p
-            )
+            msg = ChatMessage(user="u", message="m", timestamp=datetime.now(UTC), platform=p)
             assert msg.platform == p
 
 
@@ -92,9 +92,7 @@ class TestChatEventListener:
             on_disconnect=lambda: called.append("disc"),
         )
         el.on_message(
-            ChatMessage(
-                user="u", message="m", timestamp=datetime.now(timezone.utc), platform="twitch"
-            )
+            ChatMessage(user="u", message="m", timestamp=datetime.now(UTC), platform="twitch")
         )
         el.on_connect()
         el.on_disconnect()
@@ -115,8 +113,9 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_connect_sets_state(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
         import sys
+        from unittest.mock import AsyncMock, MagicMock
+
         import lindoma.core.twitch_auth as ta
 
         monkeypatch.setattr(
@@ -159,7 +158,7 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_disconnect_resets(self):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
 
         mock_client = MagicMock()
         mock_client.close = AsyncMock()
@@ -175,7 +174,7 @@ class TestTwitchListener:
     def _patch_twitchio(self, monkeypatch, mock_client):
         """Install a fake twitchio whose Client() returns mock_client."""
         import sys
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
 
         monkeypatch.setenv("LINDOMA_TWITCH_CLIENT_ID", "test_id")
         monkeypatch.setenv("LINDOMA_TWITCH_TOKEN", "test_value")
@@ -193,7 +192,7 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_connect_401_raises_token_message(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
 
         mock_client = MagicMock()
         mock_client.http.validate_token = AsyncMock(side_effect=_FakeHTTPError(401))
@@ -207,7 +206,7 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_connect_403_raises_access_message(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
 
         mock_client = MagicMock()
         mock_client.http.validate_token = AsyncMock(side_effect=_FakeHTTPError(403))
@@ -219,7 +218,7 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_connect_network_error_reraises_for_reconnect(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
 
         mock_client = MagicMock()
         mock_client.http.validate_token = AsyncMock(side_effect=ConnectionError("dns"))
@@ -230,7 +229,7 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_connect_5xx_reraises_for_reconnect(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
 
         mock_client = MagicMock()
         mock_client.http.validate_token = AsyncMock(side_effect=_FakeHTTPError(503))
@@ -241,7 +240,7 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_subscription_revoked_sets_fatal_reason(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
 
         mock_client = MagicMock()
         registered = {}
@@ -295,8 +294,8 @@ class TestKickListener:
 
     @pytest.mark.asyncio
     async def test_connect_opens_ws(self):
-        from unittest.mock import MagicMock, AsyncMock
         import sys
+        from unittest.mock import AsyncMock, MagicMock
 
         mock_ws = MagicMock()
         mock_ws.send = AsyncMock()
@@ -320,8 +319,8 @@ class TestKickListener:
 
     @pytest.mark.asyncio
     async def test_disconnect_closes_ws(self):
-        from unittest.mock import MagicMock, AsyncMock
         import sys
+        from unittest.mock import AsyncMock, MagicMock
 
         mock_ws = MagicMock()
         mock_ws.close = AsyncMock()
@@ -358,7 +357,8 @@ class TestYouTubeListener:
 
     def _fake_chat(self, items):
         """Fake LiveChat: get() returns a Chatdata-like wrapper whose .items
-        yields `items` once, then an empty list forever."""
+        yields `items` once, then an empty list forever.
+        """
         chat = MagicMock()
         chat.is_alive.return_value = True
         delivered = []

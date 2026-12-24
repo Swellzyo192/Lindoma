@@ -20,7 +20,6 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-
 # ─── Configuration ─────────────────────────────────────────────
 
 ROOT = Path(__file__).resolve().parent
@@ -66,7 +65,7 @@ def sha256_file(path: Path) -> str:
 
 def download_verified_python(dest: Path, *, open_response=None) -> None:
     """Download only the pinned publisher's artifact; verify before use."""
-    from urllib.request import build_opener, HTTPRedirectHandler
+    from urllib.request import HTTPRedirectHandler, build_opener
 
     class NoRedirects(HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -309,7 +308,8 @@ def bundle_setup_twitch():
 
 def create_setup_twitch_launcher():
     """Create setup_twitch.bat in the portable root — runs the bundled
-    Device-Code-Flow setup with the embedded Python and Credential Manager."""
+    Device-Code-Flow setup with the embedded Python and Credential Manager.
+    """
     launcher = BUILD_DIR / "setup_twitch.bat"
     lines = [
         "@echo off",
@@ -435,10 +435,10 @@ def print_summary():
     """Print build summary."""
     total = size_mb(BUILD_DIR)
     print("\n" + "=" * 60)
-    print(f"  Lindoma Portable build complete!")
+    print("  Lindoma Portable build complete!")
     print(f"  Location: {BUILD_DIR}")
     print(f"  Total size: {total:.1f} MB")
-    print(f"  Directories:")
+    print("  Directories:")
     for d in ("vendor", "bin", "models", "config", "cache", "logs"):
         sub = BUILD_DIR / d
         if sub.exists():

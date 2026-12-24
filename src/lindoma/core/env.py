@@ -63,7 +63,7 @@ TWITCH_KEYS = (credential_store.CLIENT_KEY, credential_store.ACCESS_KEY)
 class ResolveResult:
     """Result of the Twitch .env choice: source, file, values, gaps, full dict."""
 
-    __slots__ = ("source", "path", "client_id", "token", "missing_keys", "env")
+    __slots__ = ("client_id", "env", "missing_keys", "path", "source", "token")
 
     def __init__(self, source, path, client_id, token, missing_keys, env):
         self.source = source

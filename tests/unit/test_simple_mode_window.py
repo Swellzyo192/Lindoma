@@ -33,11 +33,11 @@ try:
 except ImportError as exc:  # pragma: no cover - CI without Qt libs
     pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
 
-from lindoma.core import audio_devices  # noqa: E402
-from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE  # noqa: E402
-from lindoma.core.voice_settings import VoiceTuning  # noqa: E402
-from lindoma.hardware import scanner  # noqa: E402
-from lindoma.ui.simple_mode import SimpleModeWindow  # noqa: E402
+from lindoma.core import audio_devices
+from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE
+from lindoma.core.voice_settings import VoiceTuning
+from lindoma.hardware import scanner
+from lindoma.ui.simple_mode import SimpleModeWindow
 
 
 @pytest.fixture(scope="module")
@@ -52,7 +52,7 @@ FAKE_OUTPUT_DEVICES = [
 ]
 
 
-@pytest.fixture()
+@pytest.fixture
 def window(app, monkeypatch):
     """A SimpleModeWindow with a MagicMock controller and fake audio devices."""
     monkeypatch.setattr(audio_devices, "load_output_device", lambda path=None: "")
@@ -369,6 +369,7 @@ def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
     import threading
     import wave
     from types import SimpleNamespace
+
     from lindoma.core import runtime
     from lindoma.ui.queue_panel import QueuePanel
 

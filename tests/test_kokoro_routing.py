@@ -39,9 +39,11 @@ def test_cold_kokoro_api_is_retryable(client, monkeypatch):
 
 
 def test_explicit_kokoro_timeout_never_switches_to_piper():
-    from lindoma.core.runtime import SimpleModeController, Timeout
     import threading
+
     import pytest
+
+    from lindoma.core.runtime import SimpleModeController, Timeout
 
     release = threading.Event()
     engine = Mock()

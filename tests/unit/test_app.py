@@ -12,9 +12,10 @@ def qapp():
 
 def test_portable_entrypoint_uses_one_window(qapp, tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QMainWindow
+
+    from lindoma.portable import DependencyChecker
     from lindoma.ui.app import LindomaApp
     from lindoma.user_paths import UserDataPaths
-    from lindoma.portable import DependencyChecker
 
     monkeypatch.setenv("LINDOMA_EDGE_CATALOG_REFRESH", "0")
     monkeypatch.setattr(DependencyChecker, "check_python_packages", lambda *a, **k: [])
@@ -32,9 +33,10 @@ def test_portable_entrypoint_uses_one_window(qapp, tmp_path, monkeypatch):
 
 def test_missing_dependency_is_not_an_empty_window(qapp, tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from lindoma.ui.app import LindomaApp, GuiStartupError
-    from lindoma.user_paths import UserDataPaths
+
     from lindoma.portable import DependencyChecker
+    from lindoma.ui.app import GuiStartupError, LindomaApp
+    from lindoma.user_paths import UserDataPaths
 
     missing = SimpleNamespace(name="fastapi", status=SimpleNamespace(value="missing"))
     monkeypatch.setattr(DependencyChecker, "check_python_packages", lambda *a, **k: [missing])

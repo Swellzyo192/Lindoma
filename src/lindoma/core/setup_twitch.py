@@ -195,9 +195,10 @@ def migrate_legacy_credentials(source: Path, profile: Path, *, assume_yes: bool)
 async def run_setup(
     client_id: str, *, env_path: Path, assume_yes: bool = False, gui: bool = False
 ) -> int:
-    from .twitch_auth import profile_write_lock
     from twitchio import DeviceCodeFlowException, Scopes
     from twitchio.authentication.oauth import OAuth
+
+    from .twitch_auth import profile_write_lock
 
     try:
         if credential_store.using_windows():
@@ -264,7 +265,7 @@ async def run_setup(
                 oauth.device_code_authorization(device_code=flow["device_code"], interval=interval),
                 timeout=timeout,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             if gui:
                 gui_emit("error", message="Timeout — код больше не действует.")
             else:

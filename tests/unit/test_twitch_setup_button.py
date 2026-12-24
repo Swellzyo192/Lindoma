@@ -19,8 +19,8 @@ try:
 except ImportError as exc:  # pragma: no cover - CI without Qt libs
     pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
 
-from lindoma.ui import simple_mode  # noqa: E402
-from lindoma.ui.simple_mode import SimpleModeWindow, TwitchSetupDialog  # noqa: E402
+from lindoma.ui import simple_mode
+from lindoma.ui.simple_mode import SimpleModeWindow, TwitchSetupDialog
 
 
 @pytest.fixture(scope="module")
@@ -44,7 +44,7 @@ class _Signal:
 class FakeProcess:
     """Stand-in for QProcess recording args and replaying canned IO."""
 
-    instances: list["FakeProcess"] = []
+    instances: list[FakeProcess] = []
 
     def __init__(self, parent=None):
         self.args = None
@@ -75,14 +75,14 @@ class FakeProcess:
         return data
 
 
-@pytest.fixture()
+@pytest.fixture
 def fake_qprocess(monkeypatch):
     FakeProcess.instances = []
     monkeypatch.setattr(simple_mode, "QProcess", FakeProcess)
     return FakeProcess
 
 
-@pytest.fixture()
+@pytest.fixture
 def window(app, fake_qprocess, monkeypatch):
     from lindoma.core import audio_devices
 

@@ -1,22 +1,22 @@
 """Tests for lindoma.portable module."""
 
-import pytest
 import json
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from lindoma.portable import (
+    CORE_MODELS,
+    DependencyChecker,
+    DependencyStatus,
     LindomaPaths,
     LindomaSettings,
     ModelInfo,
-    ModelType,
     ModelManager,
-    DependencyChecker,
-    DependencyStatus,
+    ModelType,
     register_core_models,
-    CORE_MODELS,
 )
-
 
 # ─── LindomaPaths ─────────────────────────────────────────────
 
@@ -211,7 +211,8 @@ class TestDependencyChecker:
     def test_init_failure_reported_not_raised(self, tmp_path, monkeypatch):
         """A package that imports but fails to initialize (e.g. sounddevice
         without a sound server on headless Linux) must be reported as
-        MISSING, not crash the whole dependency check."""
+        MISSING, not crash the whole dependency check.
+        """
         import builtins
 
         real_import = builtins.__import__

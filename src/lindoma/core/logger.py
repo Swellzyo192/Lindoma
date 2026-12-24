@@ -35,21 +35,21 @@ import os
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from lindoma.user_paths import UserDataPaths
 
 __all__ = [
-    "EventLogger",
-    "get_logger",
-    "get_event_logger",
-    "monotonic_ms",
-    "hash_text",
-    "configure_logging",
-    "reset_logging",
     "LOG_FILENAME",
+    "EventLogger",
+    "configure_logging",
+    "get_event_logger",
+    "get_logger",
+    "hash_text",
+    "monotonic_ms",
+    "reset_logging",
 ]
 
 LOG_FILENAME = "runtime.log"
@@ -147,7 +147,7 @@ class _JsonFormatter(logging.Formatter):
 
 def _now() -> str:
     """UTC ISO-8601 with milliseconds and a ``Z`` suffix."""
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 # --------------------------------------------------------------------------

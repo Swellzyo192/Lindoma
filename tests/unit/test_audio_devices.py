@@ -17,7 +17,6 @@ from lindoma.core import audio_devices
 from lindoma.core.audio_devices import OutputDevice
 from lindoma.core.runtime import play_wav
 
-
 # --- Fake query devices ------------------------------------------------------
 
 

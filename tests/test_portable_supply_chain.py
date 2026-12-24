@@ -1,14 +1,13 @@
 """Regression tests for the verified portable build inputs."""
 
-from io import BytesIO
-from pathlib import Path
 import hashlib
 import importlib.util
 import subprocess
 import sys
+from io import BytesIO
+from pathlib import Path
 
 import pytest
-
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("verified_portable", ROOT / "build_portable.py")

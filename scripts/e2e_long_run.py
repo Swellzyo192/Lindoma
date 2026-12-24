@@ -11,7 +11,7 @@ import argparse
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -25,7 +25,7 @@ MARKER = Path(os.environ.get("E2E_MARKER", REPO / "e2e_run.log"))
 
 
 def note(text: str) -> None:
-    stamp = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    stamp = datetime.now(UTC).astimezone().isoformat(timespec="seconds")
     line = f"[{stamp}] {text}"
     print(line, flush=True)
     with MARKER.open("a", encoding="utf-8") as fh:

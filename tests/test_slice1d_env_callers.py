@@ -85,6 +85,7 @@ def test_stale_twitch_keys_removed_on_source_switch(tmp_path):
 
 def test_missing_leaves_no_twitch_keys(tmp_path, monkeypatch):
     import os
+
     import lindoma.core.env as ce
 
     monkeypatch.setattr(

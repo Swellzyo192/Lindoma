@@ -10,23 +10,20 @@ import pytest
 from lindoma.tts.audio_mixer import AudioMixer, DuckMode, MixSlot
 from lindoma.tts.audio_pipeline import (
     AudioPipeline,
-    PipelineState,
     PipelineEvent,
+    PipelineState,
     PipelineStatus,
 )
-from lindoma.tts.audio_utils import (
-    apply_volume as _apply_volume,
-    mix_pcm_streams as _mix_pcm_streams,
-)
+from lindoma.tts.audio_utils import apply_volume as _apply_volume
+from lindoma.tts.audio_utils import mix_pcm_streams as _mix_pcm_streams
 from lindoma.tts.instance import InstanceManager
 from lindoma.tts.types import (
+    AudioMixResult,
+    AudioRoute,
     InstancePriority,
     InstanceState,
-    AudioRoute,
-    AudioMixResult,
 )
 from lindoma.voices.model import VoiceSource as VS
-
 
 # ==================== _apply_volume ====================
 

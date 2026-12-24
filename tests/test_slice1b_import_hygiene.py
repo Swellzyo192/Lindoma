@@ -1,6 +1,7 @@
 """Slice 1B: import-time path hygiene and order in cli.main.
 
-Red on the parent (pre-slice)."""
+Red on the parent (pre-slice).
+"""
 
 from __future__ import annotations
 
@@ -49,7 +50,7 @@ def test_import_creates_no_engine_instances(monkeypatch):
 
 
 def test_cli_applies_paths_before_server(monkeypatch):
-    import lindoma.cli as cli
+    from lindoma import cli
 
     order = []
     monkeypatch.setattr(cli, "apply_user_paths", lambda up: order.append("apply"))

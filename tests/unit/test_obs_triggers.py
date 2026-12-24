@@ -2,19 +2,19 @@
 
 import asyncio
 import time
-from unittest.mock import AsyncMock, MagicMock, patch, call as mock_call
+from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import call as mock_call
 
 import pytest
 
 from lindoma.obs import (
-    OBSEvent,
-    TriggerAction,
     OBSAction,
+    OBSEvent,
     OBSTrigger,
     OBSTriggerEngine,
+    TriggerAction,
     create_default_triggers,
 )
-
 
 # ============================================================
 # OBSEvent Enum

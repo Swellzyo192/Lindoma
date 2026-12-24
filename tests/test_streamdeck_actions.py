@@ -5,8 +5,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
+from lindoma.streamdeck import DeckLayout, StreamDeckManager
 from lindoma.streamdeck.actions import StreamDeckActionHandler
-from lindoma.streamdeck import StreamDeckManager, DeckLayout
 
 
 def test_handler_init():

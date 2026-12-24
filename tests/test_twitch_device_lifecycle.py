@@ -1,10 +1,9 @@
 """Offline regression tests at the actual Twitch listener/setup entry points."""
 
+import os
 import stat
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-
-import os
 
 import pytest
 

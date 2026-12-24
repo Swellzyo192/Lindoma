@@ -89,8 +89,9 @@ def launch_gui(paths, user_paths=None):
         print(f"Error: GUI component unavailable ({missing}). Run --check-deps.", file=sys.stderr)
         return 1
 
-    from PyQt6.QtWidgets import QApplication
     import sys as _sys
+
+    from PyQt6.QtWidgets import QApplication
 
     if _sys.platform == "win32":
         try:

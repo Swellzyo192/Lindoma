@@ -332,12 +332,11 @@ class HardwareScanner:
 
         if has_gpu and ram >= 16 and cores >= 8:
             return HardwareProfile.ULTRA
-        elif ram >= 8 and cores >= 4:
+        if ram >= 8 and cores >= 4:
             return HardwareProfile.HIGH
-        elif ram >= 4:
+        if ram >= 4:
             return HardwareProfile.MID
-        else:
-            return HardwareProfile.ENTRY
+        return HardwareProfile.ENTRY
 
     @staticmethod
     def get_engine_recommendations(

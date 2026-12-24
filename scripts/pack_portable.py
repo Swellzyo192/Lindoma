@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic packing of the portable bundle into a zip.
 
-Fixed mtime, sorted entries, fixed compression; BUILD_INFO.json with the commit."""
+Fixed mtime, sorted entries, fixed compression; BUILD_INFO.json with the commit.
+"""
 
 from __future__ import annotations
 
@@ -41,7 +42,8 @@ def _skip(p: pathlib.Path) -> bool:
 
 def _clean_record(data: bytes) -> bytes:
     """RECORD keeps hashes of shipped files; lines about console scripts
-    (site-packages/bin/*) are removed because those exes are not shipped."""
+    (site-packages/bin/*) are removed because those exes are not shipped.
+    """
     keep = [
         l
         for l in data.decode("utf-8", "replace").splitlines()

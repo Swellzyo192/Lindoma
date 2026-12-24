@@ -2,10 +2,10 @@
 
 import json
 import multiprocessing
-from pathlib import Path
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from lindoma.core.settings_store import SettingsFormatError, update_settings

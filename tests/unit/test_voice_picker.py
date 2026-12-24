@@ -1,18 +1,18 @@
 """Tests for voice_picker module: VoiceCard and VoicePicker."""
 
 import sys
-import pytest
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLineEdit
 from PyQt6.QtWidgets import QWidget as QtWidget
-from PyQt6.QtWidgets import QLineEdit
 
 if not QApplication.instance():
     _qapp = QApplication(sys.argv)
 
-from lindoma.voices.model import Voice, VoiceSource, VoiceQuality, VoiceGender
+from lindoma.voices.model import Voice, VoiceGender, VoiceQuality, VoiceSource
 
 
 def _voice(**kw):
@@ -366,8 +366,9 @@ def test_picker_bounds_rendered_cards_and_resets_page_on_search(mock_registry):
 
 def test_preview_output_master_gain_and_exclusive_session(mock_registry, monkeypatch):
     from threading import Event
+
+    from lindoma.core import audio_devices, runtime
     from lindoma.ui.preview_controller import PreviewController
-    from lindoma.core import runtime, audio_devices
 
     out = PreviewController(QApplication.instance())
     owner = object()
@@ -392,7 +393,7 @@ def test_preview_output_master_gain_and_exclusive_session(mock_registry, monkeyp
     assert out.begin(object()) is None
     out.set_streaming(False)
     out.set_device("missing user-selected USB device")
-    monkeypatch.setattr(audio_devices, "list_output_devices", lambda: [])
+    monkeypatch.setattr(audio_devices, "list_output_devices", list)
     with pytest.raises(RuntimeError, match="аудиовыход недоступен"):
         out.play(b"unused", Event())
 
@@ -410,10 +411,11 @@ def test_favorite_failure_stays_on_screen_with_explanation(mock_registry):
 
 def test_real_picker_and_catalog_cannot_claim_output_together(mock_registry, monkeypatch, tmp_path):
     import threading
-    from lindoma.ui.voice_picker import VoicePicker
-    from lindoma.ui.voice_catalog import CatalogVoice, VoiceCatalogWindow
+
+    from lindoma.core import audio_devices, runtime, voice_downloader
     from lindoma.ui.preview_controller import preview_controller
-    from lindoma.core import runtime, audio_devices, voice_downloader
+    from lindoma.ui.voice_catalog import CatalogVoice, VoiceCatalogWindow
+    from lindoma.ui.voice_picker import VoicePicker
 
     app = QApplication.instance()
     started, release = threading.Event(), threading.Event()

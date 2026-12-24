@@ -25,8 +25,8 @@ def test_portable_engines_cache_inside_root(tmp_path):
     root = tmp_path / "root"
     root.mkdir()
     apply_user_paths(UserDataPaths(root=root, portable=True))
-    from lindoma.tts.piper_engine import PiperEngine
     from lindoma.tts.kokoro_engine import KokoroEngine
+    from lindoma.tts.piper_engine import PiperEngine
 
     p = PiperEngine()
     k = KokoroEngine()
@@ -39,8 +39,8 @@ def test_engine_cache_equals_catalog_constants(tmp_path):
     root.mkdir()
     apply_user_paths(UserDataPaths(root=root, portable=True))
     from lindoma.core import voice_downloader as vd
-    from lindoma.tts.piper_engine import PiperEngine
     from lindoma.tts.kokoro_engine import KokoroEngine
+    from lindoma.tts.piper_engine import PiperEngine
 
     assert PiperEngine()._cache_dir == vd.PIPER_CACHE_DIR
     assert KokoroEngine()._cache_dir == user_paths.current().kokoro_cache_dir
@@ -55,8 +55,8 @@ def test_isolated_home_no_new_profile_entries(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(home))
     pre = {p.relative_to(home) for p in home.rglob("*")}
     apply_user_paths(UserDataPaths(root=root, portable=True))
-    from lindoma.tts.piper_engine import PiperEngine
     from lindoma.tts.kokoro_engine import KokoroEngine
+    from lindoma.tts.piper_engine import PiperEngine
 
     PiperEngine()
     KokoroEngine()

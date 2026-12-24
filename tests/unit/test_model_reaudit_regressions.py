@@ -55,6 +55,7 @@ def test_managed_pair_detects_and_repairs_damage_without_touching_custom(tmp_pat
 
 def test_catalog_worker_uses_common_transport_and_preserves_pair_on_cancel(tmp_path, monkeypatch):
     from PyQt6.QtCore import QObject
+
     from lindoma.ui.voice_catalog import _DownloadThread
 
     owner = QObject()

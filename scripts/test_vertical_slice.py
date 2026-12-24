@@ -23,7 +23,7 @@ from pathlib import Path
 # Allow running the script from a checkout without installing the package.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from lindoma.tts.piper_engine import PiperEngine  # noqa: E402
+from lindoma.tts.piper_engine import PiperEngine
 
 TEST_TEXT = "Привет, это тест вертикального среза Lindoma"
 

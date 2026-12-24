@@ -5,28 +5,27 @@ from __future__ import annotations
 import os
 from threading import Thread
 
+from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QGridLayout,
-    QSizePolicy,
-    QListWidget,
-    QListWidgetItem,
     QCheckBox,
-    QLineEdit,
     QComboBox,
     QDoubleSpinBox,
+    QGridLayout,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
-    QWidget as QtWidget,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
 )
-from PyQt6.QtCore import Qt, QSize, QTimer, pyqtSignal
+from PyQt6.QtWidgets import QWidget as QtWidget
 
 from lindoma.ui.safe_text import plain
 from lindoma.voices.registry import VoiceRegistry
-
 
 # ============================================
 # Voice Card Widget

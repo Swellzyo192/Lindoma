@@ -80,6 +80,7 @@ def test_engines_import_before_core_in_fresh_process():
 
 def test_console_defaults_to_desktop_but_accepts_explicit_headless(monkeypatch):
     from unittest.mock import Mock
+
     from lindoma import cli
 
     gui = Mock(return_value=0)

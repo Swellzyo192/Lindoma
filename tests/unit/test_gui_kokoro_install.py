@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PyQt6.QtWidgets import QApplication, QMessageBox
+
 from lindoma.tts import kokoro_engine as k
 from lindoma.ui import voice_catalog as vc
 

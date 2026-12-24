@@ -1,12 +1,13 @@
 """Tests for OBS /obs/* HTTP endpoints."""
 
-import pytest
 import json
+from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 
 from lindoma.core.server import APIServer
 from lindoma.voices.registry import VoiceRegistry
-from pathlib import Path
 
 
 @pytest.fixture

@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 def test_voice_model():
     """Test Voice dataclass creation."""
-    from lindoma.voices.model import Voice, VoiceSource, VoiceQuality, VoiceGender, VoiceFilter
+    from lindoma.voices.model import Voice, VoiceFilter, VoiceGender, VoiceQuality, VoiceSource
 
     voice = Voice(
         id="test-voice",
@@ -38,7 +38,7 @@ def test_voice_filter():
 
 def test_hardware_scanner():
     """Test HardwareScanner basics."""
-    from lindoma.hardware.scanner import HardwareScanner, HardwareProfile
+    from lindoma.hardware.scanner import HardwareProfile, HardwareScanner
 
     scanner = HardwareScanner()
 
@@ -52,7 +52,7 @@ def test_hardware_scanner():
 
 def test_piper_engine():
     """Test Piper engine basic structure."""
-    from lindoma.tts.piper_engine import PiperEngine, PIPER_VOICES
+    from lindoma.tts.piper_engine import PIPER_VOICES, PiperEngine
 
     engine = PiperEngine()
 
@@ -82,7 +82,7 @@ def test_edge_engine():
 
 def test_kokoro_engine():
     """Test Kokoro engine basic structure."""
-    from lindoma.tts.kokoro_engine import KokoroEngine, KOKORO_VOICES
+    from lindoma.tts.kokoro_engine import KOKORO_VOICES, KokoroEngine
 
     engine = KokoroEngine()
 
@@ -94,8 +94,8 @@ def test_kokoro_engine():
 
 def test_voice_registry():
     """Test VoiceRegistry basic operations."""
-    from lindoma.voices.registry import VoiceRegistry
     from lindoma.voices.model import VoiceFilter
+    from lindoma.voices.registry import VoiceRegistry
 
     registry = VoiceRegistry()
 
@@ -151,6 +151,7 @@ def test_mobile_panel():
 def test_server_mobile_route():
     """Test that APIServer has /mobile/panel route registered."""
     import inspect
+
     from lindoma.core.server import APIServer
 
     # Check that _setup_routes exists

@@ -12,13 +12,12 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Optional
 
 from lindoma.user_paths import UserDataPaths
-
 
 # ─── Portable directory layout ─────────────────────────────────
 
@@ -132,7 +131,7 @@ class ModelInfo:
     url: str
     filename: str
     installed: bool = False
-    install_path: Optional[str] = None
+    install_path: str | None = None
 
 
 class ModelManager:
@@ -168,7 +167,7 @@ class ModelManager:
         }
         self._save_manifest()
 
-    def get_model(self, model_id: str) -> Optional[ModelInfo]:
+    def get_model(self, model_id: str) -> ModelInfo | None:
         """Get model info by ID."""
         data = self._manifest.get("models", {}).get(model_id)
         if not data:
@@ -390,6 +389,7 @@ class PortableAPIServer:
     def start(self, host: str = "127.0.0.1", port: int = 8080):
         """Start the experimental loopback-only HTTP server."""
         import uvicorn
+
         from lindoma.core.server import APIServer, local_uvicorn_config, require_loopback_bind
         from lindoma.voices.registry import VoiceRegistry
 

@@ -602,7 +602,7 @@ class SimpleModeController:
             )
             options.append(VoiceOption(id=voice_id, label=label, engine="piper"))
         try:
-            from lindoma.tts.silero_engine import SileroEngine, SILERO_VOICE_IDS
+            from lindoma.tts.silero_engine import SILERO_VOICE_IDS, SileroEngine
 
             silero_ids = SILERO_VOICE_IDS if SileroEngine().is_ready() else ()
         except ImportError:
@@ -1070,7 +1070,7 @@ class SimpleModeController:
             try:
                 await asyncio.wait_for(stop.wait(), timeout=interval)
                 return
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
             try:
                 import psutil

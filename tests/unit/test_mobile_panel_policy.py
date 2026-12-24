@@ -2,14 +2,13 @@
 
 import base64
 import hashlib
-from html.parser import HTMLParser
-from pathlib import Path
 import re
 import shutil
 import subprocess
+from html.parser import HTMLParser
+from pathlib import Path
 
 import pytest
-
 
 PANEL = Path(__file__).resolve().parents[2] / "src/lindoma/ui/static/mobile-panel.html"
 

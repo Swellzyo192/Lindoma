@@ -2,23 +2,22 @@
 
 from __future__ import annotations
 
+from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
     QHBoxLayout,
+    QLabel,
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QLabel,
-    QSlider,
     QSizePolicy,
-    QWidget as QtWidget,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
 )
-from PyQt6.QtCore import Qt, QSize, QTimer
+from PyQt6.QtWidgets import QWidget as QtWidget
 
 from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.style_state import set_style_state
-
 
 # ============================================
 # Queue Item Card
@@ -279,7 +278,8 @@ class QueuePanel(QWidget):
 
     def set_controller(self, controller):
         """Bind a SimpleModeController: the buttons act on the worker,
-        the list shows its queue of pending messages."""
+        the list shows its queue of pending messages.
+        """
         self._controller = controller
         self._controller_sig = None
         self._start_controller_sync()

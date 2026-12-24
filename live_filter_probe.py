@@ -20,13 +20,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[0] / "src"))
 
-from lindoma.chat.listeners import (  # noqa: E402
+from lindoma.chat.listeners import (
     BaseChatListener,
     ChatEventListener,
     ChatMessage,
 )
-from lindoma.core.message_filters import FilterSettings  # noqa: E402
-from lindoma.core.runtime import DEFAULT_VOICE, SimpleModeController  # noqa: E402
+from lindoma.core.message_filters import FilterSettings
+from lindoma.core.runtime import DEFAULT_VOICE, SimpleModeController
 
 CHANNEL = "stalflamma"
 

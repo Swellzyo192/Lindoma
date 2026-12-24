@@ -3,8 +3,7 @@
 import pytest
 
 QtW = pytest.importorskip("PyQt6.QtWidgets")
-from PyQt6.QtCore import Qt, QEvent
-from PyQt6.QtCore import QEventLoop, QTimer
+from PyQt6.QtCore import QEvent, QEventLoop, Qt, QTimer
 
 
 def wait_ms(ms):
@@ -16,10 +15,10 @@ def wait_ms(ms):
 from lindoma.ui.toast import (
     ToastManager,
     ToastType,
+    show_error,
     show_info,
     show_success,
     show_warning,
-    show_error,
 )
 
 
@@ -70,6 +69,7 @@ def test_timeout_and_parent_deletion(qapp):
 )
 def test_helper_routes_to_manager(qapp, monkeypatch, send, kind):
     from unittest.mock import Mock
+
     from lindoma.ui import toast
 
     mgr = Mock()

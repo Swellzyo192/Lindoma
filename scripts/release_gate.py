@@ -44,7 +44,8 @@ def _http_code(url: str) -> int:
 def _smoke(python: str, src: str, port: int) -> bool:
     """Smoke synthesis via edge (cloud): volume 0.01, buffer in tmp.
 
-    Volume is a call parameter."""
+    Volume is a call parameter.
+    """
     code = (
         "import asyncio, sys, tempfile, pathlib;"
         f"sys.path.insert(0, {src!r});"
@@ -230,6 +231,7 @@ def scenario_c(zip_path: Path, version: str) -> bool:
     import json
     import tempfile
     import zipfile
+
     from pack_portable import source_digest
 
     if os.name != "nt":

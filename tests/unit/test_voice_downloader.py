@@ -11,7 +11,6 @@ import pytest
 
 from lindoma.core import voice_downloader as vd
 
-
 # ============================================
 # Fake HTTP response / opener (no network)
 # ============================================
@@ -353,9 +352,11 @@ class TestG3PiperSharedLoader:
 
     def test_piper_ensure_voice_uses_shared_loader(self, tmp_path):
         """PiperEngine.ensure_voice must call voice_downloader.download_voice,
-        not bypass it via piper_tts.download_voices.download_voice."""
-        from lindoma.tts.piper_engine import PiperEngine
+        not bypass it via piper_tts.download_voices.download_voice.
+        """
         from unittest.mock import patch
+
+        from lindoma.tts.piper_engine import PiperEngine
 
         eng = PiperEngine(cache_dir=tmp_path)
         voice_id = "ru_RU-irina-medium"
@@ -384,6 +385,7 @@ class TestG3ModelValidation:
         from unittest.mock import patch
 
         import piper_tts.voice as pv
+
         from lindoma.tts.piper_engine import PiperEngine
 
         eng = PiperEngine(cache_dir=tmp_path)
@@ -406,8 +408,9 @@ class TestG3ModelValidation:
 
         Before the fix: any error in _load_voice/_synthesize could lead to deletion.
         """
-        from lindoma.tts.piper_engine import PiperEngine
         from unittest.mock import patch
+
+        from lindoma.tts.piper_engine import PiperEngine
 
         eng = PiperEngine(cache_dir=tmp_path)
         voice_id = "ru_RU-irina-medium"

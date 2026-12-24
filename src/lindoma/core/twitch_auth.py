@@ -9,10 +9,10 @@ import stat
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 import httpx
 
@@ -89,7 +89,7 @@ def profile_write_lock(path: Path):
 def _post_refresh(body: dict) -> dict:
     response = httpx.post(TOKEN_URL, data=body, timeout=10.0, follow_redirects=False)
     if response.status_code in (400, 401, 403):
-        raise RefreshRejected()
+        raise RefreshRejected
     response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, dict):

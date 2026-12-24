@@ -73,8 +73,8 @@ class TestTwitchCredentials:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         import lindoma.core.env as ce
-        from lindoma.core.env import ResolveResult
         import lindoma.core.twitch_auth as ta
+        from lindoma.core.env import ResolveResult
 
         monkeypatch.setattr(
             ta,

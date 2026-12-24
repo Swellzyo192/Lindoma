@@ -21,14 +21,13 @@ import sys
 import threading
 import time
 
-from PyQt6.QtCore import QObject, Qt, QUrl, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QProcess, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
-    QHBoxLayout,
     QFrame,
-    QScrollArea,
+    QHBoxLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -36,13 +35,11 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QPushButton,
+    QScrollArea,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
-from PyQt6.QtCore import QProcess
-
-from lindoma.user_paths import current
 
 from lindoma.core import audio_devices, twitch_credentials
 from lindoma.core.runtime import (
@@ -53,10 +50,10 @@ from lindoma.core.runtime import (
 )
 from lindoma.core.session_settings import load_session, save_session
 from lindoma.hardware import scanner
-from lindoma.ui.safe_text import plain, tooltip
-
-from lindoma.ui.style_state import set_style_state
 from lindoma.ui.preview_controller import preview_controller
+from lindoma.ui.safe_text import plain, tooltip
+from lindoma.ui.style_state import set_style_state
+from lindoma.user_paths import current
 
 _STATUS_ROLES = {"error": "error", "playing": "success", "stopped": "muted"}
 
@@ -502,13 +499,15 @@ class SimpleModeWindow(QMainWindow):
 
     def refresh_voices(self) -> None:
         """Re-read the voice list — MainWindow calls this when the catalog
-        finishes installing a voice, so the dropdown picks it up."""
+        finishes installing a voice, so the dropdown picks it up.
+        """
         self._populate_voices()
 
     def select_voice(self, voice_id: str) -> bool:
         """Select a voice in the dropdown by id — the catalog's Selected button
         calls this through MainWindow. Only the current selection changes; the
-        dropdown structure is left untouched."""
+        dropdown structure is left untouched.
+        """
         if not any(
             self._voice_list.item(i).data(Qt.ItemDataRole.UserRole) == voice_id
             for i in range(self._voice_list.count())

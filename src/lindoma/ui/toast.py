@@ -5,20 +5,18 @@ from __future__ import annotations
 import weakref
 from enum import Enum
 
-
+from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QWidget,
+    QApplication,
     QFrame,
-    QVBoxLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QApplication,
+    QVBoxLayout,
+    QWidget,
 )
-from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, pyqtSignal
 
 from lindoma.ui.safe_text import plain, tooltip
-
 
 # ============================================
 # Toast Types

@@ -6,30 +6,28 @@ import asyncio
 import io
 import math
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Optional, Callable, Any
+from typing import Any, Optional
 
-from lindoma.voices.model import Voice, VoiceSource
-from lindoma.tts.edge_engine import EdgeTTSEngine
-from lindoma.tts.piper_engine import PiperEngine
-from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
-from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
-from lindoma.tts.audio_utils import apply_audio_volume, mix_audio_streams
-from lindoma.tts.audio_utils import (
-    apply_volume as _apply_volume,
-    mix_pcm_streams as _mix_pcm_streams,
-)
 from lindoma.tts.audio_pipeline import AudioPipeline
+from lindoma.tts.audio_utils import apply_audio_volume, mix_audio_streams
+from lindoma.tts.audio_utils import apply_volume as _apply_volume
+from lindoma.tts.audio_utils import mix_pcm_streams as _mix_pcm_streams
+from lindoma.tts.edge_engine import EdgeTTSEngine
+from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
+from lindoma.tts.piper_engine import PiperEngine
+from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
 from lindoma.tts.types import (
+    _PRIORITY_ORDER,
+    AudioMixResult,
+    AudioRoute,
     InstancePriority,
     InstanceState,
-    AudioRoute,
-    AudioMixResult,
-    _PRIORITY_ORDER,
 )
-
+from lindoma.voices.model import Voice, VoiceSource
 
 # ============================================
 # Instance config
@@ -46,7 +44,7 @@ class InstanceConfig:
     volume: float = 1.0
     speed: float = 1.0
     priority: InstancePriority = InstancePriority.NORMAL
-    language: Optional[str] = None
+    language: str | None = None
     enabled: bool = True
 
 
@@ -65,12 +63,12 @@ class TTSInstance:
         self._engine = self._create_engine(config)
         self._silero_inflight = False
         self._silero_cancel = None
-        self._current_text: Optional[str] = None
-        self._on_speak_complete: Optional[Callable] = None
-        self._on_error: Optional[Callable] = None
+        self._current_text: str | None = None
+        self._on_speak_complete: Callable | None = None
+        self._on_error: Callable | None = None
 
     @property
-    def voice(self) -> Optional[Voice]:
+    def voice(self) -> Voice | None:
         """Return the Voice object for this instance's voice_id."""
         if not self.config.voice_id:
             return None
@@ -217,7 +215,7 @@ class InstanceManager:
         self._routing_queue: list[AudioRoute] = []
         self._max_instances: int = 10
         self._max_queue_size: int = 50
-        self._pipeline: Optional[AudioPipeline] = None
+        self._pipeline: AudioPipeline | None = None
 
     @property
     def pipeline(self) -> AudioPipeline:
@@ -294,7 +292,7 @@ class InstanceManager:
             return True
         return False
 
-    def get_instance(self, instance_id: str) -> Optional[TTSInstance]:
+    def get_instance(self, instance_id: str) -> TTSInstance | None:
         """Get an instance by ID."""
         return self._instances.get(instance_id)
 
@@ -311,7 +309,7 @@ class InstanceManager:
 
         return self.create_instance(name, voice_id, source)
 
-    def get_available_instance(self) -> Optional[TTSInstance]:
+    def get_available_instance(self) -> TTSInstance | None:
         """Get the first available (idle) instance."""
         for inst in self._instances.values():
             if inst.can_speak:
@@ -320,7 +318,7 @@ class InstanceManager:
 
     def get_available_instance_by_priority(
         self, min_priority: InstancePriority = InstancePriority.NORMAL
-    ) -> Optional[TTSInstance]:
+    ) -> TTSInstance | None:
         """Get best available instance, preferring higher priority.
 
         Returns the instance with the highest priority that can speak,
@@ -351,7 +349,7 @@ class InstanceManager:
         self._routing_queue.insert(insert_idx, route)
         return True
 
-    def dequeue(self) -> Optional[AudioRoute]:
+    def dequeue(self) -> AudioRoute | None:
         """Remove and return the highest-priority queued route."""
         if self._routing_queue:
             return self._routing_queue.pop(0)
@@ -451,7 +449,7 @@ class InstanceManager:
         # Within a batch, don't run two requests on the same explicit ID at
         # once, and don't let automatic selection occupy an explicitly named
         # instance ahead of its own work.
-        results: list[bytes | None | Exception] = [None] * len(routes)
+        results: list[bytes | Exception | None] = [None] * len(routes)
         explicit: dict[str, list[int]] = {}
         automatic = []
         for i, route in enumerate(routes):

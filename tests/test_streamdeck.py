@@ -6,17 +6,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from lindoma.streamdeck import (
-    StreamDeckManager,
-    DeckLayout,
-    DeckAction,
-    DeckKeyState,
-    DeckConnectionState,
+    DEFAULT_COLS,
+    DEFAULT_ROWS,
+    KEY_IMAGE_HEIGHT,
+    KEY_IMAGE_WIDTH,
     LAYOUTS,
     TOTAL_KEYS,
-    DEFAULT_ROWS,
-    DEFAULT_COLS,
-    KEY_IMAGE_WIDTH,
-    KEY_IMAGE_HEIGHT,
+    DeckAction,
+    DeckConnectionState,
+    DeckKeyState,
+    DeckLayout,
+    StreamDeckManager,
 )
 
 

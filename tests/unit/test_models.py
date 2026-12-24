@@ -1,14 +1,14 @@
 """Tests for lindoma/voices/model.py."""
 
 import pytest
+
 from lindoma.voices.model import (
     Voice,
     VoiceFilter,
-    VoiceSource,
-    VoiceQuality,
     VoiceGender,
+    VoiceQuality,
+    VoiceSource,
 )
-
 
 # ─── VoiceSource ───────────────────────────────────────────────
 

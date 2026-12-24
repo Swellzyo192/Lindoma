@@ -795,7 +795,7 @@ def _device_controller(played, statuses=None, devices=None, **kwargs):
         engines=kwargs.pop("engines", None) or {"piper": FakeEngine(), "edge": FakeEngine()},
         listener_factory=listener_factory,
         player=player,
-        list_devices=(devices if devices is not None else lambda: []),
+        list_devices=(devices if devices is not None else list),
         on_status=(lambda text, kind: statuses.append((text, kind)))
         if statuses is not None
         else None,
@@ -852,7 +852,7 @@ class TestOutputDeviceRouting:
     def test_unverifiable_device_kept_as_is(self):
         # No enumerated devices -> selection cannot be verified, keep it.
         played: list = []
-        controller = _device_controller(played, devices=lambda: [])
+        controller = _device_controller(played, devices=list)
         controller.start("chan", DEFAULT_VOICE, device="CABLE Input")
         listener = wait_listener(controller)
         listener.push("user", "привет")
@@ -865,8 +865,9 @@ class TestPlayWavDevice:
     """play_wav forwards ``device`` to sounddevice.OutputStream (mocked)."""
 
     def test_play_wav_passes_device_to_output_stream(self, monkeypatch):
-        import numpy as np
         import types
+
+        import numpy as np
 
         opened: list = []
 
@@ -898,8 +899,9 @@ class TestPlayWavDevice:
         assert opened[0][0] == "CABLE Input", "device передан в OutputStream"
 
     def test_play_wav_default_device_is_none(self, monkeypatch):
-        import numpy as np
         import types
+
+        import numpy as np
 
         opened: list = []
 
@@ -1552,6 +1554,7 @@ async def test_youtube_stops_after_3_attempts() -> None:
 
 def test_offline_voice_dropdown_only_offers_installed_kokoro_voices():
     from types import SimpleNamespace
+
     from lindoma.voices.index import load_voice_index
 
     controller, _, _ = make_controller()
@@ -1611,6 +1614,7 @@ def test_completed_clip_count_is_live_before_session_finishes():
 
 def test_cancelled_output_discards_buffer_without_reopening_default():
     from types import SimpleNamespace
+
     from lindoma.core.runtime import _StageStopped, _write_to_device
 
     stopped = threading.Event()
@@ -1643,8 +1647,10 @@ def test_cancelled_output_discards_buffer_without_reopening_default():
 
 
 def test_output_applies_master_volume_changes_to_current_clip():
-    import numpy as np
     from types import SimpleNamespace
+
+    import numpy as np
+
     from lindoma.core.runtime import _write_to_device
 
     blocks = []
@@ -1687,6 +1693,7 @@ def test_latest_registry_edge_voice_can_be_selected_and_routed():
 
 def test_strict_output_does_not_retry_system_device():
     from types import SimpleNamespace
+
     from lindoma.core.runtime import _write_to_device
 
     called = []

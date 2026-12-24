@@ -1,12 +1,10 @@
-"""
-Voice model — unified representation across all TTS engines.
-"""
+"""Voice model — unified representation across all TTS engines."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from enum import Enum
+from pathlib import Path
 from typing import Optional
 
 
@@ -79,8 +77,8 @@ class Voice:
     language: str  # ISO 639-1 (en, ru, fr...)
     language_name: str  # "English", "Russian"...
     quality: VoiceQuality  # quality tier
-    gender: Optional[VoiceGender] = None
-    accent: Optional[str] = None  # regional accent (us, gb, ru...)
+    gender: VoiceGender | None = None
+    accent: str | None = None  # regional accent (us, gb, ru...)
 
     # Location
     is_local: bool = False  # model downloaded locally
@@ -91,7 +89,7 @@ class Voice:
     rating: float = 0.0  # user rating 0.0-5.0
     usage_count: int = 0  # times played
     tags: tuple[str, ...] = field(default_factory=tuple)
-    preview_path: Optional[Path] = None  # cached 3-sec preview WAV
+    preview_path: Path | None = None  # cached 3-sec preview WAV
 
     # Computed
     @property
@@ -115,11 +113,11 @@ class Voice:
 class VoiceFilter:
     """Filter for voice discovery."""
 
-    language: Optional[str] = None  # ISO 639-1
-    source: Optional[VoiceSource] = None
-    quality: Optional[VoiceQuality] = None
-    gender: Optional[VoiceGender] = None
-    query: Optional[str] = None  # full-text search
+    language: str | None = None  # ISO 639-1
+    source: VoiceSource | None = None
+    quality: VoiceQuality | None = None
+    gender: VoiceGender | None = None
+    query: str | None = None  # full-text search
     sort: str = "popularity"  # "popularity" | "rating" | "name" | "downloads"
     show_local_only: bool = False  # filter to local voices only
 

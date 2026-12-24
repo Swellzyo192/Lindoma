@@ -6,12 +6,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import asyncio
+from unittest.mock import AsyncMock, MagicMock, call, patch
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch, call
 
+from lindoma.streamdeck import DeckAction, DeckKeyState, DeckLayout, StreamDeckManager
 from lindoma.streamdeck.actions import StreamDeckActionHandler
-from lindoma.streamdeck import StreamDeckManager, DeckLayout, DeckAction, DeckKeyState
-
 
 # ─── Helpers ───────────────────────────────────────────────────
 

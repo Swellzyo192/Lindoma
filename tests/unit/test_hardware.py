@@ -1,14 +1,15 @@
 """Tests for hardware/scanner.py: SystemInfo, HardwareScanner, recommend."""
 
 import sys
+from unittest.mock import MagicMock, patch
+
 import pytest
-from unittest.mock import patch, MagicMock
+
 from lindoma.hardware.scanner import (
     HardwareProfile,
-    SystemInfo,
     HardwareScanner,
+    SystemInfo,
 )
-
 
 # ── HardwareProfile enum ────────────────────────────────────────────────────
 

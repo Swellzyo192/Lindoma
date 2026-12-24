@@ -1,9 +1,10 @@
 """Tests for TTS instance system (Blok 1)."""
 
-import sys
 import asyncio
+import sys
 from pathlib import Path
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -26,7 +27,6 @@ InstanceManager = _instance_mod.InstanceManager
 
 # voices/model.py has no circular deps — safe import
 from lindoma.voices.model import VoiceSource
-
 
 # ========== InstancePriority ==========
 

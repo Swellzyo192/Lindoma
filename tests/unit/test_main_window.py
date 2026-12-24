@@ -1,9 +1,10 @@
 """Tests for lindoma/ui/main_window.py"""
 
 import sys
-import pytest
 from pathlib import Path
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import MagicMock, PropertyMock, patch
+
+import pytest
 
 Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
@@ -241,8 +242,9 @@ def test_width_changes_panel_orientation(main_window, mock_app):
 
 
 def test_selection_before_session_is_applied_once(main_window):
-    from PyQt6.QtWidgets import QWidget
     from unittest.mock import Mock, patch
+
+    from PyQt6.QtWidgets import QWidget
 
     session = QWidget()
     session.select_voice = Mock()
@@ -258,6 +260,7 @@ def test_selection_before_session_is_applied_once(main_window):
 def test_real_panels_reflow_after_window_is_shown(mock_app, mock_registry):
     """A mocked inner QWidget cannot detect Qt clamping the actual window width."""
     from PyQt6.QtCore import Qt
+
     from lindoma.ui.main_window import MainWindow
 
     mock_registry.languages = ["Русский"]
@@ -297,6 +300,7 @@ def test_rejected_voice_does_not_report_success(main_window):
 
 def test_checkmark_asset_is_loadable_in_every_theme(mock_app):
     from PyQt6.QtGui import QPixmap
+
     from lindoma.ui.theme import ACCENTS, MODES, Appearance, palette_for, stylesheet_for
 
     for mode in MODES:
@@ -326,7 +330,9 @@ def test_close_waits_asynchronously_for_catalog_downloads(main_window, mock_app,
 
 def test_master_gain_before_session_is_preserved(mock_app, mock_registry, monkeypatch):
     from unittest.mock import Mock, patch
+
     from PyQt6.QtWidgets import QWidget
+
     from lindoma.ui.main_window import MainWindow
     from lindoma.ui.preview_controller import preview_controller
 
@@ -353,6 +359,7 @@ def test_master_gain_before_session_is_preserved(mock_app, mock_registry, monkey
 
 def test_close_waits_for_active_native_preview(main_window, mock_app, monkeypatch):
     from unittest.mock import Mock
+
     from lindoma.ui.preview_controller import preview_controller
 
     preview = preview_controller()

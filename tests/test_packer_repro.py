@@ -71,6 +71,7 @@ def test_build_info_commit_matches_head(tmp_path):
 
 def test_pack_ignores_other_dist_artifacts_and_preserves_bundle_root(tmp_path):
     import zipfile
+
     import pack_portable
 
     dist = tmp_path / "dist"

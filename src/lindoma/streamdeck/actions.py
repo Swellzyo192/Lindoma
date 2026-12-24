@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import logging
 import asyncio
-from typing import Optional, TYPE_CHECKING
+import logging
+from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
-    from lindoma.streamdeck import StreamDeckManager, DeckKeyState, DeckAction
+    from lindoma.streamdeck import DeckAction, DeckKeyState, StreamDeckManager
 
 logger = logging.getLogger(__name__)
 
@@ -256,11 +256,11 @@ class StreamDeckActionHandler:
 
         url = f"{self.api_base}{path}"
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.post(
-                    url, json=body or {}, timeout=aiohttp.ClientTimeout(total=3)
-                ) as resp:
-                    return await resp.json()
+            async with (
+                aiohttp.ClientSession() as session,
+                session.post(url, json=body or {}, timeout=aiohttp.ClientTimeout(total=3)) as resp,
+            ):
+                return await resp.json()
         except Exception as e:
             logger.debug("API call %s failed: %s", path, e)
             return {}

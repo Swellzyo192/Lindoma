@@ -31,7 +31,6 @@ from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 
 from lindoma.ui.safe_text import plain, tooltip
 
-
 # HTML-looking payloads that must render literally, never as markup.
 PAYLOADS = [
     "<img src=x onerror=alert(1)>",
@@ -307,6 +306,7 @@ class TestMainWindowPlainText:
     @pytest.fixture
     def window(self, qapp):
         from PyQt6.QtWidgets import QWidget
+
         from lindoma.ui import main_window as mw_mod
         from lindoma.ui.main_window import MainWindow
 

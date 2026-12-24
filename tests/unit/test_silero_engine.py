@@ -3,8 +3,8 @@
 import hashlib
 import io
 import os
-import sys
 import struct
+import sys
 import threading
 import time
 import types

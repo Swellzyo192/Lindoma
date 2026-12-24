@@ -9,52 +9,50 @@ OBS and deck connections, so treat them as work in progress.
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 import ipaddress
+import logging
 import re
 import time
 import uuid
+from contextlib import asynccontextmanager
 from typing import Optional
 from urllib.parse import urlparse
-
-import logging
 
 logger = logging.getLogger(__name__)
 
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
-from starlette.datastructures import Headers
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
+from starlette.datastructures import Headers
 
 from lindoma import __version__
 from lindoma.obs import (
+    BROWSER_SOURCE_HTML,
+    OBSAction,
     OBSConnection,
     OBSEvent,
-    OBSTriggerEngine,
     OBSTrigger,
-    OBSAction,
+    OBSTriggerEngine,
     TriggerAction,
     create_default_triggers,
-    BROWSER_SOURCE_HTML,
 )
 from lindoma.streamdeck import (
-    StreamDeckManager,
     DeckLayout,
     StreamDeckActionHandler,
+    StreamDeckManager,
 )
-from lindoma.tts.piper_engine import PiperModelNotReady
-from lindoma.tts.kokoro_engine import KokoroModelNotReady
-from lindoma.tts.silero_engine import SILERO_VOICE_IDS, SileroNotReadyError
-from lindoma.tts.silero_worker import MAX_TEXT as SILERO_MAX_TEXT
 from lindoma.tts import (
-    InstanceManager,
     InstanceConfig,
-    InstanceState,
+    InstanceManager,
     InstancePriority,
+    InstanceState,
     VoiceSource,
 )
-
+from lindoma.tts.kokoro_engine import KokoroModelNotReady
+from lindoma.tts.piper_engine import PiperModelNotReady
+from lindoma.tts.silero_engine import SILERO_VOICE_IDS, SileroNotReadyError
+from lindoma.tts.silero_worker import MAX_TEXT as SILERO_MAX_TEXT
 
 # ============================================
 # Origin / Host guard (G6 / M1)
@@ -287,8 +285,8 @@ class SpeakRequest(BaseModel):
     voice: str = Field(..., pattern=_VOICE_ID)
     volume: float = Field(default=1.0, ge=0.0, le=1.0)
     priority: str = Field(default="normal", pattern="^(low|normal|high)$")
-    instance_id: Optional[str] = Field(default=None, max_length=64)
-    source: Optional[str] = Field(default=None, max_length=16)
+    instance_id: str | None = Field(default=None, max_length=64)
+    source: str | None = Field(default=None, max_length=16)
 
 
 class SpeakResponse(BaseModel):
@@ -317,8 +315,8 @@ class VoiceResponse(BaseModel):
 
 class SettingsRequest(BaseModel):
     default_volume: float = Field(default=1.0, ge=0.0, le=1.0)
-    language: Optional[str] = Field(default=None, max_length=64)
-    source: Optional[str] = Field(default=None, max_length=16)
+    language: str | None = Field(default=None, max_length=64)
+    source: str | None = Field(default=None, max_length=16)
 
 
 class InstanceCreateRequest(BaseModel):
@@ -330,16 +328,16 @@ class InstanceCreateRequest(BaseModel):
     volume: float = Field(default=1.0, ge=0.0, le=1.0)
     speed: float = Field(default=1.0, ge=0.25, le=4.0)
     priority: str = Field(default="normal", pattern="^(low|normal|high)$")
-    language: Optional[str] = Field(default=None, max_length=64)
+    language: str | None = Field(default=None, max_length=64)
 
 
 class InstanceUpdateRequest(BaseModel):
     """Request to update an existing TTS instance."""
 
-    voice_id: Optional[str] = Field(default=None, pattern=_VOICE_ID)
-    volume: Optional[float] = Field(default=None, ge=0.0, le=1.0)
-    speed: Optional[float] = Field(default=None, ge=0.25, le=4.0)
-    enabled: Optional[bool] = None
+    voice_id: str | None = Field(default=None, pattern=_VOICE_ID)
+    volume: float | None = Field(default=None, ge=0.0, le=1.0)
+    speed: float | None = Field(default=None, ge=0.25, le=4.0)
+    enabled: bool | None = None
 
 
 class DeckFlashRequest(BaseModel):
@@ -364,7 +362,7 @@ class TriggerRequest(BaseModel):
     actions: list[TriggerActionRequest] = Field(min_length=1, max_length=8)
     enabled: bool = True
     cooldown: float = Field(default=0.0, ge=0, le=3600)
-    condition: Optional[str] = Field(default=None, max_length=96)
+    condition: str | None = Field(default=None, max_length=96)
 
 
 # ============================================
@@ -393,7 +391,7 @@ class APIServer:
             port=self.deck_config.get("port", 5250),
             layout=DeckLayout(self.deck_config.get("layout", "mixed")),
         )
-        self._deck_handler: Optional[StreamDeckActionHandler] = None
+        self._deck_handler: StreamDeckActionHandler | None = None
         if self.deck_config.get("auto_start"):
             self._setup_streamdeck()
 
@@ -425,7 +423,7 @@ class APIServer:
 
         self._setup_routes()
         self._queue: list[QueueItem] = []
-        self._current: Optional[QueueItem] = None
+        self._current: QueueItem | None = None
         self._queue_paused = False
         self._deck_flash_ready = 0.0
         self._api_queue_limit = 50

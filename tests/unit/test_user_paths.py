@@ -19,7 +19,6 @@ import pytest
 
 from lindoma.user_paths import UserDataPaths
 
-
 # -- portable mode ---------------------------------------------------------
 
 

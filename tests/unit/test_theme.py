@@ -4,7 +4,9 @@ import pytest
 
 pytest.importorskip("PyQt6.QtGui")
 from PyQt6.QtGui import QPalette
-from lindoma.ui.theme import WinUIPalette as T, WINUI_STYLESHEET
+
+from lindoma.ui.theme import WINUI_STYLESHEET
+from lindoma.ui.theme import WinUIPalette as T
 
 
 def luminance(color):

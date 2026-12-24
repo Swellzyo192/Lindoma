@@ -3,32 +3,32 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import tempfile
-import pytest
 from pathlib import Path
-import json
+
+import pytest
 
 from lindoma.plugins.base import (
     Plugin,
     PluginConfig,
+    PluginMetadata,
     PluginState,
     PluginStatus,
-    PluginMetadata,
 )
 from lindoma.plugins.hooks import (
     Hook,
-    HookType,
-    HookResult,
     HookContext,
-    register_hook,
-    unregister_hook,
+    HookResult,
+    HookType,
     call_hooks,
     call_hooks_async,
+    register_hook,
+    unregister_hook,
 )
 from lindoma.plugins.loader import PluginLoader
 from lindoma.plugins.registry import PluginRegistry
-
 
 # ==================== PluginMetadata ====================
 

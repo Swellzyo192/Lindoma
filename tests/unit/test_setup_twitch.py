@@ -19,7 +19,7 @@ def _load_module():
     return module
 
 
-@pytest.fixture()
+@pytest.fixture
 def mod():
     return _load_module()
 

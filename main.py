@@ -1,9 +1,9 @@
 """Lindoma — Multi-Engine Chat TTS Application Entry Point."""
 
 import sys
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import Qt
 
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QApplication
 
 # Add src to path
 sys.path.insert(0, str(__package__.replace(".", "/") if __package__ else "."))
@@ -18,7 +18,7 @@ def main():
     app.setStyle("Fusion")
 
     # Test registry with mock data
-    from lindoma.voices.model import Voice, VoiceSource, VoiceQuality
+    from lindoma.voices.model import Voice, VoiceQuality, VoiceSource
     from lindoma.voices.registry import VoiceRegistry
 
     class MockEngine:
@@ -64,7 +64,7 @@ def main():
                 voices = [v for v in voices if q in v.name.lower()]
             if filter_.sort == "popularity":
                 return sorted(voices, key=lambda v: v.popularity, reverse=True)
-            elif filter_.sort == "rating":
+            if filter_.sort == "rating":
                 return sorted(voices, key=lambda v: v.rating, reverse=True)
             return sorted(voices, key=lambda v: v.name)
 

@@ -1,6 +1,7 @@
 """part 3 item 10 — reconnect branch: mid-stream disconnect visible in the log.
 
-In part 2 the branch was not covered."""
+In part 2 the branch was not covered.
+"""
 
 from __future__ import annotations
 
@@ -23,7 +24,6 @@ class _FakeListener:
 
     async def wait_disconnected(self):
         self.drops += 1
-        return None
 
 
 class _FakeLog:

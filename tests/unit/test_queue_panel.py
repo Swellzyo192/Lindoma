@@ -1,8 +1,9 @@
 """Tests for lindoma/ui/queue_panel.py"""
 
 import sys
-import pytest
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 

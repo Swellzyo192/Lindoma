@@ -5,8 +5,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
+from unittest.mock import MagicMock, call, patch
+
 import pytest
-from unittest.mock import patch, MagicMock, call
 
 Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
@@ -147,7 +148,7 @@ class TestLaunchFunctions:
         receives the cache dir. Passing cache_dir=... raised TypeError and broke
         the portable server launch (found during the v0.2.0 launch check).
         """
-        from lindoma.portable import PortableAPIServer, LindomaPaths
+        from lindoma.portable import LindomaPaths, PortableAPIServer
 
         paths = LindomaPaths(tmp_path)
         with (

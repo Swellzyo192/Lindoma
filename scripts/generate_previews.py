@@ -27,8 +27,8 @@ import edge_tts
 import numpy as np
 import soundfile
 
-from lindoma.voices.index import VoiceMetadata, load_voice_index
 from lindoma.user_paths import UserDataPaths
+from lindoma.voices.index import VoiceMetadata, load_voice_index
 
 # --- Preview settings --------------------------------------------------------
 #: Spoken once per voice; ~3-5 seconds of speech at a normal rate.

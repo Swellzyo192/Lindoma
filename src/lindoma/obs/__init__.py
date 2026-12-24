@@ -21,11 +21,12 @@ import logging
 import socket
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from lindoma.voices.registry import VoiceRegistry
 
@@ -302,10 +303,10 @@ class OBSConnection:
     _ws: Any = None
     _connected: bool = False
     _closed: bool = False
-    _listener_task: Optional[asyncio.Task] = None
-    _reconnect_task: Optional[asyncio.Task] = None
+    _listener_task: asyncio.Task | None = None
+    _reconnect_task: asyncio.Task | None = None
     _reconnect_attempts: int = 0
-    _current_scene_name: Optional[str] = None
+    _current_scene_name: str | None = None
     _scenes_cache: list = field(default_factory=list)
     _subscribed_events: set = field(default_factory=set)
     _event_handlers: dict[str, list[Callable]] = field(default_factory=dict)
@@ -448,6 +449,7 @@ class OBSConnection:
 
         Example:
             obs.on(OBSEvent.CURRENT_SCENE_CHANGED, my_handler)
+
         """
         self._event_handlers.setdefault(event.value, []).append(handler)
 
@@ -459,13 +461,13 @@ class OBSConnection:
 
     # ─── Request/response ─────────────────────────────────────
 
-    async def send_request(self, request_type: str, data: dict = None) -> Optional[dict]:
+    async def send_request(self, request_type: str, data: dict = None) -> dict | None:
         """Send a request and await the response. Returns None on error."""
         if not self._connected:
             return None
         return await self._send_request(request_type, data)
 
-    async def _send_request(self, request_type: str, data: dict | None = None) -> Optional[dict]:
+    async def _send_request(self, request_type: str, data: dict | None = None) -> dict | None:
         ws = self._ws
         if ws is None or self._closed:
             return None
@@ -488,7 +490,7 @@ class OBSConnection:
             await ws.send(json.dumps(payload))
             result = await asyncio.wait_for(future, timeout=5.0)
             return result
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning("OBS request timeout: %s", request_type)
             return None
         except Exception:
@@ -500,7 +502,7 @@ class OBSConnection:
 
     # ─── Scene management ─────────────────────────────────────
 
-    async def get_current_scene(self) -> Optional[str]:
+    async def get_current_scene(self) -> str | None:
         """Get current program scene name."""
         result = await self.send_request("GetCurrentProgramScene")
         if result:
@@ -668,7 +670,7 @@ class OBSConnection:
         result = await self.send_request("GetTransitionList")
         return result.get("transitions", []) if result else []
 
-    async def get_current_transition(self) -> Optional[str]:
+    async def get_current_transition(self) -> str | None:
         """Get current transition type."""
         result = await self.send_request("GetCurrentProgramSceneTransition")
         return result.get("transitionName") if result else None
@@ -787,7 +789,7 @@ class OBSConnection:
 
     # ─── Source visibility ────────────────────────────────────
 
-    async def get_source_visible(self, scene_name: str, source_name: str) -> Optional[bool]:
+    async def get_source_visible(self, scene_name: str, source_name: str) -> bool | None:
         """Check if a source is visible in a scene."""
         items = await self.get_scene_items(scene_name)
         for item in items or []:
@@ -810,7 +812,7 @@ class OBSConnection:
         return self._connected
 
     @property
-    def current_scene(self) -> Optional[str]:
+    def current_scene(self) -> str | None:
         return self._current_scene_name
 
     @property
@@ -923,7 +925,7 @@ class OBSTrigger:
     actions: list[OBSAction]
     enabled: bool = True
     cooldown: float = 0.0
-    condition: Optional[str] = None  # scene_name must match
+    condition: str | None = None  # scene_name must match
 
     def validate(self) -> tuple[bool, str]:
         if not self.actions:
@@ -975,7 +977,7 @@ class OBSTriggerEngine:
             self.obs.off(trigger.event, callback)
         return trigger is not None
 
-    def get_trigger(self, trigger_id: str) -> Optional[OBSTrigger]:
+    def get_trigger(self, trigger_id: str) -> OBSTrigger | None:
         return self.triggers.get(trigger_id)
 
     def list_triggers(self) -> list[dict]:

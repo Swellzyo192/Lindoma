@@ -16,17 +16,18 @@ live Stream Deck run has proven them yet.
 
 from __future__ import annotations
 
-import json
 import asyncio
+import json
 import logging
 import os
 import re
 import stat
 import time
-from enum import Enum, auto
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from enum import Enum, auto
 from pathlib import Path
-from typing import Optional, Callable, Awaitable
+from typing import Optional
 
 import aiohttp
 
@@ -228,13 +229,13 @@ class DeckKeyState:
 
     key_index: int
     label: str = ""
-    image_path: Optional[str] = None
+    image_path: str | None = None
     is_touched: bool = False
     color: str = "white"  # "white" or "black" keycap
-    action: Optional[DeckAction] = None
-    param: Optional[str] = None
-    on_press: Optional[Callable[["DeckKeyState"], Awaitable[None]]] = None
-    on_release: Optional[Callable[["DeckKeyState"], Awaitable[None]]] = None
+    action: DeckAction | None = None
+    param: str | None = None
+    on_press: Callable[[DeckKeyState], Awaitable[None]] | None = None
+    on_release: Callable[[DeckKeyState], Awaitable[None]] | None = None
 
 
 @dataclass
@@ -282,15 +283,15 @@ class StreamDeckManager:
             if not root.is_absolute() or root.is_symlink() or not root.is_dir():
                 raise ValueError("image_asset_root must be an absolute directory")
             self._image_asset_root = root.resolve(strict=True)
-        self._ws: Optional[aiohttp.ClientWebSocketResponse] = None
-        self._session: Optional[aiohttp.ClientSession] = None
+        self._ws: aiohttp.ClientWebSocketResponse | None = None
+        self._session: aiohttp.ClientSession | None = None
         self._connected = False
         self._device_state = DeckConnectionState()
         self._key_states: list[DeckKeyState] = []
         self._layout = layout
-        self._context: Optional[str] = None  # Per-device context token
+        self._context: str | None = None  # Per-device context token
         self._running = False
-        self._listener_task: Optional[asyncio.Task] = None
+        self._listener_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
 
     # ─── Lifecycle ────────────────────────────────────────────
@@ -330,7 +331,7 @@ class StreamDeckManager:
             logger.info("Stream Deck connected")
             return True
 
-        except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as e:
+        except (TimeoutError, aiohttp.ClientError, OSError) as e:
             logger.warning("Stream Deck connect failed: %s", e)
             self._connected = False
             if self._session:
@@ -423,8 +424,8 @@ class StreamDeckManager:
     def set_key_callback(
         self,
         key_index: int,
-        on_press: Optional[Callable[["DeckKeyState"], Awaitable[None]]] = None,
-        on_release: Optional[Callable[["DeckKeyState"], Awaitable[None]]] = None,
+        on_press: Callable[[DeckKeyState], Awaitable[None]] | None = None,
+        on_release: Callable[[DeckKeyState], Awaitable[None]] | None = None,
     ) -> None:
         """Register callbacks for a specific key."""
         if 0 <= key_index < TOTAL_KEYS:

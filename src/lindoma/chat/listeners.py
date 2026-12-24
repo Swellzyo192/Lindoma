@@ -6,9 +6,10 @@ import asyncio
 import math
 import threading
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Optional, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
+from typing import Optional
 
 from lindoma.core.logger import get_logger
 
@@ -21,7 +22,7 @@ class ChatMessage:
     message: str
     timestamp: datetime
     platform: str  # "twitch", "youtube", "kick"
-    user_color: Optional[str] = None
+    user_color: str | None = None
     is_subscriber: bool = False
     is_vip: bool = False
     is_mod: bool = False
@@ -40,9 +41,9 @@ def clamp_text(text: str, limit: int = 200) -> str:
 class ChatEventListener:
     """Callback container for chat events."""
 
-    on_message: Optional[Callable[[ChatMessage], None]] = None
-    on_disconnect: Optional[Callable[[], None]] = None
-    on_connect: Optional[Callable[[], None]] = None
+    on_message: Callable[[ChatMessage], None] | None = None
+    on_disconnect: Callable[[], None] | None = None
+    on_connect: Callable[[], None] | None = None
 
 
 class BaseChatListener(ABC):
@@ -460,13 +461,13 @@ class YouTubeListener(BaseChatListener):
         self._listener = ChatEventListener()
         self._connected = False
         self._chat = None
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
         self._stop = threading.Event()
-        self._disconnected: Optional[asyncio.Event] = None
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._disconnected: asyncio.Event | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
         # M2: why the chat died, surfaced as a clear status instead of an
         # endless reconnect loop into a finished stream / broken ID.
-        self._fatal_reason: Optional[str] = None
+        self._fatal_reason: str | None = None
         self._poll_failures = 0
         self._seen_message_ids: dict[str, None] = {}
 
@@ -475,11 +476,11 @@ class YouTubeListener(BaseChatListener):
         return self._connected
 
     @property
-    def fatal_disconnect_reason(self) -> Optional[str]:
+    def fatal_disconnect_reason(self) -> str | None:
         """M2: non-None once the chat is dead for good (stream over / bad ID)."""
         return self._fatal_reason
 
-    async def connect(self, channel: str, video_id: Optional[str] = None):
+    async def connect(self, channel: str, video_id: str | None = None):
         """Start polling the live chat of ``video_id`` (or ``channel`` URL)."""
         import pytchat
 
@@ -509,7 +510,6 @@ class YouTubeListener(BaseChatListener):
     def _pump(self) -> None:
         """Poll ``pytchat`` for new messages until stopped or the chat dies."""
         import httpx
-
         from pytchat.exceptions import RetryExceedMaxCount
 
         while not self._stop.is_set():
@@ -572,7 +572,7 @@ class YouTubeListener(BaseChatListener):
         msg = ChatMessage(
             user=user,
             message=text,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             platform="youtube",
             channel=self._channel,
         )
@@ -639,8 +639,9 @@ class KickListener(BaseChatListener):
 
     async def connect(self, channel: str):
         """Connect to Kick chat via WebSocket."""
-        import websockets
         import json
+
+        import websockets
 
         self._channel = channel
         self._ws = await websockets.connect("wss://ws.kick.com")

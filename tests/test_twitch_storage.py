@@ -1,8 +1,8 @@
 """OS-backed Twitch profile and legacy migration without real secrets or network."""
 
+import stat
 from pathlib import Path
 from types import SimpleNamespace
-import stat
 
 import pytest
 

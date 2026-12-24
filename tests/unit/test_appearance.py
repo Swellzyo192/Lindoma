@@ -3,9 +3,11 @@
 import json
 from pathlib import Path
 from unittest.mock import patch
+
 import pytest
 
 W = pytest.importorskip("PyQt6.QtWidgets")
+from lindoma.ui.appearance import AppearanceDialog
 from lindoma.ui.theme import (
     ACCENTS,
     MODES,
@@ -15,7 +17,6 @@ from lindoma.ui.theme import (
     palette_for,
     theme_manager,
 )
-from lindoma.ui.appearance import AppearanceDialog
 from lindoma.user_paths import UserDataPaths
 
 

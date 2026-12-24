@@ -8,7 +8,6 @@ from typing import Optional
 
 from lindoma.voices.model import VoiceSource
 
-
 # ============================================
 # Instance priorities
 # ============================================
@@ -38,7 +37,7 @@ class AudioRoute:
     volume: float = 1.0
     speed: float = 1.0
     priority: InstancePriority = InstancePriority.NORMAL
-    instance_id: Optional[str] = None
+    instance_id: str | None = None
 
 
 @dataclass

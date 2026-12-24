@@ -15,12 +15,13 @@ signal lets any open simple-mode window refresh its voice dropdown automatically
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event, Thread
-from typing import Callable, Optional
+from typing import Optional
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal, QThread
+from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -28,9 +29,9 @@ from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QLineEdit,
     QMainWindow,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -100,12 +101,12 @@ class CatalogVoice:
     gender: str  # "male" | "female" | "neutral" | ""
     quality: str
     size_mb: float = 0.0
-    download_url: Optional[str] = None
+    download_url: str | None = None
     is_local: bool = False
     tags: list[str] = field(default_factory=list)
 
 
-def _parse_voice_id(voice_id: str) -> Optional[tuple[str, str, str, str]]:
+def _parse_voice_id(voice_id: str) -> tuple[str, str, str, str] | None:
     """Split ``ru_RU-irina-medium`` into (lang_family, lang_code, name, quality)."""
     if "_" not in voice_id or "-" not in voice_id:
         return None
@@ -130,7 +131,7 @@ def display_name(voice_id: str, engine: str) -> str:
     if engine == "kokoro":
         return voice_id.split("_", 1)[-1].replace("_", " ").title() or voice_id
     # Edge ids look like ru-RU-SvetlanaNeural / en-US-JennyMultilingualNeural.
-    core = voice_id.split("-")[-1] if "-" in voice_id else voice_id
+    core = voice_id.rsplit("-", maxsplit=1)[-1] if "-" in voice_id else voice_id
     for suffix in ("MultilingualNeural", "ExpressiveNeural", "Neural", "HDEnable"):
         core = core.replace(suffix, "")
     core = core.strip("-").strip()
@@ -572,11 +573,11 @@ class VoiceCatalogCard(QFrame):
         edge_engine=None,
         kokoro_engine=None,
         silero_engine=None,
-        player: Optional[Callable[[bytes], None]] = None,
-        cache_dir: Optional[Path] = None,
-        previews_dir: Optional[Path] = None,
-        on_installed: Optional[Callable[[str], None]] = None,
-        parent: Optional[QWidget] = None,
+        player: Callable[[bytes], None] | None = None,
+        cache_dir: Path | None = None,
+        previews_dir: Path | None = None,
+        on_installed: Callable[[str], None] | None = None,
+        parent: QWidget | None = None,
         notify_download: bool = True,
     ) -> None:
         super().__init__(parent)
@@ -725,7 +726,7 @@ class VoiceCatalogCard(QFrame):
             self._preview_btn.setToolTip("Сначала установите голос или общий пакет")
         self._select_btn.setVisible(self._voice.engine == "edge" or self._voice.is_local)
 
-    def _badge(self, text: str, color: Optional[str] = None) -> QLabel:
+    def _badge(self, text: str, color: str | None = None) -> QLabel:
         label = plain(QLabel(text))
         label.setObjectName("voice_card_badge")
         label.setProperty("role", "voiceChip")
@@ -936,15 +937,15 @@ class VoiceCatalogWindow(QMainWindow):
     def __init__(
         self,
         *,
-        entries: Optional[list[CatalogVoice]] = None,
+        entries: list[CatalogVoice] | None = None,
         piper_engine=None,
         edge_engine=None,
         kokoro_engine=None,
         silero_engine=None,
-        player: Optional[Callable[[bytes], None]] = None,
-        cache_dir: Optional[Path] = None,
-        previews_dir: Optional[Path] = None,
-        parent: Optional[QWidget] = None,
+        player: Callable[[bytes], None] | None = None,
+        cache_dir: Path | None = None,
+        previews_dir: Path | None = None,
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._page = 0
@@ -1138,10 +1139,10 @@ class VoiceCatalogWindow(QMainWindow):
         self,
         entry: CatalogVoice,
         query: str,
-        engine: Optional[str],
-        language: Optional[str],
-        gender: Optional[str],
-        quality: Optional[str],
+        engine: str | None,
+        language: str | None,
+        gender: str | None,
+        quality: str | None,
     ) -> bool:
         if engine and entry.engine != engine:
             return False

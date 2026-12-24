@@ -25,15 +25,16 @@ import re
 import shutil
 import tempfile
 import time
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from lindoma.core.logger import get_logger
 from lindoma.core.model_transport import (
-    DownloadError,
     MAX_MODEL_BYTES,
     PIPER_ORIGINS,
+    DownloadError,
     checked_cache_path,
     publish_pair,
     stream_artifact,
@@ -66,7 +67,7 @@ VOICE_INDEX_COPY = _user_paths.voice_index_file
 ProgressCallback = Callable[[float, float, float], None]
 
 
-def _parse_voice_id(voice_id: str) -> Optional[tuple[str, str, str, str]]:
+def _parse_voice_id(voice_id: str) -> tuple[str, str, str, str] | None:
     """Split a canonical Piper identifier into safe URL path segments."""
     match = _PIPER_PATTERN.fullmatch(voice_id)
     if match is None:
@@ -75,7 +76,7 @@ def _parse_voice_id(voice_id: str) -> Optional[tuple[str, str, str, str]]:
     return family, f"{family}_{region}", name, quality
 
 
-def piper_urls(voice_id: str, download_url: Optional[str] = None) -> tuple[str, str]:
+def piper_urls(voice_id: str, download_url: str | None = None) -> tuple[str, str]:
     """Build the pinned upstream URLs, never a caller-controlled download origin."""
     parsed = _parse_voice_id(voice_id)
     if parsed is None:
@@ -106,19 +107,19 @@ def _validate_cache_id(voice_id: str) -> None:
         raise ValueError(f"Invalid voice identifier: {voice_id!r}")
 
 
-def model_path(voice_id: str, cache_dir: Optional[Path] = None) -> Path:
+def model_path(voice_id: str, cache_dir: Path | None = None) -> Path:
     _validate_cache_id(voice_id)
     directory = Path(cache_dir) if cache_dir else PIPER_CACHE_DIR
     return checked_cache_path(directory, f"{voice_id}.onnx")
 
 
-def config_path(voice_id: str, cache_dir: Optional[Path] = None) -> Path:
+def config_path(voice_id: str, cache_dir: Path | None = None) -> Path:
     _validate_cache_id(voice_id)
     directory = Path(cache_dir) if cache_dir else PIPER_CACHE_DIR
     return checked_cache_path(directory, f"{voice_id}.onnx.json")
 
 
-def preview_path(voice_id: str, previews_dir: Optional[Path] = None) -> Path:
+def preview_path(voice_id: str, previews_dir: Path | None = None) -> Path:
     _validate_cache_id(voice_id)
     directory = Path(previews_dir) if previews_dir else PREVIEWS_DIR
     return checked_cache_path(directory, f"{voice_id}.wav")
@@ -139,7 +140,7 @@ def _matches_pin(path: Path, size: int, digest: str) -> bool:
     return _digest_matches(path, identity, digest)
 
 
-def is_voice_installed(voice_id: str, cache_dir: Optional[Path] = None) -> bool:
+def is_voice_installed(voice_id: str, cache_dir: Path | None = None) -> bool:
     """Check managed pairs against their pins, leaving custom local pairs alone."""
     try:
         onnx = model_path(voice_id, cache_dir)
@@ -152,7 +153,7 @@ def is_voice_installed(voice_id: str, cache_dir: Optional[Path] = None) -> bool:
         return False
 
 
-def installed_piper_voices(cache_dir: Optional[Path] = None) -> list[str]:
+def installed_piper_voices(cache_dir: Path | None = None) -> list[str]:
     """Every Piper voice id whose model + config are present in the cache dir."""
     directory = Path(cache_dir) if cache_dir else PIPER_CACHE_DIR
     if not directory.is_dir():
@@ -176,11 +177,11 @@ def _validate_config(path: Path) -> None:
 
 def download_voice(
     voice_id: str,
-    cache_dir: Optional[Path] = None,
-    download_url: Optional[str] = None,
-    on_progress: Optional[ProgressCallback] = None,
-    url_opener: Optional[Callable[[str], Any]] = None,
-    check_cancelled: Optional[Callable[[], None]] = None,
+    cache_dir: Path | None = None,
+    download_url: str | None = None,
+    on_progress: ProgressCallback | None = None,
+    url_opener: Callable[[str], Any] | None = None,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> Path:
     """Download a Piper voice (``.onnx`` + ``.onnx.json``) into the cache dir.
 
@@ -248,7 +249,7 @@ def download_voice(
     return onnx_dest
 
 
-def ensure_voice_index_copy() -> Optional[Path]:
+def ensure_voice_index_copy() -> Path | None:
     """Seed ``~/.config/lindoma/voice_index.json`` from the bundled repo copy.
 
     The catalog reads the bundled index; this produces the user-facing copy the

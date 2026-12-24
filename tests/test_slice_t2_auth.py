@@ -1,5 +1,6 @@
 """STEP T2 regressions: lock around refresh (one HTTP for two threads) and legacy branch
-without refresh."""
+without refresh.
+"""
 
 import os
 import threading

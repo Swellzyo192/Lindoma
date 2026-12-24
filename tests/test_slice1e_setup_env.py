@@ -1,6 +1,7 @@
 """Slice 1E: setup_twitch --env-file, merge write, atomicity, bat, QProcess.
 
-Tests write to a tmp dir."""
+Tests write to a tmp dir.
+"""
 
 from __future__ import annotations
 
@@ -38,8 +39,8 @@ def test_env_file_arg_writes_there_and_resolver_reads_it(tmp_path, monkeypatch):
     st = _load("st1e", "scripts/setup_twitch.py")
     target = root / ".env"
     (target).write_text("FOO=bar\n", encoding="utf-8")
-    from lindoma.core.env import ResolveResult
     import lindoma.core.env as ce
+    from lindoma.core.env import ResolveResult
 
     # emulate a successful device-flow: write through the same write function
     st.write_env_atomic(

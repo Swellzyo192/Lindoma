@@ -17,10 +17,10 @@ from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
     Voice,
-    VoiceSource,
-    VoiceQuality,
     VoiceGender,
     VoicePreview,
+    VoiceQuality,
+    VoiceSource,
 )
 
 # Real Piper voices (rhasspy/piper-voices on HuggingFace, medium/high quality).

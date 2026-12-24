@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Callable, Optional
+from typing import Optional
 
 from lindoma.tts.audio_utils import mix_audio_streams
 from lindoma.tts.types import AudioMixResult

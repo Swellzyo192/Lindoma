@@ -5,8 +5,8 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QLabel,
     QHBoxLayout,
+    QLabel,
     QMainWindow,
     QPushButton,
     QScrollArea,
@@ -57,6 +57,7 @@ class MainWindow(QMainWindow):
 
     def _setup_ui(self):
         from pathlib import Path
+
         from PyQt6.QtGui import QPixmap
         from PyQt6.QtWidgets import QFrame
 

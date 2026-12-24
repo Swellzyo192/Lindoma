@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Commit-guard: refuse when .env* or secrets are in the index.
 
-Usage: scripts/check_staged.py (pre-commit hook)."""
+Usage: scripts/check_staged.py (pre-commit hook).
+"""
 
 from __future__ import annotations
 

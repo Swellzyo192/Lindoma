@@ -405,8 +405,9 @@ class TestSelectedSignal:
 
 class TestMainWindowButton:
     def test_main_window_has_catalog_button_and_handler(self, qapp):
-        from PyQt6.QtWidgets import QWidget
         from unittest.mock import patch as _patch
+
+        from PyQt6.QtWidgets import QWidget
 
         with (
             _patch("lindoma.ui.main_window.VoicePicker") as MockVP,
@@ -439,8 +440,10 @@ def _dropdown_ids(list_widget):
 @pytest.fixture
 def main_window(qapp, monkeypatch):
     """A MainWindow with panel widgets mocked and audio devices neutralised."""
-    from PyQt6.QtWidgets import QWidget
     from unittest.mock import patch as _patch
+
+    from PyQt6.QtWidgets import QWidget
+
     from lindoma.core import audio_devices
 
     monkeypatch.setattr(audio_devices, "load_output_device", lambda path=None: "")
@@ -566,9 +569,10 @@ class TestCatalogSimpleModeIntegration:
         main_window._on_catalog_voice_installed("ru_RU-irina-medium")  # no raise
 
     def test_select_voice_chooses_matching_row(self, main_window):
+        from PyQt6.QtCore import Qt
+
         from lindoma.core.runtime import VoiceOption
         from lindoma.ui.simple_mode import SimpleModeWindow
-        from PyQt6.QtCore import Qt
 
         edge = VoiceOption("ru-RU-SvetlanaNeural", "Светлана (Edge, RU, облако)", "edge")
         piper = VoiceOption("ru_RU-irina-medium", "Ирина (Piper, RU, локально)", "piper")
@@ -602,10 +606,11 @@ class TestCatalogSimpleModeIntegration:
 
     def test_catalog_select_updates_simple_dropdown(self, main_window, monkeypatch):
         """End-to-end: catalog Selected button → MainWindow → simple dropdown selection."""
+        from PyQt6.QtCore import Qt
+
         from lindoma.core.runtime import VoiceOption
         from lindoma.ui import main_window as mw
         from lindoma.ui.simple_mode import SimpleModeWindow
-        from PyQt6.QtCore import Qt
 
         tiny = [
             _cv("ru-RU-SvetlanaNeural", engine="edge"),
@@ -656,8 +661,9 @@ def test_download_survives_filter_and_window_destruction(
     qapp, monkeypatch, tmp_path, fake_index_copy
 ):
     import threading
-    from PyQt6.QtCore import QCoreApplication, QEvent
+
     from PyQt6 import sip
+    from PyQt6.QtCore import QCoreApplication, QEvent
 
     started = threading.Event()
     release = threading.Event()
@@ -732,8 +738,9 @@ def test_failed_download_is_retryable_and_not_installed(
 
 def test_kokoro_preview_routes_locally_off_ui_thread(qapp, fake_index_copy, tmp_path):
     import threading
-    from PyQt6.QtCore import QCoreApplication, QEvent
+
     from PyQt6 import sip
+    from PyQt6.QtCore import QCoreApplication, QEvent
 
     calls = []
     release = threading.Event()
@@ -856,6 +863,7 @@ def test_shared_downloader_can_be_cancelled_from_card(qapp, monkeypatch):
 
 def test_catalog_follows_live_appearance(qapp, fake_index_copy):
     from PyQt6.QtGui import QPalette
+
     from lindoma.ui.theme import ACCENTS, Appearance, palette_for, theme_manager
 
     manager = theme_manager()

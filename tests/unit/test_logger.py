@@ -17,7 +17,7 @@ from lindoma.core import logger as evt
 from lindoma.user_paths import UserDataPaths
 
 
-@pytest.fixture()
+@pytest.fixture
 def paths(tmp_path: Path) -> UserDataPaths:
     """A throwaway user-data root with its own logs dir.
 

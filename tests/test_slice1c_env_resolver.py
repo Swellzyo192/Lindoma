@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import os
+from pathlib import Path
 
 import pytest
 
@@ -25,7 +24,7 @@ K1 = "LINDOMA_TWITCH_CLIENT_ID"
 K2 = "LINDOMA_TWITCH_TOKEN"
 
 
-@pytest.fixture()
+@pytest.fixture
 def env(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()

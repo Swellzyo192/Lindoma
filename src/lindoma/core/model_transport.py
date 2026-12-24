@@ -55,7 +55,10 @@ def checked_cache_path(cache_dir: Path, filename: str) -> Path:
     and its model files must not themselves be symlinks. Check existing files
     with lstat so a dangling link is rejected as well.
     """
-    if not _SEGMENT.fullmatch(filename) or filename.split(".")[0].upper() in _WINDOWS_RESERVED:
+    if (
+        not _SEGMENT.fullmatch(filename)
+        or filename.split(".", maxsplit=1)[0].upper() in _WINDOWS_RESERVED
+    ):
         raise ValueError(f"Invalid model cache filename: {filename!r}")
     if cache_dir.is_symlink():
         raise ValueError("The model cache directory must not be a symlink")
@@ -144,10 +147,8 @@ def stream_artifact(
                 declared = int(declared)
             except (TypeError, ValueError):
                 raise DownloadError("Invalid model download length") from None
-            if (
-                not 0 < declared <= max_bytes
-                or expected_size is not None
-                and declared != expected_size
+            if not 0 < declared <= max_bytes or (
+                expected_size is not None and declared != expected_size
             ):
                 raise DownloadError("Unexpected model download length")
         total = expected_size or declared
@@ -168,7 +169,7 @@ def stream_artifact(
                 if not chunk:
                     break
                 written += len(chunk)
-                if written > max_bytes or total and written > total:
+                if written > max_bytes or (total and written > total):
                     raise DownloadError("Model download exceeds its expected length")
                 if digest is not None:
                     digest.update(chunk)
@@ -180,7 +181,7 @@ def stream_artifact(
                         written / mb,
                         total / mb if total else 0,
                     )
-    if not written or total and written != total:
+    if not written or (total and written != total):
         raise DownloadError("Incomplete model download")
     if digest is not None and digest.hexdigest() != expected_sha256:
         raise DownloadError("Model checksum does not match the pinned upstream asset")

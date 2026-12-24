@@ -1,10 +1,11 @@
 """Comprehensive tests for APIServer HTTP routes (Block 2)."""
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
 from lindoma import __version__
 from lindoma.tts import InstanceState
-
 
 # ============================================================
 # Core API Routes

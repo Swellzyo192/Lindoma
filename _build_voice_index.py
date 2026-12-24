@@ -15,7 +15,7 @@ import asyncio
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 import jsonschema
@@ -43,7 +43,7 @@ VOICE_PATTERN = re.compile(
     r"^(?P<lang_family>[^-]+)_(?P<lang_region>[^-]+)-(?P<voice_name>[^-]+)-(?P<voice_quality>.+)$"
 )
 
-CREATED_AT = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+CREATED_AT = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def piper_entries() -> list[dict]:

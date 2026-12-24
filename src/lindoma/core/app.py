@@ -6,10 +6,10 @@ import sys
 
 from PyQt6.QtWidgets import QApplication
 
-from lindoma.voices.registry import VoiceRegistry
 from lindoma.hardware.scanner import HardwareScanner
 from lindoma.ui.main_window import MainWindow
 from lindoma.user_paths import UserDataPaths
+from lindoma.voices.registry import VoiceRegistry
 
 
 def main():

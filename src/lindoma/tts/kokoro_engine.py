@@ -33,21 +33,20 @@ import numpy as np
 
 from lindoma.core.logger import get_logger
 from lindoma.core.model_transport import (
-    DownloadError,
     KOKORO_ORIGINS,
+    DownloadError,
     checked_cache_path,
     publish_pair,
     stream_artifact,
 )
-
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
     Voice,
-    VoiceSource,
-    VoiceQuality,
     VoiceGender,
     VoicePreview,
+    VoiceQuality,
+    VoiceSource,
 )
 
 # ---------------------------------------------------------------------------
@@ -135,7 +134,7 @@ KOKORO_VOICE_IDS: tuple[str, ...] = (
 )
 
 # First character of a voice id -> (language, accent).
-_KOKORO_LANG: dict[str, tuple[str, Optional[str]]] = {
+_KOKORO_LANG: dict[str, tuple[str, str | None]] = {
     "a": ("en", "us"),
     "b": ("en", "gb"),
     "e": ("es", None),
@@ -166,7 +165,7 @@ def kokoro_lang(voice_id: str) -> str:
     return _KOKORO_ESPEAK_LANG.get(voice_id[:1], "en-us")
 
 
-def kokoro_language(voice_id: str) -> tuple[str, Optional[str]]:
+def kokoro_language(voice_id: str) -> tuple[str, str | None]:
     """Return ``(language, accent)`` for a Kokoro voice id."""
     return _KOKORO_LANG.get(voice_id[:1], ("en", "us"))
 
@@ -288,7 +287,7 @@ class KokoroEngine(BaseEngine):
     def _voices_path(self) -> Path:
         return checked_cache_path(self._cache_dir, VOICES_FILENAME)
 
-    def _is_model_downloaded(self, voice_id: Optional[str] = None) -> bool:
+    def _is_model_downloaded(self, voice_id: str | None = None) -> bool:
         """True only for a complete, size-matching model and styles pair."""
         try:
             return (
@@ -360,7 +359,7 @@ class KokoroEngine(BaseEngine):
             )
         return model_path, voices_path
 
-    def ensure_voice(self, voice_id: Optional[str] = None) -> None:
+    def ensure_voice(self, voice_id: str | None = None) -> None:
         """Ensure the shared assets, rejecting unknown voice IDs before a fetch."""
         if voice_id is not None and voice_id not in KOKORO_VOICE_IDS:
             raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
