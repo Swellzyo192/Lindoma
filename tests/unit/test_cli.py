@@ -169,33 +169,17 @@ class TestLaunchGuiImportError:
     """Test graceful PyQt6 import error in launch_gui."""
 
     def test_pyqt6_missing_prints_error(self):
-        import sys as _sys
-        import importlib
-        import io
+        # A child process: dropping lindoma.ui modules here would leave later
+        # tests patching different module objects than the ones they imported.
+        import subprocess
+        import sys
 
-        # Remove cached lindoma modules so re-import triggers fresh PyQt6 lookup
-        saved_app = _sys.modules.pop("lindoma.ui.app", None)
-        saved_main = _sys.modules.pop("lindoma.cli.main", None)
-        saved_launch_gui = _sys.modules.pop("lindoma.cli.launch_gui", None)
-        saved_portable = _sys.modules.pop("lindoma.portable", None)
-        # Also remove submodules that might be cached
-        for key in list(_sys.modules.keys()):
-            if key.startswith("lindoma.ui."):
-                _sys.modules.pop(key, None)
-
-        captured = io.StringIO()
-
-        # patch.dict with None blocks the import of PyQt6.QtWidgets
-        with patch.dict(_sys.modules, {"PyQt6.QtWidgets": None}):
-            with patch("lindoma.cli.sys.stderr", new_callable=lambda: MagicMock(write=lambda msg: captured.write(msg))):
-                import lindoma.cli
-                importlib.reload(lindoma.cli)
-                launch_gui = lindoma.cli.launch_gui
-                launch_gui(MagicMock())
-
-        if saved_app: _sys.modules["lindoma.ui.app"] = saved_app
-        if saved_main: _sys.modules["lindoma.cli.main"] = saved_main
-        if saved_launch_gui: _sys.modules["lindoma.cli.launch_gui"] = saved_launch_gui
-        if saved_portable: _sys.modules["lindoma.portable"] = saved_portable
-
-        assert "GUI component unavailable" in captured.getvalue() and "--check-deps" in captured.getvalue()
+        code = (
+            "import sys; sys.modules['PyQt6.QtWidgets'] = None; "
+            "from lindoma.cli import launch_gui; raise SystemExit(launch_gui(None))"
+        )
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                                text=True, encoding="utf-8", timeout=60)
+        assert result.returncode == 1
+        assert "GUI component unavailable (PyQt6.QtWidgets)" in result.stderr
+        assert "--check-deps" in result.stderr

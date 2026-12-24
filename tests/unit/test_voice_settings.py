@@ -135,13 +135,12 @@ class TestMergeWithExistingSettings:
         assert "voice-new" in data["voice_settings"]
         assert data["voice_settings"]["voice-old"]["volume"] == pytest.approx(0.3)
 
-    def test_corrupt_file_treated_as_empty(self, settings_file):
+    def test_corrupt_file_reads_as_empty_and_is_never_overwritten(self, settings_file):
         settings_file.write_text("{not json", encoding="utf-8")
+        assert load_voice_settings(settings_file) == {}
         with pytest.raises(SettingsFormatError):
-            load_voice_settings(settings_file)
-        # A save on a corrupt file rewrites it cleanly.
-        save_voice_tuning("voice-a", 0.5, 1.0, settings_file)
-        assert get_voice_tuning("voice-a", settings_file).volume == pytest.approx(0.5)
+            save_voice_tuning("voice-a", 0.5, 1.0, settings_file)
+        assert settings_file.read_text(encoding="utf-8") == "{not json"
 
     def test_non_dict_file_treated_as_empty(self, settings_file):
         settings_file.write_text(json.dumps(["a", "b"]), encoding="utf-8")

@@ -15,6 +15,23 @@ from lindoma.voices import VoiceRegistry
 from lindoma.core.server import APIServer
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _one_qapplication():
+    """Keep one QApplication alive for the whole run, as the real app does.
+
+    When a test's own instance is garbage collected, PyQt also deletes every
+    unparented QObject, including module-level signal buses used by later tests.
+    """
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from PyQt6.QtWidgets import QApplication
+    except ImportError:
+        yield None
+        return
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
 @pytest.fixture(autouse=True)
 def _hermetic_env(tmp_path_factory, monkeypatch, request):
     """Isolate every test from the real .env and shell credentials.
@@ -34,6 +51,17 @@ def _hermetic_env(tmp_path_factory, monkeypatch, request):
 
     empty_root = tmp_path_factory.mktemp("no-env-here")
     monkeypatch.setattr(user_paths, "_CURRENT", user_paths.UserDataPaths(root=empty_root, portable=True))
+    # apply_user_paths() rebinds these module constants for the whole process;
+    # registering them here restores them after a test that calls it.
+    from lindoma.core import audio_devices, message_filters, voice_downloader, voice_settings
+
+    isolated = user_paths.current()
+    for module in (audio_devices, message_filters, voice_settings):
+        monkeypatch.setattr(module, "SETTINGS_PATH", isolated.settings_file)
+    monkeypatch.setattr(voice_downloader, "PIPER_CACHE_DIR", isolated.piper_cache_dir)
+    monkeypatch.setattr(voice_downloader, "PREVIEWS_DIR", isolated.previews_dir)
+    monkeypatch.setattr(voice_downloader, "CONFIG_DIR", isolated.config_dir)
+    monkeypatch.setattr(voice_downloader, "VOICE_INDEX_COPY", isolated.voice_index_file)
     monkeypatch.setattr(env_mod, "_repo_root", lambda: empty_root)
     monkeypatch.chdir(empty_root)
     for key in [k for k in os.environ if k.startswith("LINDOMA_")]:
