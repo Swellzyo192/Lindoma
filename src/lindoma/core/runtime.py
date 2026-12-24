@@ -198,6 +198,14 @@ def play_wav(
     )
 
 
+# The default buffer (about 35 ms) runs dry while synthesis keeps the CPU busy,
+# which is heard as crackling.
+PLAYBACK_LATENCY_S = 0.2
+# Some backends drop the buffered end of a stream when it stops, so push the
+# speech out with silence that is slightly longer than the buffer.
+_TAIL_SILENCE_S = PLAYBACK_LATENCY_S + 0.05
+
+
 def _write_to_device(
     sd: Any,
     data: Any,
@@ -214,11 +222,14 @@ def _write_to_device(
     concrete device is requested but unavailable, playback retries on the
     system default so a vanished device never silences the stream silently.
     """
+    import numpy as np
 
     def write(device):
         if cancel is not None and cancel.is_set():
             raise _StageStopped("playback stopped")
-        with sd.OutputStream(samplerate=sample_rate, channels=1, device=device) as stream:
+        with sd.OutputStream(
+            samplerate=sample_rate, channels=1, device=device, latency=PLAYBACK_LATENCY_S
+        ) as stream:
             # Keep each blocking PortAudio write short so Stop can discard
             # queued audio instead of draining the complete utterance.
             chunk = max(1, int(sample_rate * 0.02))
@@ -229,6 +240,7 @@ def _write_to_device(
                 block = data[start : start + chunk]
                 gain = live_volume() if live_volume is not None else 1.0
                 stream.write(block if gain == 1.0 else block * gain)
+            stream.write(np.zeros(int(sample_rate * _TAIL_SILENCE_S), dtype="float32"))
             if cancel is not None and cancel.is_set():
                 stream.abort()
                 raise _StageStopped("playback stopped")

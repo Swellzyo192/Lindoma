@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   (`session` in `settings.json`).
 - The link filter also catches links without `http://` or `www.`
   (`discord.gg/abc`, `example.com`).
+- Speech no longer crackles when synthesis keeps the CPU busy: the playback
+  buffer grew from about 35 to 200 ms.
 - The queue panel updates only the messages that changed, so a long queue no
   longer freezes the window for a moment on every change.
 - Language filters and voice cards show Russian names, Russian and English come

@@ -23,6 +23,7 @@ from lindoma.core.runtime import (
     CURATED_VOICES,
     DEFAULT_VOICE,
     FALLBACK_VOICE,
+    PLAYBACK_LATENCY_S,
     QUEUE_SIZE,
     SimpleModeController,
     play_wav,
@@ -869,11 +870,11 @@ class TestPlayWavDevice:
 
         import numpy as np
 
-        opened: list = []
+        opened: list[tuple[object, object]] = []
 
         class _Stream:
-            def __init__(self, samplerate, channels, device):
-                self.device = device
+            def __init__(self, **options: object) -> None:
+                self.device = options["device"]
 
             def __enter__(self):
                 return self
@@ -881,13 +882,10 @@ class TestPlayWavDevice:
             def __exit__(self, *exc):
                 return False
 
-            def write(self, data):
+            def write(self, data: object) -> None:
                 opened.append((self.device, data))
 
-        fake_sd = types.ModuleType("sounddevice")
-        fake_sd.OutputStream = lambda samplerate, channels, device: _Stream(
-            samplerate, channels, device
-        )
+        fake_sd = types.SimpleNamespace(OutputStream=_Stream)
         fake_sf = types.ModuleType("soundfile")
         fake_sf.read = lambda buf, dtype=None: (np.zeros(4, dtype="float32"), 22050)
 
@@ -895,19 +893,18 @@ class TestPlayWavDevice:
         monkeypatch.setitem(sys.modules, "soundfile", fake_sf)
 
         play_wav(b"RIFF....WAVE", volume=0.5, device="CABLE Input")
-        assert len(opened) == 1
-        assert opened[0][0] == "CABLE Input", "device передан в OutputStream"
+        assert {device for device, _ in opened} == {"CABLE Input"}, "device передан в OutputStream"
 
     def test_play_wav_default_device_is_none(self, monkeypatch):
         import types
 
         import numpy as np
 
-        opened: list = []
+        opened: list[tuple[object, object]] = []
 
         class _Stream:
-            def __init__(self, samplerate, channels, device):
-                self.device = device
+            def __init__(self, **options: object) -> None:
+                self.device = options["device"]
 
             def __enter__(self):
                 return self
@@ -915,13 +912,10 @@ class TestPlayWavDevice:
             def __exit__(self, *exc):
                 return False
 
-            def write(self, data):
+            def write(self, data: object) -> None:
                 opened.append((self.device, data))
 
-        fake_sd = types.ModuleType("sounddevice")
-        fake_sd.OutputStream = lambda samplerate, channels, device: _Stream(
-            samplerate, channels, device
-        )
+        fake_sd = types.SimpleNamespace(OutputStream=_Stream)
         fake_sf = types.ModuleType("soundfile")
         fake_sf.read = lambda buf, dtype=None: (np.zeros(4, dtype="float32"), 22050)
 
@@ -929,8 +923,7 @@ class TestPlayWavDevice:
         monkeypatch.setitem(sys.modules, "soundfile", fake_sf)
 
         play_wav(b"RIFF....WAVE")  # no device -> None
-        assert len(opened) == 1
-        assert opened[0][0] is None, "без device -> None"
+        assert {device for device, _ in opened} == {None}, "без device -> None"
 
 
 # --- slice 1: real queue - pause/resume/skip/clear + visibility -------------
@@ -1655,10 +1648,14 @@ def test_output_applies_master_volume_changes_to_current_clip():
 
     from lindoma.core.runtime import _write_to_device
 
-    blocks = []
+    blocks: list[list[float]] = []
+    latencies: list[object] = []
     volume = [1.0]
 
     class Stream:
+        def __init__(self, **options: object) -> None:
+            latencies.append(options["latency"])
+
         def __enter__(self):
             return self
 
@@ -1670,13 +1667,18 @@ def test_output_applies_master_volume_changes_to_current_clip():
             volume[0] = 0.25
 
     _write_to_device(
-        SimpleNamespace(OutputStream=lambda **kwargs: Stream()),
+        SimpleNamespace(OutputStream=Stream),
         np.ones(40),
         1000,
         None,
         live_volume=lambda: volume[0],
     )
-    assert blocks == [[1.0] * 20, [0.25] * 20]
+    samples = [sample for block in blocks for sample in block]
+    assert samples[:40] == [1.0] * 20 + [0.25] * 20
+    assert latencies == [PLAYBACK_LATENCY_S]
+    # Silence longer than the buffer pushes the end of the speech out.
+    assert len(samples) - 40 >= 1000 * PLAYBACK_LATENCY_S
+    assert not any(samples[40:])
 
 
 def test_latest_registry_edge_voice_can_be_selected_and_routed():

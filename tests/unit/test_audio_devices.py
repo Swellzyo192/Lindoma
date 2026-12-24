@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import json
 import sys
-
-import pytest
+from typing import TYPE_CHECKING
 
 from lindoma.core import audio_devices
 from lindoma.core.audio_devices import OutputDevice
 from lindoma.core.runtime import play_wav
+
+if TYPE_CHECKING:
+    import pytest
 
 # --- Fake query devices ------------------------------------------------------
 
@@ -190,7 +192,9 @@ class TestResolvePlaybackDevice:
 # --- Fake sounddevice for play_wav tests ------------------------------------
 
 
-def _fake_sounddevice(monkeypatch, fail_devices=()):
+def _fake_sounddevice(
+    monkeypatch: pytest.MonkeyPatch, fail_devices: tuple[object, ...] = ()
+) -> list[tuple[object, object]]:
     """Install a fake sounddevice whose OutputStream records the device used.
 
     ``fail_devices`` holds names/indexes that raise on enter, simulating an
@@ -201,13 +205,11 @@ def _fake_sounddevice(monkeypatch, fail_devices=()):
 
     import numpy as np
 
-    opened: list = []
+    opened: list[tuple[object, object]] = []
 
     class _Stream:
-        def __init__(self, samplerate, channels, device):
-            self.samplerate = samplerate
-            self.channels = channels
-            self.device = device
+        def __init__(self, **options: object) -> None:
+            self.device = options["device"]
 
         def __enter__(self):
             if self.device in fail_devices:
@@ -217,13 +219,10 @@ def _fake_sounddevice(monkeypatch, fail_devices=()):
         def __exit__(self, *exc):
             return False
 
-        def write(self, data):
+        def write(self, data: object) -> None:
             opened.append((self.device, data))
 
-    fake_sd = types.ModuleType("sounddevice")
-    fake_sd.OutputStream = lambda samplerate, channels, device: _Stream(
-        samplerate, channels, device
-    )
+    fake_sd = types.SimpleNamespace(OutputStream=_Stream)
     fake_sf = types.ModuleType("soundfile")
     fake_sf.read = lambda buf, dtype=None: (np.zeros(4, dtype="float32"), 22050)
     monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
@@ -254,14 +253,13 @@ class TestStep10AudioRouting:
         # play_wav plays on the requested device via sounddevice.OutputStream.
         opened = _fake_sounddevice(monkeypatch)
         play_wav(b"RIFF....WAVE", volume=0.5, device="CABLE Input")
-        assert len(opened) == 1
-        assert opened[0][0] == "CABLE Input"
+        assert {device for device, _ in opened} == {"CABLE Input"}
 
     def test_fallback_to_default(self, monkeypatch):
         # When the device is unavailable, play_wav falls back to the default.
         opened = _fake_sounddevice(monkeypatch, fail_devices=("Gone",))
         play_wav(b"RIFF....WAVE", device="Gone")
-        assert [device for device, _ in opened] == [None]
+        assert {device for device, _ in opened} == {None}
 
 
 # ── Pseudo-device filter (Sound Mapper) ────────────────────────────────────
