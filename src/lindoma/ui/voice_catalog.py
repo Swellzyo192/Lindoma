@@ -45,7 +45,7 @@ from lindoma.core.voice_downloader import (
     is_voice_installed,
     preview_path,
 )
-from lindoma.ui.languages import language_options
+from lindoma.ui.languages import language_label, language_options
 from lindoma.ui.safe_text import plain, tooltip
 
 # Engine badge colours, shared with voice_picker for visual consistency.
@@ -637,7 +637,7 @@ class VoiceCatalogCard(QFrame):
             )
         )
         if self._voice.language:
-            flags.addWidget(self._badge(self._voice.language))
+            flags.addWidget(self._badge(language_label(self._voice.language)))
         if self._voice.gender:
             flags.addWidget(self._badge(GENDER_LABELS.get(self._voice.gender, self._voice.gender)))
         if self._voice.quality:

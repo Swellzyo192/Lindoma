@@ -92,9 +92,14 @@ NAMES = {
 }
 
 
+def language_label(code: str) -> str:
+    """Return the Russian name, or the code of an unlisted language."""
+    return NAMES.get(code, code)
+
+
 def language_options(codes: Iterable[str]) -> list[tuple[str, str]]:
     """Return (name, code) pairs: Russian and English first, then by name."""
-    options = [(NAMES.get(code, code), code) for code in codes]
+    options = [(language_label(code), code) for code in codes]
     options.sort()
     first = [option for code in FIRST for option in options if option[1] == code]
     return first + [option for option in options if option[1] not in FIRST]

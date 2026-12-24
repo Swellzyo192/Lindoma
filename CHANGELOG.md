@@ -14,8 +14,8 @@ All notable changes to this project are documented here. The format follows
   (`discord.gg/abc`, `example.com`).
 - The queue panel updates only the messages that changed, so a long queue no
   longer freezes the window for a moment on every change.
-- Language filters show Russian names, Russian and English first, and the list
-  no longer covers the whole screen.
+- Language filters and voice cards show Russian names, Russian and English come
+  first, and the list no longer covers the whole screen.
 - The voice library shrinks back in a narrow window instead of scrolling
   sideways.
 - Tests: fixed outdated expectations and a module leak that broke later tests.

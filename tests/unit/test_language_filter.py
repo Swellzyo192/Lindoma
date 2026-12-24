@@ -8,11 +8,12 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
-from PyQt6.QtWidgets import QApplication, QComboBox
+from PyQt6.QtWidgets import QApplication, QComboBox, QLabel
 
 from lindoma.ui.languages import NAMES, language_options
 from lindoma.ui.theme import WINUI_STYLESHEET
-from lindoma.ui.voice_picker import VoicePicker
+from lindoma.ui.voice_catalog import CatalogVoice, VoiceCatalogCard
+from lindoma.ui.voice_picker import VoiceCard, VoicePicker
 from lindoma.voices.registry import VoiceRegistry
 
 if TYPE_CHECKING:
@@ -58,3 +59,26 @@ def test_long_list_opens_with_a_limited_height() -> None:
     assert popup.height() <= row * (combo.maxVisibleItems() + 2)
     combo.hidePopup()
     combo.deleteLater()
+
+
+def test_cards_show_the_language_name(tmp_path: Path) -> None:
+    app = QApplication.instance() or QApplication([])
+    voice = VoiceRegistry(tmp_path).get_voices_by_language("en")[0]
+    entry = CatalogVoice("v", "V", "piper", language="en", gender="", quality="")
+    for card in (VoiceCard(voice), VoiceCatalogCard(entry)):
+        texts = [label.text() for label in card.findChildren(QLabel)]
+        assert "Английский" in texts
+        assert "en" not in texts
+        card.deleteLater()
+    app.processEvents()
+
+
+def test_picker_search_accepts_the_russian_language_name(tmp_path: Path) -> None:
+    app = QApplication.instance() or QApplication([])
+    registry = VoiceRegistry(tmp_path)
+    picker = VoicePicker(registry)
+    picker._search_edit.setText("английский")
+    app.processEvents()
+    count = len(registry.get_voices_by_language("en"))
+    assert picker._page_caption.text().startswith(f"Найдено: {count} ")
+    picker.deleteLater()

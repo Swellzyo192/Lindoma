@@ -193,6 +193,7 @@ class TestToastPlainText:
 def _fake_voice(name):
     return SimpleNamespace(
         name=name,
+        language="<b>lang</b>",
         language_name="<b>lang</b>",
         source=SimpleNamespace(value="edge"),
         quality=SimpleNamespace(value="neural"),

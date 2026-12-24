@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from threading import Thread
+from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -24,9 +25,12 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtWidgets import QWidget as QtWidget
 
-from lindoma.ui.languages import language_options
+from lindoma.ui.languages import language_label, language_options
 from lindoma.ui.safe_text import plain
 from lindoma.voices.registry import VoiceRegistry
+
+if TYPE_CHECKING:
+    from lindoma.voices.model import Voice, VoiceFilter
 
 # ============================================
 # Voice Card Widget
@@ -37,6 +41,16 @@ def _availability(voice):
     if voice.source.value in ("piper", "kokoro", "silero"):
         return ("✓", "Установлен") if voice.is_local else ("↓", "Требуется установка")
     return "☁", "Облачный голос"
+
+
+def _search_text(voice: Voice) -> str:
+    names = (voice.id, voice.name, voice.language_name, language_label(voice.language))
+    return " ".join((*names, *voice.tags)).casefold()
+
+
+def _accessible_text(voice: Voice) -> str:
+    status = _availability(voice)[1]
+    return f"{voice.name}, {language_label(voice.language)}, {voice.source.value}, {status}"
 
 
 class VoiceCard(QtWidget):
@@ -51,6 +65,10 @@ class VoiceCard(QtWidget):
         self._hovered = False
         self.setFixedHeight(56)
         self._setup_ui()
+
+    def _language_text(self) -> str:
+        voice: Voice = self._voice
+        return language_label(voice.language)
 
     def _setup_ui(self):
         layout = QHBoxLayout(self)
@@ -91,7 +109,7 @@ class VoiceCard(QtWidget):
         meta_layout.setSpacing(6)
 
         # Language badge
-        lang_badge = plain(QLabel(self._voice.language_name))
+        lang_badge = plain(QLabel(self._language_text()))
         lang_badge.setObjectName("lang-badge")
         lang_badge.setProperty("role", "voiceChip")
         meta_layout.addWidget(lang_badge)
@@ -459,6 +477,10 @@ class VoicePicker(QWidget):
             return
         self._filter_voices(reset_page=False)
 
+    def _find_voices(self, filter_: VoiceFilter, search: str) -> list[Voice]:
+        registry: VoiceRegistry = self._registry
+        return [v for v in registry.filter_voices(filter_) if search in _search_text(v)]
+
     def _filter_voices(self, *_changed, reset_page=True):
         """Apply current filters and update card list."""
         from lindoma.voices.model import VoiceFilter
@@ -477,13 +499,7 @@ class VoicePicker(QWidget):
             }.get(sort, "popularity"),
         )
 
-        voices = self._registry.filter_voices(filter_)
-        if search:
-            voices = [
-                v
-                for v in voices
-                if search in " ".join((v.id, v.name, v.language_name, *v.tags)).casefold()
-            ]
+        voices = self._find_voices(filter_, search)
         if self._favorites_only.isChecked():
             voices = [v for v in voices if self._registry.is_favorite(v.id)]
         page_size = 24
@@ -507,7 +523,7 @@ class VoicePicker(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, voice.id)
             item.setData(
                 Qt.ItemDataRole.AccessibleTextRole,
-                f"{voice.name}, {voice.language_name}, {voice.source.value}, {_availability(voice)[1]}",
+                _accessible_text(voice),
             )
             item.setSizeHint(QSize(0, 56))
             self._list_widget.setItemWidget(item, card)
