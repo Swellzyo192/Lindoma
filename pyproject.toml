@@ -82,6 +82,9 @@ ignore = [
     "S603",
 ]
 
+# Reported, but removed by hand: the automatic fix deletes names other modules re-import.
+unfixable = ["F401"]
+
 [tool.ruff.lint.mccabe]
 max-complexity = 8
 
