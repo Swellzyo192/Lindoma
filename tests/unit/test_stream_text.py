@@ -38,3 +38,24 @@ def test_stream_limit_cuts_before_the_filter(monkeypatch: pytest.MonkeyPatch) ->
         session.push("да крол")
         assert wait_for(lambda: session.controller.played == 1)
     assert session.speakers.finished == ["да "]
+
+
+@pytest.mark.parametrize("platform", ["twitch", "youtube"])
+def test_presets_follow_the_platform_chosen_at_start(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    settings = FilterSettings(cooldown_seconds=0.0, preset_ids=["youtube_profanity"])
+    with Session(monkeypatch, settings=settings, platform=platform) as session:
+        session.push("shit", "ok")
+        assert wait_for(lambda: "ok" in session.speakers.finished)
+    assert session.speakers.finished == (["ok"] if platform == "youtube" else ["shit", "ok"])
+
+
+def test_zero_age_limit_keeps_old_messages(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = FilterSettings(cooldown_seconds=0.0, max_message_age_s=0.0)
+    with Session(monkeypatch, settings=settings) as session:
+        session.speakers.hold()
+        session.push("one", "two")
+        assert wait_for(lambda: session.speakers.started == ["one"])
+        session.speakers.free.set()
+        assert wait_for(lambda: session.controller.played == 2)

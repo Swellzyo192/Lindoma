@@ -145,9 +145,11 @@ class Session:
         monkeypatch: pytest.MonkeyPatch,
         *,
         voice: str = VOICE,
+        platform: str = "twitch",
         settings: FilterSettings | None = None,
     ) -> None:
         self.voice = voice
+        self.platform = platform
         self.engine = Engine()
         self.chat = Chat()
         self.speakers = Speakers(monkeypatch)
@@ -161,7 +163,7 @@ class Session:
         )
 
     def __enter__(self) -> Self:
-        self.controller.start("channel", self.voice)
+        self.controller.start("channel", self.voice, platform=self.platform)
         assert self.chat.connected.wait(5)
         return self
 

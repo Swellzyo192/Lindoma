@@ -1414,9 +1414,8 @@ class TestPerVoiceSettings:
 
 class TestStaleSkipPolicy:
     def test_stale_message_dropped_not_synthesized(self):
-        # max_message_age_s=0.0: any queue wait makes the message stale.
         controller, played, _ = make_controller(
-            filter_settings=FilterSettings(cooldown_seconds=0.0, max_message_age_s=0.0)
+            filter_settings=FilterSettings(cooldown_seconds=0.0, max_message_age_s=1e-9)
         )
         controller.start("chan", DEFAULT_VOICE)
         listener = wait_listener(controller)
@@ -1439,7 +1438,7 @@ class TestStaleSkipPolicy:
             )
             # Tighten the age budget after dequeue to make the age change
             # deterministic, without relying on a narrowly timed sleep.
-            settings.max_message_age_s = 0.0
+            settings.max_message_age_s = 1e-9
             controller.resume()
             assert wait_for(lambda: controller._dropped_by_reason.get("stale") == 1)
             assert played == []
