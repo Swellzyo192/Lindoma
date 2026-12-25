@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
+from lindoma.core.community_voices import custom_name
 from lindoma.core.voice_downloader import installed_piper_voices, is_voice_installed
 from lindoma.voices.engines import ENGINES, engine_by_prefix
 from lindoma.voices.index import load_voice_index
@@ -92,6 +93,8 @@ def _display_name(voice_id: str, engine: str) -> str:
     name = voice_id
     if engine == "edge":
         name = voice_id.rsplit("-", 1)[-1].removesuffix("Neural")
+    elif custom := custom_name(voice_id):
+        return custom
     elif "-" in voice_id:  # Piper: <lang>_<region>-<name>-<quality>
         name = voice_id.split("-")[1]
     return name.replace("_", " ").strip() or voice_id

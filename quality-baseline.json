@@ -2284,14 +2284,12 @@
 "reportUnknownMemberType:0008d0694e44": 1,
 "reportUnknownMemberType:4859cb96faac": 1,
 "reportUnknownMemberType:52cfc1e0430e": 1,
-"reportUnknownMemberType:64973603816a": 1,
 "reportUnknownMemberType:6ff8b4cb5df3": 1,
 "reportUnknownMemberType:e4bc9819e941": 1,
 "reportUnknownVariableType:4859cb96faac": 1,
 "reportUnknownVariableType:52cfc1e0430e": 1,
 "reportUnknownVariableType:6ff8b4cb5df3": 1,
-"reportUnknownVariableType:e4bc9819e941": 1,
-"reportUnknownVariableType:f679e1e16194": 1
+"reportUnknownVariableType:e4bc9819e941": 1
 },
 "src/lindoma/tts/silero_assets.py": {
 "ANN001:218d92b74fc4": 1,
@@ -2943,7 +2941,7 @@
 "PLR0913:29b36ada7e74": 20,
 "PLR0913:58ef1f4adb44": 6,
 "PLR0913:7f8c98ff1782": 6,
-"PLR0915:db419bd70bb1": 39,
+"PLR0915:db419bd70bb1": 38,
 "PLR0917:58ef1f4adb44": 6,
 "PLR0917:7f8c98ff1782": 6,
 "PLR2004:5cf883ceaf9b": 2,

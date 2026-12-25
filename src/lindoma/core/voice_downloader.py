@@ -28,6 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional
 
+from lindoma.core.community_voices import community_pin
 from lindoma.core.logger import get_logger
 from lindoma.core.model_transport import (
     MAX_MODEL_BYTES,
@@ -128,11 +129,11 @@ def preview_path(voice_id: str, previews_dir: Path | None = None) -> Path:
 def _check_pair(
     voice_id: str, cache_dir: Path | None, check: Callable[[Path, int, str], bool]
 ) -> bool:
-    """Check a managed pair against its pins; a custom local pair has none."""
+    """Check a pair against its pins; a pair that the user copied here has none."""
     try:
         onnx = model_path(voice_id, cache_dir)
         config = config_path(voice_id, cache_dir)
-        pin = PINNED_VOICES.get(voice_id)
+        pin = PINNED_VOICES.get(voice_id) or community_pin(voice_id, onnx.parent)
         if pin is not None:
             return check(config, pin[2], pin[3]) and check(onnx, pin[0], pin[1])
         return onnx.stat().st_size > 0 and 0 < config.stat().st_size <= _MAX_CONFIG_BYTES

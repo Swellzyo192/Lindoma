@@ -22,7 +22,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from typing import TYPE_CHECKING, Any, cast
 
-from PyQt6.QtCore import QObject, Qt, QThread, QThreadPool, pyqtSignal
+from PyQt6.QtCore import QObject, QSignalBlocker, Qt, QThread, QThreadPool, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -42,10 +42,17 @@ from PyQt6.QtWidgets import (
 )
 
 from lindoma.core import voice_downloader
+from lindoma.core.community_voices import (
+    CommunityVoice,
+    community_voices,
+    custom_name,
+    install_community_voice,
+)
 from lindoma.core.voice_downloader import (
     is_voice_installed,
     preview_path,
 )
+from lindoma.ui.community_dialog import CommunityDialog
 from lindoma.ui.i18n import tr
 from lindoma.ui.languages import language_label, language_options
 from lindoma.ui.safe_text import plain, tooltip
@@ -110,6 +117,7 @@ class CatalogVoice:
     download_url: str | None = None
     is_local: bool = False
     tags: list[str] = field(default_factory=list)
+    origin: str = ""  # the page of a voice that the user added
 
     @property
     def is_available(self) -> bool:
@@ -136,7 +144,7 @@ def display_name(voice_id: str, engine: str) -> str:
         parsed = _parse_voice_id(voice_id)
         if parsed:
             return parsed[2].replace("_", " ").title() or voice_id
-        return voice_id
+        return custom_name(voice_id) or voice_id
     prefix = ENGINES[engine].id_prefix
     if prefix:
         return voice_id.removeprefix(prefix).title()
@@ -173,6 +181,19 @@ def catalog_voice_from_metadata(meta) -> CatalogVoice:
         download_url=getattr(meta, "download_url", None),
         is_local=False,
         tags=list(getattr(meta, "tags", []) or []),
+    )
+
+
+def _community_entry(voice: CommunityVoice) -> CatalogVoice:
+    return CatalogVoice(
+        id=voice.id,
+        name=voice.name,
+        engine="piper",
+        language=voice.language,
+        gender="",
+        quality="",
+        size_mb=voice.model_size / 1e6,
+        origin=f"huggingface.co/{voice.repository}",
     )
 
 
@@ -253,13 +274,17 @@ class _DownloadThread(QThread):
             if pack is not None:
                 pack.install(directory, self._report, self._check_interrupted)
                 return
-            voice_downloader.download_voice(
-                voice_id,
-                directory,
-                self.download_url,
-                on_progress=self._report,
-                check_cancelled=self._check_interrupted,
-            )
+            custom = community_voices(directory).get(voice_id)
+            if custom is not None:
+                install_community_voice(custom, directory, self._report, self._check_interrupted)
+            else:
+                voice_downloader.download_voice(
+                    voice_id,
+                    directory,
+                    self.download_url,
+                    on_progress=self._report,
+                    check_cancelled=self._check_interrupted,
+                )
             if not is_voice_installed(voice_id, directory):
                 self.error = tr(
                     "загрузка не сохранила модель и конфигурацию",
@@ -721,6 +746,8 @@ class VoiceCatalogCard(QFrame):
             self._download_btn.setText(self._install_text(pack))
             self._download_btn.setToolTip(tr(*pack.tooltip))
             self._status_label.setText(pack.notice)
+        elif self._voice.origin:
+            self._status_label.setText(self._voice.origin)
         if not self._voice.is_available:
             self._preview_btn.setEnabled(False)
             self._preview_btn.setToolTip(_install_first())
@@ -963,6 +990,8 @@ class VoiceCatalogWindow(QMainWindow):
         self._apply_filters()
 
         if entries is None:
+            self._entries = self._community_entries() + self._entries
+            self._fill_languages()
             self._start_install_scan()
 
         # Seed the user-facing index copy (best-effort, never fatal).
@@ -1017,9 +1046,7 @@ class VoiceCatalogWindow(QMainWindow):
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(8)
 
-        heading = QLabel(tr("Каталог голосов", "Voice catalog"))
-        heading.setProperty("role", "heading")
-        layout.addWidget(heading)
+        layout.addLayout(self._build_header())
         layout.addLayout(self._build_filters())
 
         # Count + scrollable grid.
@@ -1051,6 +1078,17 @@ class VoiceCatalogWindow(QMainWindow):
         self._scroll.setWidget(self._grid_container)
         layout.addWidget(self._scroll, 1)
 
+    def _build_header(self) -> QHBoxLayout:
+        heading = QLabel(tr("Каталог голосов", "Voice catalog"))
+        heading.setProperty("role", "heading")
+        community = QPushButton(tr("Голоса с Hugging Face…", "Hugging Face voices…"))
+        community.setProperty("role", "subtle")
+        community.clicked.connect(self._open_community)
+        header = QHBoxLayout()
+        header.addWidget(heading, 1)
+        header.addWidget(community)
+        return header
+
     def _build_filters(self) -> QVBoxLayout:
         wrapper = QVBoxLayout()
         search_row = QHBoxLayout()
@@ -1074,9 +1112,8 @@ class VoiceCatalogWindow(QMainWindow):
 
         self._language_combo = QComboBox()
         self._language_combo.setObjectName("voice_catalog_language")
-        languages = sorted({e.language for e in self._entries if e.language})
         self._language_combo.setAccessibleName(tr("Язык", "Language"))
-        self._fill_combo(self._language_combo, language_options(languages))
+        self._fill_languages()
         self._language_combo.currentIndexChanged.connect(lambda _i: self._apply_filters())
 
         self._gender_combo = QComboBox()
@@ -1101,6 +1138,36 @@ class VoiceCatalogWindow(QMainWindow):
         self._place_filters(4)
         wrapper.addLayout(self._filter_grid)
         return wrapper
+
+    def _fill_languages(self) -> None:
+        languages = sorted({entry.language for entry in self._entries if entry.language})
+        with QSignalBlocker(self._language_combo):
+            self._language_combo.clear()
+            self._fill_combo(self._language_combo, language_options(languages))
+
+    # -- voices of other repositories --------------------------------------
+
+    def _community_directory(self) -> Path:
+        return self._cache_dir or voice_downloader.PIPER_CACHE_DIR
+
+    def _community_entries(self) -> list[CatalogVoice]:
+        voices = community_voices(self._community_directory()).values()
+        return [_community_entry(voice) for voice in voices]
+
+    def _open_community(self) -> None:
+        dialog = CommunityDialog(self._community_directory(), self)
+        dialog.changed.connect(self._reload_community)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def _reload_community(self) -> None:
+        """Show the added voices first: they are what the user is looking for."""
+        entries = self._community_entries()
+        for entry in entries:
+            entry.is_local = is_voice_installed(entry.id, self._community_directory())
+        self._entries = entries + [entry for entry in self._entries if not entry.origin]
+        self._fill_languages()
+        self._reset_filters()
 
     def _place_filters(self, columns: int) -> None:
         boxes = (

@@ -13,6 +13,7 @@ import threading
 import wave
 from pathlib import Path
 
+from lindoma.core.community_voices import community_voices
 from lindoma.tts._base_types import BaseEngine
 from lindoma.voices.model import (
     Voice,
@@ -250,7 +251,7 @@ class PiperEngine(BaseEngine):
 
     def list_voices(self) -> list[Voice]:
         """List all known Piper voices."""
-        voices = []
+        voices: list[Voice] = []
         for vid, name, lang, lang_name, quality, gender, accent, size in PIPER_VOICES:
             # Check if model is downloaded
             is_local = self._is_model_downloaded(vid)
@@ -269,7 +270,25 @@ class PiperEngine(BaseEngine):
                     tags=[quality.value, gender.value],
                 )
             )
-        return voices
+        return voices + self._community_voices()
+
+    def _community_voices(self) -> list[Voice]:
+        """List the installed voices of the repositories that the user added."""
+        return [
+            Voice(
+                id=voice.id,
+                name=voice.name,
+                source=VoiceSource.PIPER,
+                language=voice.language,
+                language_name=voice.language,
+                quality=VoiceQuality.MEDIUM,
+                gender=VoiceGender.NEUTRAL,
+                is_local=True,
+                tags=(voice.repository,),
+            )
+            for voice in community_voices(self._cache_dir).values()
+            if self._is_model_downloaded(voice.id)
+        ]
 
     # ------------------------------------------------------------------
     # Model cache / download
