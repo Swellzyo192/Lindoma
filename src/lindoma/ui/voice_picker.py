@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import os
-from threading import Thread
+from threading import Event, Thread
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -25,10 +25,14 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtWidgets import QWidget as QtWidget
 
-from lindoma.ui.languages import language_label, language_options
+from lindoma.ui.i18n import tr
+from lindoma.ui.language_filter import LanguageFilter, accepts
+from lindoma.ui.languages import language_label
 from lindoma.ui.safe_text import plain
+from lindoma.ui.speed_control import speed_row
 
 if TYPE_CHECKING:
+    from lindoma.tts.silero_engine import SileroEngine
     from lindoma.voices.model import Voice, VoiceFilter
     from lindoma.voices.registry import VoiceRegistry
 
@@ -37,10 +41,14 @@ if TYPE_CHECKING:
 # ============================================
 
 
-def _availability(voice):
+def _availability(voice: Voice) -> tuple[str, str]:
     if voice.source.value in ("piper", "kokoro", "silero"):
-        return ("✓", "Установлен") if voice.is_local else ("↓", "Требуется установка")
-    return "☁", "Облачный голос"
+        return (
+            ("✓", tr("Установлен", "Installed"))
+            if voice.is_local
+            else ("↓", tr("Требуется установка", "Not installed"))
+        )
+    return "☁", tr("Облачный голос", "Cloud voice")
 
 
 def _search_text(voice: Voice) -> str:
@@ -133,11 +141,11 @@ class VoiceCard(QtWidget):
 
         # Quality badge
         quality = {
-            "low": "Низкое",
-            "medium": "Среднее",
-            "high": "Высокое",
-            "premium": "Премиум",
-            "neural": "Нейро",
+            "low": tr("Низкое", "Low"),
+            "medium": tr("Среднее", "Medium"),
+            "high": tr("Высокое", "High"),
+            "premium": tr("Премиум", "Premium"),
+            "neural": tr("Нейро", "Neural"),
         }
         quality_badge = plain(
             QLabel(quality.get(self._voice.quality.value, self._voice.quality.value))
@@ -203,19 +211,25 @@ class VoiceCard(QtWidget):
 # ============================================
 
 
-def _cancel_silero_preview(state):
-    job = state[0]
-    if job is not None:
-        engine, cancel = job
-        cancel.set()
-        if engine is not None:
-            engine.cancel()
+class _PreviewJob:
+    """The running preview; its thread keeps it alive when the picker is gone."""
+
+    def __init__(self) -> None:
+        self.engine: SileroEngine | None = None
+        self.stop = Event()
+
+    def cancel(self) -> None:
+        self.stop.set()
+        if self.engine is not None:
+            self.engine.cancel()
 
 
 class VoicePicker(QWidget):
     """Main voice picker with search, filters, and card list."""
 
     selectionChanged = pyqtSignal(str)
+    # The user asked to read the chat with this voice.
+    voice_chosen = pyqtSignal(str)
     _sileroFinished = pyqtSignal(object)
 
     def __init__(self, registry: VoiceRegistry) -> None:
@@ -231,10 +245,11 @@ class VoicePicker(QWidget):
 
         self._output = preview_controller()
         self._lease = object()
-        self._silero_preview = [None]
+        self._job = _PreviewJob()
         self._sileroFinished.connect(self._silero_preview_done)
-        state = self._silero_preview
-        self.destroyed.connect(lambda _obj=None: _cancel_silero_preview(state))
+        # Not a lambda: the garbage collector may clear it before the signal arrives, and
+        # an exception in a slot aborts the process.
+        self.destroyed.connect(self._job.cancel)
         QApplication.instance().aboutToQuit.connect(self._cancel_silero_preview)
         if os.environ.get("LINDOMA_EDGE_CATALOG_REFRESH", "1") != "0":
             # Use a normal Python daemon thread for I/O; no widget owns
@@ -247,9 +262,14 @@ class VoicePicker(QWidget):
     @staticmethod
     def _fill_combo(combo: QComboBox, options: list[tuple[str, str]]) -> None:
         combo.clear()
-        combo.addItem("Все")
+        combo.addItem(tr("Все", "All"))
         for label, value in options:
             combo.addItem(label, value)
+
+    def _fill_languages(self) -> None:
+        self.lang_combo.set_options(
+            (voice.id, voice.language) for voice in self._registry.get_all_voices()
+        )
 
     def _source_options(self) -> list[tuple[str, str]]:
         return [(source.value, source.value) for source in self._registry.available_sources]
@@ -260,15 +280,11 @@ class VoicePicker(QWidget):
         self._catalog_timer.stop()
         if not self._registry.edge_catalog_refreshed:
             return
-        for combo, options in (
-            (self.lang_combo, language_options(self._registry.languages)),
-            (self.source_combo, self._source_options()),
-        ):
-            previous = combo.currentText()
-            blocked = combo.blockSignals(True)
-            self._fill_combo(combo, options)
-            combo.setCurrentText(previous)
-            combo.blockSignals(blocked)
+        self._fill_languages()
+        with QSignalBlocker(self.source_combo):
+            previous = self.source_combo.currentText()
+            self._fill_combo(self.source_combo, self._source_options())
+            self.source_combo.setCurrentText(previous)
         self._filter_voices()
 
     def _setup_ui(self):
@@ -280,8 +296,8 @@ class VoicePicker(QWidget):
         # never has to walk the child tree with findChild().
         self._search_edit = QLineEdit(self)
         self._search_edit.setObjectName("search-input")
-        self._search_edit.setAccessibleName("Поиск голосов")
-        self._search_edit.setPlaceholderText("Поиск голосов...")
+        self._search_edit.setAccessibleName(tr("Поиск голосов", "Find voices"))
+        self._search_edit.setPlaceholderText(tr("Поиск голосов...", "Find voices..."))
         self._search_edit.textChanged.connect(self._filter_voices)
         layout.addWidget(self._search_edit)
 
@@ -290,25 +306,22 @@ class VoicePicker(QWidget):
         filter_layout.setSpacing(8)
         filter_layout.setContentsMargins(0, 0, 0, 0)
 
-        lang_label = QLabel("Язык:")
+        lang_label = QLabel(tr("Язык:", "Language:"))
         lang_label.setProperty("role", "muted")
-        self.lang_combo = QComboBox()
-        self.lang_combo.setObjectName("filter-combo")
-        self._fill_combo(self.lang_combo, language_options(self._registry.languages))
-        self.lang_combo.currentTextChanged.connect(self._filter_voices)
+        self.lang_combo = LanguageFilter()
+        self._fill_languages()
+        self.lang_combo.changed.connect(self.refresh_voices)
 
-        source_label = QLabel("Движок:")
+        source_label = QLabel(tr("Движок:", "Engine:"))
         source_label.setProperty("role", "muted")
         self.source_combo = QComboBox()
         self.source_combo.setObjectName("filter-combo")
         self._fill_combo(self.source_combo, self._source_options())
         self.source_combo.currentTextChanged.connect(self._filter_voices)
 
-        sort_label = QLabel("Сортировка:")
+        sort_label = QLabel(tr("Сортировка:", "Sort by:"))
         sort_label.setProperty("role", "muted")
-        self.sort_combo = QComboBox()
-        self.sort_combo.setObjectName("filter-combo")
-        self.sort_combo.addItems(["Рекомендуемые", "Имя"])
+        self.sort_combo = self._make_sort_combo()
         self.sort_combo.currentTextChanged.connect(self._filter_voices)
 
         for row, (label, combo) in enumerate(
@@ -327,7 +340,7 @@ class VoicePicker(QWidget):
             combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             filter_layout.addWidget(label, row, 0)
             filter_layout.addWidget(combo, row, 1)
-        self._favorites_only = QCheckBox("Избранное")
+        self._favorites_only = QCheckBox(tr("Избранное", "Favorites"))
         self._favorites_only.toggled.connect(self._filter_voices)
         filter_layout.addWidget(self._favorites_only, 3, 1)
         layout.addLayout(filter_layout)
@@ -337,7 +350,10 @@ class VoicePicker(QWidget):
         self._page_caption = QLabel()
         self._page_caption.setProperty("role", "muted")
         pager.addWidget(self._page_caption, 1)
-        self._previous, self._next = QPushButton("Назад"), QPushButton("Далее")
+        self._previous, self._next = (
+            QPushButton(tr("Назад", "Back")),
+            QPushButton(tr("Далее", "Next")),
+        )
         for button, delta in ((self._previous, -1), (self._next, 1)):
             button.setProperty("role", "subtle")
             button.clicked.connect(lambda _checked=False, d=delta: self._turn_page(d))
@@ -347,7 +363,7 @@ class VoicePicker(QWidget):
         # Voice list with card widgets
         self._list_widget = QListWidget(self)
         self._list_widget.setObjectName("voice-list")
-        self._list_widget.setAccessibleName("Библиотека голосов")
+        self._list_widget.setAccessibleName(tr("Библиотека голосов", "Voice library"))
         self._list_widget.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._list_widget.setEditTriggers(QListWidget.EditTrigger.NoEditTriggers)
         self._list_widget.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
@@ -361,13 +377,13 @@ class VoicePicker(QWidget):
         preview_layout.setSpacing(8)
         preview_layout.setContentsMargins(0, 8, 0, 0)
 
-        self.preview_btn = QPushButton("▶ Предпрослушать")
+        self.preview_btn = QPushButton(tr("▶ Предпрослушать", "▶ Preview"))
         self.preview_btn.setObjectName("accent-btn")
         self.preview_btn.setProperty("role", "accent")
         self.preview_btn.setEnabled(False)
         self.preview_btn.clicked.connect(self._play_preview)
 
-        speed_label = QLabel("Скорость:")
+        speed_label = QLabel(tr("Скорость:", "Rate:"))
         speed_label.setProperty("role", "muted")
         self.preview_speed = QDoubleSpinBox()
         self.preview_speed.setObjectName("speed-spin")
@@ -376,24 +392,31 @@ class VoicePicker(QWidget):
         self.preview_speed.setSuffix("x")
         self.preview_speed.setDecimals(1)
         self.preview_speed.setSingleStep(0.1)
-        self.preview_speed.setFixedWidth(80)
+        self.preview_speed.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+        speed_buttons = speed_row(
+            self.preview_speed, self.preview_speed.stepDown, self.preview_speed.stepUp
+        )
 
         preview_layout.addWidget(self.preview_btn, 0, 0)
-        self._stop_preview = QPushButton("Стоп")
+        self._stop_preview = QPushButton(tr("Стоп", "Stop"))
         self._stop_preview.setEnabled(False)
         self._stop_preview.clicked.connect(self._cancel_silero_preview)
         preview_layout.addWidget(self._stop_preview, 0, 1)
         speed_label.setBuddy(self.preview_speed)
-        self.preview_speed.setAccessibleName("Скорость прослушивания")
+        self.preview_speed.setAccessibleName(tr("Скорость прослушивания", "Preview rate"))
         preview_layout.addWidget(speed_label, 1, 0)
-        preview_layout.addWidget(self.preview_speed, 1, 1)
-        self._favorite = QPushButton("В избранное")
+        preview_layout.addWidget(speed_buttons, 1, 1)
+        self._favorite = QPushButton(tr("В избранное", "Add to favorites"))
         self._favorite.setProperty("role", "subtle")
         self._favorite.setEnabled(False)
         self._favorite.clicked.connect(self._toggle_favorite)
-        preview_layout.addWidget(self._favorite, 2, 0, 1, 2)
+        preview_layout.addWidget(self._favorite, 2, 1)
+        self.use_button = self._make_use_button()
+        preview_layout.addWidget(self.use_button, 2, 0)
         layout.addLayout(preview_layout)
-        self._preview_status = plain(QLabel("Выберите голос для прослушивания."))
+        self._preview_status = plain(
+            QLabel(tr("Выберите голос для прослушивания.", "Select a voice to preview."))
+        )
         self._preview_status.setProperty("role", "muted")
         self._preview_status.setWordWrap(True)
         layout.addWidget(self._preview_status)
@@ -410,7 +433,14 @@ class VoicePicker(QWidget):
                 self._favorites_only,
             ),
             preview_layout,
-            (self.preview_btn, self._stop_preview, speed_label, self.preview_speed, self._favorite),
+            (
+                self.preview_btn,
+                self._stop_preview,
+                speed_label,
+                speed_buttons,
+                self.use_button,
+                self._favorite,
+            ),
         )
         self._wide_controls = False
         self._compact_min_width = super().minimumSizeHint().width()
@@ -436,7 +466,7 @@ class VoicePicker(QWidget):
         filters, widgets, previews, actions = self._adaptive
         for layout, items, compact in (
             (filters, widgets, [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1), (3, 1)]),
-            (previews, actions, [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0)]),
+            (previews, actions, [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)]),
         ):
             for widget in items:
                 layout.removeWidget(widget)
@@ -462,30 +492,32 @@ class VoicePicker(QWidget):
                 self._registry.favorite_voice(voice_id)
         except OSError:
             self._preview_status.setText(
-                "Не удалось сохранить избранное. Проверьте права на запись и свободное место."
+                tr(
+                    "Не удалось сохранить избранное. Проверьте права на запись и свободное место.",
+                    "Could not save the favorites. Check the permissions and the free space.",
+                )
             )
             return
         self._filter_voices(reset_page=False)
 
     def _find_voices(self, filter_: VoiceFilter, search: str) -> list[Voice]:
-        return [v for v in self._registry.filter_voices(filter_) if search in _search_text(v)]
+        languages = self.lang_combo.selected
+        return [
+            voice
+            for voice in self._registry.filter_voices(filter_)
+            if accepts(languages, voice.language, voice.id) and search in _search_text(voice)
+        ]
 
     def _filter_voices(self, *_changed, reset_page=True):
         """Apply current filters and update card list."""
         from lindoma.voices.model import VoiceFilter
 
-        source = self.source_combo.currentText()
-        sort = self.sort_combo.currentText()
         search = self._search_edit.text().strip().casefold()
 
         filter_ = VoiceFilter(
-            language=self.lang_combo.currentData(),
-            source=source if source != "Все" else None,
+            source=self.source_combo.currentData(),
             query=None,
-            sort={
-                "Рекомендуемые": "recommended",
-                "Имя": "name",
-            }.get(sort, "recommended"),
+            sort=self.sort_combo.currentData(),
         )
 
         voices = self._find_voices(filter_, search)
@@ -496,7 +528,11 @@ class VoicePicker(QWidget):
         pages = (count + page_size - 1) // page_size
         self._page = 0 if reset_page else max(0, min(self._page, pages - 1))
         self._page_caption.setText(
-            f"Найдено: {count}  ·  {self._page + 1} / {pages}" if pages else "Нет совпадений"
+            tr("Найдено: {0}  ·  {1} / {2}", "Found: {0}  ·  {1} / {2}").format(
+                count, self._page + 1, pages
+            )
+            if pages
+            else tr("Нет совпадений", "No matches")
         )
         self._previous.setEnabled(self._page > 0)
         self._next.setEnabled(self._page + 1 < pages)
@@ -522,7 +558,7 @@ class VoicePicker(QWidget):
 
         # Update empty state
         if not voices:
-            empty_label = QLabel("Голоса не найдены")
+            empty_label = QLabel(tr("Голоса не найдены", "No voices found"))
             empty_label.setProperty("role", "muted")
             empty_label.setContentsMargins(8, 4, 8, 4)
             empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -540,17 +576,23 @@ class VoicePicker(QWidget):
             voice.source.value not in ("piper", "silero", "kokoro") or voice.is_local
         )
         self.preview_btn.setEnabled(bool(usable) and not self._preview_busy)
+        self.use_button.setEnabled(usable)
         self._favorite.setEnabled(bool(voice_id))
         self._favorite.setText(
-            "Убрать из избранного"
+            tr("Убрать из избранного", "Remove from favorites")
             if voice_id and self._registry.is_favorite(voice_id)
-            else "В избранное"
+            else tr("В избранное", "Add to favorites")
         )
         if not self._preview_busy:
             self._preview_status.setText(
-                "Выберите голос для прослушивания."
+                tr("Выберите голос для прослушивания.", "Select a voice to preview.")
                 if not voice_id
-                else ("Голос готов к выбору." if usable else "Сначала установите голос в каталоге.")
+                else tr("Голос готов к выбору.", "The voice is ready.")
+                if usable
+                else tr(
+                    "Сначала установите голос в каталоге.",
+                    "Install the voice in the catalog first.",
+                )
             )
         return usable
 
@@ -574,6 +616,23 @@ class VoicePicker(QWidget):
         if self._update_actions():
             self.selectionChanged.emit(self._current_voice_id)
 
+    @staticmethod
+    def _make_sort_combo() -> QComboBox:
+        combo = QComboBox()
+        combo.addItem(tr("Рекомендуемые", "Recommended"), "recommended")
+        combo.addItem(tr("Имя", "Name"), "name")
+        return combo
+
+    def _make_use_button(self) -> QPushButton:
+        button = QPushButton(tr("Выбрать для озвучки", "Use for the stream"))
+        button.setEnabled(False)
+        button.clicked.connect(self._choose_voice)
+        return button
+
+    def _choose_voice(self) -> None:
+        if self._current_voice_id:
+            self.voice_chosen.emit(self._current_voice_id)
+
     def _play_preview(self):
         """Synthesize and play a preview in a cancellable background job."""
         if not self._current_voice_id:
@@ -583,14 +642,24 @@ class VoicePicker(QWidget):
         if not voice:
             return
         if voice.source.value in ("piper", "silero", "kokoro") and not voice.is_local:
-            self._preview_status.setText("Сначала установите голос в каталоге.")
+            self._preview_status.setText(
+                tr(
+                    "Сначала установите голос в каталоге.",
+                    "Install the voice in the catalog first.",
+                )
+            )
             return
 
         engine = self._registry.engines.get(voice.source.value)
         if engine is None:
             engine = self._registry.engines.get(voice.source)
         if engine is None:
-            self._preview_status.setText("Движок недоступен. Проверьте установку.")
+            self._preview_status.setText(
+                tr(
+                    "Движок недоступен. Проверьте установку.",
+                    "The engine is unavailable. Check the installation.",
+                )
+            )
             return
 
         from lindoma.ui.voice_catalog import preview_text
@@ -602,24 +671,32 @@ class VoicePicker(QWidget):
         if self._preview_busy:
             return
         if voice.source.value == "silero" and not engine.is_ready():
-            self._preview_status.setText("Сначала установите Silero RU в каталоге голосов.")
+            self._preview_status.setText(
+                tr(
+                    "Сначала установите Silero RU в каталоге голосов.",
+                    "Install Silero RU in the voice catalog first.",
+                )
+            )
             return
         owner, output = self._lease, self._output
-        state = self._silero_preview
-        cancel = output.begin(owner, lambda: _cancel_silero_preview(state))
+        job = self._job
+        cancel = output.begin(owner, job.cancel)
         if cancel is None:
             self._preview_status.setText(
-                "Во время сессии предпрослушивание недоступно."
+                tr(
+                    "Во время сессии предпрослушивание недоступно.",
+                    "Previews are unavailable during a session.",
+                )
                 if output.streaming
-                else "Другое превью уже выполняется."
+                else tr("Другое превью уже выполняется.", "Another preview is playing.")
             )
             return
         silero = voice.source.value == "silero"
-        self._silero_preview[0] = engine if silero else None, cancel
+        job.engine, job.stop = engine if silero else None, cancel
         self._preview_busy = True
         self.preview_btn.setEnabled(False)
         self._stop_preview.setEnabled(True)
-        self._preview_status.setText("Подготовка прослушивания…")
+        self._preview_status.setText(tr("Подготовка прослушивания…", "Preparing the preview…"))
         finished = self._sileroFinished
 
         def run():
@@ -637,10 +714,10 @@ class VoicePicker(QWidget):
                     if silero:
                         engine.close()
                 except Exception:
-                    error = "Не удалось закрыть движок."
+                    error = tr("Не удалось закрыть движок.", "Could not close the engine.")
                 try:
                     output.released.emit(owner)
-                    finished.emit("остановлено" if cancel.is_set() else error)
+                    finished.emit(tr("остановлено", "stopped") if cancel.is_set() else error)
                 except RuntimeError:
                     pass  # picker was destroyed
 
@@ -648,20 +725,22 @@ class VoicePicker(QWidget):
         self._preview_worker.start()
 
     def _cancel_silero_preview(self):
-        _cancel_silero_preview(self._silero_preview)
+        self._job.cancel()
         if self._preview_busy:
             self._stop_preview.setEnabled(False)
-            self._preview_status.setText("Остановка прослушивания…")
+            self._preview_status.setText(tr("Остановка прослушивания…", "Stopping the preview…"))
 
     def closeEvent(self, event):
         self._cancel_silero_preview()
         super().closeEvent(event)
 
-    def _silero_preview_done(self, error):
-        self._silero_preview[0] = None
+    def _silero_preview_done(self, error: str | None) -> None:
+        self._job.engine = None
         self._preview_busy = False
         self._stop_preview.setEnabled(False)
         self._update_actions()
         self._preview_status.setText(
-            f"Прослушивание: {error}" if error else "Прослушивание завершено."
+            tr("Прослушивание: {0}", "Preview: {0}").format(error)
+            if error
+            else tr("Прослушивание завершено.", "The preview is over.")
         )

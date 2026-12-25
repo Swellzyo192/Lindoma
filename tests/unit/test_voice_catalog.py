@@ -6,9 +6,12 @@ audio player are injected as fakes so nothing touches the network or the sound
 card, and the index copy seed is neutralised for hermeticity.
 """
 
+from __future__ import annotations
+
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from typing import TYPE_CHECKING
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -24,6 +27,9 @@ from lindoma.ui.voice_catalog import (
     display_name,
     preview_text,
 )
+
+if TYPE_CHECKING:
+    from lindoma.ui.main_window import MainWindow
 
 
 @pytest.fixture(scope="module")
@@ -404,25 +410,13 @@ class TestSelectedSignal:
 
 
 class TestMainWindowButton:
-    def test_main_window_has_catalog_button_and_handler(self, qapp):
-        from unittest.mock import patch as _patch
-
-        from PyQt6.QtWidgets import QWidget
-
-        with (
-            _patch("lindoma.ui.main_window.VoicePicker") as MockVP,
-            _patch("lindoma.ui.main_window.QueuePanel") as MockQP,
-        ):
-            MockVP.return_value = QWidget()
-            MockQP.return_value = QWidget()
-            from lindoma.ui.main_window import MainWindow
-
-            registry = MagicMock()
-            registry.list_voices.return_value = []
-            window = MainWindow(registry)
-            assert hasattr(window, "catalog_button")
-            assert hasattr(window, "_open_voice_catalog")
-            assert window.catalog_button.text() == "Каталог голосов"
+    def test_catalog_button_of_the_session_opens_the_catalog_page(
+        self, main_window: MainWindow
+    ) -> None:
+        main_window._open_simple_mode()
+        main_window._session().voice.catalog_button.click()
+        assert main_window.tabs.currentWidget() is main_window.catalog_page
+        assert main_window.catalog_page.widget() is main_window._catalog_window
 
 
 # ============================================
@@ -439,27 +433,16 @@ def _dropdown_ids(list_widget):
 
 @pytest.fixture
 def main_window(qapp, monkeypatch):
-    """A MainWindow with panel widgets mocked and audio devices neutralised."""
-    from unittest.mock import patch as _patch
-
-    from PyQt6.QtWidgets import QWidget
-
+    """Return a MainWindow with audio devices neutralised."""
     from lindoma.core import audio_devices
+    from lindoma.ui.main_window import MainWindow
 
     monkeypatch.setattr(audio_devices, "load_output_device", lambda path=None: "")
     monkeypatch.setattr(audio_devices, "list_output_devices", lambda *a, **k: [])
     monkeypatch.setattr(audio_devices, "save_output_device", lambda name, path=None: None)
-    with (
-        _patch("lindoma.ui.main_window.VoicePicker") as MockVP,
-        _patch("lindoma.ui.main_window.QueuePanel") as MockQP,
-    ):
-        MockVP.return_value = QWidget()
-        MockQP.return_value = QWidget()
-        from lindoma.ui.main_window import MainWindow
-
-        registry = MagicMock()
-        registry.list_voices.return_value = []
-        yield MainWindow(registry)
+    registry = MagicMock()
+    registry.list_voices.return_value = []
+    return MainWindow(registry)
 
 
 class TestCatalogCardSignal:
@@ -490,17 +473,20 @@ class TestCatalogCardSignal:
 
 
 class TestMainWindowSimpleMode:
-    def test_simple_button_exists_and_opens_window(self, main_window, monkeypatch):
+    def test_session_opens_on_the_stream_page(
+        self, main_window: MainWindow, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from lindoma.ui import simple_mode as sm
 
         monkeypatch.setattr(sm, "SimpleModeController", type("FakeCtrl", (MagicMock,), {}))
-        assert hasattr(main_window, "simple_button")
-        assert main_window.simple_button.text() == "Настроить озвучку"
         main_window._open_simple_mode()
+        assert main_window.tabs.currentWidget() is main_window.workspace
         assert main_window._simple_window is not None
         main_window._simple_window.close()
 
-    def test_open_simple_mode_binds_controller_to_queue_panel(self, main_window, monkeypatch):
+    def test_open_simple_mode_binds_controller_to_queue_panel(
+        self, main_window: MainWindow, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Slice 1: opening simple mode wires its controller into the queue panel."""
         from lindoma.ui import simple_mode as sm
 
@@ -508,16 +494,16 @@ class TestMainWindowSimpleMode:
         recorder = MagicMock()
         main_window.queue_panel = recorder
         main_window._open_simple_mode()
-        recorder.set_controller.assert_called_once_with(main_window._simple_window.controller)
-        main_window._simple_window.close()
+        recorder.set_controller.assert_called_once_with(main_window._session().controller)
+        main_window._session().close()
 
     def test_open_voice_catalog_creates_window(self, main_window, monkeypatch):
         # Keep the grid tiny and hermetic instead of building the full index.
-        from lindoma.ui import main_window as mw
+        from lindoma.ui import voice_catalog as catalog_module
 
         tiny = [_cv("p-ru-fem", engine="piper")]
         monkeypatch.setattr(
-            mw,
+            catalog_module,
             "VoiceCatalogWindow",
             lambda parent=None: VoiceCatalogWindow(
                 entries=list(tiny),
@@ -609,7 +595,7 @@ class TestCatalogSimpleModeIntegration:
         from PyQt6.QtCore import Qt
 
         from lindoma.core.runtime import VoiceOption
-        from lindoma.ui import main_window as mw
+        from lindoma.ui import voice_catalog as catalog_module
         from lindoma.ui.simple_mode import SimpleModeWindow
 
         tiny = [
@@ -617,7 +603,7 @@ class TestCatalogSimpleModeIntegration:
             _cv("ru_RU-irina-medium", engine="piper", is_local=True),
         ]
         monkeypatch.setattr(
-            mw,
+            catalog_module,
             "VoiceCatalogWindow",
             lambda parent=None: VoiceCatalogWindow(
                 entries=list(tiny),

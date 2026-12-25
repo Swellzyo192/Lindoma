@@ -1,7 +1,7 @@
 """Tests for voice_picker module: VoiceCard and VoicePicker."""
 
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -131,6 +131,7 @@ def mock_registry():
             _voice(id="v1", language="en", language_name="English"),
         ]
     )
+    mock.get_all_voices = mock.filter_voices
     mock.get_voice_by_id = MagicMock(
         return_value=MagicMock(
             source=VoiceSource.EDGE, preview=MagicMock(return_value=MagicMock(audio_data=b""))
@@ -172,7 +173,7 @@ class TestVoicePickerInit:
         from lindoma.ui.voice_picker import VoicePicker
 
         picker = VoicePicker(mock_registry)
-        assert picker.lang_combo.itemText(0) == "Все"
+        assert picker.lang_combo.currentText() == "Все языки"
 
     def test_lang_combo_has_languages(self, mock_registry):
         from lindoma.ui.voice_picker import VoicePicker
@@ -370,7 +371,7 @@ def test_preview_output_master_gain_and_exclusive_session(mock_registry, monkeyp
     from lindoma.core import audio_devices, runtime
     from lindoma.ui.preview_controller import PreviewController
 
-    out = PreviewController(QApplication.instance())
+    out = PreviewController(QApplication.instance() or QApplication([]))
     owner = object()
     stop = out.begin(owner)
     assert stop is not None
@@ -388,10 +389,11 @@ def test_preview_output_master_gain_and_exclusive_session(mock_registry, monkeyp
     monkeypatch.setattr(runtime, "play_wav", sink)
     out.play(b"unused", stop)
     assert gains == [0.0001, 0.0]
-    assert not out.set_streaming(True) and stop.is_set()
+    assert not out.set_streaming(active=True)
+    assert stop.is_set()
     out.finish(owner)
     assert out.begin(object()) is None
-    out.set_streaming(False)
+    out.set_streaming(active=False)
     out.set_device("missing user-selected USB device")
     monkeypatch.setattr(audio_devices, "list_output_devices", list)
     with pytest.raises(RuntimeError, match="аудиовыход недоступен"):
@@ -429,7 +431,7 @@ def test_real_picker_and_catalog_cannot_claim_output_together(mock_registry, mon
     monkeypatch.setattr(voice_downloader, "ensure_voice_index_copy", lambda: None)
     output = preview_controller()
     output.set_device(None)
-    output.set_streaming(False)
+    output.set_streaming(active=False)
     engine = MagicMock()
     engine.speak.return_value = b"fake output"
     mock_registry.engines = {"edge": engine}
@@ -450,10 +452,35 @@ def test_real_picker_and_catalog_cannot_claim_output_together(mock_registry, mon
         assert "Другое превью" in card._status_label.text()
         assert card._previews.active is None
         picker.close()
-        assert picker._silero_preview[0][1].is_set()
+        assert picker._job.stop.is_set()
     finally:
         release.set()
         picker._preview_worker.join(3)
         app.processEvents()
         catalog.close()
     assert not output.busy
+
+
+def test_deleting_the_picker_stops_its_preview(mock_registry: MagicMock) -> None:
+    from PyQt6.QtCore import QEvent
+
+    from lindoma.ui.voice_picker import VoicePicker
+
+    picker = VoicePicker(mock_registry)
+    job = picker._job
+    picker.deleteLater()
+    QApplication.sendPostedEvents(picker, QEvent.Type.DeferredDelete)
+    assert job.stop.is_set()
+
+
+def test_library_offers_only_a_usable_voice_for_the_stream(mock_registry: MagicMock) -> None:
+    from lindoma.ui.voice_picker import VoicePicker
+
+    picker = VoicePicker(mock_registry)
+    chosen: list[str] = []
+    picker.voice_chosen.connect(chosen.append)
+    assert not picker.use_button.isEnabled()
+    picker._list_widget.setCurrentRow(0)
+    assert chosen == []
+    picker.use_button.click()
+    assert chosen == ["v1"]

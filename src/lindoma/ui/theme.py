@@ -3,8 +3,9 @@
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import cast
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QObject, pyqtSignal
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QApplication
 
@@ -149,6 +150,8 @@ QSlider::handle:horizontal:disabled, QSlider::sub-page:horizontal:disabled { bac
 QProgressBar { background: @BG_TERTIARY@; color: @FG_PRIMARY@; border-radius: 3px; text-align: center; }
 QProgressBar::chunk { background: @PROGRESS@; border-radius: 3px; }
 QCheckBox, QRadioButton { spacing: 6px; }
+QTabWidget::pane { border: none; padding-top: 10px; }
+QTabBar { qproperty-drawBase: 0; }
 QTabBar::tab { background: @BG_SECONDARY@; color: @FG_SECONDARY@; padding: 6px 12px; }
 QTabBar::tab:selected { color: @FG_PRIMARY@; border-bottom: 2px solid @ACCENT@; }
 QStatusBar { background: @BG_PRIMARY@; color: @FG_SECONDARY@; border-top: 1px solid @BORDER@; }
@@ -175,13 +178,14 @@ class Appearance:
     accent: str = "mint"
 
 
-MODES = {"dark": "Ночная", "light": "Дневная"}
+# Names in Russian and English.
+MODES = {"dark": ("Ночная", "Dark"), "light": ("Дневная", "Light")}
 ACCENTS = {
-    "mint": "Мята",
-    "blue": "Лазурь",
-    "violet": "Фиолетовый",
-    "amber": "Янтарь",
-    "rose": "Роза",
+    "mint": ("Мята", "Mint"),
+    "blue": ("Лазурь", "Azure"),
+    "violet": ("Фиолетовый", "Violet"),
+    "amber": ("Янтарь", "Amber"),
+    "rose": ("Роза", "Rose"),
 }
 # First color is the saturated daytime tone; second is its brighter nighttime counterpart.
 _ACCENT_VALUES = {
@@ -193,7 +197,7 @@ _ACCENT_VALUES = {
 }
 
 
-def normalize(mode=None, accent=None):
+def normalize(mode: object = None, accent: object = None) -> Appearance:
     return Appearance(
         mode if isinstance(mode, str) and mode in MODES else "dark",
         accent if isinstance(accent, str) and accent in ACCENTS else "mint",
@@ -208,7 +212,7 @@ def _blend(a, b, weight):
 
 
 @lru_cache(maxsize=10)
-def palette_for(appearance):
+def palette_for(appearance: Appearance) -> type[WinUIPalette]:
     day = appearance.mode == "light"
     accent = _ACCENT_VALUES[appearance.accent][0 if day else 1]
     values = {}
@@ -253,7 +257,7 @@ def palette_for(appearance):
     return type("FluentPalette", (WinUIPalette,), values)
 
 
-def stylesheet_for(tokens):
+def stylesheet_for(tokens: type[WinUIPalette]) -> str:
     import re
 
     return re.sub(r"@(\w+)@", lambda match: getattr(tokens, match[1]), _QSS)
@@ -265,18 +269,18 @@ WINUI_STYLESHEET = stylesheet_for(WinUIPalette)
 class ThemeManager(QObject):
     changed = pyqtSignal()
 
-    def __init__(self, app):
+    def __init__(self, app: QCoreApplication | None) -> None:
         super().__init__(app)
         self.active = Appearance()
-        self.path = None
+        self.path: Path | None = None
 
-    def load(self, path):
+    def load(self, path: Path | None) -> None:
         self.path = path
-        value = read_settings(path).get("appearance") if path is not None else {}
-        value = value if isinstance(value, dict) else {}
-        self.apply(normalize(value.get("mode"), value.get("accent")))
+        value = read_settings(path).get("appearance") if path is not None else None
+        saved = cast("dict[str, object]", value) if isinstance(value, dict) else {}
+        self.apply(normalize(saved.get("mode"), saved.get("accent")))
 
-    def apply(self, choice):
+    def apply(self, choice: Appearance) -> None:
         self.active = normalize(choice.mode, choice.accent)
         tokens = palette_for(self.active)
         app = QApplication.instance()
@@ -284,7 +288,7 @@ class ThemeManager(QObject):
         app.setStyleSheet(stylesheet_for(tokens))
         self.changed.emit()
 
-    def save(self, choice):
+    def save(self, choice: Appearance) -> None:
         choice = normalize(choice.mode, choice.accent)
         if self.path is not None:
 
@@ -298,7 +302,7 @@ class ThemeManager(QObject):
         self.apply(choice)
 
 
-def theme_manager():
+def theme_manager() -> ThemeManager:
     app = QApplication.instance()
     if not hasattr(app, "_lindoma_theme"):
         app._lindoma_theme = ThemeManager(app)

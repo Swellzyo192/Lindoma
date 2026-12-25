@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from lindoma.ui.i18n import tr
 from lindoma.ui.safe_text import plain, tooltip
 
 # ============================================
@@ -110,8 +111,8 @@ class ToastWidget(QWidget):
         # Close button
         close_btn = QPushButton("✕")
         close_btn.setFixedSize(28, 28)
-        close_btn.setAccessibleName("Закрыть уведомление")
-        close_btn.setToolTip("Закрыть уведомление")
+        close_btn.setAccessibleName(tr("Закрыть уведомление", "Close the notification"))
+        close_btn.setToolTip(tr("Закрыть уведомление", "Close the notification"))
         close_btn.setProperty("role", "subtle")
         close_btn.clicked.connect(self.dismiss)
         layout.addWidget(close_btn)

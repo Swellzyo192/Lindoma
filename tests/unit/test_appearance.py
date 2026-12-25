@@ -6,8 +6,11 @@ from unittest.mock import patch
 
 import pytest
 
-W = pytest.importorskip("PyQt6.QtWidgets")
-from lindoma.ui.appearance import AppearanceDialog
+pytest.importorskip("PyQt6.QtWidgets")
+
+from PyQt6 import QtWidgets as W
+
+from lindoma.ui.appearance import AppearanceSection
 from lindoma.ui.theme import (
     ACCENTS,
     MODES,
@@ -38,7 +41,7 @@ def test_atomic_profile_roundtrip_and_reset(app, tmp_path, portable):
     mgr.load(path)
     existing = W.QDialog()
     existing.show()
-    dialog = AppearanceDialog()
+    dialog = AppearanceSection()
     dialog.show()
     dialog.mode.setCurrentIndex(dialog.mode.findData("light"))
     dialog.accent.setCurrentIndex(dialog.accent.findData("violet"))
@@ -65,7 +68,7 @@ def test_atomic_profile_roundtrip_and_reset(app, tmp_path, portable):
 def test_save_failure_keeps_previous_theme(app, tmp_path):
     mgr = theme_manager()
     mgr.load(tmp_path / "settings.json")
-    dialog = AppearanceDialog()
+    dialog = AppearanceSection()
     dialog.show()
     (tmp_path / "settings.json").mkdir()
     dialog.mode.setCurrentIndex(dialog.mode.findData("light"))
@@ -112,7 +115,7 @@ def test_corrupt_profile_explains_recovery_without_rewriting(app, tmp_path):
     path.write_bytes(original)
     mgr = theme_manager()
     mgr.load(path)
-    dialog = AppearanceDialog()
+    dialog = AppearanceSection()
     try:
         dialog.show()
         dialog.mode.setCurrentIndex(dialog.mode.findData("light"))
