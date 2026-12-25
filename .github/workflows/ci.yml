@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ["v*-rc*"]  # publishes a release candidate, see the last job
+    tags: ["v*"]  # creates a release, see the last job
   pull_request:
   workflow_dispatch:
 
@@ -149,8 +149,9 @@ jobs:
           docker compose logs
           docker compose down -v
 
-  release-candidate:
-    name: Publish the release candidate
+  # v1.2.3-rc1 becomes a public prerelease, v1.2.3 a draft that a human publishes.
+  release:
+    name: Create the release
     if: startsWith(github.ref, 'refs/tags/')
     needs: [pytest, windows-portable, docker-api]
     runs-on: ubuntu-latest
@@ -162,7 +163,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: portable-zip
-      - name: Create the prerelease
+      - name: Create the release or its draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -172,9 +173,14 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match the version in the code: $(ls Lindoma-Portable-v*.zip)"
             exit 1
           fi
-          {
-            awk '/^## /{if (found) exit; found = /\[Unreleased\]/; next} found' CHANGELOG.md
-            printf 'SHA-256 `%s`:\n`%s`\n' "$zip" "$(sha256sum "$zip" | cut -d " " -f 1)"
-          } > notes.md
-          gh release create "$GITHUB_REF_NAME" "$zip" --verify-tag --prerelease \
-            --title "Lindoma $version (prerelease)" --notes-file notes.md
+          case "$version" in
+            *-rc*) section=Unreleased; options=(--prerelease --title "Lindoma $version (prerelease)") ;;
+            *) section="$version"; options=(--draft --title "Lindoma $version") ;;
+          esac
+          awk -v title="[$section]" '/^## /{if (found) exit; found = index($0, title); next} found' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no notes in [$section]"
+            exit 1
+          fi
+          printf 'SHA-256 `%s`:\n`%s`\n' "$zip" "$(sha256sum "$zip" | cut -d " " -f 1)" >> notes.md
+          gh release create "$GITHUB_REF_NAME" "$zip" --verify-tag --notes-file notes.md "${options[@]}"
