@@ -44,8 +44,19 @@ class SnapshotHeartbeat(unittest.TestCase):
         beat.start(10)
         for _ in range(10):
             widget.refresh_voices()
-        QTimer.singleShot(3000, loop.quit)
-        loop.exec()
+        # Pump the main event loop from the test frame instead of running a
+        # nested QEventLoop.exec(): nested exec() inside a running dispatcher
+        # aborts intermittently on CI runners (glibc + offscreen) when queued
+        # slot exceptions escape into C++. processEvents delivers the same
+        # queued connections and timer events without the nested loop.
+        deadline = time.monotonic() + 3.0
+        while (
+            not hasattr(widget, "final_thread")
+            and time.monotonic() < deadline
+        ):
+            app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 25)
+            time.sleep(0.01)
+        app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 50)
         beat.stop()
         self.assertEqual(len(calls), 2)
         self.assertNotIn(main, calls)
