@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import itertools
 import threading
 import time
 import uuid
-from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.core import audio_devices
@@ -34,6 +34,8 @@ from lindoma.core.message_queue import (
     PendingMessages,
     QueueItem,
     SpeechAhead,
+    SpokenHistory,
+    SpokenMessage,
     drain,
 )
 from lindoma.core.playback import Output, play
@@ -62,6 +64,9 @@ from lindoma.core.voice_settings import (
 from lindoma.tts.silero_text import SileroInputError
 from lindoma.voices.engines import ENGINES, EngineSpec
 from lindoma.voices.model import VoiceSource
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
 
 __all__ = [
     "CURATED_VOICES",
@@ -126,6 +131,12 @@ def synthesize_with_fallback(
     )
     speech = speaker.synthesize(text, speed)
     return speech.wav, speech.fell_back
+
+
+def _message_ids() -> Iterator[str]:
+    session_id = uuid.uuid4().hex[:8]
+    for number in itertools.count(1):
+        yield f"{session_id}:{number}"
 
 
 class SimpleModeController:
@@ -215,11 +226,11 @@ class SimpleModeController:
         # message_id: monotonic per-session counter, joined through every
         # synthesis_*/playback_*/message_dropped event so accounting can be
         # per-message, not just per-count.
-        self._session_id = uuid.uuid4().hex[:8]
-        self._msg_seq = 0
+        self._message_ids = _message_ids()
         self._last_message_at: float | None = None
         self._idle_emitted = False
         self._messages = PendingMessages()
+        self._history = SpokenHistory()
         self._pause_clock = PauseClock()
 
     # -- public API ---------------------------------------------------------
@@ -260,6 +271,14 @@ class SimpleModeController:
     def pending_messages(self) -> list[PendingMessage]:
         """Snapshot in enqueue order; may include the current utterance."""
         return self._messages.snapshot()
+
+    @property
+    def spoken_history(self) -> list[SpokenMessage]:
+        """Snapshot, the oldest first; it survives a restart of the session."""
+        return self._history.snapshot()
+
+    def clear_spoken_history(self) -> None:
+        self._history.clear()
 
     @property
     def error(self) -> BaseException | None:
@@ -730,8 +749,7 @@ class SimpleModeController:
 
     def _enqueue(self, queue: asyncio.Queue[QueueItem | None], user: str, text: str) -> None:
         """Add the message; a full queue loses its oldest one."""
-        self._msg_seq += 1
-        msg_id = f"{self._session_id}:{self._msg_seq}"
+        msg_id = next(self._message_ids)
         received_at = self._pause_clock.now()
         dropped = queue.get_nowait() if queue.full() else None
         if dropped is not None:
@@ -910,6 +928,9 @@ class SimpleModeController:
             device=self._device,
             fallback=speech.fell_back,
             message_id=item.message_id,
+        )
+        self._history.add(
+            PendingMessage(item.user, item.text, self._platform, message_id=item.message_id)
         )
         self._played += 1
         self._consecutive_failures = 0

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -12,6 +13,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from lindoma.core.speech import Speech
+
+HISTORY_SIZE = 100
 
 
 @dataclass
@@ -140,6 +143,33 @@ class PendingMessages:
             self._messages.clear()
             self._inflight = None
             self._playing_id = None
+
+
+class SpokenMessage(NamedTuple):
+    """A message played to the end; ``spoken_at`` is Unix time."""
+
+    message: PendingMessage
+    spoken_at: float
+
+
+class SpokenHistory:
+    """The last spoken messages, in memory only. Safe for any thread."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._messages: deque[SpokenMessage] = deque(maxlen=HISTORY_SIZE)
+
+    def add(self, message: PendingMessage) -> None:
+        with self._lock:
+            self._messages.append(SpokenMessage(message, time.time()))
+
+    def snapshot(self) -> list[SpokenMessage]:
+        with self._lock:
+            return list(self._messages)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._messages.clear()
 
 
 class PauseClock:
