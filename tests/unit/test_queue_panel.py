@@ -397,7 +397,7 @@ class TestQueuePanelStructure:
 class FakeController:
     """Minimal stand-in for SimpleModeController for binding tests.
 
-    Records pause/resume/skip/clear calls and exposes a mutable pending queue
+    Records pause/resume/clear calls and exposes a mutable pending queue
     plus a paused flag, mirroring the attributes QueuePanel reads.
     """
 
@@ -406,7 +406,6 @@ class FakeController:
         self._paused = paused
         self.pause_calls = 0
         self.resume_calls = 0
-        self.skip_calls = 0
         self.clear_calls = 0
 
     @property
@@ -424,9 +423,6 @@ class FakeController:
     def resume(self):
         self._paused = False
         self.resume_calls += 1
-
-    def skip(self):
-        self.skip_calls += 1
 
     def clear(self):
         self.clear_calls += 1
@@ -472,12 +468,6 @@ class TestQueuePanelControllerBinding:
         assert ctrl.paused is False
         assert bound_panel._is_playing is False
         assert "Пауза" in bound_panel.pause_btn.text()
-
-    def test_skip_button_calls_controller_skip(self, bound_panel):
-        ctrl = FakeController(pending=[FakeMessage(user="a", message="x")])
-        bound_panel.set_controller(ctrl)
-        bound_panel._skip_message()
-        assert ctrl.skip_calls == 1
 
     def test_clear_button_calls_controller_clear(self, bound_panel):
         ctrl = FakeController(pending=[FakeMessage(user="a", message="x")])

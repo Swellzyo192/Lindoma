@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtWidgets import (
@@ -20,6 +21,9 @@ from PyQt6.QtWidgets import QWidget as QtWidget
 
 from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.style_state import set_style_state
+
+if TYPE_CHECKING:
+    from lindoma.core.runtime import SimpleModeController
 
 # ============================================
 # Queue Item Card
@@ -118,7 +122,7 @@ class QueuePanel(QWidget):
         self._volume = 1.0
         # SimpleModeController (slice 1): when bound, pause/resume/skip
         # act on the real worker, and the list mirrors its queue.
-        self._controller = controller
+        self._controller: SimpleModeController | None = controller
         self._controls_allowed = True
         self._inflight_id = None
         self._controller_timer = None
@@ -172,9 +176,7 @@ class QueuePanel(QWidget):
         self.clear_btn.clicked.connect(self._clear_queue)
 
         self.pause_btn.setToolTip("Приостановить очередь после текущей реплики")
-        self.skip_btn.setToolTip(
-            "Убрать следующее ожидающее сообщение; текущая реплика не прерывается"
-        )
+        self.skip_btn.setToolTip("Прервать текущее сообщение и перейти к следующему")
         self.clear_btn.setToolTip("Убрать все ожидающие сообщения; текущая реплика не прерывается")
         controls.addWidget(self.pause_btn)
         controls.addWidget(self.skip_btn)
@@ -310,9 +312,9 @@ class QueuePanel(QWidget):
         # Master gain is also used for previews before a session exists.
         self.volume_slider.setEnabled(True)
         self.pause_btn.setEnabled(enabled and running)
-        removable = enabled and running and bool(self._waiting())
-        self.skip_btn.setEnabled(removable)
-        self.clear_btn.setEnabled(removable)
+        active = enabled and running
+        self.skip_btn.setEnabled(active and bool(self._inflight_id))
+        self.clear_btn.setEnabled(active and bool(self._waiting()))
 
     def reflect_master_volume(self, value):
         self._volume = max(0, min(value, 100)) / 100
@@ -368,7 +370,7 @@ class QueuePanel(QWidget):
         if sig == self._controller_sig:
             return
         self._controller_sig = sig
-        self._messages = pending
+        self._messages = [*pending]
         self._current_index = next(
             (
                 i
@@ -401,16 +403,9 @@ class QueuePanel(QWidget):
 
     def _skip_message(self):
         if self._controller is not None:
-            # Skip drops the next message in the worker queue, leaving the current one alone.
-            waiting = self._waiting()
-            if not waiting:
-                return
-            skip_waiting = getattr(self._controller, "skip_waiting", None)
-            if callable(skip_waiting):
-                skip_waiting(getattr(waiting[0], "message_id", None))
-            else:
-                self._controller.skip()
-            self._sync_from_controller()
+            if self._inflight_id:
+                self._controller.skip(self._inflight_id)
+                self._sync_from_controller()
             return
         if self._messages:
             self._messages.pop(0)
@@ -428,7 +423,7 @@ class QueuePanel(QWidget):
         self._render_queue()
         self._update_status()
 
-    def _set_volume(self, value):
+    def _set_volume(self, value: int) -> None:
         self._volume = value / 100.0
         self._volume_value.setText(f"{value}%")
         if self._controller is not None:

@@ -1034,33 +1034,6 @@ class TestQueuePauseResumeSkip:
         controller.stop()
         assert player.played == ["одно", "два"]
 
-    def test_skip_drops_next_queued_message(self):
-        controller, player, statuses = make_blocking_controller()
-        controller.start("chan", DEFAULT_VOICE)
-        listener = wait_listener(controller)
-        listener.push("u1", "одно")
-        assert player.wait_entered(1)
-        listener.push("u2", "два")
-        assert wait_for(lambda: "два" in _pending_texts(controller))
-        controller.skip()
-        player.release()  # "one" finishes playing; "two" is removed from the queue (skip)
-        assert wait_for(lambda: any("пропущено" in t for t, _ in statuses), timeout=8.0)
-        time.sleep(0.3)
-        controller.stop()
-        assert player.played == ["одно"], "skip не должен трогать текущее воспроизведение"
-        assert "два" not in _pending_texts(controller)
-
-    def test_skip_with_empty_queue_consumes_first_arrival(self):
-        controller, player, statuses = make_blocking_controller()
-        controller.start("chan", DEFAULT_VOICE)
-        listener = wait_listener(controller)
-        controller.skip()  # pressed on an empty queue
-        listener.push("u1", "одно")
-        assert wait_for(lambda: any("пропущено" in t for t, _ in statuses), timeout=8.0)
-        time.sleep(0.3)
-        controller.stop()
-        assert player.played == [], "skip при пустой очереди съедает первое же сообщение"
-
     def test_clear_drops_queued_messages(self):
         controller, player, _ = make_blocking_controller()
         controller.start("chan", DEFAULT_VOICE)
@@ -1122,14 +1095,14 @@ class TestQueuePauseResumeSkip:
         assert player.played == ["one", "two", "three"]
         assert [text for text, _ in engine.speak_calls] == ["one", "two", "three"]
 
-    @pytest.mark.parametrize("action", ["skip", "clear", "skip_waiting"])
+    @pytest.mark.parametrize("action", ["clear", "skip_waiting"])
     def test_dropped_prepared_message_is_never_played(self, action: str) -> None:
         controller, player, listener, _ = self._play_first_and_prepare_second()
         if action == "skip_waiting":
             assert controller.skip_waiting(controller.pending_messages[-1].message_id)
         else:
             getattr(controller, action)()
-        assert action == "skip" or wait_for(lambda: "two" not in _pending_texts(controller))
+        assert wait_for(lambda: "two" not in _pending_texts(controller))
         listener.push("u3", "three")
         player.release()
         assert wait_for(lambda: len(player.played) == 2)
@@ -1251,15 +1224,12 @@ class TestQueuePauseResumeSkip:
         player.release()
         controller.stop()
 
-    @pytest.mark.parametrize("reason", ["limit", "skip"])
-    def test_message_that_will_not_play_is_not_prepared(self, reason: str) -> None:
-        controller, player, _ = make_blocking_controller(max_messages=int(reason == "limit"))
+    def test_message_that_will_not_play_is_not_prepared(self) -> None:
+        controller, player, _ = make_blocking_controller(max_messages=1)
         controller.start("chan", DEFAULT_VOICE)
         listener = wait_listener(controller)
         listener.push("u1", "one")
         assert player.wait_entered(1)
-        if reason == "skip":
-            controller.skip()
         listener.push("u2", "two")
         time.sleep(0.2)
         assert len(controller._engines["piper"].speak_calls) == 1

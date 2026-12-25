@@ -54,8 +54,8 @@ class PendingMessages:
         self._lock = threading.Lock()
         self._messages: dict[str, PendingMessage] = {}
         self._inflight: PendingMessage | None = None
+        self._inflight_cancel = threading.Event()
         self._playing_id: str | None = None
-        self._skips = 0
 
     def __contains__(self, message_id: str) -> bool:
         with self._lock:
@@ -85,11 +85,31 @@ class PendingMessages:
         with self._lock:
             self._messages[message.message_id] = message
 
-    def claim(self, message_id: str) -> bool:
-        """Mark the message as being spoken; False if it was removed meanwhile."""
+    def claim(self, message_id: str) -> threading.Event | None:
+        """Mark the message as being spoken and return the event that cancels it.
+
+        None if the message was removed meanwhile.
+        """
         with self._lock:
             self._inflight = self._messages.get(message_id)
-            return self._inflight is not None
+            if self._inflight is None:
+                return None
+            self._inflight_cancel = threading.Event()
+            return self._inflight_cancel
+
+    def cancel(self, message_id: str) -> bool:
+        """Cancel the message if it is being spoken; False for any other or a repeated call."""
+        with self._lock:
+            if self._inflight is None or self._inflight.message_id != message_id:
+                return False
+            if self._inflight_cancel.is_set():
+                return False
+            self._inflight_cancel.set()
+            return True
+
+    def cancel_inflight(self) -> None:
+        with self._lock:
+            self._inflight_cancel.set()
 
     def discard(self, message_id: str) -> None:
         with self._lock:
@@ -105,24 +125,10 @@ class PendingMessages:
             return self._messages.pop(message_id, None) is not None
 
     def next_waiting(self) -> PendingMessage | None:
-        """Return the message after the one that plays; None while a skip is due."""
+        """Return the message after the one that plays."""
         with self._lock:
-            if self._skips:
-                return None
             waiting = (m for m in self._messages.values() if m.message_id != self._playing_id)
             return next(waiting, None)
-
-    def request_skip(self) -> None:
-        with self._lock:
-            self._skips += 1
-
-    def take_skip(self) -> bool:
-        """Consume one skip request."""
-        with self._lock:
-            if not self._skips:
-                return False
-            self._skips -= 1
-            return True
 
     def clear(self) -> None:
         with self._lock:
@@ -134,7 +140,6 @@ class PendingMessages:
             self._messages.clear()
             self._inflight = None
             self._playing_id = None
-            self._skips = 0
 
 
 class PauseClock:

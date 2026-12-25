@@ -221,7 +221,7 @@ class ChatControlsTests(unittest.TestCase):
             pending_messages=[],
             pause=Mock(),
             resume=Mock(),
-            skip_waiting=Mock(),
+            skip=Mock(),
             clear=Mock(),
             set_volume=Mock(),
         )
@@ -233,12 +233,12 @@ class ChatControlsTests(unittest.TestCase):
         c.inflight_message = a
         p._sync_from_controller()
         self.assertTrue(p.pause_btn.isEnabled())
-        self.assertFalse(p.skip_btn.isEnabled())
+        assert p.skip_btn.isEnabled()
         self.assertIn("Синтез", p.status_label.text())
         c.pending_messages.append(b)
         p._sync_from_controller()
         p.skip_btn.click()
-        c.skip_waiting.assert_called_once_with("b")
+        c.skip.assert_called_once_with("a")
         c.active_message_id = "a"
         c.clear.side_effect = lambda: c.pending_messages.clear()
         p.clear_btn.click()
@@ -259,7 +259,7 @@ class ChatControlsTests(unittest.TestCase):
         c._messages.add(b)
         self.assertTrue(c.skip_waiting("b"))
         self.assertEqual(c.pending_messages, [a])
-        assert not c._messages.take_skip()
+        assert not c.skip("b")
         c._messages.discard("a")
         self.assertIsNone(c.inflight_message)
 
@@ -319,13 +319,13 @@ class ChatControlsTests(unittest.TestCase):
         q._sync_from_controller()
         q.pause_btn.click()
         self.assertTrue(ctrl.paused)
-        q.skip_btn.click()
+        assert ctrl.skip_waiting(ctrl.pending_messages[1].message_id)
         self.assertEqual(len(ctrl.pending_messages), 2)
         q.clear_btn.click()
         self._wait_until(lambda: not ctrl.pending_messages)
         q._sync_from_controller()
         self.assertEqual(len(q._messages), 1)
-        self.assertFalse(q.skip_btn.isEnabled())
+        assert q.skip_btn.isEnabled()
         release.set()
         self._wait_until(lambda: ctrl.played == 1)
         q._sync_from_controller()
