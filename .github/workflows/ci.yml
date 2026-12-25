@@ -45,7 +45,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .
-          pip install pytest pytest-asyncio
+          pip install pytest pytest-asyncio httpx2
 
       # Verify the headless Qt import for real before the suite runs: this
       # step fails fast with the exact missing .so if a library above is
