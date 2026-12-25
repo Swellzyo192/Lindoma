@@ -450,10 +450,22 @@ def test_real_picker_and_catalog_cannot_claim_output_together(mock_registry, mon
         assert "Другое превью" in card._status_label.text()
         assert card._previews.active is None
         picker.close()
-        assert picker._silero_preview[0][1].is_set()
+        assert picker._job.stop.is_set()
     finally:
         release.set()
         picker._preview_worker.join(3)
         app.processEvents()
         catalog.close()
     assert not output.busy
+
+
+def test_deleting_the_picker_stops_its_preview(mock_registry: MagicMock) -> None:
+    from PyQt6.QtCore import QEvent
+
+    from lindoma.ui.voice_picker import VoicePicker
+
+    picker = VoicePicker(mock_registry)
+    job = picker._job
+    picker.deleteLater()
+    QApplication.sendPostedEvents(picker, QEvent.Type.DeferredDelete)
+    assert job.stop.is_set()

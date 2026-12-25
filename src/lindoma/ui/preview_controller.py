@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from threading import Event
+from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QApplication
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _UNBOUND = object()
 
@@ -34,7 +38,7 @@ class PreviewController(QObject):
     def playing(self):
         return self._playback.is_set()
 
-    def begin(self, owner, interrupt=None):
+    def begin(self, owner: object, interrupt: Callable[[], object] | None = None) -> Event | None:
         """GUI thread only. Refuse rather than steal output from another surface."""
         if self.streaming or self.busy:
             return None

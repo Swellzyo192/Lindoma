@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from threading import Thread
+from threading import Event, Thread
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
@@ -29,6 +29,7 @@ from lindoma.ui.languages import language_label, language_options
 from lindoma.ui.safe_text import plain
 
 if TYPE_CHECKING:
+    from lindoma.tts.silero_engine import SileroEngine
     from lindoma.voices.model import Voice, VoiceFilter
     from lindoma.voices.registry import VoiceRegistry
 
@@ -203,13 +204,17 @@ class VoiceCard(QtWidget):
 # ============================================
 
 
-def _cancel_silero_preview(state):
-    job = state[0]
-    if job is not None:
-        engine, cancel = job
-        cancel.set()
-        if engine is not None:
-            engine.cancel()
+class _PreviewJob:
+    """The running preview; its thread keeps it alive when the picker is gone."""
+
+    def __init__(self) -> None:
+        self.engine: SileroEngine | None = None
+        self.stop = Event()
+
+    def cancel(self) -> None:
+        self.stop.set()
+        if self.engine is not None:
+            self.engine.cancel()
 
 
 class VoicePicker(QWidget):
@@ -231,10 +236,11 @@ class VoicePicker(QWidget):
 
         self._output = preview_controller()
         self._lease = object()
-        self._silero_preview = [None]
+        self._job = _PreviewJob()
         self._sileroFinished.connect(self._silero_preview_done)
-        state = self._silero_preview
-        self.destroyed.connect(lambda _obj=None: _cancel_silero_preview(state))
+        # Not a lambda: the garbage collector may clear it before the signal arrives, and
+        # an exception in a slot aborts the process.
+        self.destroyed.connect(self._job.cancel)
         QApplication.instance().aboutToQuit.connect(self._cancel_silero_preview)
         if os.environ.get("LINDOMA_EDGE_CATALOG_REFRESH", "1") != "0":
             # Use a normal Python daemon thread for I/O; no widget owns
@@ -605,8 +611,8 @@ class VoicePicker(QWidget):
             self._preview_status.setText("Сначала установите Silero RU в каталоге голосов.")
             return
         owner, output = self._lease, self._output
-        state = self._silero_preview
-        cancel = output.begin(owner, lambda: _cancel_silero_preview(state))
+        job = self._job
+        cancel = output.begin(owner, job.cancel)
         if cancel is None:
             self._preview_status.setText(
                 "Во время сессии предпрослушивание недоступно."
@@ -615,7 +621,7 @@ class VoicePicker(QWidget):
             )
             return
         silero = voice.source.value == "silero"
-        self._silero_preview[0] = engine if silero else None, cancel
+        job.engine, job.stop = engine if silero else None, cancel
         self._preview_busy = True
         self.preview_btn.setEnabled(False)
         self._stop_preview.setEnabled(True)
@@ -648,7 +654,7 @@ class VoicePicker(QWidget):
         self._preview_worker.start()
 
     def _cancel_silero_preview(self):
-        _cancel_silero_preview(self._silero_preview)
+        self._job.cancel()
         if self._preview_busy:
             self._stop_preview.setEnabled(False)
             self._preview_status.setText("Остановка прослушивания…")
@@ -658,7 +664,7 @@ class VoicePicker(QWidget):
         super().closeEvent(event)
 
     def _silero_preview_done(self, error):
-        self._silero_preview[0] = None
+        self._job.engine = None
         self._preview_busy = False
         self._stop_preview.setEnabled(False)
         self._update_actions()
