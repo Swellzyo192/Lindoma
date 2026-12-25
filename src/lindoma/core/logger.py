@@ -17,8 +17,8 @@ Three invariants this module enforces:
   ``<paths.log_dir>``, which is ``~/.config/lindoma/logs`` in profile mode and
   ``<root>/logs`` under ``--portable``. Nothing here knows about either layout -
   it asks the paths object.
-* **Secrets never land in a log.** Chat text, tokens and ``.env`` values are
-  reduced to ``sha256`` prefix (12 hex chars) plus the length. The full text is
+* **Privacy by default.** Chat text is reduced to its length; channel, username
+  and stable text fingerprints are omitted. Sensitive fields are masked. Full text is
   written only on DEBUG *and* when the user explicitly opts in via
   ``log_full_text`` in ``settings.json`` - both conditions, default off.
 * **Logging never breaks the stream.** Every public helper swallows its own
@@ -379,9 +379,11 @@ class EventLogger:
 
             # SECRETS: a text field is never logged verbatim unless DEBUG *and*
             # the user opted in. Anything not JSON-serialisable is stringified.
+            for identifier in ("channel", "user", "text_hash"):
+                payload.pop(identifier, None)
             if "text" in payload:
                 text = payload.pop("text") or ""
-                payload.update(hash_text(text))
+                payload["text_length"] = len(text)
                 # DEBUG first: the settings read hits the disk, so skip it when
                 # full-text could not be emitted anyway.
                 if logger.isEnabledFor(logging.DEBUG) and _settings_allow_full_text(paths):
@@ -397,20 +399,17 @@ class EventLogger:
     # -- named events ------------------------------------------------------
 
     def chat_message_received(
-        self,
-        platform: str,
-        channel: str,
-        user: str,
-        text: str,
-        queue_size: int,
-        message_id: str | None = None,
-    ) -> None:
+        self, platform: str, channel: str, user: str, text: str, queue_size: int,
+        message_id: str | None = None, *, text_length: int | None = None,    ) -> None:
+        # Metadata-only capture trace: even DEBUG cannot expose prefilter input.
+        content = ({"text_length": text_length} if type(text_length) is int and text_length >= 0
+                   else {"text": text})
         self.log(
             "chat_message_received",
             platform=platform,
             channel=channel,
             user=user,
-            text=text,
+            **content,
             queue_size=queue_size,
             **({"message_id": message_id} if message_id else {}),
         )

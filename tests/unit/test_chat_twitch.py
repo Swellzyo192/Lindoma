@@ -31,7 +31,7 @@ def load_slice():
 
 class TestClampText:
     def test_truncates_to_default_limit(self):
-        assert clamp_text("x" * 500) == "x" * 200
+        assert clamp_text("x" * 501) == "x" * 500
 
     def test_custom_limit(self):
         assert clamp_text("hello world", 5) == "hello"

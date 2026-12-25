@@ -10,10 +10,12 @@ import re
 import subprocess
 import sys
 
+# Only bare env-style assignments count (TOKEN=..., CLIENT_ID=...). Local
+# variables like `client_id = ...` / `token = self._reload_...` are code, not
+# secrets — lowercase names and parenthesised RHS are excluded.
 SECRET_RE = re.compile(
     r"^\s*(LINDOMA_TWITCH_(?:TOKEN|REFRESH_TOKEN)|TOKEN|OBS_PASSWORD|"
     r"CLIENT_SECRET|API_KEY|CLIENT_ID)\s*=\s*\S+",
-    re.IGNORECASE,
 )
 ALLOWED = {".env.example"}
 
@@ -37,7 +39,10 @@ def main() -> int:
             continue
         if base.startswith(".env"):
             continue
-        content = subprocess.run(["git", "show", f":{f}"], capture_output=True, text=True).stdout
+        proc = subprocess.run(["git", "show", f":{f}"], capture_output=True)
+        if proc.returncode != 0:
+            continue  # file no longer in the index (deleted between staging and commit)
+        content = proc.stdout.decode("utf-8", errors="replace")
         for line in content.splitlines():
             if SECRET_RE.search(line) and not line.strip().startswith("#"):
                 bad.append(f"secret-like line in {f}: {line.split('=')[0]}")

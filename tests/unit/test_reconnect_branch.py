@@ -78,6 +78,8 @@ def test_queue_full_drop_is_logged() -> None:
     handler(_Msg("b", "второе"))  # вытесняет "первое"
     drops = [e for e in log.events if e["event"] == "message_dropped"]
     assert drops and drops[0]["reason"] == "queue_full"
-    assert drops[0]["user"] == "a"
-    # Plaintext hashing happens in the logger (covered by test_logger); here we
-    # only assert the runtime emits the drop with the right reason.
+    # Runtime never submits an identifiable viewer or message to diagnostics,
+    # including when full text is enabled. Reconcile the evicted first arrival.
+    received = [e for e in log.events if e["event"] == "chat_message_received"]
+    assert drops[0]["message_id"] == received[0]["message_id"]
+    assert drops[0]["user"] == drops[0]["text"] == ""

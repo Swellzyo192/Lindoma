@@ -95,14 +95,15 @@ def _read_env_dict(path: Path) -> dict[str, str]:
     return _parse_env(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
 
 
-def read_private_env_text(path: Path) -> str:
+def read_private_env_text(path: Path, *, preserve_format=False) -> str:
     """Read an owner-owned POSIX profile, tightening old file modes first."""
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except FileNotFoundError:
         return ""
-    with os.fdopen(fd, encoding="utf-8-sig") as file:
+    with os.fdopen(fd, encoding="utf-8" if preserve_format else "utf-8-sig",
+                   newline="" if preserve_format else None) as file:
         info = os.fstat(file.fileno())
         if hasattr(os, "getuid"):
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
@@ -114,6 +115,14 @@ def read_private_env_text(path: Path) -> str:
 
 def _filled(env: dict) -> list[str]:
     return [k for k in TWITCH_KEYS if env.get(k, "").strip()]
+
+
+def manual_environment():
+    env = {key: os.environ[key] for key in TWITCH_KEYS
+           if key not in _LOADED_KEYS and os.environ.get(key, "").strip()}
+    if len(env) == len(TWITCH_KEYS):
+        return ResolveResult("environment", None, env[TWITCH_KEYS[0]], env[TWITCH_KEYS[1]], (), env)
+    return None
 
 
 def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
@@ -128,24 +137,17 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
     if path is None:
         # Only settings provided by the caller, not stale values exported from
         # a file by load_env_file(). Never combine credential halves.
-        env = {
-            key: os.environ[key]
-            for key in TWITCH_KEYS
-            if key not in _LOADED_KEYS and os.environ.get(key, "").strip()
-        }
-        if len(env) == len(TWITCH_KEYS):
-            return ResolveResult(
-                "environment", None, env[TWITCH_KEYS[0]], env[TWITCH_KEYS[1]], (), env
-            )
+        override = manual_environment()
+        if override is not None:
+            return override
     new_path = Path(path) if path is not None else current().env_file
     if path is None and credential_store.using_windows():
         # A Windows profile path identifies the vault target, never a secret
         # file. The legacy file may only be read by explicit migration.
         saved = credential_store.read_windows(new_path)
         if saved:
-            return ResolveResult(
-                "windows_vault", new_path, saved[TWITCH_KEYS[0]], saved[TWITCH_KEYS[1]], (), saved
-            )
+            return ResolveResult("windows_vault", new_path, saved[TWITCH_KEYS[0]],
+                                 saved[TWITCH_KEYS[1]], (), saved)
         if current().portable:
             # Portable mode: the vault is authoritative; plaintext is ignored
             # until an explicit migration.

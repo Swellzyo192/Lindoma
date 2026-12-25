@@ -95,25 +95,40 @@ def update_settings(path: Path | str, update: Callable[[dict[str, Any]], None]) 
     """Serialize a read/modify/write transaction and publish with os.replace."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    with _LOCK, _writer_lock(target):
-        data = _read_for_update(target)
-        update(data)
-        encoded = json.dumps(data, indent=2, ensure_ascii=False)
-        temporary: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=target.parent,
-                prefix=f".{target.name}.",
-                suffix=".part",
-                delete=False,
-            ) as stream:
-                temporary = Path(stream.name)
-                stream.write(encoded)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, target)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+    lock_path = target.with_name(target.name + ".lock")
+    failed = False
+    try:
+        with _LOCK, _writer_lock(target):
+            data = _read_for_update(target)
+            update(data)
+            encoded = json.dumps(data, indent=2, ensure_ascii=False)
+            temporary: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    dir=target.parent,
+                    prefix=f".{target.name}.",
+                    suffix=".part",
+                    delete=False,
+                ) as stream:
+                    temporary = Path(stream.name)
+                    stream.write(encoded)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, target)
+            except BaseException:
+                failed = True
+                raise
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+    finally:
+        if failed:
+            # The transaction aborted: drop the sidecar so a failed write does
+            # not leave stray lock files in the profile directory. The fd is
+            # already closed by the context manager, so the unlink is safe.
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass

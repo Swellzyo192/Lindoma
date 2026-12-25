@@ -5,7 +5,7 @@ Covers the four groups required by the spec:
   pydantic model),
 - ``filter_voices`` with different parameter combinations,
 - ``get_voice`` for existing and non-existing IDs,
-- ``load_voice_index`` returning 17 Piper + 54 Kokoro + 315 Edge + 5 Silero = 391 voices.
+- ``load_voice_index`` returning 17 Piper + 57 Kokoro + 315 Edge + 5 Silero = 394 voices.
 """
 
 from __future__ import annotations
@@ -37,16 +37,16 @@ def _load_raw() -> list[dict]:
 class TestLoadVoiceIndex:
     def test_returns_all_voices(self):
         voices = load_voice_index()
-        assert len(voices) == 391
+        assert len(voices) == 394
 
-    def test_17_piper_54_kokoro_and_315_edge(self):
+    def test_17_piper_57_kokoro_and_315_edge(self):
         voices = load_voice_index()
         piper = [v for v in voices if v.engine == "piper"]
         edge = [v for v in voices if v.engine == "edge"]
         kokoro = [v for v in voices if v.engine == "kokoro"]
         assert len(piper) == 17
         assert len(edge) == 315
-        assert len(kokoro) == 54
+        assert len(kokoro) == 57
 
     def test_voice_ids_are_unique(self):
         voices = load_voice_index()
@@ -78,8 +78,11 @@ class TestLoadVoiceIndex:
 
     def test_kokoro_voices_have_apache_license_and_shared_model(self):
         kokoro = filter_voices(engine="kokoro")
-        assert len(kokoro) == 54
+        assert len(kokoro) == 57
         for v in kokoro:
+            if v.voice_id.startswith("kokoro_ru_"):
+                assert v.license == "OpenRAIL" and v.download_url is None
+                continue
             assert v.license == "Apache-2.0"
             assert v.quality == "high"
             assert v.sample_rate == 24000
@@ -131,7 +134,7 @@ class TestSchemaValidation:
 
 class TestFilterVoices:
     def test_no_args_returns_all(self):
-        assert len(filter_voices()) == 391
+        assert len(filter_voices()) == 394
 
     def test_filter_by_engine_piper(self):
         result = filter_voices(engine="piper")
@@ -145,12 +148,12 @@ class TestFilterVoices:
 
     def test_filter_by_engine_kokoro(self):
         result = filter_voices(engine="kokoro")
-        assert len(result) == 54
+        assert len(result) == 57
         assert all(v.engine == "kokoro" for v in result)
 
     def test_filter_by_language_ru(self):
         result = filter_voices(language="ru")
-        assert len(result) == 10
+        assert len(result) == 13
         assert all(v.language == "ru" for v in result)
 
     def test_filter_by_language_en(self):
@@ -165,7 +168,7 @@ class TestFilterVoices:
 
     def test_filter_by_quality_high(self):
         result = filter_voices(quality="high")
-        assert len(result) == 376
+        assert len(result) == 379
         assert all(v.quality == "high" for v in result)
 
     def test_filter_by_quality_medium(self):
@@ -193,7 +196,7 @@ class TestFilterVoices:
 
     def test_filter_language_and_quality(self):
         result = filter_voices(language="ru", quality="high")
-        assert len(result) == 7
+        assert len(result) == 10
         assert all(v.language == "ru" and v.quality == "high" for v in result)
 
     def test_filter_all_three_parameters(self):

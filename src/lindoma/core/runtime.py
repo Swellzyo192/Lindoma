@@ -22,13 +22,17 @@ import io
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple, cast
 
 from lindoma.chat.listeners import ChatEventListener, clamp_text
+from lindoma.chat.twitch_session import TwitchSessionError, normalize_twitch_channel
+from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, MAX_RAW_CHAT, text_limit
 from lindoma.core import audio_devices
 from lindoma.core.logger import get_logger, monotonic_ms
+from lindoma.hardware.performance import PerformanceUnavailable
 from lindoma.core.message_filters import (
     FilterSettings,
     MessageFilter,
@@ -44,7 +48,7 @@ from lindoma.core.voice_settings import (
 
 DEFAULT_VOICE = "ru_RU-irina-medium"
 FALLBACK_VOICE = "ru_RU-irina-medium"
-MAX_TEXT = 200
+MAX_TEXT = DEFAULT_TEXT_LIMIT
 QUEUE_SIZE = 100
 
 # G4: a single synthesis/playback failure only skips that message; the stream
@@ -74,6 +78,7 @@ class VoiceOption:
     label: str
     engine: str  # "piper" | "edge"
     is_default: bool = False
+    language: str = ""
 
 
 # Curated list for the simple mode (5-10 voices, step 6). Piper first —
@@ -93,12 +98,26 @@ CURATED_VOICES: tuple[VoiceOption, ...] = (
 )
 
 
+from lindoma.voices.kokoro_ru_catalog import RU_NAMES
+
+
 def resolve_engine_name(voice_id: str) -> str:
     """Map a voice id to its engine; unknown voices default to Piper."""
-    if voice_id.startswith("silero_ru_"):
-        from lindoma.tts.silero_engine import SILERO_VOICE_IDS
-
-        if voice_id not in SILERO_VOICE_IDS:
+    if voice_id.startswith("kokoro_ru_"):
+        if voice_id not in RU_NAMES:
+            raise ValueError(f"Unknown Kokoro RU voice: {voice_id}")
+        return "kokoro"
+    if voice_id.startswith("userkokoro-"):
+        return "kokoro"  # ensure_voice checks the exact locally installed package ID.
+    if voice_id.startswith("silero_custom_"):
+        from lindoma.tts.silero_assets import custom_records
+        from lindoma.user_paths import current
+        if voice_id not in custom_records(current().cache_dir / "silero"):
+            raise ValueError(f"Неизвестный голос Silero: {voice_id}")
+        return "silero"
+    if voice_id.startswith(("silero_ru_", "silero_cis_ru_")):
+        from lindoma.tts.silero_engine import SILERO_VOICE_IDS, CIS_VOICE_IDS
+        if voice_id not in SILERO_VOICE_IDS + CIS_VOICE_IDS:
             raise ValueError(f"Неизвестный голос Silero: {voice_id}")
         return "silero"
     for option in CURATED_VOICES:
@@ -170,6 +189,8 @@ def play_wav(
     cancel: threading.Event | None = None,
     live_volume: Callable[[], float] | None = None,
     strict_device: bool = False,
+    on_first_write: Callable[[], None] | None = None,
+    on_open: Callable[[int], None] | None = None,
 ) -> None:
     """Decode WAV bytes and play them on ``device``/``device_index`` (blocking).
 
@@ -188,15 +209,8 @@ def play_wav(
     if volume != 1.0:
         data = data * volume
     target = device_index if device_index is not None else device
-    _write_to_device(
-        sd,
-        data,
-        sample_rate,
-        target,
-        cancel=cancel,
-        live_volume=live_volume,
-        strict_device=strict_device,
-    )
+    _write_to_device(sd, data, sample_rate, target, cancel=cancel, live_volume=live_volume,
+                     strict_device=strict_device, on_first_write=on_first_write, on_open=on_open)
 
 
 # The default buffer (about 35 ms) runs dry while synthesis keeps the CPU busy,
@@ -216,6 +230,8 @@ def _write_to_device(
     cancel: threading.Event | None = None,
     live_volume: Callable[[], float] | None = None,
     strict_device: bool = False,
+    on_first_write: Callable[[], None] | None = None,
+    on_open: Callable[[int], None] | None = None,
 ) -> None:
     """Write ``data`` to an OutputStream on ``target``; fall back to default.
 
@@ -223,14 +239,20 @@ def _write_to_device(
     concrete device is requested but unavailable, playback retries on the
     system default so a vanished device never silences the stream silently.
     """
+    first_written = False
     import numpy as np
 
     def write(device):
+        nonlocal first_written
         if cancel is not None and cancel.is_set():
             raise _StageStopped("playback stopped")
-        with sd.OutputStream(
-            samplerate=sample_rate, channels=1, device=device, latency=PLAYBACK_LATENCY_S
-        ) as stream:
+        opened = time.perf_counter()
+        with sd.OutputStream(samplerate=sample_rate, channels=1, device=device, latency=PLAYBACK_LATENCY_S) as stream:
+            if on_open:
+                try:
+                    on_open(monotonic_ms(opened))
+                except Exception:
+                    pass
             # Keep each blocking PortAudio write short so Stop can discard
             # queued audio instead of draining the complete utterance.
             chunk = max(1, int(sample_rate * 0.02))
@@ -239,13 +261,26 @@ def _write_to_device(
                     stream.abort()
                     raise _StageStopped("playback stopped")
                 block = data[start : start + chunk]
+                if start + chunk >= len(data):
+                    # Ride the push-out silence on the final block: one fewer
+                    # native write, same acoustic result.
+                    block = np.concatenate(
+                        (block, np.zeros(int(sample_rate * _TAIL_SILENCE_S), dtype="float32"))
+                    )
                 gain = live_volume() if live_volume is not None else 1.0
                 stream.write(block if gain == 1.0 else block * gain)
-            stream.write(np.zeros(int(sample_rate * _TAIL_SILENCE_S), dtype="float32"))
+                if not first_written:
+                    first_written = True
+                    if on_first_write is not None:
+                        # First accepted block is not a measurement of acoustic onset.
+                        # A diagnostics observer must never interrupt native playback.
+                        try:
+                            on_first_write()
+                        except Exception:
+                            pass
             if cancel is not None and cancel.is_set():
                 stream.abort()
                 raise _StageStopped("playback stopped")
-
     try:
         write(target)
     except _StageStopped:
@@ -268,6 +303,10 @@ _ACTIVE_ENGINES: set[int] = set()
 
 class Timeout(TimeoutError):
     """A stage exceeded its deadline or is still busy after a previous overrun."""
+
+
+class _FilteredSynthesis(Exception):
+    """Normalized or alternate text did not pass the user's content policy."""
 
 
 class _StageStopped(RuntimeError):
@@ -414,6 +453,44 @@ def synthesize_with_fallback(
             ) from exc
 
 
+# user, text, message id, receive time; None ends the worker
+_QueueItem = tuple[str, str, str, float] | None
+
+
+class _Speech(NamedTuple):
+    wav: bytes
+    fell_back: bool
+    synth_ms: float
+
+
+class _SpeechAhead:
+    """One synthesis at a time: an engine must not be called while it is busy."""
+
+    def __init__(self, synthesize: Callable[[str], "_Speech"]) -> None:
+        self._synthesize = synthesize
+        self._message_id = ""
+        self._task: asyncio.Task | None = None
+
+    def prepare(self, message_id: str, text: str) -> "asyncio.Task[_Speech]":
+        if self._task is None:
+            self._message_id = message_id
+            self._task = asyncio.create_task(asyncio.to_thread(self._synthesize, text))
+        return self._task
+
+    async def take(self, message_id: str, text: str) -> "_Speech":
+        if self._message_id != message_id:
+            await self.discard()
+        try:
+            return await self.prepare(message_id, text)
+        finally:
+            self._task = None
+
+    async def discard(self) -> None:
+        if self._task is not None:
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+
+
 @dataclass
 class PendingMessage:
     """One queued chat message as the worker and the queue panel see it.
@@ -432,42 +509,14 @@ class PendingMessage:
     message_id: str = ""
 
 
-# user, text, message id, receive time; None ends the worker
-_QueueItem = tuple[str, str, str, float] | None
-
-
-class _Speech(NamedTuple):
-    wav: bytes
-    fell_back: bool
-    synth_ms: float
-
-
-class _SpeechAhead:
-    """One synthesis at a time: an engine must not be called while it is busy."""
-
-    def __init__(self, synthesize: Callable[[str], _Speech]) -> None:
-        self._synthesize = synthesize
-        self._message_id = ""
-        self._task: asyncio.Task[_Speech] | None = None
-
-    def prepare(self, message_id: str, text: str) -> asyncio.Task[_Speech]:
-        if self._task is None:
-            self._message_id = message_id
-            self._task = asyncio.create_task(asyncio.to_thread(self._synthesize, text))
-        return self._task
-
-    async def take(self, message_id: str, text: str) -> _Speech:
-        if self._message_id != message_id:
-            await self.discard()
-        try:
-            return await self.prepare(message_id, text)
-        finally:
-            self._task = None
-
-    async def discard(self) -> None:
-        if self._task is not None:
-            await asyncio.gather(self._task, return_exceptions=True)
-            self._task = None
+@dataclass(frozen=True)
+class PlayedMessage:
+    """One completed utterance; retained only in this controller's bounded RAM."""
+    user: str
+    message: str
+    platform: str
+    message_id: str
+    completed_at: float
 
 
 class SimpleModeController:
@@ -486,9 +535,10 @@ class SimpleModeController:
         fallback_engine: Any = None,
         listener_factory: Callable[[], Any] | None = None,
         player: Callable[..., None] | None = None,
+        live_audio_processor: Callable[..., bytes] | None = None,
         on_status: Callable[[str, str], None] | None = None,
         max_messages: int = 0,
-        max_text: int = MAX_TEXT,
+        max_text: int | None = None,
         queue_size: int = QUEUE_SIZE,
         max_consecutive_failures: int = MAX_CONSECUTIVE_FAILURES,
         join_timeout: float = 15.0,
@@ -501,13 +551,28 @@ class SimpleModeController:
         model_prepare_timeout_s: float = DEFAULT_MODEL_PREP_TIMEOUT_S,
     ) -> None:
         self._engines = dict(engines) if engines else {}
+        from lindoma.core.stream_buffer import StreamOptions
+        self.options = StreamOptions.load()
+        self._received = {}
+        self._speed_revision = self._model_revision = 0
+        self._lane = threading.Lock()
+        self._warm_cancel = threading.Event()
+        self._timing = {}
+        self._voice_gain = 1.0
+        self.ready_count = 0
+        self.rendering = self.warming = False
+        self.last_synth_ms = self.last_latency_ms = None
+        self._previous_end = None
+        self._shared = False
         self._fallback_engine: Any = fallback_engine
         self._listener_factory = listener_factory
         self.strict_device = False  # GUI opts in for an explicitly selected route.
         self._player = player or play_wav
+        self._live_audio_processor = live_audio_processor
         self.on_status = on_status
+        self.distinguish_terminal_errors = False  # Keep the existing callback contract for non-GUI clients.
         self._max_messages = max_messages
-        self._max_text = max_text
+        self._max_text = None if max_text is None else text_limit(max_text)
         self._queue_size = queue_size
         self._max_consecutive_failures = max_consecutive_failures
         # G4: consecutive synthesis/playback failures within one active run.
@@ -524,6 +589,7 @@ class SimpleModeController:
         self._model_prepare_timeout_s = model_prepare_timeout_s
         self._clock = clock
         self._platform = (platform or "twitch").lower()
+        self._last_compute_device = None
         # Structured event log for this controller; the level is read from the
         # environment and the destination from apply_user_paths().
         self._log = get_logger("runtime")
@@ -539,6 +605,8 @@ class SimpleModeController:
         self._queue: asyncio.Queue | None = None
         self._engine_name = "piper"
         self._voice_id = DEFAULT_VOICE
+        self._change_lock = threading.Lock()
+        self._pending_change = None
         self._volume = 1.0
         self._device: str | int | None = None
         self._played = 0
@@ -559,17 +627,20 @@ class SimpleModeController:
         self._msg_seq = 0
         self._last_message_at: float | None = None
         self._idle_emitted = False
-        # Queue control (slice 1): pause holds the worker BETWEEN messages,
-        # skip drops the next queued message without interrupting playback.
+        # Pause holds BETWEEN messages. Skip interrupts ONLY the keyed current
+        # playback; its event must never be reused for a different utterance.
         self._paused = threading.Event()
         # Time spent paused does not count towards a message's age.
         self._pause_lock = threading.Lock()
         self._pause_started: float | None = None
         self._paused_total = 0.0
+        self._clip_cancel: threading.Event | None = None
         self._skip_lock = threading.Lock()
         self._skip_count = 0
+        self._synth_started: set[str] = set()
         self._pending: dict[str, PendingMessage] = {}
         self._pending_lock = threading.Lock()
+        self._played_history: deque[PlayedMessage] = deque(maxlen=100)
         self._active_message_id: str | None = None
         self._inflight_message: PendingMessage | None = None
 
@@ -583,6 +654,22 @@ class SimpleModeController:
     @property
     def played(self) -> int:
         return self._played
+
+    @property
+    def played_history(self) -> list[PlayedMessage]:
+        """Oldest first; copy so the GUI cannot mutate the underlying history."""
+        with self._pending_lock:
+            return list(self._played_history)
+
+    def clear_played_history(self) -> None:
+        with self._pending_lock:
+            self._played_history.clear()
+
+    @property
+    def drop_counts(self) -> dict[str, int]:
+        """Safe per-reason counts for the current/last stream, reset on Start."""
+        with self._pending_lock:
+            return dict(self._dropped_by_reason)
 
     @property
     def active_message_id(self) -> str | None:
@@ -601,7 +688,11 @@ class SimpleModeController:
         with self._pending_lock:
             if self._inflight_message and self._inflight_message.message_id == message_id:
                 return False
-            return self._pending.pop(message_id, None) is not None
+            removed = self._pending.pop(message_id, None)
+            self._received.pop(message_id, None)
+        if removed is not None:
+            self._note_drop("skipped", "", "", message_id=message_id)
+        return removed is not None
 
     def _claim_pending(self, message_id: str) -> bool:
         with self._pending_lock:
@@ -647,8 +738,14 @@ class SimpleModeController:
             meta = live.get(voice_id) or meta_by_id.get(voice_id)
             language = getattr(meta, "language", "") if meta is not None else ""
             name = _display_name(voice_id, "edge")
-            label = f"{name} (Edge, {language}, облако)" if language else f"{name} (Edge, облако)"
-            options.append(VoiceOption(id=voice_id, label=label, engine="edge"))
+            label = (
+                f"{name} (Edge, {language}, облако)"
+                if language
+                else f"{name} (Edge, облако)"
+            )
+            options.append(VoiceOption(id=voice_id, label=label, engine="edge", language=language))
+        from lindoma.core.community_voices import records as imported_records
+        imported = imported_records(None, installed_only=True)
         for voice_id in installed_piper_voices():
             if voice_id in seen:
                 continue
@@ -656,28 +753,32 @@ class SimpleModeController:
             meta = meta_by_id.get(voice_id)
             language = getattr(meta, "language", "") if meta is not None else ""
             name = _display_name(voice_id, "piper")
+            if voice_id in imported:
+                name, language = imported[voice_id]["name"], imported[voice_id]["language"]
             label = (
                 f"{name} (Piper, {language}, локально)" if language else f"{name} (Piper, локально)"
             )
-            options.append(VoiceOption(id=voice_id, label=label, engine="piper"))
+            options.append(VoiceOption(id=voice_id, label=label, engine="piper", language=language))
         try:
-            from lindoma.tts.silero_engine import SILERO_VOICE_IDS, SileroEngine
-
-            silero_ids = SILERO_VOICE_IDS if SileroEngine().is_ready() else ()
-        except ImportError:
+            from lindoma.tts.silero_engine import SileroEngine
+            silero_ids = [(v.id, v.name) for v in SileroEngine().list_voices() if v.is_local]
+        except (ImportError, OSError, ValueError):
             silero_ids = ()
-        for voice_id in silero_ids:
-            options.append(
-                VoiceOption(
-                    voice_id,
-                    f"{voice_id.removeprefix('silero_ru_').title()} (Silero, RU, локально)",
-                    "silero",
-                )
-            )
+        for voice_id, name in silero_ids:
+            options.append(VoiceOption(voice_id, f"{name} (Silero, локально)", "silero", language="ru"))
         try:
             kokoro = self._engines.get("kokoro") or _default_engine("kokoro")
+            # User-installed packs can be ready without the shared official pack.
+            list_voices = getattr(kokoro, "list_voices", None)
+            if callable(list_voices):
+                for voice in list_voices():
+                    if ((voice.id.startswith("userkokoro-") or voice.id in RU_NAMES) and voice.is_local
+                            and voice.id not in seen):
+                        seen.add(voice.id)
+                        options.append(VoiceOption(
+                            voice.id, f"{voice.name} (Kokoro, {voice.language}, локально)", "kokoro", language=voice.language))
             if not kokoro.is_ready():
-                return options  # The separate catalog offers installation.
+                return options  # The separate catalog offers official installation.
         except (ImportError, OSError):
             return options
         for voice_id, meta in sorted(meta_by_id.items()):
@@ -691,12 +792,147 @@ class SimpleModeController:
                 if language
                 else f"{name} (Kokoro, локально)"
             )
-            options.append(VoiceOption(id=voice_id, label=label, engine="kokoro"))
+            options.append(VoiceOption(id=voice_id, label=label, engine="kokoro", language=language))
         return options
 
     def set_voice_registry(self, registry) -> None:
         """Share the desktop library's local Edge snapshot without a network call."""
         self._voice_registry = registry
+        if "silero" not in self._engines and hasattr(registry, "_get_engine"):
+            self._engines["silero"] = registry._get_engine("silero")
+            self._shared = True
+
+    def warm_voice(self, voice, *, restart=False, unload=False):
+        engine = self._engines.get("silero")
+        if not self._shared or not engine or (not unload and not voice.startswith("silero_")):
+            return False
+        if self.warming or (not restart and not unload and not self.options.prewarm):
+            return False
+        self.warming = True
+        self._warm_cancel.clear()
+        def run():
+            try:
+                with self._lane:
+                    if self._warm_cancel.is_set():
+                        return
+                    available = getattr(engine, "stream_available", None)
+                    if available is not None:
+                        available.clear()
+                    if restart or unload:
+                        self._model_revision += 1
+                        engine.close()
+                        self._log.log("stream_recovery", engine="silero", reason="manual")
+                    if not unload:
+                        engine.prepare(voice, cancel_event=self._warm_cancel)
+            except Exception:
+                self._emit(self.translate_status("Прогрев Silero не удался", "Silero warm-up failed"), "error")
+            finally:
+                available = getattr(engine, "stream_available", None)
+                if available is not None:
+                    available.set()
+                self.warming = False
+        threading.Thread(target=run, daemon=True, name="stream-warm").start()
+        return True
+
+    def shutdown_voice(self):
+        self._warm_cancel.set()
+        if self._shared:
+            self._engines["silero"].close()
+
+    def _render_stream(self, text, voice):
+        from lindoma.tts.silero_engine import SileroWorkerError
+        while not self._lane.acquire(timeout=.05):
+            if self._thread_stop.is_set():
+                raise _StageStopped("stopped")
+        try:
+            if self._thread_stop.is_set():
+                raise _StageStopped("stopped")
+            if self._engine_name != "silero":
+                return self._synthesize(text, voice)
+            text = self._silero_checked_text(text, voice)
+            try:
+                return self._synthesize(text, voice)
+            except (SileroWorkerError, Timeout) as exc:
+                if self._thread_stop.is_set():
+                    raise _StageStopped("stopped") from None
+                if not self.options.recover or not (isinstance(exc, Timeout)
+                        or getattr(exc, "retryable", False) is True):
+                    raise
+                # One transient restart only before any WAV was returned.
+                self._log.log("stream_recovery", engine="silero",
+                              reason="timeout" if isinstance(exc, Timeout) else "worker")
+                if not isinstance(exc, Timeout):
+                    self._engines["silero"].cancel()
+                if self._thread_stop.is_set():
+                    raise _StageStopped("stopped")
+                return self._synthesize(text, voice)
+        finally:
+            self._lane.release()
+
+    def _silero_checked_text(self, text, voice=None):
+        from lindoma.tts.silero_text import normalize_silero_text, prepare_silero_speech, SileroInputError
+        from lindoma.tts.silero_engine import SileroTextError
+        # A fresh content-only checker: never debit or consult user cooldown
+        # a second time. Check the exact normalized replacement again.
+        checker = MessageFilter(settings=self._filter.settings)
+        try:
+            normalized = normalize_silero_text(text)
+            decision = checker.check("", normalized, platform=self._platform)
+            if decision.action == "skip":
+                raise _FilteredSynthesis(decision.reason_code)
+            # Numeric spellings can themselves match blocked words. A replacement
+            # is also expanded and checked, with no second cooldown or recursion.
+            voice = voice if voice is not None else self._voice_id
+            spoken = prepare_silero_speech(decision.text, voice)
+            expanded = checker.check("", spoken, platform=self._platform)
+            if expanded.action == "skip":
+                raise _FilteredSynthesis(expanded.reason_code)
+            normalized = prepare_silero_speech(expanded.text, voice)
+            final = checker.check("", normalized, platform=self._platform)
+            if final.action == "skip" or final.text != normalized:
+                raise _FilteredSynthesis(final.reason_code if final.action == "skip" else "replacement_invalid")
+            return normalized
+        except SileroInputError as exc:
+            if exc.code == "expanded_length":
+                from lindoma.tts.silero_engine import SileroExpandedLengthError
+                raise SileroExpandedLengthError() from None
+            raise SileroTextError("No readable Silero input", stage_code="normalization") from None
+
+    def _allow_silero_typography(self, text, voice):
+        from lindoma.tts.silero_text import silero_fallback_text
+        # CIS may apply another accent transform after leaving this controller;
+        # only authorize an alternative when we know the exact final spelling.
+        if not voice.startswith("silero_ru_"):
+            return False
+        candidate = silero_fallback_text(text)
+        if candidate is None:
+            return False
+        result = MessageFilter(settings=self._filter.settings).check("", candidate, platform=self._platform)
+        return result.action == "keep" and result.text == candidate
+
+    def _silero_failure(self, exc, msg_id):
+        """Report a fixed stage, never log exception strings or the utterance."""
+        from lindoma.tts.silero_engine import SileroTextError
+        labels = {
+            "request": ("Некорректные параметры запроса к Silero.", "Invalid Silero request settings."),
+            "normalization": ("Нет текста, который Silero может прочитать.", "No readable text for Silero."),
+            "accent": ("Silero не удалось расставить ударения.", "Silero stress processing failed."),
+            "model_input": ("Silero не смог произнести эту фразу.", "Silero could not speak this phrase."),
+            "model_system": ("Ошибка модели Silero. Проверьте голос в тестовом чате.", "Silero model error. Test the voice in Test Chat."),
+            "audio": ("Silero вернул некорректный звук. Проверьте голос в тестовом чате.", "Invalid audio from Silero. Test the voice in Test Chat."),
+            "protocol": ("Ошибка связи с локальным модулем Silero.", "Local Silero worker communication error."),
+            "cancel": ("Синтез Silero отменён.", "Silero synthesis was cancelled."),
+            "timeout": ("Silero не ответил вовремя. Проверьте нагрузку.", "Silero timed out. Check system load."),
+        }
+        code = "timeout" if isinstance(exc, Timeout) else getattr(exc, "stage_code", None)
+        code = code if isinstance(code, str) and code in labels else "protocol"
+        self._log.log("silero_failure", engine="silero", stage=code, message_id=msg_id)
+        from lindoma.tts.silero_engine import SileroExpandedLengthError
+        status = (("После преобразования чисел фраза слишком длинная для Silero.",
+                   "The phrase is too long for Silero after expanding numbers.")
+                  if isinstance(exc, SileroExpandedLengthError) else labels[code])
+        self._emit(self.translate_status(*status),
+                   "info" if isinstance(exc, SileroTextError) and code in ("normalization", "model_input") else "error")
 
     def set_volume(self, volume: float) -> None:
         """Set playback volume, clamped to 0.0..1.0."""
@@ -715,6 +951,12 @@ class SimpleModeController:
         else:
             self._device = device.strip() or None
 
+    def _active_time(self) -> float:
+        """Monotonic clock that stands still while the queue is paused."""
+        with self._pause_lock:
+            now = time.perf_counter() if self._pause_started is None else self._pause_started
+            return now - self._paused_total
+
     def pause(self) -> None:
         """Hold the worker between messages: the next one is not started.
 
@@ -724,8 +966,8 @@ class SimpleModeController:
         with self._pause_lock:
             if self._pause_started is None:
                 self._pause_started = time.perf_counter()
-            self._paused.set()
-        self._emit("Пауза: следующее сообщение не будет запущено", "paused")
+        self._paused.set()
+        self._emit(self.translate_status('Пауза: следующее сообщение не будет запущено', 'Paused: the next message will wait'), "paused")
 
     def resume(self) -> None:
         """Release the worker held by :meth:`pause`."""
@@ -733,23 +975,46 @@ class SimpleModeController:
             if self._pause_started is not None:
                 self._paused_total += time.perf_counter() - self._pause_started
                 self._pause_started = None
-            self._paused.clear()
-        self._emit("Возобновлено", "playing" if self.active_message_id else "idle")
+        self._paused.clear()
+        self._emit(self.translate_status('Возобновлено', 'Resumed'), "playing" if self.active_message_id else "idle")
 
-    def _active_time(self) -> float:
-        """Monotonic clock that stands still while the queue is paused."""
-        with self._pause_lock:
-            now = time.perf_counter() if self._pause_started is None else self._pause_started
-            return now - self._paused_total
+    def skip_current(self, message_id: str) -> bool:
+        """Interrupt just the displayed utterance. A stale/duplicate click is inert."""
+        with self._pending_lock:
+            if (not message_id or self._active_message_id != message_id
+                    or self._clip_cancel is None or self._clip_cancel.is_set()
+                    or self._thread_stop.is_set()):
+                return False
+            self._clip_cancel.set()
+            return True
 
-    def skip(self) -> None:
-        """Drop the next queued message; current playback is not interrupted.
+    def skip(self) -> bool:
+        """Interrupt the spoken message and discard the prepared successor.
 
-        The drop happens at the next dequeue, so a skip pressed while the
-        queue is still empty consumes the first message that arrives.
+        A successor whose synthesis has already started is dropped so the
+        click is heard at once; with an empty queue the skip is held for the
+        first message that arrives, which is then never synthesized.
         """
+        active = self.active_message_id
+        with self._pending_lock:
+            waiting = [m for m in self._pending.values() if m.message_id != active]
+        if not active and not waiting:
+            return False
+        if active and not waiting:
+            # The queue is empty: hold the skip for the next arrival.
+            with self._skip_lock:
+                self._skip_count += 1
+        elif not self.paused and any(m.message_id in self._synth_started for m in waiting):
+            self.skip_waiting(waiting[0].message_id)
+        return bool(active and self.skip_current(active))
+
+    def _take_skip(self) -> bool:
+        """Consume one pending skip request (True when the next message drops)."""
         with self._skip_lock:
-            self._skip_count += 1
+            if self._skip_count > 0:
+                self._skip_count -= 1
+                return True
+            return False
 
     def clear(self) -> None:
         """Drop awaiting work; do not interrupt synthesis or playback already started."""
@@ -760,8 +1025,7 @@ class SimpleModeController:
                 return
             except RuntimeError:
                 pass  # The session ended while scheduling.
-        with self._pending_lock:
-            self._pending.clear()
+        self._discard_waiting("cleared")
 
     def voice_tuning(self, voice_id: str) -> VoiceTuning:
         """Return the persisted per-voice volume/speed for ``voice_id``."""
@@ -769,7 +1033,13 @@ class SimpleModeController:
 
     def set_voice_tuning(self, voice_id: str, volume: float, speed: float) -> VoiceTuning:
         """Persist per-voice volume/speed; applied at the next synth/play."""
-        return save_voice_tuning(voice_id, volume, speed)
+        previous = get_voice_tuning(voice_id)
+        tuning = save_voice_tuning(voice_id, volume, speed)
+        if voice_id == self._voice_id:
+            self._voice_gain = tuning.volume
+            if previous.speed != tuning.speed:
+                self._speed_revision += 1
+        return tuning
 
     def start(
         self,
@@ -785,15 +1055,29 @@ class SimpleModeController:
         it is resolved against the enumerated outputs and forwarded to every
         :func:`sounddevice.play` call (step A1).
         """
-        channel = (channel or "").lstrip("#").strip()
-        if not channel:
-            raise ValueError("Channel is empty")
+        from lindoma.core.privacy import require_network
+        require_network()
         if self.running:
             raise RuntimeError("Simple mode is already running")
-
-        if platform is not None:
-            self._platform = platform.lower()
+        selected_platform = self._platform if platform is None else platform.lower()
+        if not (channel or "").strip().lstrip("#").strip():
+            raise ValueError("Channel is empty")
+        if selected_platform == "twitch":
+            channel = normalize_twitch_channel(channel)
+        else:
+            channel = (channel or "").lstrip("#").strip()
+            if not channel:
+                raise ValueError("Channel is empty")
+        self._platform = selected_platform
         self._stop_requested = False
+        self._last_compute_device = None
+        from lindoma.core.stream_buffer import StreamOptions
+        self.options = StreamOptions.load()
+        self._previous_end = self.last_synth_ms = self.last_latency_ms = None
+        self.ready_count = 0
+        with self._skip_lock:
+            self._skip_count = 0
+        self._synth_started.clear()
         self._thread_stop.clear()
         self._error = None
         # G4: the consecutive-failure counter lives within one active session.
@@ -803,11 +1087,21 @@ class SimpleModeController:
         with self._pause_lock:
             self._pause_started = None
             self._paused_total = 0.0
-            self._paused.clear()
+        self._paused.clear()
+        self._session_id = uuid.uuid4().hex[:8]
+        self._msg_seq = 0
+        with self._pending_lock:
+            self._dropped_by_reason.clear()
+        self._last_message_at = None
+        self._idle_emitted = False
         with self._skip_lock:
             self._skip_count = 0
+        self._synth_started.clear()
         with self._pending_lock:
             self._pending.clear()
+            self._received.clear()
+        with self._change_lock:
+            self._pending_change = None
         self._voice_id = voice_id
         self._engine_name = self._resolve_engine(voice_id)
         self._device = self._resolve_output_device(device)
@@ -819,9 +1113,13 @@ class SimpleModeController:
         if self._engine_name == "kokoro":
             if "kokoro" not in self._engines:
                 self._engines["kokoro"] = _default_engine("kokoro")
-            ready = getattr(self._engines["kokoro"], "is_ready", None)
-            if callable(ready) and not ready():
-                raise ValueError("Установите общий пакет Kokoro в каталоге голосов.")
+            if voice_id.startswith("userkokoro-") or voice_id in RU_NAMES:
+                # Never attempt the official pack download for an imported ID.
+                self._engines["kokoro"].ensure_voice(voice_id)
+            else:
+                ready = getattr(self._engines["kokoro"], "is_ready", None)
+                if callable(ready) and not ready():
+                    raise ValueError("Установите общий пакет Kokoro в каталоге голосов.")
         if self._engine_name == "silero":
             if "silero" not in self._engines:
                 self._engines["silero"] = _default_engine("silero")
@@ -829,7 +1127,7 @@ class SimpleModeController:
         if self._fallback_engine is None:
             self._fallback_engine = self._engines["piper"]
 
-        self._emit(f"Запуск: #{channel}, голос {voice_id}", "info")
+        self._emit(self.translate_status('Запуск: #{v0}, голос {v1}', 'Starting: #{v0}, voice {v1}').format(v0=channel, v1=voice_id), "info")
         self._thread = threading.Thread(
             target=self._thread_main,
             args=(channel, voice_id),
@@ -841,8 +1139,10 @@ class SimpleModeController:
     def stop(self, timeout: float | None = None) -> None:
         """Request stop and wait up to the timeout; running stays true while draining."""
         self._stop_requested = True
-        self._thread_stop.set()
-        if self._engine_name == "silero" and "silero" in self._engines:
+        self._signal_session_stop()
+        if not self._shared or not self.options.retain:
+            self._warm_cancel.set()
+        if (not self._shared or not self.options.retain) and self._engine_name == "silero" and "silero" in self._engines:
             self._engines["silero"].cancel()
         loop = self._loop
         if loop is not None:
@@ -862,6 +1162,61 @@ class SimpleModeController:
         return self._error
 
     # -- internals ----------------------------------------------------------
+
+    @staticmethod
+    def translate_status(ru: str, en: str) -> str:
+        """Desktop injects its UI translator; headless callers do not require Qt."""
+        return ru
+
+    def _safe_fatal_status(self, error: BaseException) -> str:
+        # Only recognize application-owned prefixes. A service response may
+        # contain credentials or chat; never display its raw message.
+        if isinstance(error, PerformanceUnavailable):
+            return self.translate_status("Выбранное вычислительное устройство недоступно. Проверьте Настройки → Производительность.",
+                                         "The selected compute device is unavailable. Check Settings → Performance.")
+        if isinstance(error, TwitchSessionError):
+            messages = {
+                "invalid_channel": ("Укажите имя канала Twitch или полную ссылку на его страницу.", "Enter a Twitch channel name or its full channel URL."),
+                "channel_not_found": ("Канал Twitch не найден. Проверьте имя канала.", "Twitch channel not found. Check the channel name."),
+                "not_configured": ("Проверьте вход в Twitch и разрешение на чтение чата.", "Check Twitch sign-in and permission to read chat."),
+                "auth": ("Проверьте вход в Twitch и разрешение на чтение чата.", "Check Twitch sign-in and permission to read chat."),
+                "forbidden": ("Twitch отказал в доступе к этому чату (403). Проверьте ограничения канала и права аккаунта.", "Twitch denied access to this chat (403). Check channel restrictions and your account permissions."),
+                "conflict": ("Подписка занята. Закройте другое подключение Lindoma к этому чату и повторите.", "The chat subscription is already in use. Close the other Lindoma session and retry."),
+                "api": ("Twitch отклонил запрос подключения. Проверьте имя канала и диагностику.", "Twitch rejected the connection request. Check the channel name and diagnostics."),
+                "network": ("Не удалось связаться с Twitch. Проверьте соединение и повторите.", "Could not reach Twitch. Check the connection and retry."),
+            }
+            return self.translate_status(*messages.get(error.code, ("Не удалось подключить чат Twitch. Проверьте диагностику.", "Could not connect Twitch chat. Check diagnostics.")))
+        from lindoma.tts.silero_engine import SileroNotReadyError, SileroWorkerError
+        from lindoma.tts.errors import KokoroModelNotReady
+        if isinstance(error, (SileroNotReadyError, KokoroModelNotReady)):
+            return self.translate_status("Проверьте установку выбранной модели в каталоге голосов.",
+                                         "Check the selected model installation in the voice catalog.")
+        if isinstance(error, (SileroWorkerError, Timeout)):
+            return self.translate_status("Подготовка или синтез голосом не завершились. Проверьте диагностику.",
+                                         "Voice preparation or synthesis did not finish. Check diagnostics.")
+        value = str(error)
+        if value.startswith("Подписка на чат отозвана"):
+            return self.translate_status("Подписка на чат отозвана. Проверьте авторизацию Twitch.",
+                                         "Chat subscription revoked. Check your Twitch sign-in.")
+        if value.startswith(("Токен Twitch", "Требуется повторная авторизация Twitch",
+                             "Twitch credentials missing", "LINDOMA_TWITCH_TOKEN")):
+            return self.translate_status("Проверьте вход в Twitch и разрешение на чтение чата.",
+                                         "Check Twitch sign-in and permission to read chat.")
+        if value.startswith("Twitch channel not found"):
+            return self.translate_status("Канал Twitch не найден.", "Twitch channel not found.")
+        if value.startswith("Twitch отказал в доступе (403)"):
+            return self.translate_status("Twitch отказал в доступе к этому чату (403). Проверьте ограничения канала и права аккаунта.",
+                                         "Twitch denied access to this chat (403). Check channel restrictions and your account permissions.")
+        if value.startswith("Подписка на чат Twitch уже занята"):
+            return self.translate_status("Подписка занята. Закройте другое подключение Lindoma к этому чату и повторите.",
+                                         "The chat subscription is already in use. Close the other Lindoma session and retry.")
+        if value in {"Twitch API error 400", "Twitch API error 404", "Twitch API error 422"}:
+            return self.translate_status(f"Twitch отклонил запрос подключения ({value[-3:]}). Проверьте имя канала и диагностику.",
+                                         f"Twitch rejected the connection request ({value[-3:]}). Check the channel name and diagnostics.")
+        if value.startswith(("YouTube-чат недоступен", "YouTube: 3 попытки")):
+            return self.translate_status("Проверьте ссылку и убедитесь, что эфир ещё идёт.",
+                                         "Check the YouTube link and confirm the stream is live.")
+        return type(error).__name__
 
     def _emit(self, text: str, kind: str) -> None:
         callback = self.on_status
@@ -897,7 +1252,7 @@ class SimpleModeController:
         if not found:
             if self.strict_device:
                 raise ValueError(f"Устройство «{name}» недоступно. Выберите другой выход.")
-            self._emit(f"Устройство «{name}» пропало — воспроизвожу на default", "error")
+            self._emit(self.translate_status('Устройство «{v0}» пропало — воспроизвожу на default', 'Device “{v0}” disappeared; using system output').format(v0=name), "error")
             return None
         index = audio_devices.resolve_device_index(name, devices)
         return index if index is not None else resolved
@@ -908,7 +1263,7 @@ class SimpleModeController:
         Prefer curated options, installed Piper models and the local index.
         Older installs without an index can still resolve known Kokoro voices.
         """
-        if voice_id.startswith("silero_ru_"):
+        if voice_id.startswith(("silero_ru_", "silero_cis_ru_", "silero_custom_", "userkokoro-", "kokoro_ru_")):
             return resolve_engine_name(voice_id)
         for option in CURATED_VOICES:
             if option.id == voice_id:
@@ -926,6 +1281,54 @@ class SimpleModeController:
             return "kokoro"
         return resolve_engine_name(voice_id)
 
+    async def _process_live_audio(self, wav: bytes) -> tuple[bytes, bool, bool]:
+        # Keep ownership until the bounded operation has actually stopped.
+        # Cancelling to_thread by itself only cancels the asyncio waiter.
+        bypassed = False
+
+        def fallback(_code: str) -> None:
+            nonlocal bypassed
+            bypassed = True
+
+        job = asyncio.create_task(asyncio.to_thread(
+            self._live_audio_processor, wav, scope="live", cancel=self._thread_stop, on_fallback=fallback,
+        ))
+        try:
+            result = await asyncio.shield(job)
+            # Disabled returns the original object, without invoking fallback.
+            return result, result is not wav or bypassed, bypassed
+        except asyncio.CancelledError:
+            self._signal_session_stop()
+            await asyncio.gather(job, return_exceptions=True)
+            raise
+
+    def _signal_session_stop(self) -> None:
+        self._thread_stop.set()
+        with self._pending_lock:
+            if self._clip_cancel is not None:
+                self._clip_cancel.set()
+
+    def _play_identified(self, wav: bytes, cancel: threading.Event) -> None:
+        # Keep ownership even when an injected legacy player does not support
+        # cancellation. A new player never overlaps one which has not returned.
+        try:
+            if cancel.is_set() or self._thread_stop.is_set():
+                raise _StageStopped("playback stopped")
+            self._play_current(wav)
+        except Exception as exc:
+            if cancel.is_set() or self._thread_stop.is_set():
+                raise _StageStopped("playback stopped") from exc
+            raise
+        finally:
+            # Atomically retire the displayed ID when this player returns, not
+            # later after waiting for speculative synthesis on the event loop.
+            with self._pending_lock:
+                if self._clip_cancel is cancel:
+                    self._active_message_id = None
+                    self._clip_cancel = None
+        if cancel.is_set():
+            raise _StageStopped("playback stopped")
+
     def _play_current(self, wav: bytes) -> None:
         """Invoke the injected player, forwarding the selected output device.
 
@@ -938,59 +1341,72 @@ class SimpleModeController:
             params = list(inspect.signature(player).parameters.values())
         except (TypeError, ValueError):
             params = []
-        wants_device = len(params) >= 3 or any(
-            p.kind is inspect.Parameter.VAR_POSITIONAL or p.kind is inspect.Parameter.VAR_KEYWORD
-            for p in params
-        )
+        positional = [p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+        wants_device = ((len(positional) >= 3 and positional[2].name != "cancel")
+                        or any(p.kind == p.VAR_POSITIONAL for p in params))
+        accepts_cancel = any(p.name == "cancel" and p.kind != p.POSITIONAL_ONLY
+                             or p.kind == p.VAR_KEYWORD for p in params)
+        with self._pending_lock:
+            cancel = self._clip_cancel or self._thread_stop
         # Per-voice volume multiplies the master volume (slice 1).
         voice_gain = get_voice_tuning(self._voice_id).volume
+        self._voice_gain = voice_gain
         volume = self._volume * voice_gain
         if self._thread_stop.is_set():
             raise _StageStopped("playback stopped")
         if player is play_wav:
-            player(
-                wav,
-                voice_gain,
-                self._device,
-                cancel=self._thread_stop,
-                live_volume=lambda: self._volume,
-                strict_device=self.strict_device,
-            )
-        elif wants_device:
-            player(wav, volume, self._device)
+            player(wav, 1.0, self._device, cancel=cancel,
+                   live_volume=lambda: self._volume*self._voice_gain, strict_device=self.strict_device,
+                   on_open=lambda ms: self._timing.update(audio_open_ms=ms),
+                   on_first_write=self._first_block)
         else:
-            player(wav, volume)
+            args = (wav, volume, self._device) if wants_device else (wav, volume)
+            player(*args, **({"cancel": cancel} if accepts_cancel else {}))
+
+    def _first_block(self):
+        now = time.perf_counter()
+        self.last_latency_ms = round(1000*(now-self._arrival))
+        self._timing.update(first_write_ms=round(1000*(now-self._play_start)), latency_ms=self.last_latency_ms)
+        if self._previous_end is not None and self._arrival <= self._previous_end:
+            self._timing["gap_ms"] = round(1000*(now-self._previous_end))
 
     def _has_pending(self, message_id: str) -> bool:
         with self._pending_lock:
             return message_id in self._pending
 
-    def _add_pending(self, message_id: str, user: str, text: str) -> None:
+    def _drop_pending(self, message_id: str) -> bool:
         with self._pending_lock:
-            self._pending[message_id] = PendingMessage(
-                user=user, message=text, platform=self._platform, message_id=message_id
-            )
-
-    def _drop_pending(self, message_id: str) -> None:
-        with self._pending_lock:
-            self._pending.pop(message_id, None)
+            present = self._pending.pop(message_id, None) is not None
+            self._received.pop(message_id, None)
             if self._inflight_message and self._inflight_message.message_id == message_id:
                 self._inflight_message = None
+                present = True
+            return present
 
-    def _take_skip(self) -> bool:
-        """Consume one pending skip request (True when the next message drops)."""
-        with self._skip_lock:
-            if self._skip_count > 0:
-                self._skip_count -= 1
-                return True
-            return False
+    def _discard(self, message_id: str, reason: str) -> None:
+        if self._drop_pending(message_id):
+            self._note_drop(reason, "", "", message_id=message_id)
+
+    def _discard_waiting(self, reason: str, *, include_current: bool = False) -> None:
+        with self._pending_lock:
+            ids = set(self._pending)
+            if self._inflight_message:
+                mid = self._inflight_message.message_id
+                if include_current:
+                    ids.add(mid)
+                    self._inflight_message = None
+                else:
+                    ids.discard(mid)
+            self._pending.clear()
+            self._received.clear()
+        for mid in sorted(ids):
+            self._note_drop(reason, "", "", message_id=mid)
 
     def _clear_queue(self, queue: asyncio.Queue) -> None:
         """Publish the clear on the owner loop, including the item held by a paused worker."""
         if self._queue is not queue:
             return
-        with self._pending_lock:
-            self._pending.clear()
+        self._discard_waiting("cleared")
         while True:
             try:
                 item = queue.get_nowait()
@@ -1035,8 +1451,7 @@ class SimpleModeController:
         if limit and self._consecutive_failures >= limit:
             self._error = exc
             self._emit(
-                f"Сбоев подряд: {self._consecutive_failures} из {limit} ({what}) — "
-                "останавливаю озвучку",
+                self.translate_status('Сбоев подряд: {v0} из {v1} ({v2}) — останавливаю озвучку', 'Consecutive failures: {v0} of {v1} ({v2}); stopping playback').format(v0=self._consecutive_failures, v1=limit, v2=what),
                 "error",
             )
             self._request_stop()
@@ -1059,14 +1474,18 @@ class SimpleModeController:
             finally:
                 asyncio.set_event_loop(None)
                 loop.close()
+                self._discard_waiting("stopped", include_current=True)
                 with self._pending_lock:
-                    self._pending.clear()
                     self._active_message_id = None
-                    self._inflight_message = None
+                    self._clip_cancel = None
                 self._queue = self._asyncio_stop = None
-                self._emit("Остановлено", "stopped")
+                self._emit(self.translate_status('Остановлено', 'Stopped'), "stopped")
                 if self._error is not None:
-                    self._emit(f"Ошибка: {self._error}", "error")
+                    detail = self._safe_fatal_status(self._error)
+                    if self.distinguish_terminal_errors and detail == type(self._error).__name__:
+                        detail = self.translate_status("Сессия прервана. Откройте настройки диагностики.", "Session interrupted. Open diagnostics in Settings.")
+                    self._emit(self.translate_status('Ошибка: {v0}', 'Playback stopped with an error: {v0}').format(v0=detail),
+                               "terminal_error" if self.distinguish_terminal_errors else "error")
 
     async def _run(self, channel: str, voice_id: str) -> None:
         if self._thread_stop.is_set():
@@ -1101,12 +1520,17 @@ class SimpleModeController:
                 exc = task.exception()
                 if exc is not None:
                     self._error = exc
+                    self._log.log("session_failure", platform=self._platform, engine=self._engine_name,
+                                  stage="chat_connect" if task is supervise_task else "voice_worker",
+                                  error_type=type(exc).__name__)
                     raise exc
         finally:
             # Release any default-executor thread waiting on bounded daemon
             # work, even if a listener failure (rather than Stop) ended the run.
-            self._thread_stop.set()
-            if self._engine_name == "silero":
+            self._signal_session_stop()
+            if not self.options.retain:
+                self._warm_cancel.set()
+            if (not self._shared or not self.options.retain) and "silero" in self._engines and hasattr(self._engines["silero"], "close"):
                 self._engines["silero"].close()
             self._request_stop()
             for task in (worker_task, supervise_task, health_task):
@@ -1152,8 +1576,9 @@ class SimpleModeController:
                 cpu_percent=cpu_percent,
                 queue_size=queue.qsize(),
                 messages_processed=self._played + self._failure_count(),
-                uptime_s=monotonic_ms(self._run_started_at or time.perf_counter()) / 1000.0,
-                dropped_by_reason=dict(self._dropped_by_reason),
+                uptime_s=monotonic_ms(self._run_started_at or time.perf_counter())
+                / 1000.0,
+                dropped_by_reason=self.drop_counts,
             )
             # R1: a gap in chat_message_received must be explainable from the log.
             if self._last_message_at is not None and not self._idle_emitted:
@@ -1175,7 +1600,8 @@ class SimpleModeController:
         message_id: str | None = None,
     ) -> None:
         """D1: count and log one dropped message. Never raises."""
-        self._dropped_by_reason[reason] = self._dropped_by_reason.get(reason, 0) + 1
+        with self._pending_lock:
+            self._dropped_by_reason[reason] = self._dropped_by_reason.get(reason, 0) + 1
         try:
             self._log.message_dropped(
                 reason=reason,
@@ -1190,102 +1616,160 @@ class SimpleModeController:
     def _make_handler(self, queue: asyncio.Queue) -> Callable:
         session_queue = self._queue is queue
 
-        def put(user: str, text: str) -> None:
+        limit = self._max_text or text_limit(self._filter.settings.stream_text_limit)
+
+        def process_received(user: str, text: str, received_at: float, raw_length: int) -> None:
             if session_queue and (self._queue is not queue or self._thread_stop.is_set()):
                 return
+            # Observe delivery BEFORE filtering. Never send the raw message,
+            # viewer or channel to diagnostics, even if DEBUG text is enabled.
             self._msg_seq += 1
             msg_id = f"{self._session_id}:{self._msg_seq}"
-            received_at = self._active_time()
+            self._log.chat_message_received(
+                platform=self._platform, channel="", user="", text="",
+                text_length=raw_length, queue_size=queue.qsize(), message_id=msg_id,
+            )
+            self._last_message_at = received_at
+            self._idle_emitted = False
+            if raw_length > MAX_RAW_CHAT:
+                self._note_drop("input_too_long", "", "", queue.qsize(), message_id=msg_id)
+                return
+            if not text:
+                self._note_drop("empty", "", "", queue.qsize(), message_id=msg_id)
+                return
+            decision = self._filter.check(user, text, platform=self._platform)
+            if decision.action == "skip":
+                self._note_drop(decision.reason_code, "", "", queue.qsize(), message_id=msg_id)
+                self._emit(self.translate_status('отфильтровано ({v0})', 'Filtered ({v0})').format(v0=self.translate_status(decision.reason, {
+                    "нет букв/цифр": "no letters or digits", "ссылка": "link",
+                    "кулдаун": "cooldown", "мат": "profanity",
+                    "словарь платформы": "platform word list",
+                }.get(decision.reason, decision.reason))), "info")
+                return
+            text = decision.text
+            if len(text) > limit:
+                # A cut can create a whole-word match that was not present in the
+                # complete message. Recheck the exact prefix, never speak unchecked
+                # replacements or mutate the live viewer cooldown twice.
+                text = text[:limit]
+                checked = self._filter.check(user, text, platform=self._platform)
+                if checked.action == "skip" or checked.text != text:
+                    reason = checked.reason_code if checked.action == "skip" else "replacement_invalid"
+                    self._note_drop(reason, "", "", queue.qsize(), message_id=msg_id)
+                    return
+            if self._engine_name == "silero":
+                from lindoma.tts.silero_engine import SileroTextError
+                try:
+                    text = self._silero_checked_text(text)
+                except _FilteredSynthesis as exc:
+                    self._note_drop(exc.args[0], "", "", queue.qsize(), message_id=msg_id)
+                    self._emit(self.translate_status("Фраза скрыта фильтром озвучки.", "Phrase blocked by the speech filter."), "info")
+                    return
+                except SileroTextError as exc:
+                    self._silero_failure(exc, msg_id)
+                    self._note_drop("unsupported_text", "", "", queue.qsize(), message_id=msg_id)
+                    return
+            self._filter.mark_seen(user)
             if queue.full():
                 try:
-                    dropped = queue.get_nowait()  # drop oldest
+                    dropped = queue.get_nowait()  # bounded FIFO: prefer fresh messages
                 except asyncio.QueueEmpty:
                     dropped = None
                 if dropped is not None:
-                    self._note_drop(
-                        "queue_full",
-                        dropped[0],
-                        dropped[1],
-                        queue.qsize(),
-                        message_id=dropped[2],
-                    )
-                    self._drop_pending(dropped[2])
+                    self._discard(dropped[2], "queue_full")
             queue.put_nowait((user, text, msg_id, received_at))
-            self._add_pending(msg_id, user, text)
-            self._prepare_next()
-            # Queue size AFTER the put: it is the backlog a monitor cares about.
-            self._log.chat_message_received(
-                platform=self._platform,
-                channel=self._current_channel,
-                user=user,
-                text=text,
-                queue_size=queue.qsize(),
-                message_id=msg_id,
-            )
-            self._last_message_at = time.perf_counter()
-            self._idle_emitted = False
+            with self._pending_lock:
+                self._received[msg_id] = received_at
+                self._pending[msg_id] = PendingMessage(
+                    user=user, message=text, platform=self._platform, message_id=msg_id
+                )
 
         def handler(msg) -> None:
             if session_queue and (self._queue is not queue or self._thread_stop.is_set()):
                 return
-            text = clamp_text(msg.message, self._max_text)
-            if not text:
-                return
-            user = msg.user
-            # Message hygiene (step A2): filters run BEFORE the queue, so junk
-            # and spam never reach the TTS worker.
-            decision = self._filter.check(user, text)
-            if decision.action == "skip":
-                self._note_drop("filter", user, text)
-                self._emit(f"отфильтровано ({decision.reason}): {user}: {text}", "info")
-                return
-            self._filter.mark_seen(user)
-            text = decision.text
-            # The chat listener fires from its own thread; the queue belongs to
-            # the controller's loop, so marshal the put onto that loop.
+            received_at = self._active_time()
+            raw = msg.message
+            raw_length = len(raw)
+            text = clamp_text(raw, MAX_RAW_CHAT) if raw_length <= MAX_RAW_CHAT else ""
+            # Sequence, per-viewer cooldown, eviction and FIFO must all observe
+            # the same order, including callbacks arriving from other threads.
             loop = self._loop
             if loop is not None and loop.is_running():
                 try:
-                    loop.call_soon_threadsafe(put, user, text)
+                    loop.call_soon_threadsafe(process_received, msg.user, text, received_at, raw_length)
                     return
                 except RuntimeError:
                     pass
             if not session_queue:  # standalone handler (no owning event loop)
-                put(user, text)
+                process_received(msg.user, text, received_at, raw_length)
 
         return handler
 
-    def _prepare_next(self) -> None:
-        # Without an active playback the worker may be loading the voice on this engine.
-        last = self._max_messages and self._played + 1 >= self._max_messages
-        if last or self.paused or self._skip_count or self.active_message_id is None:
+    def request_voice(self, voice_id, *, allow_cloud=False):
+        """Coalesce requests. Only the serial speech worker changes the active engine."""
+        with self._change_lock:
+            if not self.running or self._thread_stop.is_set():
+                return False
+            self._pending_change = (voice_id, allow_cloud)
+            return True
+
+    def _apply_voice_change(self):
+        with self._change_lock:
+            change, self._pending_change = self._pending_change, None
+        if not change:
             return
-        for message in self.pending_messages:
-            if message.message_id != self.active_message_id:
-                self._speech.prepare(message.message_id, message.message)
+        target, allow_cloud = change
+        try:
+            name = self._resolve_engine(target)
+            if name == "edge":
+                from lindoma.core.privacy import require_network
+                if not allow_cloud:
+                    raise ValueError("Cloud selection requires confirmation")
+                require_network()
+            if name not in self._engines:
+                self._engines[name] = _default_engine(name)
+            candidate = self._engines[name]
+            if name == "piper" and not is_voice_installed(target):
+                raise ValueError("Piper voice unavailable")
+            if name == "kokoro" and not (target.startswith("userkokoro-") or target in RU_NAMES):
+                if not candidate.is_ready():
+                    raise ValueError("Kokoro unavailable")
+            if hasattr(candidate, "ensure_voice"):
+                _speak_timed(lambda: candidate.ensure_voice(target), self._model_prepare_timeout_s,
+                             engine=candidate, slots=_PREPARATION_SLOTS, cancel=self._thread_stop,
+                             stage="подготовка голоса")
+            if self._thread_stop.is_set():
                 return
+            self._engine_name, self._voice_id = name, target
+            self._emit(target, "voice_applied")
+        except _StageStopped:
+            return
+        except Exception:
+            self._emit(target, "voice_rejected")
 
-    def _report_synthesis(self, voice_id: str, message_id: str, speech: _Speech) -> None:
-        if speech.fell_back:
-            self._emit("Сеть недоступна — переключаюсь на Piper (fallback)", "error")
-        self._log.synthesis_completed(
-            engine="piper" if speech.fell_back else self._engine_name,
-            voice_id=voice_id,
-            duration_ms=speech.synth_ms,
-            audio_bytes=len(speech.wav),
-            fallback=speech.fell_back,
-            message_id=message_id,
-        )
-        self._emit(f"Синтез {speech.synth_ms / 1000:.1f}s ({len(speech.wav)} байт)", "info")
+    async def _worker(
+        self, queue: asyncio.Queue, voice_id: str, stop: asyncio.Event
+    ) -> int:
+        from lindoma.core.stream_buffer import SpeechBuffer
+        buffer = SpeechBuffer(self)
+        try:
+            return await self._consume(queue, voice_id, stop, buffer)
+        finally:
+            if buffer.active is not None:
+                await asyncio.gather(buffer.active, return_exceptions=True)
+            self.ready_count = 0
 
-    async def _worker(self, queue: asyncio.Queue, voice_id: str, stop: asyncio.Event) -> int:
+    async def _consume(self, queue, voice_id, stop, buffer):
         engine = self._engines[self._engine_name]
+        sequence = 0
         played = 0
+        if self._engine_name == "silero" and self._shared:
+            self.warm_voice(voice_id)
         await asyncio.to_thread(
             _wait_until_idle, engine, self._synthesis_timeout_s, self._thread_stop
         )
         if hasattr(engine, "ensure_voice"):
-            self._emit(f"Загрузка голоса {voice_id}…", "info")
+            self._emit(self.translate_status('Загрузка голоса {v0}…', 'Loading voice {v0}…').format(v0=voice_id), "info")
             t0 = time.perf_counter()
             try:
                 await asyncio.to_thread(
@@ -1299,9 +1783,13 @@ class SimpleModeController:
                 )
             except _StageStopped:
                 return played
-            self._emit(f"Голос готов: {voice_id} ({time.perf_counter() - t0:.1f}s)", "info")
+            except Exception as exc:
+                self._log.log("session_failure", platform=self._platform, engine=self._engine_name,
+                              stage="voice_prepare", error_type=type(exc).__name__)
+                raise
+            self._emit(self.translate_status('Голос готов: {v0} ({v1:.1f}s)', 'Voice ready: {v0} ({v1:.1f}s)').format(v0=voice_id, v1=time.perf_counter() - t0), "info")
         else:
-            self._emit(f"Голос {voice_id} (Edge TTS, облачный)", "info")
+            self._emit(self.translate_status('Голос {v0} (Edge TTS, облачный)', 'Voice {v0} (Edge TTS, cloud)').format(v0=voice_id), "info")
 
         while not stop.is_set():
             if self._max_messages and played >= self._max_messages:
@@ -1310,6 +1798,12 @@ class SimpleModeController:
             if item is None:
                 break
             user, text, msg_id, received_at = item
+            if self._previous_end is not None and self.options.gap_ms:
+                until = self._previous_end + self.options.gap_ms / 1000
+                while time.perf_counter() < until and not stop.is_set() and not self._thread_stop.is_set():
+                    await asyncio.sleep(min(.02, max(0, until-time.perf_counter())))
+            await buffer.collect_done()
+            buffer.prune()
             # A prefetched item is still queued while paused, not in flight.
             # Clearing the ordered snapshot therefore invalidates its ID too.
             while (
@@ -1320,35 +1814,50 @@ class SimpleModeController:
             ):
                 await asyncio.sleep(0.1)
             if stop.is_set() or self._thread_stop.is_set():
-                self._drop_pending(msg_id)
+                self._discard(msg_id, "stopped")
                 break
             if not self._has_pending(msg_id):
                 continue
             # A deliberate pause must not expire the messages it is holding.
             age_s = self._active_time() - received_at
             max_age = self._filter.settings.max_message_age_s
-            if age_s > max_age:
-                self._note_drop("stale", user, text, queue.qsize(), message_id=msg_id)
-                self._drop_pending(msg_id)
-                self._emit(f"⏱ устарело ({age_s:.1f}s > {max_age:.0f}s): {user}", "info")
+            if max_age > 0 and age_s > max_age:
+                self._discard(msg_id, "stale")
+                self._emit(self.translate_status('⏱ устарело ({v0:.1f}s > {v1:.0f}s): {v2}', '⏱ Expired ({v0:.1f}s > {v1:.0f}s): {v2}').format(v0=age_s, v1=max_age, v2=user), "info")
                 continue
-            # Skip drops the next queued message; playback already under way
-            # is never interrupted by it.
             if self._take_skip():
-                self._drop_pending(msg_id)
-                self._emit(f"⏭ пропущено: {user}: {text}", "info")
+                self._discard(msg_id, "skipped")
                 continue
             if not self._claim_pending(msg_id):
                 continue
-            self._emit(f"{user}: {text}", "info")
-            self._log.synthesis_started(
-                engine=self._engine_name, voice_id=voice_id, message_id=msg_id
-            )
+            if self._pending_change is not None:
+                await asyncio.to_thread(self._apply_voice_change)
+                if self._thread_stop.is_set():
+                    self._discard(msg_id, "stopped")
+                    break
+                voice_id = self._voice_id
+                engine = self._engines[self._engine_name]
             try:
-                speech = await self._speech.take(msg_id, text)
+                # A queued message may have been accepted on a different voice.
+                # If switching to Silero, show/store only the version authorized
+                # for this delivery, not a pre-normalization or blocked spelling.
+                if self._engine_name == "silero":
+                    text = self._silero_checked_text(text)
+                self._emit(f"{user}: {text}", "info")
+                result, synth_ms, wait_ms = await buffer.take(msg_id, text, voice_id, received_at)
+                if isinstance(result, Exception):
+                    raise result
+                wav, fell_back = result
             except _StageStopped:
-                self._drop_pending(msg_id)
+                self._discard(msg_id, "stopped")
                 break
+            except _FilteredSynthesis as exc:
+                self._discard(msg_id, exc.args[0])
+                self._emit(self.translate_status("Фраза скрыта фильтром озвучки.", "Phrase blocked by the speech filter."), "info")
+                continue
+            except PerformanceUnavailable:
+                self._discard(msg_id, "synthesis_failed")
+                raise  # Explicit unavailable device is not a transient per-message error.
             except Exception as exc:
                 # G4: a synthesis error skips THIS message and the worker keeps
                 # going; only N consecutive failures stop the stream.
@@ -1360,36 +1869,121 @@ class SimpleModeController:
                     engine=self._engine_name,
                     message_id=msg_id,
                 )
-                self._emit(f"Синтез не удался: {exc}", "error")
-                self._drop_pending(msg_id)
-                if self._record_failure(exc, "синтез"):
+                from lindoma.tts.silero_engine import SileroTextError, SileroWorkerError
+                if self._engine_name == "silero" and isinstance(exc, (SileroWorkerError, Timeout)):
+                    self._silero_failure(exc, msg_id)
+                    if isinstance(exc, SileroTextError) and exc.stage_code in ("normalization", "model_input"):
+                        self._discard(msg_id, "unsupported_text")
+                        self._dropped += 1
+                        continue
+                else:
+                    self._emit(self.translate_status('Синтез не удался: {v0}', 'Speech synthesis failed: {v0}').format(v0=type(exc).__name__), "error")
+                self._discard(msg_id, "synthesis_failed")
+                if (self._shared and self._engine_name == "silero" and self._max_consecutive_failures
+                        and self._consecutive_failures + 1 >= self._max_consecutive_failures):
+                    self._dropped += 1
+                    self._consecutive_failures = 0
+                    self.pause()
+                    self._emit(self.translate_status(
+                        "Silero не отвечает. Чат подключён. Перезапустите Silero или выберите другой голос и нажмите «Продолжить».",
+                        "Silero unavailable. Chat remains connected. Restart Silero or change voice, then resume."), "error")
+                    continue
+                if self._record_failure(exc, self.translate_status("синтез", "synthesis")):
                     break
                 continue
-            self._report_synthesis(voice_id, msg_id, speech)
-            t_play = time.perf_counter()
-            self._log.playback_started(
-                device=self._device, fallback=speech.fell_back, message_id=msg_id
+            self.last_synth_ms = synth_ms
+            actual_engine = "piper" if fell_back else self._engine_name
+            self._log.synthesis_completed(
+                engine=actual_engine,
+                voice_id=voice_id,
+                duration_ms=synth_ms,
+                audio_bytes=len(wav),
+                fallback=fell_back,
+                message_id=msg_id,
             )
+            actual_device = getattr(engine, "active_compute_device", None)
+            compute_label = (" · " + actual_device.upper()) if isinstance(actual_device, str) and actual_device in ("cpu", "cuda", "directml") else ""
+            self._emit(self.translate_status('Синтез {v0:.1f}s ({v1} байт)', 'Synthesis: {v0:.1f}s ({v1} bytes)').format(v0=synth_ms / 1000, v1=len(wav)) + compute_label, "info")
+            if compute_label and getattr(self, "_last_compute_device", None) != actual_device:
+                self._last_compute_device = actual_device
+                try:
+                    self._log.log("compute_backend", engine=self._engine_name, compute_device=actual_device)
+                except AttributeError:
+                    pass
+            processing = time.perf_counter()
+            # Desktop is the only caller that installs this hook. The live
+            # scope must also be enabled in the plugin's own settings.
+            if self._live_audio_processor is not None:
+                try:
+                    wav, processed, bypassed = await self._process_live_audio(wav)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    if stop.is_set() or self._thread_stop.is_set():
+                        self._discard(msg_id, "stopped")
+                        break
+                    self._discard(msg_id, "processing_failed")
+                    message = self.translate_status("Ошибка обработки звука.", "Audio processing failed.")
+                    self._emit(message, "error")
+                    if self._record_failure(RuntimeError(message), message):
+                        break
+                    continue
+                if stop.is_set() or self._thread_stop.is_set():
+                    self._discard(msg_id, "stopped")
+                    break
+                if processed and max_age > 0 and self._active_time() - received_at > max_age:
+                    self._discard(msg_id, "stale")
+                    self._emit(self.translate_status("Фраза устарела при обработке.", "Phrase expired during processing."), "info")
+                    continue
+                if bypassed:
+                    self._emit(self.translate_status("RVC недоступен. Использую исходный голос.", "RVC unavailable. Using original voice."), "info")
+            if max_age > 0 and self._active_time()-received_at > max_age:
+                self._discard(msg_id, "stale")
+                continue
+            sequence += 1
+            self._timing = dict(queue_wait_ms=wait_ms, synthesis_ms=synth_ms,
+                                rvc_ms=monotonic_ms(processing), sequence=sequence,
+                                engine=actual_engine, compute_device=actual_device if compute_label else None)
+            self._arrival = received_at
+            self._play_start = t_play = time.perf_counter()
+            self._log.playback_started(
+                device=self._device, fallback=fell_back, message_id=msg_id
+            )
+            clip_cancel = threading.Event()
             try:
                 with self._pending_lock:
                     self._active_message_id = msg_id
+                    self._clip_cancel = clip_cancel
+                    if self._thread_stop.is_set():
+                        clip_cancel.set()
                 self._emit(f"▶ {user}: {text}", "playing")
-                self._prepare_next()
-                playback = asyncio.create_task(asyncio.to_thread(self._play_current, speech.wav))
+                playback = asyncio.create_task(asyncio.to_thread(self._play_identified, wav, clip_cancel))
                 try:
                     # Cancelling to_thread alone does not stop its native thread.
+                    remaining = max(0, self._max_messages-played-1) if self._max_messages else 3
+                    try:
+                        await buffer.during(playback, msg_id, remaining)
+                    except Exception:
+                        # A failed optimisation must never release the player early.
+                        self._log.log("session_failure", stage="prefetch", engine=self._engine_name)
                     await asyncio.shield(playback)
                 except asyncio.CancelledError:
                     # Keep session ownership until even a legacy injected player
                     # has actually returned; start() cannot overlap two players.
                     await asyncio.gather(playback, return_exceptions=True)
                     raise
-                finally:
-                    with self._pending_lock:
-                        self._active_message_id = None
             except _StageStopped:
-                self._drop_pending(msg_id)
-                break
+                if stop.is_set() or self._thread_stop.is_set():
+                    self._discard(msg_id, "stopped")
+                    break
+                self._previous_end = time.perf_counter()
+                self._discard(msg_id, "skipped")
+                self._emit(self.translate_status("⏭ Текущая фраза пропущена", "⏭ Current utterance skipped"),
+                           "paused" if self.paused else "idle")
+                continue
+            except PerformanceUnavailable:
+                self._discard(msg_id, "playback_failed")
+                raise  # Explicit unavailable device is not a transient per-message error.
             except Exception as exc:
                 # G4: a playback error also skips the message and continues. The
                 # player already retries on the default device (step A1), so no
@@ -1397,32 +1991,36 @@ class SimpleModeController:
                 self._log.playback_failed(
                     error_type=type(exc).__name__,
                     device=self._device,
-                    fallback=speech.fell_back,
+                    fallback=fell_back,
                     message_id=msg_id,
                 )
-                self._emit(f"Воспроизведение не удалось: {exc}", "error")
-                self._drop_pending(msg_id)
-                if self._record_failure(exc, "воспроизведение"):
+                self._emit(self.translate_status('Воспроизведение не удалось: {v0}', 'Audio playback failed: {v0}').format(v0=type(exc).__name__), "error")
+                self._discard(msg_id, "playback_failed")
+                if self._record_failure(exc, self.translate_status("воспроизведение", "playback")):
                     break
                 continue
+            self._previous_end = time.perf_counter()
+            self._log.log("stream_timing", message_id=msg_id, ready_count=self.ready_count, **self._timing)
             self._log.playback_completed(
                 duration_ms=monotonic_ms(t_play),
                 device=self._device,
-                fallback=speech.fell_back,
+                fallback=fell_back,
                 message_id=msg_id,
             )
+            with self._pending_lock:
+                self._played_history.append(PlayedMessage(
+                    user, text, self._platform, msg_id, time.time()
+                ))
             played += 1
             self._played = played
             # G4: a successful synth+play resets the consecutive-failure counter.
             self._consecutive_failures = 0
             self._drop_pending(msg_id)
-            self._emit(
-                "Пауза" if self.paused else "Ожидаю сообщение", "paused" if self.paused else "idle"
-            )
+            self._emit(self.translate_status('Пауза', 'Paused') if self.paused else self.translate_status('Ожидаю сообщение', 'Waiting for a message'), "paused" if self.paused else "idle")
 
         self._played = played
         if self._max_messages and played >= self._max_messages:
-            self._emit(f"Готово: озвучено {played} сообщений", "info")
+            self._emit(self.translate_status('Готово: озвучено {v0} сообщений', 'Done · messages read: {v0}').format(v0=played), "info")
             self._request_stop()
         return played
 
@@ -1440,9 +2038,13 @@ class SimpleModeController:
             # Never reroute a deliberately chosen local voice.
             # Startup includes model verification, PyTorch import and loading.
             # Do not keep killing a cold CPU worker at the warm 10-second budget.
+            if self._allow_silero_typography(text, voice_id):
+                speak_kwargs["allow_typographic_retry"] = True
             budget = self._synthesis_timeout_s
             if not engine.has_warm_worker and budget > 0:
-                budget = max(45.0, budget)
+                cold = getattr(engine, "cold_budget_seconds", None)
+                planned = cold(voice_id) if callable(cold) else 45.0
+                budget = max(45.0, min(180.0, float(planned)), budget)
             try:
                 wav = _speak_timed(
                     lambda: engine.speak(
@@ -1466,6 +2068,8 @@ class SimpleModeController:
             cancel=self._thread_stop,
             **speak_kwargs,
         )
+        if fell_back:
+            self._emit(self.translate_status('Сеть недоступна — переключаюсь на Piper (fallback)', 'Network unavailable; switching to Piper'), "error")
         return wav, fell_back
 
     def _synthesize_timed(self, text: str) -> _Speech:
@@ -1484,7 +2088,7 @@ class SimpleModeController:
     async def _supervise(self, listener: Any, channel: str, stop: asyncio.Event) -> None:
         attempt = 0
         while not stop.is_set():
-            self._emit(f"Подключение к #{channel}…", "reconnecting" if attempt else "connecting")
+            self._emit(self.translate_status('Подключение к #{v0}…', 'Connecting to #{v0}…').format(v0=channel), "reconnecting" if attempt else "connecting")
             try:
                 await listener.connect(channel)
             except RuntimeError:
@@ -1504,15 +2108,13 @@ class SimpleModeController:
                     reason=type(exc).__name__,
                     backoff_s=delay,
                 )
-                self._emit(
-                    f"Не удалось подключиться: {exc} — повтор через {delay}с", "reconnecting"
-                )
+                self._emit(self.translate_status('Не удалось подключиться: {v0} — повтор через {v1}с', 'Connection failed ({v0}); retrying in {v1}s').format(v0=type(exc).__name__, v1=delay), "reconnecting")
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=delay)
                 except TimeoutError:
                     continue
                 break
-            self._emit(f"Подключено: #{channel}", "connected")
+            self._emit(self.translate_status('Подключено: #{v0}', 'Connected: #{v0}').format(v0=channel), "connected")
             attempt = 0
             disconnected = asyncio.ensure_future(listener.wait_disconnected())
             stopped = asyncio.ensure_future(stop.wait())
@@ -1530,7 +2132,7 @@ class SimpleModeController:
             fatal = getattr(listener, "fatal_disconnect_reason", None)
             if fatal:
                 raise RuntimeError(fatal)
-            self._emit("Соединение потеряно — переподключаюсь…", "reconnecting")
+            self._emit(self.translate_status('Соединение потеряно — переподключаюсь…', 'Connection lost; reconnecting…'), "reconnecting")
             # A mid-stream drop must be as visible as a failed first connect,
             # otherwise the reconnect branch is untestable from the log alone.
             attempt += 1

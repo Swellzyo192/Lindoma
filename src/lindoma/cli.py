@@ -5,7 +5,10 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
+
+_BOOT_STARTED = time.monotonic()
 
 from lindoma.portable import DependencyChecker, LindomaPaths
 from lindoma.user_paths import apply_user_paths
@@ -31,7 +34,10 @@ def main(argv: list[str] | None = None, *, default_gui: bool = True):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--gui", action="store_true", help="Launch the desktop GUI")
     mode.add_argument("--headless", action="store_true", help="Launch the experimental local API")
-    parser.add_argument("--version", action="store_true", help="Show version")
+    parser.add_argument("--version", action="store_true",
+                        help="Show version")
+    parser.add_argument("--build-id", action="store_true",
+                        help="Show the active Portable build ID")
     args = parser.parse_args() if argv is None else parser.parse_args(argv)
 
     if args.version:
@@ -56,6 +62,25 @@ def main(argv: list[str] | None = None, *, default_gui: bool = True):
     paths = LindomaPaths(app_root=app_root)
     user_paths = paths.user_paths
     apply_user_paths(user_paths)
+
+    if (paths.portable and app_root is not None
+            and (Path(app_root) / "python" / "python314._pth").is_file()
+            and (Path(app_root) / "BUILD_INFO.json").is_file()):
+        # Never pass off a different installed copy as the selected Portable.
+        # Source takes precedence in the bundle's embedded Python path file.
+        expected = (Path(app_root) / "src" / "lindoma" / "cli.py").resolve()
+        if Path(__file__).resolve() != expected:
+            print("Error: the active Lindoma source is not from this portable folder.", file=sys.stderr)
+            return 2
+
+    if getattr(args, "build_id", False) is True:
+        from lindoma.core.build_identity import portable_build_id
+        result = portable_build_id(user_paths)
+        if not result:
+            print("Portable build ID unavailable.", file=sys.stderr)
+            return 1
+        print(result)
+        return 0
 
     if args.check_deps:
         checker = DependencyChecker(paths)
@@ -82,6 +107,14 @@ def main(argv: list[str] | None = None, *, default_gui: bool = True):
 
 def launch_gui(paths, user_paths=None):
     """Launch the PyQt6 GUI."""
+    timings = []
+    previous = _BOOT_STARTED
+    def mark(stage):
+        nonlocal previous
+        now = time.monotonic()
+        timings.append((stage, round((now - previous) * 1000, 2)))
+        previous = now
+    mark("profile_ready")
     try:
         from lindoma.ui.app import GuiStartupError, LindomaApp
     except ImportError as exc:
@@ -90,6 +123,7 @@ def launch_gui(paths, user_paths=None):
         return 1
 
     import sys as _sys
+    mark("gui_import")
 
     from PyQt6.QtWidgets import QApplication
 
@@ -102,6 +136,7 @@ def launch_gui(paths, user_paths=None):
             pass
 
     app = QApplication(_sys.argv)
+    mark("qt_application")
     try:
         window = LindomaApp(paths=paths, user_paths=user_paths)
     except GuiStartupError as exc:
@@ -109,11 +144,25 @@ def launch_gui(paths, user_paths=None):
 
         QMessageBox.critical(None, "Lindoma", str(exc))
         return 1
+    mark("window_construct")
     window.show()
+    mark("window_show")
+    from PyQt6.QtCore import QTimer
+    def first_event_loop():
+        mark("event_loop")
+        # No diagnostic disk writes on the GUI thread. Fixed stage names and
+        # durations only; this deliberately excludes NSIS/Windows startup time.
+        from threading import Thread
+        from lindoma.core.logger import get_logger
+        snapshot = tuple(timings)
+        def record():
+            log = get_logger("startup")
+            for stage, ms in snapshot:
+                log.log("startup_stage", stage=stage, duration_ms=ms)
+        Thread(target=record, name="lindoma-startup-log", daemon=True).start()
+    QTimer.singleShot(0, first_event_loop)
     if os.environ.get("LINDOMA_GUI_SMOKE"):
         # Gate smoke-hook: marker + auto-exit, no-op by default.
-        from PyQt6.QtCore import QTimer
-
         print(f"GUI_READY window={type(window).__name__} visible={window.isVisible()}", flush=True)
         QTimer.singleShot(1500, app.quit)
     _sys.exit(app.exec())

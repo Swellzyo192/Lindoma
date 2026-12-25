@@ -42,23 +42,11 @@ def save_profile(path, expiry):
     )
 
 
-def _seed_vault(profile):
-    """On Windows the resolver reads the vault, not the plaintext file."""
-    if os.name == "nt":
-        from lindoma.core import twitch_credentials as _cs
-
-        vals = dict(
-            l.split("=", 1) for l in profile.read_text(encoding="utf-8").splitlines() if "=" in l
-        )
-        _cs.write_windows(profile, vals)
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("expiry", [1, 9999999999])
 async def test_listener_refreshes_on_expiry_or_one_401(profile, monkeypatch, expiry):
     """No refresh transport passed to connect: exercise the production wiring."""
     save_profile(profile, expiry)
-    _seed_vault(profile)
     calls = []
 
     def post(url, **kwargs):
@@ -92,7 +80,6 @@ async def test_listener_refreshes_on_expiry_or_one_401(profile, monkeypatch, exp
 @pytest.mark.parametrize("status,expected", [(401, RuntimeError), (503, ConnectionError)])
 async def test_refresh_rejection_is_not_a_network_outage(profile, monkeypatch, status, expected):
     save_profile(profile, 1)
-    _seed_vault(profile)
     original = profile.read_bytes()
 
     def post(url, **kwargs):
@@ -168,7 +155,6 @@ def test_two_rejected_connections_share_the_rotated_token(profile, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 
     save_profile(profile, 9999999999)
-    _seed_vault(profile)
     calls = []
 
     def post(body):

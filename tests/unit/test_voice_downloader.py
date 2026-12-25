@@ -6,6 +6,7 @@ best-effort ``ensure_voice_index_copy`` seed.
 """
 
 from pathlib import Path
+import hashlib
 
 import pytest
 
@@ -45,9 +46,12 @@ def _fixture_assets_are_not_upstream_models(monkeypatch):
     monkeypatch.setattr(vd, "PINNED_VOICES", {})
 
 
+def _fixture_pin(model, config):
+    return len(model), hashlib.sha256(model).hexdigest(), len(config), hashlib.sha256(config).hexdigest()
+
 def _fake_opener(onnx_bytes: bytes = b"MODEL", config_bytes: bytes = _TEST_CONFIG):
     """Return a url_opener that serves onnx/config payloads by URL suffix."""
-
+    vd.PINNED_VOICES["ru_RU-irina-medium"] = _fixture_pin(onnx_bytes, config_bytes)
     def opener(url: str) -> _FakeResponse:
         if url.endswith(".onnx.json") or ".onnx.json?" in url:
             return _FakeResponse(config_bytes)
@@ -142,10 +146,10 @@ class TestIsVoiceInstalled:
     def test_not_installed_when_missing(self, tmp_path):
         assert vd.is_voice_installed("v1", cache_dir=tmp_path) is False
 
-    def test_installed_when_both_present(self, tmp_path):
+    def test_unregistered_pair_not_installed(self, tmp_path):
         (tmp_path / "v1.onnx").write_bytes(b"MODEL")
         (tmp_path / "v1.onnx.json").write_bytes(b"{}")
-        assert vd.is_voice_installed("v1", cache_dir=tmp_path) is True
+        assert vd.is_voice_installed("v1", cache_dir=tmp_path) is False
 
     def test_not_installed_when_only_onnx(self, tmp_path):
         (tmp_path / "v1.onnx").write_bytes(b"MODEL")
@@ -174,6 +178,8 @@ class TestInstalledPiperVoices:
         (tmp_path / "ru_RU-irina-medium.onnx.json").write_bytes(b"{}")
         (tmp_path / "en_US-lessac-high.onnx").write_bytes(b"MODEL")
         (tmp_path / "en_US-lessac-high.onnx.json").write_bytes(b"{}")
+        for vid in ("ru_RU-irina-medium", "en_US-lessac-high"):
+            vd.PINNED_VOICES[vid] = _fixture_pin(b"MODEL", b"{}")
         result = vd.installed_piper_voices(cache_dir=tmp_path)
         assert result == ["en_US-lessac-high", "ru_RU-irina-medium"]
 
@@ -223,6 +229,7 @@ class TestDownloadVoice:
         assert vd.is_voice_installed(vid, cache_dir=tmp_path)
 
     def test_transport_error_raises(self, tmp_path):
+        vd.PINNED_VOICES["ru_RU-irina-medium"] = _fixture_pin(b"MODEL", _TEST_CONFIG)
         def boom(url):
             raise OSError("network down")
 
@@ -395,11 +402,10 @@ class TestG3ModelValidation:
         model.write_bytes(b"fixture")
         config.write_bytes(_TEST_CONFIG)
 
-        with patch.object(pv, "PiperVoice") as fake_pv:
-            fake_pv.load.side_effect = RuntimeError("model initialization failed")
+        with patch("piper_tts.config.PiperConfig.from_dict",return_value=object()), patch("lindoma.hardware.onnx_backend.create_session",side_effect=RuntimeError("model initialization failed")) as init_session:
             with pytest.raises(RuntimeError, match="model initialization failed"):
                 eng._load_voice(voice_id)
-            fake_pv.load.assert_called_once()
+            init_session.assert_called_once()
         assert model.read_bytes() == b"fixture"
         assert config.read_bytes() == _TEST_CONFIG
 
@@ -424,9 +430,7 @@ class TestG3ModelValidation:
                 raise RuntimeError("synthesis text error")
 
         import piper_tts.voice as pv
-
-        with patch.object(pv, "PiperVoice") as fake_pv:
-            fake_pv.load.return_value = _FakeVoice()
+        with patch.object(pv, "PiperVoice",return_value=_FakeVoice()), patch("piper_tts.config.PiperConfig.from_dict",return_value=object()), patch("lindoma.hardware.onnx_backend.create_session",return_value=object()):
             with pytest.raises(RuntimeError):
                 eng.speak("привет", voice_id)
 

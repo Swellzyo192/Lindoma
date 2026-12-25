@@ -44,6 +44,22 @@ def _no_browser(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _stable_gui_language(monkeypatch, request):
+    """Existing UI assertions use Russian explicitly, independent of the test host."""
+    if request.node.path.name == "test_interface_language.py":
+        return
+    try:
+        from PyQt6 import QtWidgets  # noqa: F401
+    except ImportError:
+        return
+    from lindoma.ui import i18n
+    monkeypatch.setattr(i18n, "system_language", lambda: "ru")
+    monkeypatch.setattr(i18n, "_active", "ru")
+    monkeypatch.setattr(i18n, "_choice", "system")
+    monkeypatch.setattr(i18n, "_path", None)
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_env(tmp_path_factory, monkeypatch, request):
     """Isolate every test from the real .env and shell credentials.
 

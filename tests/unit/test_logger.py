@@ -58,7 +58,7 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
     assert event["event"] == "session_started"
     assert event["ts"].endswith("Z") and "T" in event["ts"]
     assert isinstance(event["session_id"], str) and len(event["session_id"]) == 12
-    assert event["channel"] == "streamer"
+    assert "channel" not in event
     assert event["voice"] == "ru_RU-irina-medium"
     assert event["platform"] == "twitch"
 
@@ -71,7 +71,7 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
                 platform="twitch", channel="c", user="u", text="hi", queue_size=3
             ),
             "chat_message_received",
-            {"platform", "channel", "user", "text_hash", "text_length", "queue_size"},
+            {"platform", "text_length", "queue_size"},
         ),
         (
             lambda log: log.synthesis_started(engine="piper", voice_id="v"),
@@ -143,12 +143,12 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
         (
             lambda log: log.session_started(channel="c", voice="v", platform="twitch"),
             "session_started",
-            {"channel", "voice", "platform", "reason"},
+            {"voice", "platform", "reason"},
         ),
         (
             lambda log: log.session_stopped(channel="c", voice="v", platform="twitch"),
             "session_stopped",
-            {"channel", "voice", "platform", "reason"},
+            {"voice", "platform", "reason"},
         ),
     ],
 )
@@ -181,7 +181,7 @@ def test_chat_text_never_appears_verbatim(paths: UserDataPaths):
     assert marker not in raw
     event = read_lines(paths)[0]
     assert event["text_length"] == len(f"привет {marker}")
-    assert len(event["text_hash"]) == 12
+    assert {"user", "channel", "text_hash"}.isdisjoint(event)
     assert "text" not in event
 
 
@@ -228,8 +228,8 @@ def test_debug_logging_requires_literal_json_true(paths, monkeypatch, nested, va
     evt.get_logger("test", paths=paths).chat_message_received(
         platform="twitch", channel="c", user="u", text=marker, queue_size=1
     )
-    (event,) = read_lines(paths)
-    assert event["text_hash"] == evt.hash_text(marker)["text_hash"]
+    event, = read_lines(paths)
+    assert "text_hash" not in event
     if value is True:
         assert event["text"] == marker and event["text_full"] is True
     else:
@@ -374,7 +374,7 @@ def test_secret_looking_fields_are_redacted(paths: UserDataPaths):
     line = read_lines(paths)[0]
     for field in ("oauth_token", "client_secret", "api_key", "cookie"):
         assert line[field] == evt.REDACTED, field
-    assert line["channel"] == "twitch"  # innocuous fields survive
+    assert "channel" not in line
 
 
 def test_public_helpers_are_exported():
@@ -426,7 +426,7 @@ def test_message_dropped_hashes_text(paths: UserDataPaths):
     line = read_lines(paths)[0]
     assert line["event"] == "message_dropped"
     assert line["reason"] == "queue_full"
-    assert line["user"] == "bob"
+    assert "user" not in line
     assert line["text_length"] == len("привет мир")
     assert "text" not in line  # plaintext never reaches the log
 
@@ -467,10 +467,6 @@ def test_nested_metadata_keeps_only_safe_content(paths: UserDataPaths):
     }
     log.log("test_event", extra=extra)
     entry = read_lines(paths)[0]["extra"]["items"][0]
-    assert entry == {
-        "authorization": evt.REDACTED,
-        "url": evt.REDACTED,
-        "message": evt.REDACTED,
-        "count": 2,
-    }
+    assert entry == {"authorization": evt.REDACTED, "url": evt.REDACTED,
+                     "message": evt.REDACTED, "count": 2}
     assert extra["items"][0]["authorization"] == "fake-secret"

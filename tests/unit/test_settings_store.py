@@ -51,7 +51,7 @@ def test_failed_replace_preserves_previous_file(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         audio_devices.save_output_device("other", path)
     assert settings_store.read_settings(path) == {"portable": True}
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["settings.json", "settings.json.lock"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["settings.json"]
 
 
 def test_portable_preferences_save_preserves_other_sections(tmp_path):

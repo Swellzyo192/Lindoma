@@ -78,11 +78,8 @@ def test_local_peer_with_proxy_headers_is_refused(client):
 
 
 def test_same_origin_local_json_is_accepted(client):
-    response = client.post(
-        "/api/speak",
-        json={"text": "evening", "voice": "voice"},
-        headers={"Origin": "http://127.0.0.1:8080"},
-    )
+    response = client.post("/api/speak", json={"text": "evening", "voice": "ru_RU-irina-medium"},
+                           headers={"Origin": "http://127.0.0.1:8080"})
     assert response.status_code == 200
 
 
@@ -99,7 +96,7 @@ def test_non_json_submission_is_not_accepted(client):
 
 def test_ordinary_over_limit_json_never_enters_queue(client, monkeypatch):
     monkeypatch.setattr(server, "_MAX_BODY", 80)
-    response = client.post("/api/speak", json={"text": "x" * 100, "voice": "voice"})
+    response = client.post("/api/speak", json={"text": "x" * 100, "voice": "ru_RU-irina-medium"})
     assert response.status_code == 413
     assert client.get("/api/queue").json() == []
 
@@ -107,11 +104,8 @@ def test_ordinary_over_limit_json_never_enters_queue(client, monkeypatch):
 def test_queue_metadata_only_and_expiry(client, monkeypatch):
     now = [0.0]
     monkeypatch.setattr(server.time, "monotonic", lambda: now[0])
-    assert (
-        client.post("/api/speak", json={"text": "ordinary note", "voice": "voice"}).status_code
-        == 200
-    )
-    (first,) = client.get("/api/queue").json()
+    assert client.post("/api/speak", json={"text": "ordinary note", "voice": "ru_RU-irina-medium"}).status_code == 200
+    first, = client.get("/api/queue").json()
     assert first["text_length"] == len("ordinary note")
     assert "text" not in first
     now[0] = server._QUEUE_SECONDS + 1
@@ -138,7 +132,7 @@ async def test_synthesis_timeout_retains_capacity_until_running_work_exits(api_s
     monkeypatch.setattr(api_server.instance_manager, "speak", delayed)
     transport = ASGITransport(app=api_server.app, client=("127.0.0.1", 50000))
     async with AsyncClient(transport=transport, base_url="http://127.0.0.1:8080") as c:
-        body = {"voice": "voice", "text": "ordinary note"}
+        body = {"voice": "ru_RU-irina-medium", "text": "ordinary note"}
         try:
             assert (await c.post("/instances/speak", json=body)).status_code == 504
             assert (await c.post("/instances/speak", json=body)).status_code == 503
@@ -147,3 +141,9 @@ async def test_synthesis_timeout_retains_capacity_until_running_work_exits(api_s
             await asyncio.sleep(0)
             await asyncio.sleep(0)
         assert not api_server._synthesis
+
+
+def test_unregistered_piper_is_rejected(client):
+    for route in ("/api/speak", "/instances/speak"):
+        response = client.post(route, json={"text": "test", "voice": "legacy", "source": "piper"})
+        assert response.status_code == 422

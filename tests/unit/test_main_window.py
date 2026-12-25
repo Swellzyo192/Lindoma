@@ -65,8 +65,9 @@ class TestMainWindowInit:
         assert main_window.windowTitle() == "Lindoma — Multi-Engine Chat TTS"
 
     def test_default_resize(self, main_window):
-        assert main_window.width() == 960
-        assert main_window.height() == 720
+        area = main_window.screen().availableGeometry()
+        assert main_window.width() == min(1000, max(1, area.width() - 24))
+        assert main_window.height() == min(740, max(1, area.height() - 56))
 
     def test_initial_opacity(self, main_window):
         assert main_window.windowOpacity() == 1.0
@@ -382,3 +383,15 @@ def test_close_waits_for_active_native_preview(main_window, mock_app, monkeypatc
         preview._playback.clear()
         preview.finish(owner)
         main_window.close()
+
+def test_short_window_keeps_test_composer_without_stream_connections(main_window, mock_app):
+    main_window.resize(480, 460)
+    main_window.show()
+    main_window.tabs.setCurrentWidget(main_window.manual_chat)
+    mock_app.processEvents()
+    assert main_window.height() == 460
+    assert main_window.manual_chat.input.isVisible()
+    assert not main_window.connections.isVisible()
+    main_window.tabs.setCurrentWidget(main_window.workspace)
+    assert main_window.connections.isVisible()
+    main_window.close()

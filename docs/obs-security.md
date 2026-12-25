@@ -17,3 +17,10 @@ transport cannot be imported or fails to start it does not fall back to another
 connection. Tests cover the boundary and the legacy response path with mocks only.
 Scene control, event delivery, and authentication against a live OBS installation
 have not been verified by those tests.
+
+Stream Deck HTTP actions use only a literal local HTTP origin (127.0.0.1 or
+[::1], optionally with a port from 1 to 65535). Hostnames, credentials, base
+paths and redirects are not supported. An invalid configuration disables HTTP
+actions instead of falling back to another address. Requests do not inherit
+proxy settings or cookies. JSON requests and responses are limited to 24 KiB;
+the request deadline is three seconds.

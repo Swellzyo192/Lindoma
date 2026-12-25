@@ -1,116 +1,96 @@
-"""Plugin loader — discovers and imports plugins from disk."""
+"""Legacy metadata-only loader. Disk entry points never execute.
 
+Actual approved audio processors use lindoma.plugins.audio. This compatibility
+class can inspect explicit directories and return inert Plugin metadata, not
+install or execute third-party Python.
+"""
 from __future__ import annotations
 
-import importlib
 import json
-import os
-import sys
+import re
+import stat
+from itertools import islice
 from pathlib import Path
-from typing import Any
 
 from lindoma.plugins.base import Plugin, PluginMetadata, PluginState
-from lindoma.plugins.hooks import HookType
 
 
 class PluginLoader:
-    """Discovers and loads plugins from a directory."""
-
-    BUILTIN_DIR = Path(__file__).resolve().parent / "builtin"
+    BUILTIN_DIR = Path(__file__).resolve().parent / "builtin"  # historical only
+    _MAX_MANIFEST = 64 * 1024
+    _MAX_ENTRIES = 256
 
     def __init__(self, search_dirs: list[Path | str] | None = None):
-        self.search_dirs = [Path(d) for d in (search_dirs or [self.BUILTIN_DIR])]
+        self.search_dirs = [Path(d) for d in (search_dirs or [])]
         self._plugins: dict[str, Plugin] = {}
 
+    @staticmethod
+    def _no_link(path):
+        return not path.is_symlink() and not getattr(path, "is_junction", lambda: False)()
+
     def discover(self) -> dict[str, PluginMetadata]:
-        """Scan all search dirs for plugins. Returns metadata dict."""
+        """Only explicit bounded metadata discovery, never import."""
         found: dict[str, PluginMetadata] = {}
-        for search_dir in self.search_dirs:
-            if not search_dir.exists():
+        for search_dir in self.search_dirs[:16]:
+            if not self._no_link(search_dir) or not search_dir.is_dir():
                 continue
-            for entry in sorted(search_dir.iterdir()):
-                if not entry.is_dir():
-                    continue
-                manifest = entry / "plugin.json"
-                if not manifest.exists():
-                    manifest = entry / "manifest.json"
-                if not manifest.exists():
-                    # Try by convention: directory name = plugin name
-                    found[entry.name] = PluginMetadata(
-                        id=entry.name,
-                        name=entry.name,
-                        version="0.1.0",
-                        description=f"Discovered plugin from {entry.name}",
-                        entry_point=f"lindoma.plugins.{entry.name}",
-                    )
+            try:
+                entries = sorted(islice(search_dir.iterdir(),self._MAX_ENTRIES), key=lambda p:p.name)
+            except OSError:
+                continue
+            for entry in entries:
+                if not self._no_link(entry) or not entry.is_dir():
                     continue
                 try:
-                    data = json.loads(manifest.read_text(encoding="utf-8"))
-                    meta = PluginMetadata(
-                        id=data.get("id", entry.name),
-                        name=data.get("name", entry.name),
-                        version=data.get("version", "0.1.0"),
-                        description=data.get("description", ""),
-                        author=data.get("author", ""),
-                        entry_point=data.get("entry_point", ""),
-                    )
-                    found[meta.id] = meta
-                except (json.JSONDecodeError, KeyError):
-                    pass
+                    manifest = entry / "plugin.json"
+                    if not manifest.exists():
+                        manifest = entry / "manifest.json"
+                    if not self._no_link(manifest): continue
+                    if manifest.exists():
+                        st=manifest.stat()
+                        if not stat.S_ISREG(st.st_mode) or st.st_size > self._MAX_MANIFEST: continue
+                        with manifest.open("rb") as stream:
+                            raw=stream.read(self._MAX_MANIFEST+1)
+                        if len(raw)>self._MAX_MANIFEST: continue
+                        data=json.loads(raw)
+                        if not isinstance(data, dict): continue
+                    else:
+                        data={}
+                    fields={k:data.get(k,default) for k,default in (
+                        ("id",entry.name),("name",entry.name),("version","0.1.0"),
+                        ("description",""),("author",""),("entry_point",""))}
+                    if not all(type(v) is str and len(v)<=4096 for v in fields.values()): continue
+                    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}",fields["id"]): continue
+                    meta=PluginMetadata(**fields)
+                    if len(found)>=self._MAX_ENTRIES: return found
+                    found.setdefault(meta.id,meta)
+                except (OSError,ValueError,TypeError):
+                    continue
         return found
 
     def load(self, plugin_id: str, metadata: PluginMetadata | None = None) -> Plugin:
-        """Load a plugin by ID. Returns the Plugin instance."""
+        meta = metadata or self._find_metadata(plugin_id)
+        if not meta or type(meta) is not PluginMetadata or meta.id != plugin_id:
+            raise FileNotFoundError("Plugin metadata not found")
+        if meta.entry_point:
+            raise ValueError("External plugin entry points are unsupported")
         if plugin_id in self._plugins:
             return self._plugins[plugin_id]
-
-        meta = metadata or self._find_metadata(plugin_id)
-        if not meta:
-            raise FileNotFoundError(f"Plugin not found: {plugin_id}")
-
-        try:
-            plugin = self._instantiate(meta)
-            plugin.state = PluginState.LOADED
-            self._plugins[plugin_id] = plugin
-            return plugin
-        except Exception as e:
-            error_meta = PluginMetadata(id=plugin_id, name=plugin_id, version="0.1.0")
-            error_plugin = Plugin(error_meta)
-            error_plugin.on_error(e)
-            self._plugins[plugin_id] = error_plugin
-            raise
-
+        plugin = self._instantiate(meta)
+        plugin.state = PluginState.LOADED
+        self._plugins[plugin_id] = plugin
+        return plugin
     def _find_metadata(self, plugin_id: str) -> PluginMetadata | None:
-        discovered = self.discover()
-        return discovered.get(plugin_id)
+        return self.discover().get(plugin_id)
 
     def _instantiate(self, metadata: PluginMetadata) -> Plugin:
-        """Import and instantiate a Plugin subclass."""
-        entry = metadata.entry_point
-        if not entry:
-            return Plugin(metadata)
-
-        # Try importing the module
-        module = importlib.import_module(entry)
-
-        # Look for a class that subclasses Plugin
-        for name in dir(module):
-            obj = getattr(module, name)
-            if isinstance(obj, type) and issubclass(obj, Plugin) and obj is not Plugin:
-                return obj(metadata)
-
+        if metadata.entry_point:
+            raise ValueError("External plugin entry points are unsupported")
         return Plugin(metadata)
 
     def load_all(self) -> dict[str, Plugin]:
-        """Discover and load all available plugins."""
-        discovered = self.discover()
-        loaded = {}
-        for plugin_id, meta in discovered.items():
-            try:
-                loaded[plugin_id] = self.load(plugin_id, meta)
-            except FileNotFoundError:
-                pass
-        return loaded
+        return {plugin_id:self.load(plugin_id,meta)
+                for plugin_id,meta in self.discover().items() if not meta.entry_point}
 
     @property
     def plugins(self) -> dict[str, Plugin]:

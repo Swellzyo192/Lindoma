@@ -20,7 +20,10 @@ API facts (read from the installed ``kokoro_onnx``, not guessed):
 
 from __future__ import annotations
 
+from functools import lru_cache
+import hashlib
 import io
+from lindoma.hardware import onnx_backend as hw
 import tempfile
 import threading
 import time
@@ -40,6 +43,9 @@ from lindoma.core.model_transport import (
     stream_artifact,
 )
 from lindoma.tts._base_types import BaseEngine
+from lindoma.tts.errors import KokoroModelNotReady
+from lindoma.tts import kokoro_ru
+from lindoma.voices.kokoro_ru_catalog import RU_NAMES
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
     Voice,
@@ -63,8 +69,10 @@ MODEL_FILENAME = "kokoro-v1.0.onnx"
 VOICES_FILENAME = "voices-v1.0.bin"
 MODEL_BYTES = 325_532_387
 VOICES_BYTES = 28_214_398
-# Published asset sizes from github.com/thewh1teagle/kokoro-onnx,
-# release model-files-v1.0; upstream metadata does not publish digests.
+# Independently corroborated pins for these exact v1.0 release URLs; not
+# upstream signatures. See docs/kokoro-integrity.md.
+MODEL_SHA256 = "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
+VOICES_SHA256 = "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
 _DOWNLOAD_LOCK = threading.Lock()
 
 LICENSE = "Apache-2.0"
@@ -180,8 +188,8 @@ def load_kokoro_voice_ids(voices_path: Path | str) -> list[str]:
     if not p.exists():
         return list(KOKORO_VOICE_IDS)
     try:
-        voices = np.load(p)
-        return sorted(voices.keys())
+        from lindoma.tts.custom_kokoro import verify_cached_styles
+        return sorted(verify_cached_styles(p))
     except Exception:
         return list(KOKORO_VOICE_IDS)
 
@@ -218,25 +226,40 @@ KOKORO_VOICES: list[Voice] = [_build_kokoro_voice(vid, False) for vid in KOKORO_
 
 def _check_styles_archive(path: Path) -> None:
     """Check that the styles archive contains bounded NumPy data members."""
+    from lindoma.tts.custom_kokoro import verify_cached_styles
     try:
-        with zipfile.ZipFile(path) as archive:
-            members = archive.infolist()
-            expected = {f"{voice}.npy" for voice in KOKORO_VOICE_IDS}
-            names = {member.filename for member in members}
-            if (
-                not expected.issubset(names)
-                or len(members) != len(names)
-                or len(members) > 128
-                or any("/" in name or "\\" in name or not name.endswith(".npy") for name in names)
-                or sum(member.file_size for member in members) > 64 * 1024 * 1024
-            ):
-                raise DownloadError("Kokoro voice styles contain unexpected NumPy members")
-    except (zipfile.BadZipFile, OSError):
-        raise DownloadError("Kokoro voice styles are not a valid NumPy archive") from None
+        if verify_cached_styles(path) != set(KOKORO_VOICE_IDS):
+            raise ValueError("Unexpected voice IDs")
+    except (ValueError, EOFError, zipfile.BadZipFile, OSError) as exc:
+        raise DownloadError("Invalid Kokoro NumPy styles") from exc
 
 
-class KokoroModelNotReady(FileNotFoundError):
-    """Explicit installation is required before requesting synthesis."""
+def _verify_pair(model, voices):
+    from lindoma.core.standalone_onnx import validate
+    for path, size, expected in ((model, MODEL_BYTES, MODEL_SHA256),
+                                 (voices, VOICES_BYTES, VOICES_SHA256)):
+        if path.stat().st_size != size:
+            raise DownloadError("Kokoro asset size mismatch")
+        with path.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != expected:
+                raise DownloadError("Kokoro asset SHA-256 mismatch")
+    validate(model, engine="kokoro", pinned_kokoro=True)
+    _check_styles_archive(voices)
+
+
+def _identity(paths):
+    stats = [p.stat() for p in paths]
+    return tuple((s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for s in stats)
+
+
+@lru_cache(maxsize=8)
+def _verified_readiness(paths, identity, pins):
+    # Share expensive checks across registry, catalog and runtime instances.
+    # An exception is never cached. Native session creation rehashes regardless.
+    _verify_pair(*paths)
+    if _identity(paths) != identity:
+        raise DownloadError("Kokoro assets changed during verification")
+    return True
 
 
 class KokoroEngine(BaseEngine):
@@ -244,7 +267,10 @@ class KokoroEngine(BaseEngine):
 
     def __init__(self, cache_dir: Path | str | None = None):
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
+        self._device_key = None
         self._engine = None  # lazily created kokoro_onnx.Kokoro
+        self._ru = kokoro_ru.Runtime()
+        self._custom_session = (None, None)
         self._load_lock = threading.Lock()
 
     # ------------------------------------------------------------------
@@ -289,22 +315,38 @@ class KokoroEngine(BaseEngine):
 
     def _is_model_downloaded(self, voice_id: str | None = None) -> bool:
         """True only for a complete, size-matching model and styles pair."""
+        if voice_id in kokoro_ru.VOICE_IDS:
+            return kokoro_ru.ready(self._cache_dir, voice_id)
+        if voice_id and voice_id.startswith("userkokoro-"):
+            from lindoma.tts.custom_kokoro import resolve
+            try:
+                resolve(voice_id, self._cache_dir)
+                return True
+            except (OSError, ValueError):
+                return False
         try:
-            return (
-                self._model_path().stat().st_size == MODEL_BYTES
-                and self._voices_path().stat().st_size == VOICES_BYTES
-            )
+            paths = (self._model_path(), self._voices_path())
+            for path, size in ((paths[0], MODEL_BYTES), (paths[1], VOICES_BYTES)):
+                if path.stat().st_size != size:
+                    return False
+            return True
         except (OSError, ValueError):
             return False
 
     def is_ready(self) -> bool:
-        return self._is_model_downloaded()
+        try:
+            paths = (self._model_path(), self._voices_path())
+            _verified_readiness(paths, _identity(paths), (MODEL_SHA256, VOICES_SHA256,
+                                                          MODEL_BYTES, VOICES_BYTES))
+            return True
+        except (OSError, ValueError, DownloadError):
+            return False
 
     def ensure_model(self, *, on_progress=None, check_cancelled=None) -> tuple[Path, Path]:
         """Download the trusted ONNX/styling pair before changing the cache."""
         model_path, voices_path = self._model_path(), self._voices_path()
         with _DOWNLOAD_LOCK:
-            if self._is_model_downloaded():
+            if self.is_ready():
                 return model_path, voices_path
 
             log = get_logger("kokoro")
@@ -328,22 +370,14 @@ class KokoroEngine(BaseEngine):
                             on_progress(100 * done / size, done, size)
 
                     written += stream_artifact(
-                        MODEL_URL,
-                        model,
-                        origins=KOKORO_ORIGINS,
-                        expected_size=MODEL_BYTES,
-                        on_progress=progress,
-                        check_cancelled=check_cancelled,
+                        MODEL_URL, model, origins=KOKORO_ORIGINS, expected_size=MODEL_BYTES, expected_sha256=MODEL_SHA256,
+                        on_progress=progress, check_cancelled=check_cancelled,
                     )
                     written += stream_artifact(
-                        VOICES_URL,
-                        voices,
-                        origins=KOKORO_ORIGINS,
-                        expected_size=VOICES_BYTES,
-                        on_progress=progress,
-                        check_cancelled=check_cancelled,
+                        VOICES_URL, voices, origins=KOKORO_ORIGINS, expected_size=VOICES_BYTES, expected_sha256=VOICES_SHA256,
+                        on_progress=progress, check_cancelled=check_cancelled,
                     )
-                    _check_styles_archive(voices)
+                    _verify_pair(model, voices)
                     if check_cancelled is not None:
                         check_cancelled()
                     publish_pair(voices, model, voices_path, model_path)
@@ -361,6 +395,14 @@ class KokoroEngine(BaseEngine):
 
     def ensure_voice(self, voice_id: str | None = None) -> None:
         """Ensure the shared assets, rejecting unknown voice IDs before a fetch."""
+        if voice_id in kokoro_ru.VOICE_IDS:
+            if not kokoro_ru.ready(self._cache_dir, voice_id):
+                raise KokoroModelNotReady("Установите голос Kokoro-RU в каталоге голосов")
+            return
+        if voice_id and voice_id.startswith("userkokoro-"):
+            from lindoma.tts.custom_kokoro import resolve
+            resolve(voice_id, self._cache_dir)
+            return
         if voice_id is not None and voice_id not in KOKORO_VOICE_IDS:
             raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
         if not self.is_ready():
@@ -368,16 +410,16 @@ class KokoroEngine(BaseEngine):
 
     def _ensure_engine(self):
         """Lazily load (and memoize) the ``kokoro_onnx.Kokoro`` instance."""
-        if self._engine is not None:
-            return self._engine
         with self._load_lock:
-            if self._engine is not None:
-                return self._engine
             self.ensure_voice()
+            plan = hw.plan_for("kokoro")
+            if self._engine is not None and self._device_key == hw.key(plan):
+                return self._engine
             model_path, voices_path = self._model_path(), self._voices_path()
+            _verify_pair(model_path, voices_path)  # unconditional at native session boundary
             from kokoro_onnx import Kokoro
-
-            self._engine = Kokoro(str(model_path), str(voices_path))
+            self._engine = Kokoro.from_session(hw.create_session(str(model_path),plan), str(voices_path))
+            self._device_key = hw.key(plan)
             return self._engine
 
     # ------------------------------------------------------------------
@@ -386,7 +428,13 @@ class KokoroEngine(BaseEngine):
     def list_voices(self) -> list[Voice]:
         """List the real Kokoro voices (54), flagged with model presence."""
         is_local = self._is_model_downloaded()
-        return [_build_kokoro_voice(vid, is_local) for vid in KOKORO_VOICE_IDS]
+        from lindoma.tts.custom_kokoro import list_custom_voices
+        return ([_build_kokoro_voice(vid, is_local) for vid in KOKORO_VOICE_IDS]
+                + [Voice(id=vid, name=RU_NAMES[vid][0], source=VoiceSource.KOKORO, language="ru",
+                         language_name="Русский", quality=VoiceQuality.HIGH,
+                         gender=VoiceGender.MALE if vid.endswith("_dima") else VoiceGender.FEMALE,
+                         is_local=kokoro_ru.ready(self._cache_dir,vid), tags=["OpenRAIL", "local", "experimental"])
+                   for vid in kokoro_ru.VOICE_IDS] + list_custom_voices(self._cache_dir))
 
     # ------------------------------------------------------------------
     # Synthesis
@@ -396,10 +444,38 @@ class KokoroEngine(BaseEngine):
         if speed <= 0:
             raise ValueError(f"speed must be positive, got {speed}")
         speed = max(MIN_SPEED, min(MAX_SPEED, speed))
-        if voice_id not in KOKORO_VOICE_IDS:
-            raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
-
-        engine = self._ensure_engine()
+        if voice_id in kokoro_ru.VOICE_IDS:
+            self.ensure_voice(voice_id)
+            from lindoma.tts.accent_config import AccentNotReadyError
+            try:
+                return self._ru.wav(self._cache_dir, voice_id, text, speed)
+            except AccentNotReadyError:
+                raise KokoroModelNotReady("Selected Kokoro-RU accent frontend is unavailable. Check stress settings.") from None
+        if voice_id.startswith("userkokoro-"):
+            from lindoma.tts.custom_kokoro import resolve, _hash, verify_cached_styles
+            from lindoma.core.standalone_onnx import validate
+            model, styles, voice_id = resolve(voice_id, self._cache_dir)
+            with self._load_lock:
+                # A session owns already loaded data; file changes trigger a fresh
+                # digest and validation, never trusting a stale session identity.
+                plan = hw.plan_for("kokoro")
+                identity = (hw.key(plan), model, model.stat().st_mtime_ns, styles.stat().st_mtime_ns,
+                            model.stat().st_size, styles.stat().st_size,
+                            model.stat().st_ctime_ns, styles.stat().st_ctime_ns)
+                if self._custom_session[0] != identity:
+                    mh = _hash(model)
+                    digest = hashlib.sha256((mh + _hash(styles)).encode("ascii")).hexdigest()
+                    if digest != model.parent.name:
+                        raise ValueError("Corrupt Kokoro files")
+                    validate(model, engine="kokoro", pinned_kokoro=(mh == MODEL_SHA256))
+                    verify_cached_styles(styles)
+                    from kokoro_onnx import Kokoro
+                    self._custom_session = (identity, Kokoro.from_session(hw.create_session(str(model),plan), str(styles)))
+                engine = self._custom_session[1]
+        else:
+            if voice_id not in KOKORO_VOICE_IDS:
+                raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
+            engine = self._ensure_engine()
         available = engine.get_voices()
         if voice_id not in available:
             raise ValueError(f"Kokoro voice '{voice_id}' not found. Available: {available}")

@@ -4,7 +4,35 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.2a] - 2026-12-23 (test candidate)
+
+- Expand Russian Silero numbers to words locally before synthesis: integers,
+  fractions, percentages, dates, and digit sequences with leading zeroes.
+- Recheck expanded live-chat speech against the configured word filters.
+- Add independent live-chat and test-chat character limits: both default to 500,
+  with a configurable range of 1–1000 in Settings → Chat filters.
+- Check the complete live message before limiting its spoken prefix; preserve
+  long test-chat drafts and show a character counter.
+- Add a numbers-only silent Silero self-check and bounded expansion diagnostics.
+- Keep previous queue, audio routing, and privacy behavior.
+
+## [0.5.2] - 2026-12-22 (test candidate)
+
+- Classify Silero text, model, PCM, protocol and cancellation failures.
+- Bound local text recovery without changing voice, speed or moderation.
+- Add an explicit silent Silero self-check in Diagnostics.
+- Preserve CurrentSkip queue behavior and spoken history.
+
+## [0.5.1] - 2026-12-22 (test candidates)
+
+- Shared warmed Silero, bounded speech prefetch, per-message recovery.
+- Current-utterance Skip, bounded received-message accounting, spoken history.
+
 ## [Unreleased]
+
+- Integrated the 0.5.2a test-candidate line: local Russian number expansion,
+  independent live/test chat limits, Silero self-check and bounded recovery.
+- Version line moves to 0.5.3a1.
 
 - The next message is synthesized while the current one plays, so the
   pause between queued messages is shorter.
@@ -35,7 +63,6 @@ All notable changes to this project are documented here. The format follows
 - Tests: fixed outdated expectations and a module leak that broke later tests.
 - `/api/voices` reports favourite voices correctly (`is_favorite` was always
   false) and no longer rebuilds the voice catalog for every voice.
-
 ## [0.5.0] - 2026-12-21
 
 - Twitch refresh token: auto-renewal with rotation (the NEW refresh token is
@@ -365,5 +392,4 @@ experimental.
 - The portable build's `bin/` is empty: the standalone `piper.exe` /
   `kokoro.exe` download URLs return 404, but the `piper-tts` and `kokoro-onnx`
   Python packages are vendored, so local TTS still works through them.
-- `lindoma --version` now reports the real package version (`0.1.0`) instead of
-  a hardcoded portable string.
+- `lindoma --version` now reports the real package version (`0.1.0`) instead of  a hardcoded portable string.

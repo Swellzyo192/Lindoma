@@ -1,0 +1,249 @@
+{
+  "version": 1,
+  "recordings": [
+    {
+      "voice_id": "af_heart",
+      "engine": "kokoro",
+      "mode": "bundled",
+      "source": "https://huggingface.co/hexgrad/Kokoro-82M/blob/main/samples/af_heart_0.wav",
+      "asset": "af_heart.wav",
+      "sha256": "dd7999ebbc8369779d5d3f504399ea466c909339f90231143416a7819a2047fc",
+      "bytes": 237644,
+      "credit": "hexgrad, Kokoro-82M; original unmodified WAV, Apache-2.0"
+    },
+    {
+      "voice_id": "bf_emma",
+      "engine": "kokoro",
+      "mode": "remote",
+      "source": "https://huggingface.co/litert-community/Kokoro-82M/resolve/b4417fe28ce0343d6a64ce7cc42a754b14a3afd6/samples/en-GB_bf_emma.wav",
+      "bytes": 441644,
+      "sha256": "8bc0f01b2fd3c06c55c22b70e8ba702961ffc354699450a30cba03b3daac27bc",
+      "credit": "Google AI Edge / LiteRT Community, reference rendering of Kokoro-82M (LiteRT backend, not Lindoma ONNX)"
+    },
+    {
+      "voice_id": "ef_dora",
+      "engine": "kokoro",
+      "mode": "remote",
+      "source": "https://huggingface.co/litert-community/Kokoro-82M/resolve/b4417fe28ce0343d6a64ce7cc42a754b14a3afd6/samples/es_ef_dora.wav",
+      "bytes": 383902,
+      "sha256": "f4a6ac7b7491898044335606483bcd95c8dce68d99ec749a307cd26e59d33357",
+      "credit": "Google AI Edge / LiteRT Community, reference rendering of Kokoro-82M (LiteRT backend, not Lindoma ONNX)"
+    },
+    {
+      "voice_id": "ff_siwis",
+      "engine": "kokoro",
+      "mode": "remote",
+      "source": "https://huggingface.co/litert-community/Kokoro-82M/resolve/b4417fe28ce0343d6a64ce7cc42a754b14a3afd6/samples/fr_ff_siwis.wav",
+      "bytes": 417752,
+      "sha256": "75a5e3c6ab8b604fb6eb8a80a3c3d81ee475611baf2d3ec19c7c5b49ddb93a31",
+      "credit": "Google AI Edge / LiteRT Community, reference rendering of Kokoro-82M (LiteRT backend, not Lindoma ONNX)"
+    },
+    {
+      "voice_id": "hf_alpha",
+      "engine": "kokoro",
+      "mode": "remote",
+      "source": "https://huggingface.co/litert-community/Kokoro-82M/resolve/b4417fe28ce0343d6a64ce7cc42a754b14a3afd6/samples/hi_hf_alpha.wav",
+      "bytes": 493688,
+      "sha256": "a28b73799229a7a097ad8561bdb9ae5e372921eb3a7f69617d414e63d59a5d85",
+      "credit": "Google AI Edge / LiteRT Community, reference rendering of Kokoro-82M (LiteRT backend, not Lindoma ONNX)"
+    },
+    {
+      "voice_id": "if_sara",
+      "engine": "kokoro",
+      "mode": "remote",
+      "source": "https://huggingface.co/litert-community/Kokoro-82M/resolve/b4417fe28ce0343d6a64ce7cc42a754b14a3afd6/samples/it_if_sara.wav",
+      "bytes": 424844,
+      "sha256": "022a33e6352b900817220e02566cfe65ea096df01ad7ef0722acaad6d757036e",
+      "credit": "Google AI Edge / LiteRT Community, reference rendering of Kokoro-82M (LiteRT backend, not Lindoma ONNX)"
+    },
+    {
+      "voice_id": "jf_alpha",
+      "engine": "kokoro",
+      "mode": "remote",
+      "source": "https://huggingface.co/litert-community/Kokoro-82M/resolve/b4417fe28ce0343d6a64ce7cc42a754b14a3afd6/samples/ja_jf_alpha.wav",
+      "bytes": 514606,
+      "sha256": "b4c1f9923e4b7612f427be26f5f4c9c9093cffc50b9410464b4b3577794504ce",
+      "credit": "Google AI Edge / LiteRT Community, reference rendering of Kokoro-82M (LiteRT backend, not Lindoma ONNX)"
+    },
+    {
+      "voice_id": "pf_dora",
+      "engine": "kokoro",
+      "mode": "remote",
+      "source": "https://huggingface.co/litert-community/Kokoro-82M/resolve/b4417fe28ce0343d6a64ce7cc42a754b14a3afd6/samples/pt-BR_pf_dora.wav",
+      "bytes": 379288,
+      "sha256": "f1eda5784f0d27e73b673bc320b61cd610022dd3f8735b95b46a1cb6e9dcbf47",
+      "credit": "Google AI Edge / LiteRT Community, reference rendering of Kokoro-82M (LiteRT backend, not Lindoma ONNX)"
+    },
+    {
+      "voice_id": "zf_xiaobei",
+      "engine": "kokoro",
+      "mode": "remote",
+      "source": "https://huggingface.co/litert-community/Kokoro-82M/resolve/b4417fe28ce0343d6a64ce7cc42a754b14a3afd6/samples/zh_zf_xiaobei.wav",
+      "bytes": 506356,
+      "sha256": "d88aae84d6409502adaf02a0f8c71f68ca6063306ef6783d2732a4ecfba76c12",
+      "credit": "Google AI Edge / LiteRT Community, reference rendering of Kokoro-82M (LiteRT backend, not Lindoma ONNX)"
+    },
+    {
+      "voice_id": "de_DE-thorsten-high",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/217ddc79818708b078d0d14a8fae9608b9d77141/de/de_DE/thorsten/high/samples/speaker_0.mp3",
+      "bytes": 83573,
+      "sha256": "633cb4eb4abcdc09e2b549e849e501dac8ed5b9090dc09cfc8afc5d810ed5746",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "de_DE-thorsten_emotional-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/787e2bde51f316fdd6727dbe37b765f37c766413/de/de_DE/thorsten_emotional/medium/samples/speaker_0.mp3",
+      "bytes": 84797,
+      "sha256": "a28f73c173e99c3518c88cdce4ad5bf294ef087b857fa94e54786bc20a05a6ed",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "en_GB-alba-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/cf910fb59f1d79ab3b625a63993a108751c6c25d/en/en_GB/alba/medium/samples/speaker_0.mp3",
+      "bytes": 91550,
+      "sha256": "971cc5c4f8d44544224ea62595d0aec5f5e0cb1fe200cce432b27840b7a9f7f3",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "en_US-lessac-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/217ddc79818708b078d0d14a8fae9608b9d77141/en/en_US/lessac/medium/samples/speaker_0.mp3",
+      "bytes": 83453,
+      "sha256": "50952249253e66f8d448ace6a8b1ca32eee1209aa41a81898d83e71979c86c52",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "es_MX-claude-high",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/217ddc79818708b078d0d14a8fae9608b9d77141/es/es_MX/claude/high/samples/speaker_0.mp3",
+      "bytes": 189537,
+      "sha256": "9022f6b03498baacffe28024506f40ac43fa5a6c533b6dd902c2f3767acbfc94",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "fr_FR-siwis-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/cf910fb59f1d79ab3b625a63993a108751c6c25d/fr/fr_FR/siwis/medium/samples/speaker_0.mp3",
+      "bytes": 70376,
+      "sha256": "893c074332dff74e4d48fda5655df32e9356dbfc071e1178676b7c3655d499c7",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "fr_FR-tom-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/217ddc79818708b078d0d14a8fae9608b9d77141/fr/fr_FR/tom/medium/samples/speaker_0.mp3",
+      "bytes": 137257,
+      "sha256": "d4a8b04ce5d377b78f92490a9acb5215dbda967a352354100b5807e4dc4169f1",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "it_IT-paola-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/6b9cfaacb4fb2e02a9621227e3c1a48bec9710c3/it/it_IT/paola/medium/samples/speaker_0.mp3",
+      "bytes": 129150,
+      "sha256": "b4182f2c1244633445a8547a06f3289e358740b5017fa86aad4c341625b3f1f5",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "it_IT-serena-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/ea046e8458f6acd997706d6e6066a022b42f6fb1/it/it_IT/serena/medium/samples/speaker_0.mp3",
+      "bytes": 125979,
+      "sha256": "cf7efbf87f01bac0096943d1c78301e53b835772c3d4e64231c05670976dea01",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "nl_BE-nathalie-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/6b9cfaacb4fb2e02a9621227e3c1a48bec9710c3/nl/nl_BE/nathalie/medium/samples/speaker_0.mp3",
+      "bytes": 90188,
+      "sha256": "f11b50849698a63d46cb9464a58cd48806efe98f2af5933b54106a2e2df905d9",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "pt_BR-cadu-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/cf910fb59f1d79ab3b625a63993a108751c6c25d/pt/pt_BR/cadu/medium/samples/speaker_0.mp3",
+      "bytes": 96720,
+      "sha256": "c17c644a8008942c9b6196b2f97159ad02bb6d351c9230d61964d0ddbb6bfc14",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "pt_BR-faber-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/2f358b6a560e3a913ebf509b2f3344f20b367f94/pt/pt_BR/faber/medium/samples/speaker_0.mp3",
+      "bytes": 92077,
+      "sha256": "2f6dccd43b610fc778cfd3a99c730858df38f666e47e4e398754af6d8f619f18",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "ru_RU-denis-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/cf910fb59f1d79ab3b625a63993a108751c6c25d/ru/ru_RU/denis/medium/samples/speaker_0.mp3",
+      "bytes": 75250,
+      "sha256": "e41b492e408aa93958b19f6cbbdd28c5ae592f40861ba8d97d0d6e30432d5095",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "ru_RU-dmitri-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/2f358b6a560e3a913ebf509b2f3344f20b367f94/ru/ru_RU/dmitri/medium/samples/speaker_0.mp3",
+      "bytes": 69781,
+      "sha256": "9b1c2f9a61b7fe8ab4abce0afb4e80b0f3d8b05b3a0bd05956f775f3713bb7a9",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "ru_RU-irina-medium",
+      "engine": "piper",
+      "mode": "remote",
+      "source": "https://huggingface.co/rhasspy/piper-voices/resolve/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/ru/ru_RU/irina/medium/samples/speaker_0.mp3",
+      "bytes": 98358,
+      "sha256": "496c1b28d55c896dbc5d5a459bf51fec36e01f2e5f36b0f4142bdc48c5f975a1",
+      "credit": "Rhasspy / Piper voices; original publisher sample, speaker 0"
+    },
+    {
+      "voice_id": "kokoro_ru_dima",
+      "engine": "kokoro",
+      "mode": "remote",
+      "source": "https://huggingface.co/zaakirio/kokoro-ru/resolve/677a885b45978d2fba71d808ade1f6550aebbd0a/samples/dima_01.wav",
+      "bytes": 200444,
+      "sha256": "fe90399e7c6e5ec8194209b840ab1d96ff81024e0688dafc36a58a02f74ee4ff",
+      "credit": "zaakirio Kokoro-RU, publisher sample; original frontend differs from Lindoma eSpeak. OpenRAIL weights, see upstream model card."
+    },
+    {
+      "voice_id": "kokoro_ru_masha",
+      "engine": "kokoro",
+      "mode": "remote",
+      "source": "https://huggingface.co/zaakirio/kokoro-ru/resolve/677a885b45978d2fba71d808ade1f6550aebbd0a/samples/masha_01.wav",
+      "bytes": 196844,
+      "sha256": "d9f88e5c909ebe346449d90c37bd2aa9f8ff44050788327b9c024b0f7aa966cf",
+      "credit": "zaakirio Kokoro-RU, publisher sample; original frontend differs from Lindoma eSpeak. OpenRAIL weights, see upstream model card."
+    },
+    {
+      "voice_id": "kokoro_ru_sveta",
+      "engine": "kokoro",
+      "mode": "remote",
+      "source": "https://huggingface.co/zaakirio/kokoro-ru/resolve/677a885b45978d2fba71d808ade1f6550aebbd0a/samples/sveta_01.wav",
+      "bytes": 196844,
+      "sha256": "90a7af97aeb2b2d1170ad5e1e6608a173ee2f2a81cceb3dc10e66ce6fe8ccdad",
+      "credit": "zaakirio Kokoro-RU, publisher sample; original frontend differs from Lindoma eSpeak. OpenRAIL weights, see upstream model card."
+    }
+  ]
+}

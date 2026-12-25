@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import errno
+import http.client
+import os
+import socket
+import ssl
 import re
 import shutil
 import stat
 import threading
 import time
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
@@ -46,6 +51,40 @@ KOKORO_ORIGINS = frozenset(
 
 class DownloadError(RuntimeError):
     """The upstream transfer or artifact did not pass validation."""
+
+
+    def __init__(self, message, *, code="download", host="", retryable=False, retry_after=0):
+        super().__init__(message)
+        self.code = code
+        self.host = host
+        self.attempts = 1
+        self.retryable = retryable
+        self.retry_after = retry_after
+
+
+def _network_error(exc, host):
+    """Classify transport exceptions without showing URLs, addresses, proxy credentials or OS text."""
+    reason = exc.reason if isinstance(exc, URLError) else exc
+    transient = False
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        code, message = "tls_certificate", "Model host TLS certificate could not be verified"
+    elif isinstance(reason, ssl.SSLError):
+        code, message = "tls", "Secure connection to the model host failed"
+    elif isinstance(reason, socket.gaierror):
+        code, message = "dns", "Could not resolve the model host or configured proxy"
+        transient = reason.errno in {getattr(socket,"EAI_AGAIN",-3),11002}
+    elif isinstance(reason, TimeoutError) or getattr(reason,"errno",None) in {errno.ETIMEDOUT,10060}:
+        code, message, transient = "timeout", "Connection to the model host timed out", True
+    elif isinstance(reason,ConnectionRefusedError) or getattr(reason,"errno",None) in {errno.ECONNREFUSED,10061}:
+        code, message, transient = "connection_refused", "Connection to the model host or configured proxy refused", True
+    elif isinstance(reason,(http.client.IncompleteRead, http.client.RemoteDisconnected, ConnectionError)) or getattr(reason,"errno",None) in {errno.ECONNRESET,errno.ECONNABORTED,10053,10054}:
+        code, message, transient = "connection_reset", "Connection to the model host was interrupted", True
+    elif isinstance(reason,OSError) and str(reason).startswith("Tunnel connection failed: 407 "):
+        # HTTPS CONNECT failures can arrive as URLError(OSError(...)), not HTTPError.
+        code, message = "proxy_auth", "Configured proxy requires authentication"
+    else:
+        code, message = "network", "Could not connect to the model host"
+    return DownloadError(message,code=code,host=host,retryable=transient)
 
 
 def checked_cache_path(cache_dir: Path, filename: str) -> Path:
@@ -91,7 +130,7 @@ def ensure_https_origin(url: str, origins: frozenset[str]) -> None:
         valid = False
     if not valid:
         # Do not log full redirect URLs; signed CDNs may embed credentials.
-        raise DownloadError("Unexpected model download origin")
+        raise DownloadError("Unexpected model download origin", code="origin")
 
 
 class TrustedModelRedirect(HTTPRedirectHandler):
@@ -102,21 +141,57 @@ class TrustedModelRedirect(HTTPRedirectHandler):
 
     def __init__(self, origins: frozenset[str]):
         self.origins = origins
+        self.last_host = ""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         ensure_https_origin(newurl, self.origins)
+        self.last_host = urlsplit(newurl).hostname
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def open_trusted(url: str, origins: frozenset[str]):
     """Open HTTPS with timeout, trusted redirects, and default cert verification."""
+    ensure_https_origin(url,origins)
+    redirects = TrustedModelRedirect(origins)
+    initial = urlsplit(url).hostname
     try:
-        return build_opener(TrustedModelRedirect(origins)).open(url, timeout=READ_TIMEOUT)
+        # Keep urllib's existing OS/environment proxy and default verified HTTPS
+        # context. No alternate proxy, forced direct retry or bundled CA override.
+        return build_opener(redirects).open(url, timeout=READ_TIMEOUT)
     except HTTPError as exc:
-        # HTTPError includes the URL, potentially a signed CDN link.
-        raise DownloadError(f"Model host returned HTTP {exc.code}") from None
-    except OSError:
-        raise DownloadError("Could not connect to the model host") from None
+        try:
+            status = exc.code
+            if type(status) is not int or not 100 <= status <= 599:
+                raise DownloadError("Invalid response from model host",code="network",host=redirects.last_host or initial) from None
+            raw = exc.headers.get("Retry-After") if exc.headers else None
+            retryable = status in (408,429,500,502,503,504)
+            delay = 0
+            if raw is not None:
+                # Do not retry early when the server asks for a long/date delay.
+                if re.fullmatch(r"[0-5]",str(raw).strip()):
+                    delay = int(raw)
+                else:
+                    retryable = False
+            raise DownloadError(f"Model host returned HTTP {status}",
+                                code="proxy_auth" if status==407 else f"http_{status}",
+                                host=redirects.last_host or initial,retryable=retryable,retry_after=delay) from None
+        finally:
+            exc.close()
+    except (OSError,http.client.HTTPException) as exc:
+        raise _network_error(exc,redirects.last_host or initial) from None
+
+
+def _pause_for_retry(seconds, deadline, check):
+    until = time.monotonic() + seconds
+    while True:
+        if check:
+            check()
+        now = time.monotonic()
+        if now >= deadline:
+            raise DownloadError("Model download deadline exceeded",code="deadline")
+        if now >= until:
+            return
+        time.sleep(min(.05,until-now,deadline-now))
 
 
 def stream_artifact(
@@ -130,61 +205,133 @@ def stream_artifact(
     on_progress=None,
     url_opener=None,
     check_cancelled=None,
+    pinned_runtime_transfer=False,
 ) -> int:
     """Check length/deadline/digest before a private staged file may be published."""
+    from lindoma.core.privacy import require_network
+    require_network()
     ensure_https_origin(url, origins)
-    deadline = time.monotonic() + FILE_DEADLINE
-    digest = hashlib.sha256() if expected_sha256 is not None else None
-    if check_cancelled is not None:
-        check_cancelled()
-    opened = url_opener(url) if url_opener is not None else open_trusted(url, origins)
-    written = 0
-    with opened as response:
-        headers = getattr(response, "headers", {})
-        declared = headers.get("Content-Length")
-        if declared is not None:
+    # Explicit exception for the built-in, digest-pinned Silero installer only.
+    # A slow but progressing large transfer can exceed three minutes; socket
+    # inactivity still times out after READ_TIMEOUT, and the total is bounded.
+    runtime_origins = {"models.silero.ai", "download-r2.pytorch.org", "download.pytorch.org",
+                       "files.pythonhosted.org", "github.com", "release-assets.githubusercontent.com",
+                       "objects.githubusercontent.com"}
+    if pinned_runtime_transfer and (not re.fullmatch(r"[a-f0-9]{64}", expected_sha256 or "")
+                                    or not origins or not origins.issubset(runtime_origins)):
+        raise ValueError("Extended deadline requires a pinned runtime component")
+    large_cuda = False
+    if pinned_runtime_transfer and max_bytes > MAX_MODEL_BYTES:
+        from lindoma.tts.silero_cuda_assets import CUDA_URL, CUDA_SIZE, CUDA_SHA256, CUDA_ORIGINS
+        large_cuda = (url == CUDA_URL and expected_size == max_bytes == CUDA_SIZE
+                      and expected_sha256 == CUDA_SHA256 and bool(origins) and origins <= CUDA_ORIGINS)
+        if not large_cuda:
+            raise ValueError("Large runtime transfers require the exact pinned CUDA artifact")
+    deadline = time.monotonic() + (max(FILE_DEADLINE, min(14400 if large_cuda else 3600, (expected_size or max_bytes) / (48 * 1024) + 60))
+                                  if pinned_runtime_transfer else FILE_DEADLINE)
+    # Only a caller that supplies a content pin opts into a bounded retry. Both
+    # attempts share one deadline, expected digest, fixed trusted origin and an
+    # exclusively created staging handle. Never append mismatched HTTP ranges.
+    from contextlib import ExitStack
+    pinned = bool(re.fullmatch(r"[a-f0-9]{64}",expected_sha256 or ""))
+    host = urlsplit(url).hostname
+    with ExitStack() as stack:
+        handle = None
+        complete = False
+        def cleanup(identity):
+            if complete:
+                return
             try:
-                declared = int(declared)
-            except (TypeError, ValueError):
-                raise DownloadError("Invalid model download length") from None
-            if not 0 < declared <= max_bytes or (
-                expected_size is not None and declared != expected_size
-            ):
-                raise DownloadError("Unexpected model download length")
-        total = expected_size or declared
-        # HTTPResponse.read1 returns after an underlying read instead of
-        # waiting indefinitely for a whole chunk from a slow trickle.
-        read = getattr(response, "read1", None) or response.read
-        with destination.open("xb") as handle:
-            while True:
-                if time.monotonic() >= deadline:
-                    raise DownloadError("Model download deadline exceeded")
-                if check_cancelled is not None:
-                    check_cancelled()
-                chunk = read(CHUNK_SIZE)
-                if check_cancelled is not None:
-                    check_cancelled()
-                if time.monotonic() >= deadline:
-                    raise DownloadError("Model download deadline exceeded")
-                if not chunk:
-                    break
-                written += len(chunk)
-                if written > max_bytes or (total and written > total):
-                    raise DownloadError("Model download exceeds its expected length")
-                if digest is not None:
-                    digest.update(chunk)
-                handle.write(chunk)
-                if on_progress is not None:
-                    mb = 1024 * 1024
-                    on_progress(
-                        100 * written / total if total else 0,
-                        written / mb,
-                        total / mb if total else 0,
-                    )
-    if not written or (total and written != total):
-        raise DownloadError("Incomplete model download")
+                if os.path.samestat(destination.lstat(),identity):
+                    destination.unlink()
+            except FileNotFoundError:
+                pass
+        for attempt in (1, 2):
+            if check_cancelled:
+                check_cancelled()
+            try:
+                if attempt > 1:
+                    require_network()
+                opened = url_opener(url) if url_opener is not None else open_trusted(url, origins)
+                with opened as response:
+                    response_url = response.geturl() if hasattr(response,"geturl") else None
+                    if isinstance(response_url,str):
+                        ensure_https_origin(response_url,origins)
+                        host = urlsplit(response_url).hostname
+                    if handle is None:
+                        handle = destination.open("xb")
+                        stack.callback(cleanup,os.fstat(handle.fileno()))
+                        stack.callback(handle.close)  # close before unlink, including on Windows
+                    else:
+                        handle.seek(0)
+                        handle.truncate()
+                    count = _receive(response, handle, host, deadline, expected_size, expected_sha256,
+                                     max_bytes, check_cancelled, on_progress)
+                    handle.flush()
+                if check_cancelled:                    check_cancelled()
+                complete = True
+                return count
+            except DownloadError as error:
+                error.attempts = attempt
+                if not error.host:
+                    error.host = host
+                if attempt == 2 or not pinned or not error.retryable:
+                    raise
+                try:
+                    _pause_for_retry(max(.5,error.retry_after),deadline,check_cancelled)
+                except DownloadError as pause_error:
+                    pause_error.host = error.host
+                    pause_error.attempts = attempt
+                    raise
+
+
+def _receive(response, handle, host, deadline, expected_size, expected_sha256,
+             max_bytes, check_cancelled, on_progress):
+    digest = hashlib.sha256() if expected_sha256 is not None else None
+    written = 0
+    headers = getattr(response, "headers", {})
+    declared = headers.get("Content-Length")
+    if declared is not None:
+        try:
+            declared = int(declared)
+        except (TypeError, ValueError):
+            raise DownloadError("Invalid model download length",code="size") from None
+        if (not 0 < declared <= max_bytes
+                or expected_size is not None and declared != expected_size):
+            raise DownloadError("Unexpected model download length",code="size")
+    total = expected_size or declared
+    # HTTPResponse.read1 returns after an underlying read instead of
+    # waiting indefinitely for a whole chunk from a slow trickle.
+    read = getattr(response, "read1", None) or response.read
+    while True:
+        if time.monotonic() >= deadline:
+            raise DownloadError("Model download deadline exceeded",code="deadline")
+        if check_cancelled is not None:
+            check_cancelled()
+        try:
+            chunk = read(CHUNK_SIZE)
+        except (OSError,http.client.HTTPException) as exc:
+            raise _network_error(exc,host) from None
+        if check_cancelled is not None:
+            check_cancelled()
+        if time.monotonic() >= deadline:
+            raise DownloadError("Model download deadline exceeded",code="deadline")
+        if not chunk:
+            break
+        written += len(chunk)
+        if written > max_bytes or total and written > total:
+            raise DownloadError("Model download exceeds its expected length",code="size")
+        if digest is not None:
+            digest.update(chunk)
+        handle.write(chunk)
+        if on_progress is not None:
+            mb = 1024 * 1024
+            on_progress(100 * written / total if total else 0, written / mb,
+                        total / mb if total else 0)
+    if not written or total and written != total:
+        raise DownloadError("Incomplete model download",code="truncated",retryable=True)
     if digest is not None and digest.hexdigest() != expected_sha256:
-        raise DownloadError("Model checksum does not match the pinned upstream asset")
+        raise DownloadError("Model checksum does not match the pinned upstream asset",code="integrity")
     return written
 
 

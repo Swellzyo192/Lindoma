@@ -12,8 +12,9 @@ Two modes:
 * **profile** (default, no ``--portable``) - the historical layout, unchanged:
   config under ``~/.config/lindoma``, caches under ``~/.cache/lindoma``. A
   normal launch keeps writing to the user profile exactly as before.
-* **portable** (``--portable <root>``) - ALL user data lives under ``<root>``:
+* **portable** (``--portable <root>``) - profile-specific data lives under ``<root>``:
   ``<root>/config``, ``<root>/cache``, ``<root>/logs`` and ``<root>/.env``.
+  The official Silero v5.6 pack is shared by this OS user across updates.
 
 The object is created **once** (in :func:`lindoma.cli.main`) and injected into
 the components that need it, so a single flag relocates the whole application.
@@ -25,9 +26,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-__all__ = ["UserDataPaths", "apply_user_paths", "current"]
+__all__ = ["UserDataPaths", "apply_user_paths", "current", "silero_cache_for"]
 
 _CURRENT: UserDataPaths | None = None
+
+
+def _home() -> Path:
+    """The single ``Path.home()`` access point (no-bypass contract)."""
+    return Path.home()
 
 
 def current() -> UserDataPaths:
@@ -41,6 +47,23 @@ def current() -> UserDataPaths:
     if _CURRENT is None:
         _CURRENT = UserDataPaths()
     return _CURRENT
+
+
+def silero_cache_for(voice_id=None, *, paths=None) -> Path:
+    """Resolve data only; never enumerate model directories or execute code.
+
+    v5.6 retains the original non-portable profile location in either mode.
+    Keep the distinct CIS package relative to the selected profile, never to
+    arbitrary model ids. Engine and installer validate exact IDs and hashes.
+    """
+    if voice_id is None or voice_id in (
+        "silero_ru_aidar", "silero_ru_baya", "silero_ru_kseniya",
+        "silero_ru_xenia", "silero_ru_eugene",
+    ):
+        return _home() / ".cache" / "lindoma" / "silero"
+    if isinstance(voice_id, str) and voice_id.startswith("silero_cis_ru_"):
+        return (paths if paths is not None else current()).cache_dir / "silero"
+    raise ValueError("Unknown Silero model family")
 
 
 class UserDataPaths:
@@ -64,7 +87,7 @@ class UserDataPaths:
             self._cache_dir = self._root / "cache"
             self._log_dir = self._root / "logs"
         else:
-            home = Path.home()
+            home = _home()
             self._root = home
             self._config_dir = home / ".config" / "lindoma"
             self._cache_dir = home / ".cache" / "lindoma"

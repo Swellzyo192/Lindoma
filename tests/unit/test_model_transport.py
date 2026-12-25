@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import zipfile
 from urllib.request import Request
 
 import pytest
@@ -91,14 +90,11 @@ def test_cache_link_is_not_treated_as_installed_data(tmp_path):
 
 
 def test_kokoro_pair_uses_only_fixed_release_assets(tmp_path, monkeypatch):
-    model = b"fixture model bytes"
-    styles = io.BytesIO()
-    with zipfile.ZipFile(styles, mode="w") as archive:
-        for voice in kokoro.KOKORO_VOICE_IDS:
-            archive.writestr(f"{voice}.npy", "fixture")
-    models = {kokoro.MODEL_URL: model, kokoro.VOICES_URL: styles.getvalue()}
-    monkeypatch.setattr(kokoro, "MODEL_BYTES", len(model))
-    monkeypatch.setattr(kokoro, "VOICES_BYTES", len(styles.getvalue()))
+    from tests.kokoro_fixture import pair, pins
+    model, styles = pair()
+    models = {kokoro.MODEL_URL: model, kokoro.VOICES_URL: styles}
+    for name, value in pins(model, styles).items():
+        monkeypatch.setattr(kokoro, name, value)
     requests = []
     interrupted = True
 
@@ -118,6 +114,13 @@ def test_kokoro_pair_uses_only_fixed_release_assets(tmp_path, monkeypatch):
     interrupted = False
     model_path, styles_path = engine.ensure_model()
     assert model_path.read_bytes() == model
-    assert styles_path.read_bytes() == styles.getvalue()
+    assert styles_path.read_bytes() == styles
     assert engine._is_model_downloaded()
     assert requests == [kokoro.MODEL_URL, kokoro.VOICES_URL] * 2
+
+    model_path.write_bytes(b"0" * len(model))
+    assert not engine.is_ready()
+    engine.ensure_model()
+    assert model_path.read_bytes() == model and engine.is_ready()
+    styles_path.write_bytes(b"0" * len(styles))
+    assert not engine.is_ready()

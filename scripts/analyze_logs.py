@@ -231,13 +231,45 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         1 for e in events if e.get("event") in {"synthesis_failed", "playback_failed"}
     )
     messages = counts.get("chat_message_received", 0)
-    # Reconcile only the drops that were actually received into the queue:
-    # `filter`/`cooldown` drops happen BEFORE the queue, so they never appear in
-    # `chat_message_received` and must not be subtracted from it.
-    # Queue drops (queue_full backstop + stale-skip policy) are dequeued and
-    # never synthesized; filter/cooldown drops happen BEFORE the queue and are
-    # not part of `received`.
-    queued_drops = sum(1 for e in drops if e.get("reason") in ("queue_full", "stale"))
+    # Match terminal dispositions to actual capture records, not aggregate
+    # synthesis counts. A skipped *playing* clip has already been synthesized,
+    # and failed synths emit both failure and drop records. Legacy unkeyed
+    # filter drops occurred before capture and must never subtract from it.
+    received_keys, played_keys, dropped_keys, failed_keys = set(), set(), set(), set()
+    session = 0
+    for event in events:
+        kind = event.get("event")
+        if kind == "session_started":
+            session += 1
+        mid = event.get("message_id")
+        seq = event.get("sequence")
+        if isinstance(mid, str) and mid:
+            key = ("id", mid)
+        elif type(seq) is int and seq > 0:
+            # Sanitized JSONL strips persistent IDs; ordinals repeat per run.
+            key = (session, seq)
+        else:
+            continue
+        if kind == "chat_message_received":
+            received_keys.add(key)
+        elif kind == "playback_completed":
+            played_keys.add(key)
+        elif kind == "message_dropped":
+            dropped_keys.add(key)
+        elif kind in ("synthesis_failed", "playback_failed"):
+            failed_keys.add(key)
+    delivery = None
+    if received_keys and len(received_keys) == messages:
+        # Prefer observed successful playback, then explicit discard. A failure
+        # on older logs may have no corresponding discard reason.
+        played_keys &= received_keys
+        dropped_keys = (dropped_keys & received_keys) - played_keys
+        failed_keys = (failed_keys & received_keys) - played_keys - dropped_keys
+        delivery = {
+            "played": len(played_keys), "dropped": len(dropped_keys),
+            "failed": len(failed_keys),
+            "pending_or_unobserved": len(received_keys - played_keys - dropped_keys - failed_keys),
+        }
     # Message age (received -> synthesis_completed) joined by message_id:
     # proves the stale-skip policy bounds end-to-end latency.
     from datetime import datetime
@@ -287,6 +319,7 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         "bad_lines": bad_lines,
         "counts": dict(sorted(counts.items())),
         "messages": messages,
+        "delivery_by_capture": delivery,
         "messages_per_minute": _round(rate),
         "elapsed_minutes": _round(elapsed),
         "synthesis_latency_ms": _latency_block(synth),
@@ -368,13 +401,23 @@ def render_text(report: dict[str, Any]) -> str:
         lines.append(f"  {kind}: {count}")
     lines.append(f"reconnects: {report['reconnects']} {report['reconnect_reasons'] or ''}".rstrip())
     lines.append(f"fallbacks: {report['fallbacks']}")
-    lines.append(f"dropped: {report['dropped']} {report['dropped_by_reason'] or ''}".rstrip())
     lines.append(
-        f"accounting: received {report['messages']} = queued-dropped "
-        f"{report['dropped_by_reason'].get('queue_full', 0) + report['dropped_by_reason'].get('stale', 0)}"
-        f" + synthesized {report['synthesized']} + failed_final {report['failed_final']}"
-        f" + in-flight/unprocessed {report['messages'] - report['dropped_by_reason'].get('queue_full', 0) - report['dropped_by_reason'].get('stale', 0) - report['synthesized'] - report['failed_final']}"
+        f"dropped: {report['dropped']} {report['dropped_by_reason'] or ''}".rstrip()
     )
+    delivery = report.get("delivery_by_capture")
+    if delivery is not None:
+        lines.append(
+            f"accounting: received {report['messages']} = played {delivery['played']} "
+            f"+ dropped {delivery['dropped']} + failed {delivery['failed']} "
+            f"+ in-flight/unprocessed {delivery['pending_or_unobserved']}"
+        )
+    else:
+        queued = sum(report['dropped_by_reason'].get(k, 0) for k in ('queue_full', 'stale'))
+        lines.append(
+            f"legacy approximate accounting: received {report['messages']} = queued-dropped {queued}"
+            f" + synthesized {report['synthesized']} + failed_final {report['failed_final']}"
+            f" + in-flight/unprocessed {report['messages'] - queued - report['synthesized'] - report['failed_final']}"
+        )
     mem = report["memory"]
     lines.append(
         "memory (MB): "

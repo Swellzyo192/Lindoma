@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from ctypes import wintypes
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -15,7 +16,12 @@ CLIENT_KEY = "LINDOMA_TWITCH_CLIENT_ID"
 ACCESS_KEY = "LINDOMA_TWITCH_TOKEN"
 REFRESH_KEY = "LINDOMA_TWITCH_REFRESH_TOKEN"
 EXPIRES_KEY = "LINDOMA_TWITCH_EXPIRES_AT"
-STORED_KEYS = (CLIENT_KEY, ACCESS_KEY, REFRESH_KEY, EXPIRES_KEY)
+LOGIN_KEY = "LINDOMA_TWITCH_LOGIN"
+STORED_KEYS = (CLIENT_KEY, ACCESS_KEY, REFRESH_KEY, EXPIRES_KEY, LOGIN_KEY)
+
+
+def safe_login(value) -> str:
+    return value.lower() if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_]{1,25}", value) else ""
 _ERROR_NOT_FOUND = 1168
 _CRED_TYPE_GENERIC = 1
 _CRED_PERSIST_LOCAL_MACHINE = 2
@@ -80,6 +86,8 @@ def _check_values(values: dict) -> dict[str, str]:
         for value in selected.values()
     ) or not all(k in selected for k in (CLIENT_KEY, ACCESS_KEY)):
         raise CredentialStoreError("Invalid Twitch credential record")
+    if LOGIN_KEY in selected and not safe_login(selected[LOGIN_KEY]):
+        raise CredentialStoreError("Invalid Twitch account metadata")
     if EXPIRES_KEY in selected:
         try:
             expires = float(selected[EXPIRES_KEY])
@@ -175,3 +183,17 @@ def write_windows(profile: Path, values: dict[str, str]) -> None:
             raise CredentialStoreError("Windows Credential Manager unavailable")
     finally:
         ctypes.memset(buffer, 0, len(buffer))
+
+
+def delete_windows(profile: Path) -> None:
+    """Forget only the native generic record for this exact Lindoma profile."""
+    try:
+        api = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
+        delete = api.CredDeleteW
+        delete.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+        delete.restype = wintypes.BOOL
+        if not delete(_profile_target(profile), _CRED_TYPE_GENERIC, 0):
+            if ctypes.get_last_error() != _ERROR_NOT_FOUND:
+                raise CredentialStoreError("Windows Credential Manager unavailable")
+    except (AttributeError, OSError):
+        raise CredentialStoreError("Windows Credential Manager unavailable") from None

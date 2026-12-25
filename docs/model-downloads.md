@@ -19,10 +19,9 @@ voice in response to a synthesis request. HTTP 409 with
 in the catalog for this profile, then retry.
 
 Kokoro catalog downloads use the official `model-files-v1.0` GitHub release.
-The expected sizes are from upstream GitHub release metadata, which does not
-publish asset digests for that release. This is size and format checking over
-HTTPS, not independent content authentication. If the maintainer publishes
-digests, pin them before relying on the release as an immutable asset source.
+Both assets must match the pinned byte lengths and SHA-256 values as well as
+their bounded data formats. The pins are independently corroborated for the
+v1.0 URLs, not upstream signatures. See [Kokoro integrity](kokoro-integrity.md).
 
 Both paths validate HTTPS origin before each redirect, limit redirects and
 connect/read idle time, check the per-file transfer deadline and size, and
@@ -44,3 +43,5 @@ Confirm the shared download (353,746,785 bytes, about 337.4 MiB) once for
 all voices. All cards track the same job; cancellation discards staged
 files. Neither selecting a voice, previewing it nor starting synthesis
 downloads the shared model. On a cold profile, install it before synthesis.
+
+Unknown legacy Piper pairs in the model cache are no longer treated as installed. Import a compatible ONNX/config pair through the desktop catalog so it receives a validated local identity; API playback is restricted to managed pinned Piper IDs.

@@ -158,8 +158,10 @@ class HardwareScanner:
     """Scan system hardware and recommend TTS engines."""
 
     @staticmethod
-    def scan() -> SystemInfo:
+    def scan(*, network_probe: bool = False) -> SystemInfo:
         """Perform full hardware scan."""
+        from lindoma.core.privacy import offline_enabled
+        probe = network_probe is True and not offline_enabled()
         return SystemInfo(
             cpu_name=HardwareScanner._cpu_name(),
             cpu_cores=HardwareScanner._cpu_cores(),
@@ -172,36 +174,19 @@ class HardwareScanner:
             gpu_available=HardwareScanner._gpu_available(),
             os_name=platform.system(),
             os_version=platform.version(),
-            internet_available=HardwareScanner._check_internet(),
-            internet_latency_ms=HardwareScanner._ping_latency(),
+            internet_available=HardwareScanner._check_internet() if probe else False,
+            internet_latency_ms=HardwareScanner._ping_latency() if probe else None,
         )
 
     @staticmethod
     def _cpu_name() -> str:
-        try:
-            if platform.system() == "Windows":
-                result = subprocess.run(
-                    [
-                        "powershell",
-                        "-NoProfile",
-                        "-Command",
-                        "Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
-                return result.stdout.strip() if result.returncode == 0 else "Unknown CPU"
-        except Exception:
-            pass
-        return platform.processor() or "Unknown"
-
+        from lindoma.hardware.performance import _cpu_name
+        return _cpu_name() or "Unknown CPU"
     @staticmethod
     def _cpu_cores() -> int:
-        try:
-            return os.cpu_count() or 1
-        except Exception:
-            return 1
+        from lindoma.hardware.performance import _cpu
+        cpu = _cpu()
+        return cpu.physical or cpu.logical
 
     @staticmethod
     def _cpu_threads() -> int:
@@ -242,54 +227,25 @@ class HardwareScanner:
         except Exception:
             return 0.0
 
+    _local_inventory = threading.local()
+
+    @staticmethod
+    def _inventory():
+        # Legacy scan calls three accessor methods; share exactly one local
+        # GPU query per thread/scan rather than launching a subprocess three times.
+        from lindoma.hardware.performance import detect_hardware
+        memo = HardwareScanner._local_inventory
+        if not hasattr(memo, "value") or time.monotonic() - memo.time > 2:
+            memo.value = detect_hardware()
+            memo.time = time.monotonic()
+        return memo.value
+
     @staticmethod
     def _gpu_name() -> str:
-        try:
-            if platform.system() == "Windows":
-                result = subprocess.run(
-                    [
-                        "powershell",
-                        "-NoProfile",
-                        "-Command",
-                        "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
-                name = result.stdout.strip()
-                if name:
-                    # Extract GPU model (e.g., "NVIDIA GeForce RTX 4090")
-                    parts = name.split()
-                    if len(parts) >= 3:
-                        return " ".join(parts[:3])
-                    return name
-        except Exception:
-            pass
-        return "No GPU"
-
+        return HardwareScanner._inventory().gpu_label or "GPU unknown"
     @staticmethod
     def _gpu_vram() -> float:
-        try:
-            if platform.system() == "Windows":
-                result = subprocess.run(
-                    [
-                        "powershell",
-                        "-NoProfile",
-                        "-Command",
-                        "Get-CimInstance Win32_VideoController | "
-                        "Select-Object -ExpandProperty AdapterRAM",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
-                vram_bytes = int(result.stdout.strip()) if result.returncode == 0 else 0
-                return round(vram_bytes / (1024**3), 1) if vram_bytes > 0 else 0.0
-        except Exception:
-            pass
-        return 0.0
-
+        return HardwareScanner._inventory().vram_gib or 0.0
     @staticmethod
     def _gpu_available() -> bool:
         return HardwareScanner._gpu_vram() > 0
@@ -299,7 +255,10 @@ class HardwareScanner:
         try:
             import urllib.request
 
-            urllib.request.urlopen("https://www.google.com", timeout=5)
+            url = "https://www.google.com"
+            if not url.startswith("https://"):  # B310: https only
+                return False
+            urllib.request.urlopen(url, timeout=5)  # nosec B310 — https-only literal, guarded above
             return True
         except Exception:
             return False
@@ -562,16 +521,14 @@ def _measure_engine(
 def _build_calibrate_engines(internet: bool | None = None) -> dict[str, Any]:
     """Build the default engines for calibration.
 
-    Piper is always included (local). Edge is included only when the internet
-    is reachable (or ``internet`` is forced by the caller).
+    Piper is always included (local). Edge requires explicit Internet opt-in.
     """
     engines: dict[str, Any] = {}
     from lindoma.tts.piper_engine import PiperEngine
 
     engines["piper"] = PiperEngine()
-    if internet is None:
-        internet = HardwareScanner._check_internet()
-    if internet:
+    from lindoma.core.privacy import offline_enabled
+    if internet is True and not offline_enabled():
         from lindoma.tts.edge_engine import EdgeTTSEngine
 
         engines["edge"] = EdgeTTSEngine()
@@ -588,17 +545,20 @@ def calibrate(
     """Measure every engine on a fixed phrase and persist the real numbers.
 
     ``engines`` maps engine name -> engine object (inject fakes in tests). When
-    omitted, the real Piper (+ Edge if online) engines are built. Results are
+    omitted, installed Piper is measured without downloading a voice.
+    Explicit internet=True permits model installation and Edge calibration. Results are
     written to ``path`` as JSON unless ``save=False``.
     """
     path = Path(path) if path is not None else calibration_path()
+    provided_engines = engines is not None
     if engines is None:
         engines = _build_calibrate_engines(internet)
 
     measurements: dict[str, EngineMeasurement] = {}
     if "piper" in engines:
         measurements["piper"] = _measure_engine(
-            "piper", engines["piper"], CALIBRATION_PIPER_VOICE, phrase, ensure=True
+            "piper", engines["piper"], CALIBRATION_PIPER_VOICE, phrase,
+            ensure=provided_engines or internet is True
         )
     if "edge" in engines:
         measurements["edge"] = _measure_engine(

@@ -280,17 +280,12 @@ class TestQueuePanelControls:
         mock_queue_panel._toggle_pause()
         assert btn.text() != original
 
-    def test_skip_message_removes_first(self, mock_queue_panel):
+    def test_unbound_skip_does_not_remove_waiting_messages(self, mock_queue_panel):
         for i in range(3):
             mock_queue_panel.add_message(FakeMessage(user=f"u{i}"))
-        mock_queue_panel._skip_message()
-        assert len(mock_queue_panel._messages) == 2
-
-    def test_skip_message_resets_index(self, mock_queue_panel):
-        mock_queue_panel._current_index = 5
-        mock_queue_panel.add_message(FakeMessage())
-        mock_queue_panel._skip_message()
-        assert mock_queue_panel._current_index == -1
+        assert not mock_queue_panel.skip_btn.isEnabled()
+        mock_queue_panel.skip_btn.click()
+        assert len(mock_queue_panel._messages) == 3
 
     def test_clear_queue(self, mock_queue_panel):
         for i in range(3):
@@ -425,8 +420,10 @@ class FakeController:
         self._paused = False
         self.resume_calls += 1
 
-    def skip(self):
+    def skip_current(self, target):
+        assert self.active_message_id == target
         self.skip_calls += 1
+        return True
 
     def clear(self):
         self.clear_calls += 1
@@ -474,9 +471,13 @@ class TestQueuePanelControllerBinding:
         assert "Пауза" in bound_panel.pause_btn.text()
 
     def test_skip_button_calls_controller_skip(self, bound_panel):
-        ctrl = FakeController(pending=[FakeMessage(user="a", message="x")])
+        item = FakeMessage(user="a", message="x")
+        item.message_id = "current"
+        ctrl = FakeController(pending=[item])
+        ctrl.active_message_id = item.message_id
+        ctrl.inflight_message = item
         bound_panel.set_controller(ctrl)
-        bound_panel._skip_message()
+        bound_panel.skip_btn.click()
         assert ctrl.skip_calls == 1
 
     def test_clear_button_calls_controller_clear(self, bound_panel):
