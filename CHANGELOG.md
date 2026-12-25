@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-25
+
+- Optional Russian Silero v5.6 engine: five local voices, CPU only. Piper stays
+  the default.
+- Application icon.
+- One preview volume and one audio player for the whole application.
+- Start is blocked when there is no audio device.
 - Pause no longer discards the messages it holds: paused time does not count
   towards `max_message_age_s`.
 - Channel, platform, voice and master volume are restored on the next launch

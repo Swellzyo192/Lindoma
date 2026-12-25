@@ -6,9 +6,7 @@ Reads Twitch or YouTube live chat and speaks the messages — locally with
 Piper or Kokoro (fully offline) or in the cloud with Edge TTS (315 voices,
 automatic Piper fallback when the network drops).
 
-This source candidate also adds an optional local Russian Silero v5.6 engine.
-It is not the previously published v0.5.0 portable archive; no release was
-published for this change. See [Silero installation, licensing and validation](docs/silero.md).
+An optional local Russian Silero v5.6 engine is installed separately. See [Silero installation, licensing and validation](docs/silero.md).
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
@@ -17,19 +15,17 @@ published for this change. See [Silero installation, licensing and validation](d
 
 ## Latest Release
 
-**v0.5.0** (2026-12-21) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.0):
-Twitch refresh token with rotation and thread-safe single refresh,
-reauth_required on failure, three keys in .env via atomic merge. Archive SHA256:
-`42b4280bf144923045fab8376dc254fc8f475cb8994f4c9e1741de26a002832d`, size
-198,333,041 bytes.
+**v0.5.1** (2026-12-25) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.1):
+no crackling during speech, settings restored between launches, a stricter link
+filter, Russian Silero voices. The release page lists the archive SHA-256.
 
 **v0.4.1** — withdrawn, never published; see v0.4.2.
 
 ## Download
 
 Portable build (bundled Python, no install):
-[Lindoma-Portable-v0.5.0.zip — release v0.5.0](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.0).
-Current version: **0.5.0**. System requirements: Windows 10/11 x64,
+[Lindoma-Portable-v0.5.1.zip — release v0.5.1](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.1).
+Current version: **0.5.1**. System requirements: Windows 10/11 x64,
 internet for the Edge engine; Piper/Kokoro work offline.
 
 ## About the name
