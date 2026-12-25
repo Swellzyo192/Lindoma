@@ -1,11 +1,8 @@
 """Offline regression fixtures: no native inference, speakers or remote assets."""
-
-import io
 import tempfile
 import threading
 import time
 import unittest
-import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -35,15 +32,13 @@ class InstallTests(unittest.TestCase):
                     engine.ensure_voice("af_heart")
                 with self.assertRaises(k.KokoroModelNotReady):
                     engine.speak("test", "af_heart")
-            buf = io.BytesIO()
-            with zipfile.ZipFile(buf, "w") as archive:
-                for voice in k.KOKORO_VOICE_IDS:
-                    archive.writestr(voice + ".npy", "fixture")
-            assets = {k.MODEL_URL: b"model", k.VOICES_URL: buf.getvalue()}
+            from tests.kokoro_fixture import pair, pins
+            model, styles = pair()
+            assets = {k.MODEL_URL: model, k.VOICES_URL: styles}
             stop = threading.Event()
             events = []
 
-            def transfer(url, path, *, expected_size, origins, on_progress, check_cancelled):
+            def transfer(url, path, *, expected_size, expected_sha256, origins, on_progress, check_cancelled):
                 self.assertEqual(origins, k.KOKORO_ORIGINS)
                 check_cancelled()
                 path.write_bytes(assets[url])
@@ -54,11 +49,7 @@ class InstallTests(unittest.TestCase):
                 if stop.is_set():
                     raise InterruptedError
 
-            with (
-                patch.object(k, "MODEL_BYTES", len(assets[k.MODEL_URL])),
-                patch.object(k, "VOICES_BYTES", len(assets[k.VOICES_URL])),
-                patch.object(k, "stream_artifact", transfer),
-            ):
+            with patch.multiple(k, **pins(model, styles)), patch.object(k, 'stream_artifact', transfer):
                 with self.assertRaises(InterruptedError):
                     engine.ensure_model(on_progress=lambda *_: stop.set(), check_cancelled=check)
                 self.assertEqual(list(Path(root).iterdir()), [])
@@ -79,7 +70,8 @@ class InstallTests(unittest.TestCase):
             voices = [vc.CatalogVoice(v, v, "kokoro", "en", "female", "high") for v in ids]
             win = vc.VoiceCatalogWindow(entries=voices)
             a, b = win.cards()
-            self.assertFalse(a._preview_btn.isEnabled())
+            self.assertTrue(a._preview_btn.isEnabled())  # bundled demo, not a local model
+            self.assertEqual(a._preview_btn.text(), "Демо · офлайн")
             self.assertTrue(a._select_btn.isHidden())
             with patch.object(
                 QMessageBox, "question", return_value=QMessageBox.StandardButton.No

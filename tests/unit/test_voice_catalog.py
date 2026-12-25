@@ -492,10 +492,9 @@ class TestCatalogCardSignal:
 class TestMainWindowSimpleMode:
     def test_simple_button_exists_and_opens_window(self, main_window, monkeypatch):
         from lindoma.ui import simple_mode as sm
-
-        monkeypatch.setattr(sm, "SimpleModeController", type("FakeCtrl", (MagicMock,), {}))
+        monkeypatch.setattr(sm, "SimpleModeController", lambda *a, **k: MagicMock())
         assert hasattr(main_window, "simple_button")
-        assert main_window.simple_button.text() == "Настроить озвучку"
+        assert main_window.simple_button.text() == "Простой режим"
         main_window._open_simple_mode()
         assert main_window._simple_window is not None
         main_window._simple_window.close()
@@ -503,8 +502,7 @@ class TestMainWindowSimpleMode:
     def test_open_simple_mode_binds_controller_to_queue_panel(self, main_window, monkeypatch):
         """Slice 1: opening simple mode wires its controller into the queue panel."""
         from lindoma.ui import simple_mode as sm
-
-        monkeypatch.setattr(sm, "SimpleModeController", type("FakeCtrl", (MagicMock,), {}))
+        monkeypatch.setattr(sm, "SimpleModeController", lambda *a, **k: MagicMock())
         recorder = MagicMock()
         main_window.queue_panel = recorder
         main_window._open_simple_mode()
@@ -811,10 +809,17 @@ def test_silero_install_reveals_other_voices_while_filtered(qapp, fake_index_cop
     assert win.card_count() == 0
     win._on_catalog_download_completed(vc._silero_pack_key(), None)
     win._engine_combo.setCurrentIndex(win._engine_combo.findData("silero"))
-    assert win.card_count() == 2
-    assert all(
-        card._preview_btn.isEnabled() and not card._select_btn.isHidden() for card in win.cards()
-    )
+    assert win.card_count() == 1
+    card = win.cards()[0]
+    assert card.selector.count() == 2
+    assert len(card.findChildren(vc.QProgressBar)) == 1
+    card.toggle.click()
+    assert card._preview_btn.isEnabled() and not card._select_btn.isHidden()
+    chosen = []
+    win.voice_selected.connect(chosen.append)
+    card.selector.setCurrentIndex(1)
+    card._select_btn.click()
+    assert chosen == ["silero_ru_xenia"]
     win.close()
 
 
@@ -944,3 +949,40 @@ def test_catalog_close_stops_its_preview_but_unrelated_close_does_not(
     finally:
         release.set()
         _wait_for(qapp, lambda: not vc._catalog_previews().output.busy)
+
+
+def test_kokoro_ru_separate_consent_and_install_key(qapp, monkeypatch, tmp_path):
+    card = VoiceCatalogCard(_cv("kokoro_ru_sveta", engine="kokoro"), cache_dir=tmp_path)
+    assert card._download_key()[1] == vc._KOKORO_RU_SHARED_PACK
+    assert card._download_key() != vc._kokoro_pack_key()
+    start = MagicMock()
+    monkeypatch.setattr(card._downloads, "start", start)
+    question = MagicMock(return_value=vc.QMessageBox.StandardButton.No)
+    monkeypatch.setattr(vc.QMessageBox, "question", question)
+    card._on_download()
+    assert "OpenRAIL" in question.call_args.args[2]
+    start.assert_not_called()
+    question.return_value = vc.QMessageBox.StandardButton.Yes
+    card._on_download()
+    start.assert_called_once_with(card._download_key(), None)
+    card.deleteLater()
+
+
+def test_offline_v56_card_requires_consent_and_retains_kit(qapp, tmp_path, monkeypatch):
+    from lindoma.tts import silero_assets
+    kit = tmp_path / "bundled-kit"
+    kit.mkdir()
+    monkeypatch.setattr(silero_assets, "bundled_v56_kit", lambda: kit)
+    card = vc.VoicePackageCard([_cv("silero_ru_aidar", "silero")])
+    start = MagicMock()
+    monkeypatch.setattr(card._downloads, "start", start)
+    assert not card._download_btn.isEnabled()
+    assert not card._voice.is_local
+    assert not hasattr(card, "local_model_button")
+    card._on_download()
+    start.assert_not_called()
+    card._kit_terms.setChecked(True)
+    kit.rmdir()
+    card._download_btn.click()
+    start.assert_called_once_with(card._transfer_key, None, offline_kit=kit)
+    card.deleteLater()

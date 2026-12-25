@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import Headers
 
 from lindoma import __version__
+from lindoma.hardware.performance import PerformanceUnavailable
 from lindoma.obs import (
     BROWSER_SOURCE_HTML,
     OBSAction,
@@ -42,6 +43,10 @@ from lindoma.streamdeck import (
     StreamDeckActionHandler,
     StreamDeckManager,
 )
+from lindoma.tts.piper_engine import PiperModelNotReady
+from lindoma.tts.kokoro_engine import KokoroModelNotReady
+from lindoma.tts.silero_engine import SILERO_VOICE_IDS, CIS_VOICE_IDS, SileroNotReadyError
+from lindoma.tts.silero_worker import MAX_TEXT as SILERO_MAX_TEXT
 from lindoma.tts import (
     InstanceConfig,
     InstanceManager,
@@ -272,12 +277,24 @@ def local_uvicorn_config(app, host: str, port: int, *, log_level: str = "warning
 # API Models
 # ============================================
 
+def _is_imported_voice(voice: str) -> bool:
+    # Desktop-only: local user-supplied artifacts may have separate trust terms.
+    return voice.casefold().startswith(("userpiper-", "userkokoro-", "silero_custom_", "usersilero-"))
+
 
 def _validate_silero_route(source: str, voice: str, speed: float = 1.0) -> None:
+    from lindoma.core.piper_assets import PINNED_VOICES
+    from lindoma.voices.kokoro_ru_catalog import RU_NAMES
+    if voice.startswith("kokoro_ru_") and (voice not in RU_NAMES or source != VoiceSource.KOKORO):
+        raise HTTPException(status_code=422, detail="A managed Kokoro RU voice requires source=kokoro")
+    if source == VoiceSource.PIPER and voice not in PINNED_VOICES:
+        raise HTTPException(status_code=422, detail="Only managed Piper voices are available via API")
+    if _is_imported_voice(voice):
+        raise HTTPException(status_code=422, detail="Imported voices are desktop-only")
     if source == VoiceSource.SILERO:
-        if voice not in SILERO_VOICE_IDS or not 0.5 <= speed <= 2.0:
+        if voice not in SILERO_VOICE_IDS + CIS_VOICE_IDS or not 0.5 <= speed <= 2.0:
             raise HTTPException(status_code=422, detail="Invalid Silero speaker or speed")
-    elif voice.startswith("silero_ru_"):
+    elif voice.startswith(("silero_ru_", "silero_cis_ru_")):
         raise HTTPException(status_code=422, detail="Silero voices require source=silero")
 
 
@@ -463,10 +480,13 @@ class APIServer:
         """Initialize the Stream Deck action handler."""
         if self._deck_handler:
             return
+        host = self.obs_config.get("api_host", "127.0.0.1")
+        if host == "::1":
+            host = "[::1]"
         self._deck_handler = StreamDeckActionHandler(
             deck=self.deck,
             obs_connection=self.obs,
-            api_base_url=f"http://{self.obs_config.get('api_host', '127.0.0.1')}:{self.obs_config.get('api_port', 8080)}",
+            api_base_url=f"http://{host}:{self.obs_config.get('api_port', 8080)}",
         )
         logger.info("Stream Deck action handler initialized")
 
@@ -477,7 +497,17 @@ class APIServer:
             item.request_id: self._queue_expiry[item.request_id] for item in self._queue
         }
 
+    def _validate_metadata_voice(self, request: SpeakRequest) -> None:
+        source = request.source
+        if source is None:
+            registered = self.registry.get_voice_by_id(request.voice)
+            source = registered.source if registered is not None else VoiceSource.PIPER
+        if source not in {VoiceSource.PIPER, VoiceSource.KOKORO, VoiceSource.SILERO, VoiceSource.EDGE}:
+            raise HTTPException(status_code=422, detail="Unknown TTS engine")
+        _validate_silero_route(source, request.voice)
+
     def _queue_summary(self, request: SpeakRequest) -> QueueItem:
+        self._validate_metadata_voice(request)
         self._prune_queue()
         if len(self._queue) >= self._api_queue_limit:
             raise HTTPException(status_code=409, detail="Experimental API queue is full")
@@ -512,17 +542,11 @@ class APIServer:
         async def list_voices():
             try:
                 voices = self.registry.filter_voices(None)
-                return [
-                    VoiceResponse(
-                        id=v.id,
-                        name=v.name,
-                        language=v.language,
-                        source=v.source.value,
-                        quality=v.quality.value,
-                        is_favorite=self.registry.is_favorite(v.id),
-                    )
-                    for v in voices
-                ]
+                return [VoiceResponse(
+                    id=v.id, name=v.name, language=v.language,
+                    source=v.source.value, quality=v.quality.value,
+                    is_favorite=v.id in self.registry.get_favorites(),
+                ) for v in voices if not _is_imported_voice(v.id)]
             except Exception as e:
                 # Only failures reach the log — a successful request says nothing.
                 logger.warning("list_voices failed: %s", e)
@@ -532,17 +556,11 @@ class APIServer:
         async def list_voices_by_language(language: str):
             try:
                 voices = self.registry.get_voices_by_language(language)
-                return [
-                    VoiceResponse(
-                        id=v.id,
-                        name=v.name,
-                        language=v.language,
-                        source=v.source.value,
-                        quality=v.quality.value,
-                        is_favorite=self.registry.is_favorite(v.id),
-                    )
-                    for v in voices
-                ]
+                return [VoiceResponse(
+                    id=v.id, name=v.name, language=v.language,
+                    source=v.source.value, quality=v.quality.value,
+                    is_favorite=v.id in self.registry.get_favorites(),
+                ) for v in voices if not _is_imported_voice(v.id)]
             except Exception as e:
                 logger.warning("list_voices_by_language failed: %s", e)
                 raise HTTPException(status_code=500, detail=str(e))
@@ -619,6 +637,7 @@ class APIServer:
         @self.app.post("/api/preview")
         async def preview_voice(req: SpeakRequest):
             """Preview a voice without queuing."""
+            self._validate_metadata_voice(req)
             return {
                 "voice_id": req.voice,
                 "status": "preview",
@@ -634,7 +653,7 @@ class APIServer:
                 "settings": self._settings,
                 "queue_paused": self._queue_paused,
                 "playback_connected": False,
-                "registered_voices": len(self.registry.get_all_voices()),
+                "registered_voices": sum(not _is_imported_voice(v.id) for v in self.registry.get_all_voices()),
             }
 
         # ─── OBS endpoints ────────────────────────────────────────
@@ -986,6 +1005,11 @@ class APIServer:
                 audio = await asyncio.wait_for(asyncio.shield(job), timeout=_SYNTH_SECONDS)
             except TimeoutError:
                 raise HTTPException(status_code=504, detail="Local synthesis timed out") from None
+            except PerformanceUnavailable:
+                raise HTTPException(status_code=409, detail={
+                    "code": "performance_device_unavailable",
+                    "message": "Select an available compute device in Settings → Performance.",
+                }) from None
             except SileroNotReadyError:
                 raise HTTPException(
                     status_code=409,
@@ -995,13 +1019,10 @@ class APIServer:
                     },
                 ) from None
             except KokoroModelNotReady:
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "code": "kokoro_model_not_ready",
-                        "message": "Install the shared Kokoro package in the desktop voice catalog, then retry.",
-                    },
-                ) from None
+                raise HTTPException(status_code=409, detail={
+                    "code": "kokoro_model_not_ready",
+                    "message": "Install the package for this Kokoro voice in the desktop voice catalog, then retry.",
+                }) from None
             except PiperModelNotReady:
                 raise HTTPException(
                     status_code=409,

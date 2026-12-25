@@ -521,7 +521,7 @@ class TestScanMethod:
     @patch.object(HardwareScanner, "_check_internet", return_value=True)
     @patch.object(HardwareScanner, "_ping_latency", return_value=10.0)
     def test_scan_with_realistic_low_end(self, *_mocks):
-        info = HardwareScanner.scan()
+        info = HardwareScanner.scan(network_probe=True)
         assert info.gpu_available is False
         assert info.ram_total_gb == 8.0
         assert info.internet_available is True

@@ -25,8 +25,7 @@ filter, Russian Silero voices. The release page lists the archive SHA-256.
 
 Portable build (bundled Python, no install):
 [Lindoma-Portable-v0.5.1.zip — release v0.5.1](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.1).
-Current version: **0.5.1**. System requirements: Windows 10/11 x64,
-internet for the Edge engine; Piper/Kokoro work offline.
+Current version: **0.5.1**. System requirements: Windows 10/11 x64,internet for the Edge engine; Piper/Kokoro work offline.
 
 ## About the name
 
@@ -39,6 +38,15 @@ translation is claimed.
 The desktop uses PyQt6 with Windows 11 / WinUI 3-inspired light and dark Fluent themes,
 not a native WinUI framework port. Appearance settings offer five accent palettes and
 are saved per profile. See the [GUI controls and validation matrix](docs/gui-controls.md).
+
+The new desktop candidate adds a [manual test chat](docs/test-chat.md), explicit
+−/+ speed controls and [custom sources and local Piper imports](docs/community-voices.md).
+No platform connection is needed to audition installed voices in the test chat.
+Local compatible Kokoro packs and the pinned official Silero RU model are also supported;
+see [model import formats and safety limitations](docs/multi-engine-import.md).
+[Interface language](docs/interface-language.md) follows the system by default,
+with a Russian/English override in Settings (applied on next launch).
+The features are in this candidate, not the previously published release.
 
 ## Features (proven)
 
@@ -64,8 +72,8 @@ Every claim below is backed by a slice script or the test suite:
 - **Per-voice volume and speed** — each voice carries its own volume (0–100%)
   and speed (0.5–2.0×), saved to `settings.json` and applied at synthesis and
   playback.
-- **Device Code Flow authorization** — `scripts/setup_twitch.py`: browser
-  activation code → credential storage, no manual OAuth wrangling.
+- **Browser Twitch authorization (PKCE)** — the bundled public application ID,
+  browser permission prompt and local callback; device-code sign-in remains available.
 - **Experimental HTTP API, local only** — desktop mode does not start a
   listener. Use `python -m lindoma.cli --headless` only for local testing.
   Direct loopback, Host and Origin checks do not authenticate a caller; do
@@ -122,28 +130,13 @@ The Twitch chat listener reads the chat via EventSub websocket (twitchio 3.x).
 Anonymous chat reading is **not** supported by twitchio 3.x — a user access
 token with the `user:read:chat` scope is required.
 
-**Recommended: automatic setup via Device Code Flow** (`scripts/setup_twitch.py`):
+**Recommended: Sign in with Twitch** from the main window → Connections or Settings → Connections. The release includes the public `Lindoma Auth` application ID; users do not register an application. The system browser opens the official Twitch page; approve read-only chat access, then return to Lindoma. The app verifies the account and saves the token pair and expiry before marking it signed in.
 
-1. Register an application at <https://dev.twitch.tv/console/apps>
-   (use Client Type **Public**, name it something like **Lindoma**; the Client ID is not a secret).
-2. Run the setup script:
+If the browser callback cannot run, select **Sign in with a code**. Developers using their own app can open Advanced, supply their own Public Client ID and register the displayed redirect URI. Never enter a Client Secret, password or pre-made token in the dialog. For command-line setup use `python scripts/setup_twitch.py --flow pkce` (or `--flow device`); the CLI defaults to device flow for compatibility and supports an explicit `--client-id` for development.
 
-   ```bash
-   python scripts/setup_twitch.py --client-id <your-client-id>
-   ```
+On Windows the selected profile is stored in Credential Manager without plaintext fallback; POSIX uses the active profile’s private `.env` (0600). The tokens are never printed. Sign-out removes only the local profile record, not the browser session or Twitch's authorization grant. Environment-provided credentials remain externally managed. CLI replacement still requires confirmation (`--yes` opts in).
 
-   Open the activation URL and approve access in your browser. Lindoma
-   checks authorization before saving the tokens and expiry together.
-   On Windows it uses Windows Credential Manager for the current Windows
-   user and machine, without a plaintext fallback. On POSIX it uses the
-   active profile’s private `.env` (mode 0600). The tokens are never printed. The chat listener uses the stored refresh token when
-   access expires or Twitch rejects the current access token.
-
-   **In Simple Mode, use «Настроить Twitch».** On first setup, enter the
-   public app's Client ID, then open the authorization page. The dialog
-   confirms success only when validation and saving have completed.
-   Command-line setup keeps the previous credentials unless you confirm
-   replacement (`--yes` approves replacing the whole credential set).
+See [Twitch PKCE setup and security boundaries](docs/TWITCH-PKCE.md).
 
 **Manual alternative:** supply a complete pair of process environment
 variables, `LINDOMA_TWITCH_CLIENT_ID` and `LINDOMA_TWITCH_TOKEN` (user token
@@ -151,7 +144,7 @@ with `user:read:chat`). Those credentials override persisted credentials
 and are not rewritten or automatically renewed. Do not commit credentials.
 On POSIX a user-owned private `.env` is also supported.
 
-**Existing Windows plaintext profile:** sign in again using «Настроить Twitch»,
+**Existing Windows plaintext profile:** sign in again using Connections → Twitch sign-in,
 or explicitly import the previous local file with
 `python -m lindoma.core.setup_twitch --migrate-legacy PATH_TO_OLD_ENV`.
 For a portable profile launch `setup_twitch.bat --migrate-legacy PATH_TO_OLD_ENV`
@@ -243,7 +236,7 @@ voice downloads, `system_health` every 60 s (memory, CPU, queue depth) and
 `session_started`/`session_stopped`.
 
 **Privacy.** Message text never lands in the log at `INFO`: chat events record
-only `text_hash` (first 12 hex chars of SHA-256) and `text_length`. Full text is
+only `text_length`, not a stable text fingerprint, username or channel. Full text is
 written only at `DEBUG` **and** when `logging.log_full_text` is set to `true` in
 `settings.json` (off by default). Tokens and `.env` values are never logged.
 
@@ -325,29 +318,17 @@ Hear the TTS yourself while it also reaches the stream.
 Either way, the game audio stays on the default/desktop path and the TTS voice
 is a separate OBS source you can mix, duck, or mute independently.
 
-## Preview Generation
+## Voice previews
 
-The voice catalog can be paired with short audio samples so you can hear a
-voice before downloading its model. `scripts/generate_previews.py` reads the
-community index (`src/lindoma/voices/voice_index.json`), synthesises a ~3-5
-second sample per voice and writes it to `previews/<voice_id>.wav` as
-16 kHz / 16-bit / mono WAV.
+Catalog cards can audition the exact installed voice, or a separately labelled
+voice demonstration where available. Local model installation is explicit;
+auditioning a demonstration does not download the model. The first request
+for a remote sample needs internet; bundled or cached samples can be heard
+offline. Not every voice has a verified sample. No other voice is substituted.
+See [preview provenance and coverage](docs/catalog-demos.md).
 
-- **piper** voices download their local ONNX model on first use (cached under
-  `~/.cache/lindoma/piper`) and are synthesised locally.
-- **edge** voices stream through `edge_tts.Communicate()` (no local model).
-
-Existing previews are skipped unless you pass `--force`. A failing voice (missing
-model, network drop, decode error) is logged and never aborts the run.
-
-```bash
-python scripts/generate_previews.py  # for all voices
-python scripts/generate_previews.py --voice en_US-lessac-medium  # for a single voice
-python scripts/generate_previews.py --force  # regenerate all
-```
-
-Generated `*.wav` files are ignored by git (see `previews/.gitignore`) — they are
-large and regenerated on demand.
+The manual test chat supports custom text using installed voices, with an
+explicit cloud opt-in for Edge. See [test chat](docs/test-chat.md).
 
 ## License
 
@@ -360,3 +341,26 @@ MIT License — see [LICENSE](LICENSE) for details.
 - [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) — local Kokoro TTS
 - [twitchio](https://github.com/TwitchIO/TwitchIO) — Twitch bot framework
 - [pytchat](https://github.com/taizan-hokuto/pytchat) — YouTube live-chat reader
+
+### Конфиденциальность / Privacy
+При запуске каталог Edge читается локально. Обновление у Microsoft при запуске
+можно отдельно разрешить в настройках. Автономный режим запрещает новые
+внешние подключения чата, облачный синтез, загрузки моделей и сетевых демо.
+Установленные локальные голоса доступны без сети. Перезапустите приложение,
+чтобы закрыть уже активные соединения. Обычная калибровка не обращается к Google.
+Ранее созданные журналы не изменяются; для передачи используйте экспорт диагностики.
+
+Edge catalog refresh at startup is opt-in. Offline mode blocks new chat connections,
+cloud speech, catalog/model downloads and online demos. Installed local voices do not
+require network access. Restart after changing settings to close existing connections.
+Ordinary calibration makes no Google or ping probes. Historic logs are not rewritten;
+share a diagnostics export rather than the raw logs.
+
+### Russian voices
+Silero v5.6 RU is the primary Russian speech option once installed. Kokoro-RU is a separate optional local adaptation; Piper is the local reserve and Edge is an explicitly selected cloud option. See [Silero voice research and CIS candidates](docs/SILERO-VOICE-RESEARCH.md).
+
+### Optional audio plugins
+The RVC-compatible postprocessor is off by default and connects only to a separately configured local service. See [RVC plugin setup and security boundaries](docs/RVC-PLUGIN.md).
+
+### Curated Russian voice sources
+Use the voice catalog to select the built-in Silero Team or Kokoro-RU publisher source. See [verified source registry and recordings](docs/CURATED-RU-SOURCES.md).

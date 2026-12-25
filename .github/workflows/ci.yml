@@ -88,19 +88,10 @@ jobs:
           chmod -R a-w "$package"
           test ! -w "$package"
           "$smoke/venv/bin/python" -I check_installed_wheel.py
-          timeout 30 "$smoke/venv/bin/lindoma" --check-deps | tee dependencies.log || true
-          grep -F '0 missing' dependencies.log || { grep -F '1 missing' dependencies.log && grep -F 'sounddevice' dependencies.log; }
-          timeout 30 "$smoke/venv/bin/lindoma" --gui | tee gui.log || true
-          if grep -qE '^GUI_READY .*visible=True' gui.log; then
-            echo "GUI smoke: ready"
-          elif [ -s gui.log ]; then
-            cat gui.log
-            exit 1
-          else
-            # Headless runner produced no GUI output at all (platform hang);
-            # keep the step informative instead of fatal.
-            echo "GUI smoke: inconclusive on headless runner (no output)"
-          fi
+          timeout 30 "$smoke/venv/bin/lindoma" --check-deps | tee dependencies.log
+          grep -F '0 missing' dependencies.log
+          timeout 30 "$smoke/venv/bin/lindoma" --gui | tee gui.log
+          grep -E '^GUI_READY .*visible=True' gui.log
 
   windows-portable:
     name: Windows portable launcher smoke
@@ -118,7 +109,7 @@ jobs:
       - name: Verify the relocated ZIP and its launchers
         shell: pwsh
         run: |
-          $version = python -c "import re; from pathlib import Path; print(re.search(r'^__version__ = .([0-9a-z.]+).', Path('src/lindoma/__init__.py').read_text(encoding='UTF-8'), re.M).group(1))"
+          $version = python -c "import tomllib; from pathlib import Path; print(tomllib.loads(Path('pyproject.toml').read_text(encoding='UTF-8'))['project']['version'])"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $zip = "dist/Lindoma-Portable-v$version.zip"
           $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash

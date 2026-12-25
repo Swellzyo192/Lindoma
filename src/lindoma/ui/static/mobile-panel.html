@@ -156,7 +156,9 @@
   .lang-tabs {
     display: flex;
     gap: 6px;
-    overflow-x: auto;
+    flex-wrap: wrap;
+    max-height: 110px;
+    overflow-y: auto;
     padding-bottom: 4px;
     margin-bottom: 10px;
   }
@@ -171,6 +173,7 @@
     white-space: nowrap;
     transition: all 0.15s;
   }
+  .lang-clear { position: sticky; bottom: 0; margin-left: auto; }
   .lang-tab.active {
     background: var(--accent);
     color: white;
@@ -378,7 +381,11 @@
   const currentSpeaking = $('currentSpeaking');
   const statusDot = $('statusDot');
   const statusText = $('statusText');
-  const LANGS = ['all', 'en', 'ru', 'de', 'fr', 'es', 'ja', 'zh', 'ko'];
+  const selectedLanguages = new Set();
+  const bilingual = new Set(['Andrew','Ava','Brian','Emma'].map(name=>'en-US-'+name+'MultilingualNeural'));
+  const isUniversal = v => v.source === 'edge' && bilingual.has(v.id);
+  const primary = v => String(v.language || '').toLowerCase().split(/[-_]/)[0];
+  let catalog = [];
   const actions = new Set(['pause', 'resume', 'skip', 'clear']);
   let queuePending = false;
   let voiceRequest = 0;
@@ -419,19 +426,35 @@
     $('volDisplay').textContent = volumeSlider.value + '%';
   });
 
-  LANGS.forEach(lang => {
-    const tab = el('button', 'lang-tab' + (lang === 'all' ? ' active' : ''), lang.toUpperCase());
-    tab.setAttribute('aria-pressed', String(lang === 'all'));
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.lang-tab').forEach(node => {
-        node.classList.remove('active');
-        node.setAttribute('aria-pressed', String(node === tab));
+  function languageTabs() {
+    const codes = new Set(catalog.map(primary).filter(k=>/^[a-z]{2,3}$/.test(k)));
+    if (catalog.some(isUniversal)) codes.add('universal');
+    const order = ['en','ru','universal'].filter(k=>codes.delete(k));
+    const langs = [...order, ...Array.from(codes).sort(), 'all'];
+    const buttons = [];
+    function sync() {
+      buttons.forEach((b,i)=>{
+        const on = langs[i]==='all' ? selectedLanguages.size===0 : selectedLanguages.has(langs[i]);
+        b.classList[on?'add':'remove']('active');
+        b.setAttribute('aria-pressed',String(on));
       });
-      tab.classList.add('active');
-      void loadVoices(lang);
+    }
+    langs.forEach(lang=>{
+      const title = lang==='en'?'ENG':lang==='universal'?'Universal':lang.toUpperCase();
+      const tab=el('button','lang-tab',title);
+      if (lang==='universal') tab.title='English + Russian';
+      if (lang==='all') tab.classList.add('lang-clear');
+      buttons.push(tab);
+      tab.addEventListener('click',()=>{
+        if (lang==='all') selectedLanguages.clear();
+        else if (!selectedLanguages.delete(lang)) selectedLanguages.add(lang);
+        sync();
+        renderVoices();
+      });
     });
-    $('langTabs').append(tab);
-  });
+    $('langTabs').replaceChildren(...buttons);
+    sync();
+  }
 
   function showVoicePlaceholder(message) {
     const option = el('option', '', message);
@@ -439,14 +462,25 @@
     voiceSelect.replaceChildren(option);
   }
 
-  async function loadVoices(lang = 'all') {
-    if (!LANGS.includes(lang)) return;
+  async function loadVoices() {
     const generation = ++voiceRequest;
     showVoicePlaceholder('Loading voices…');
     try {
-      const voices = await request(lang === 'all' ? '/api/voices' : '/api/voices/' + lang);
+      const voices = await request('/api/voices');
       if (generation !== voiceRequest) return;
       if (!Array.isArray(voices)) throw new Error('Invalid voice list');
+      catalog = voices.filter(v=>v && typeof v.id==='string');
+      languageTabs();
+      renderVoices();
+    } catch (error) {
+      if (generation === voiceRequest) showVoicePlaceholder('Cannot load voices: ' + error.message);
+    }
+  }
+
+  function renderVoices() {
+      const voices = catalog.filter(v=>!selectedLanguages.size || selectedLanguages.has(primary(v)) ||
+        (selectedLanguages.has('universal') && isUniversal(v)));
+      const previous = voiceSelect.value;
       const groups = new Map();
       for (const voice of voices) {
         if (!voice || typeof voice.id !== 'string') continue;
@@ -457,16 +491,16 @@
           groups.set(group, holder);
         }
         const label = (voice.is_favorite ? '★ ' : '') +
-          String(voice.name || voice.id) + ' [' + String(voice.language || '?') + ']';
+          String(voice.name || voice.id) + ' [' + (isUniversal(voice) ? 'ENG + RU' : String(voice.language || '?')) + ']';
         const option = el('option', '', label);
         option.value = voice.id;
         groups.get(group).append(option);
       }
       if (groups.size === 0) showVoicePlaceholder('No voices found');
-      else voiceSelect.replaceChildren(...groups.values());
-    } catch (error) {
-      if (generation === voiceRequest) showVoicePlaceholder('Cannot load voices: ' + error.message);
-    }
+      else {
+        voiceSelect.replaceChildren(...groups.values());
+        if (voices.some(v=>v.id===previous)) voiceSelect.value=previous;
+      }
   }
 
   function queueDetails(item, showPriority) {

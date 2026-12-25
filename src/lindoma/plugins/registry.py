@@ -159,17 +159,21 @@ class PluginRegistry:
         plugin = self._plugins.pop(plugin_id)
         if plugin.state == PluginState.ENABLED:
             plugin.on_disable()
-        self._hooks.pop(plugin_id, None)
+        self.unregister_hooks(plugin_id)
         self._metadata.pop(plugin_id, None)
+        self.loader._plugins.pop(plugin_id, None)
         return True
 
     def clear(self) -> None:
         for pid, plugin in list(self._plugins.items()):
             if plugin.state == PluginState.ENABLED:
                 plugin.on_disable()
+        for pid in list(self._hooks):
+            self.unregister_hooks(pid)
         self._plugins.clear()
         self._hooks.clear()
         self._metadata.clear()
+        self.loader.clear()
 
     # ---- Status ----
 

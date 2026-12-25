@@ -193,16 +193,16 @@ class TestEdgeTTSEngine:
         with pytest.raises(ConnectionError):
             edge_mod.EdgeTTSEngine().list_voices()
 
-    @pytest.mark.parametrize(
-        "speed,expected",
-        [
-            (1.0, "+0%"),
-            (0.5, "-50%"),
-            (0.75, "-25%"),
-            (1.25, "+25%"),
-            (2.0, "+100%"),
-        ],
-    )
+    @pytest.mark.parametrize("speed,expected", [
+        (1.0, "+0%"),
+        (0.5, "-50%"),
+        (0.75, "-25%"),
+        (1.25, "+25%"),
+        (0.9, "-10%"),
+        (1.2, "+20%"),
+        (1.9, "+90%"),
+        (2.0, "+100%"),
+    ])
     def test_format_rate(self, speed, expected):
         from lindoma.tts.edge_engine import EdgeTTSEngine
 
@@ -353,7 +353,8 @@ class TestKokoroEngine:
         from lindoma.tts.kokoro_engine import KOKORO_VOICES
 
         voices = engine.list_voices()
-        assert len(voices) == len(KOKORO_VOICES)
+        assert {v.id for v in KOKORO_VOICES} <= {v.id for v in voices}
+        assert {"kokoro_ru_sveta","kokoro_ru_masha","kokoro_ru_dima"} <= {v.id for v in voices}
 
     def test_list_voices_structure(self, engine):
         voices = engine.list_voices()
@@ -438,6 +439,8 @@ class TestKokoroEngineHeadless:
         from lindoma.tts.kokoro_engine import KOKORO_VOICE_IDS, KokoroEngine
 
         class FakeKokoro:
+            @classmethod
+            def from_session(cls, session, voices_path): return cls(session,voices_path)
             def __init__(self, model_path, voices_path, *args, **kwargs):
                 self.model_path = model_path
                 self.voices_path = voices_path
@@ -454,6 +457,7 @@ class TestKokoroEngineHeadless:
                 return audio, 24000
 
         fake_mod = types.ModuleType("kokoro_onnx")
+        monkeypatch.setattr("lindoma.hardware.onnx_backend.create_session", lambda source,plan: source)
         fake_mod.Kokoro = FakeKokoro
         monkeypatch.setitem(sys.modules, "kokoro_onnx", fake_mod)
 
@@ -463,10 +467,12 @@ class TestKokoroEngineHeadless:
         # Pre-create the model + voices files so ensure_model() skips download.
         from lindoma.tts import kokoro_engine as kokoro_mod
 
-        monkeypatch.setattr(kokoro_mod, "MODEL_BYTES", 1)
-        monkeypatch.setattr(kokoro_mod, "VOICES_BYTES", 1)
-        engine._model_path().write_bytes(b"x")
-        engine._voices_path().write_bytes(b"x")
+        from tests.kokoro_fixture import pair, pins
+        model, styles = pair()
+        for name, value in pins(model, styles).items():
+            monkeypatch.setattr(kokoro_mod, name, value)
+        engine._model_path().write_bytes(model)
+        engine._voices_path().write_bytes(styles)
         return engine
 
     def test_speak_returns_pcm_wav_24khz(self, fake_engine):
@@ -503,7 +509,7 @@ class TestKokoroEngineHeadless:
 
     def test_real_voice_ids_are_listed(self, fake_engine):
         ids = {v.id for v in fake_engine.list_voices()}
-        assert len(ids) == 54
+        assert len(ids) == 57
         for real in ("af_heart", "am_michael", "jf_alpha", "zf_xiaobei"):
             assert real in ids
 
@@ -513,7 +519,7 @@ class TestKokoroEngineHeadless:
         reg = VoiceRegistry(cache_dir=tmp_path / "reg_cache")
         assert VoiceSource.KOKORO in reg.available_sources
         kokoro = reg.get_voices_by_source(VoiceSource.KOKORO)
-        assert len(kokoro) == 54
+        assert len(kokoro) == 57
         assert any(v.id == "af_heart" for v in kokoro)
 
 

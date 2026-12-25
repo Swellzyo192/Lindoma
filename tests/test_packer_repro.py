@@ -84,4 +84,58 @@ def test_pack_ignores_other_dist_artifacts_and_preserves_bundle_root(tmp_path):
     pack_portable.pack(bundle, output, prefix=bundle.name)
 
     with zipfile.ZipFile(output) as archive:
-        assert archive.namelist() == ["Lindoma-Portable/lindoma.bat"]
+        assert archive.namelist() == ["Lindoma-Portable/BUNDLE-MANIFEST.json", "Lindoma-Portable/lindoma.bat"]
+
+
+def test_complete_manifest_and_reproducibility(tmp_path):
+    import hashlib
+    bundle = _synthetic_bundle(tmp_path)
+    for name in ("Lindoma.exe", "python/python.exe", "vendor/pkg/native.dll"):
+        p = bundle / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"fixture:" + name.encode())
+    first, second = tmp_path / "1.zip", tmp_path / "2.zip"
+    pp.pack(bundle, first)
+    pp.pack(bundle, second)
+    assert first.read_bytes() == second.read_bytes()
+    target = tmp_path / "unpacked"
+    with zipfile.ZipFile(first) as z:
+        z.extractall(target)
+        data = json.loads(z.read(pp.MANIFEST))
+        assert set(data["files"]) == set(z.namelist()) - {pp.MANIFEST}
+        assert all(data["files"][p] == hashlib.sha256(z.read(p)).hexdigest() for p in data["files"])
+    pp.verify_bundle_manifest(target)
+    for phase in ("modified", "missing", "extra"):
+        with zipfile.ZipFile(first) as z:
+            z.extractall(target)
+        if phase == "modified":
+            (target / "python/python.exe").write_bytes(b"wrong")
+        elif phase == "missing":
+            (target / "Lindoma.exe").unlink()
+        else:
+            (target / "cache").mkdir()
+            (target / "cache" / "extra").write_bytes(b"x")
+        try:
+            pp.verify_bundle_manifest(target)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Gate accepted {phase} bundle")
+
+
+def test_clean_record_handles_extensionless_scripts_and_keeps_real_bins():
+    record = (b'../../bin/tool,sha256=x,10\n../../../Scripts/tool.exe,sha256=x,10\n'
+              b'"PyQt6/Qt6/bin/qt,6.dll",sha256=y,20\n')
+    assert pp._clean_record(record) == b'"PyQt6/Qt6/bin/qt,6.dll",sha256=y,20\n'
+
+
+def test_both_bat_require_exact_bundled_python(tmp_path):
+    import runpy
+    for target, func in (("lindoma.bat", "create_launcher"), ("setup_twitch.bat", "create_setup_twitch_launcher")):
+        builder = runpy.run_path(str(ROOT / "build_portable.py"))[func]
+        builder.__globals__["BUILD_DIR"] = tmp_path
+        builder()
+        bat = (tmp_path / target).read_text().lower()
+        assert bat.count('set "python=') == 1
+        assert 'set "python=%app_dir%python\\python.exe"' in bat
+        assert bat.index('if not exist "%python%"') < bat.index("exit /b 2") < bat.index('"%python%" -x')

@@ -12,9 +12,6 @@ import time
 import urllib.request
 from pathlib import Path
 
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "dist" / "Lindoma-Portable"
 
@@ -233,7 +230,6 @@ def scenario_c(zip_path: Path, version: str) -> bool:
     import zipfile
 
     from pack_portable import source_digest
-
     if os.name != "nt":
         print("Scenario C requires Windows.")
         return False
@@ -248,6 +244,7 @@ def scenario_c(zip_path: Path, version: str) -> bool:
             if len(launchers) != 1:
                 raise ValueError("archive must contain exactly one lindoma.bat")
             bundle = launchers[0].parent
+            verify_bundle_manifest(bundle)
             for entry in (
                 "python/python.exe",
                 "setup_twitch.bat",

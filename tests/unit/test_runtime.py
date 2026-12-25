@@ -767,7 +767,7 @@ class TestHandlerFilters:
         assert queue.qsize() == 1
 
     def test_filter_runs_before_clamp_truncation_kept(self):
-        # the clamp at 200 holds: long text is cut, filters never see all of it.
+        # The entire input is filtered before its approved prefix is used.
         controller, _, statuses = make_controller(
             max_text=10,
             filter_settings=FilterSettings(swear_words=["крол"], swear_mode="skip"),
@@ -1032,32 +1032,37 @@ class TestQueuePauseResumeSkip:
         controller.stop()
         assert player.played == ["одно", "два"]
 
-    def test_skip_drops_next_queued_message(self):
-        controller, player, statuses = make_blocking_controller()
+    def test_skip_current_does_not_consume_next(self):
+        controller, player, _ = make_blocking_controller()
         controller.start("chan", DEFAULT_VOICE)
-        listener = wait_listener(controller)
-        listener.push("u1", "одно")
-        assert player.wait_entered(1)
-        listener.push("u2", "два")
-        assert wait_for(lambda: "два" in _pending_texts(controller))
-        controller.skip()
-        player.release()  # "one" finishes playing; "two" is removed from the queue (skip)
-        assert wait_for(lambda: any("пропущено" in t for t, _ in statuses), timeout=8.0)
-        time.sleep(0.3)
-        controller.stop()
-        assert player.played == ["одно"], "skip не должен трогать текущее воспроизведение"
-        assert "два" not in _pending_texts(controller)
+        try:
+            listener = wait_listener(controller)
+            listener.push("u1", "одно")
+            assert player.wait_entered(1)
+            listener.push("u2", "два")
+            assert wait_for(lambda: "два" in _pending_texts(controller))
+            assert controller.skip()
+            player.release()  # Legacy player must finish before the next starts.
+            assert wait_for(lambda: controller.played == 1)
+            assert player.played == ["одно", "два"]
+            assert [m.message for m in controller.played_history] == ["два"]
+        finally:
+            player.release()
+            controller.stop()
 
-    def test_skip_with_empty_queue_consumes_first_arrival(self):
-        controller, player, statuses = make_blocking_controller()
+    def test_skip_with_empty_queue_never_consumes_future(self):
+        controller, player, _ = make_blocking_controller()
         controller.start("chan", DEFAULT_VOICE)
-        listener = wait_listener(controller)
-        controller.skip()  # pressed on an empty queue
-        listener.push("u1", "одно")
-        assert wait_for(lambda: any("пропущено" in t for t, _ in statuses), timeout=8.0)
-        time.sleep(0.3)
-        controller.stop()
-        assert player.played == [], "skip при пустой очереди съедает первое же сообщение"
+        try:
+            listener = wait_listener(controller)
+            assert not controller.skip()
+            listener.push("u1", "одно")
+            assert player.wait_entered()
+            player.release()
+            assert wait_for(lambda: controller.played == 1)
+        finally:
+            player.release()
+            controller.stop()
 
     def test_clear_drops_queued_messages(self):
         controller, player, _ = make_blocking_controller()
@@ -1412,9 +1417,9 @@ class TestPerVoiceSettings:
 
 class TestStaleSkipPolicy:
     def test_stale_message_dropped_not_synthesized(self):
-        # max_message_age_s=0.0: any queue wait makes the message stale.
+        # A tiny positive TTL expires; zero now explicitly means no time limit.
         controller, played, _ = make_controller(
-            filter_settings=FilterSettings(cooldown_seconds=0.0, max_message_age_s=0.0)
+            filter_settings=FilterSettings(cooldown_seconds=0.0, max_message_age_s=0.000001)
         )
         controller.start("chan", DEFAULT_VOICE)
         listener = wait_listener(controller)
@@ -1437,7 +1442,7 @@ class TestStaleSkipPolicy:
             )
             # Tighten the age budget after dequeue to make the age change
             # deterministic, without relying on a narrowly timed sleep.
-            settings.max_message_age_s = 0.0
+            settings.max_message_age_s = 0.000001
             controller.resume()
             assert wait_for(lambda: controller._dropped_by_reason.get("stale") == 1)
             assert played == []

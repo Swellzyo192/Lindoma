@@ -1,0 +1,5 @@
+# Test-volume control (Lindoma 0.5.0)
+
+Based on Dialog-Fit `8d167543b644`. The Test Chat uses the same horizontal Qt slider and application theme as other volume controls. The adjacent numeric editor continues to allow exact gain entry, including 0.01% for quiet testing. Slider and editor synchronize in both directions in hundredths of a percent; keyboard arrows step by 0.01 percentage points and Page Up/Down by ten. The zero endpoint is 0%, not 0.01%. The previously established master-volume multiplication, per-phrase gain and synthesis/playback flow are unchanged. Both controls are disabled while their own test phrase is being synthesized/played, like the prior editor. No engine, dependency, model or authorization changes.
+
+Regression: test verifies zero, slider-to-editor 37.5%, exact editor-to-slider 0.01% and the existing gain passed to playback. The environment has no PyQt6/pytest/Windows runtime, so the new native pytest case is not executed here. See accompanying test results for Qt/Linux widget smoke and existing regression checks.

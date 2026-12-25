@@ -87,6 +87,8 @@ def profile_write_lock(path: Path):
 
 
 def _post_refresh(body: dict) -> dict:
+    from .privacy import require_network
+    require_network()
     response = httpx.post(TOKEN_URL, data=body, timeout=10.0, follow_redirects=False)
     if response.status_code in (400, 401, 403):
         raise RefreshRejected
@@ -105,7 +107,7 @@ def write_private_env(path: Path, text: str) -> None:
     fd, filename = tempfile.mkstemp(prefix=".env.lindoma-", suffix=".tmp", dir=path.parent)
     part = Path(filename)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as file:
             file.write(text)
             file.flush()
             os.fsync(file.fileno())
@@ -252,13 +254,9 @@ def get_valid_token(
                     KEY_EXPIRES: str(int(clock() + lifetime)),
                 }
                 if latest.source == "windows_vault":
-                    credential_store.write_windows(
-                        latest.path,
-                        {
-                            **updates,
-                            credential_store.CLIENT_KEY: latest.client_id,
-                        },
-                    )
+                    credential_store.write_windows(latest.path, {
+                        **latest.env, **updates, credential_store.CLIENT_KEY: latest.client_id,
+                    })
                 else:
                     _write_env_merge(latest.path, updates)
             except (OSError, UnicodeError):

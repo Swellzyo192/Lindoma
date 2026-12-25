@@ -39,12 +39,10 @@ class ChatControlsTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        for target, result in (
-            ("lindoma.core.audio_devices.list_output_devices", []),
-            ("lindoma.core.audio_devices.load_output_device", ""),
-            ("lindoma.core.audio_devices.save_output_device", None),
-            ("lindoma.core.env.resolve_twitch_env", SimpleNamespace(source="missing")),
-        ):
+        for target, result in (("lindoma.core.audio_devices.list_output_devices", []),
+                               ("lindoma.core.audio_devices.load_output_device", ""),
+                               ("lindoma.core.audio_devices.save_output_device", None),
+                               ("lindoma.core.env.resolve_twitch_env", SimpleNamespace(source="primary", token="test-token", client_id="test-app", env={}))):
             ctx = patch(target, return_value=result)
             ctx.start()
             self.addCleanup(ctx.stop)
@@ -211,20 +209,10 @@ class ChatControlsTests(unittest.TestCase):
         self.assertFalse(scroll.isAncestorOf(self.win._start_button))
 
     def test_queue_buttons_follow_worker_state_and_skip_specific_id(self):
-        a, b = message("a"), message("b")
-        c = SimpleNamespace(
-            running=False,
-            paused=False,
-            volume=0.3,
-            active_message_id=None,
-            inflight_message=None,
-            pending_messages=[],
-            pause=Mock(),
-            resume=Mock(),
-            skip_waiting=Mock(),
-            clear=Mock(),
-            set_volume=Mock(),
-        )
+        a,b = message("a"),message("b")
+        c = SimpleNamespace(running=False, paused=False, volume=.3, active_message_id=None,
+                            inflight_message=None, pending_messages=[], pause=Mock(), resume=Mock(),
+                            skip_current=Mock(return_value=True), clear=Mock(), set_volume=Mock())
         p = QueuePanel(None, c)
         self.addCleanup(p.close)
         self.assertFalse(any(x.isEnabled() for x in (p.pause_btn, p.clear_btn, p.skip_btn)))
@@ -236,15 +224,16 @@ class ChatControlsTests(unittest.TestCase):
         self.assertFalse(p.skip_btn.isEnabled())
         self.assertIn("Синтез", p.status_label.text())
         c.pending_messages.append(b)
-        p._sync_from_controller()
-        p.skip_btn.click()
-        c.skip_waiting.assert_called_once_with("b")
+        p._sync_from_controller(); p.skip_btn.click()
+        c.skip_current.assert_not_called()
         c.active_message_id = "a"
-        c.clear.side_effect = lambda: c.pending_messages.clear()
+        p._sync_from_controller(); p.skip_btn.click()
+        c.skip_current.assert_called_once_with("a")
+        c.clear.side_effect=lambda: c.pending_messages.clear()
         p.clear_btn.click()
         c.clear.assert_called_once()
-        self.assertEqual(p._messages, [a])
-        self.assertIn("Играет", p.status_label.text())
+        self.assertEqual(p._messages,[a])
+        self.assertIn("Прерываю", p.status_label.text())
         self.assertFalse(p.clear_btn.isEnabled())
         p.volume_slider.setValue(23)
         c.set_volume.assert_called_once_with(0.23)
@@ -258,8 +247,8 @@ class ChatControlsTests(unittest.TestCase):
         self.assertFalse(c.skip_waiting("not-present"))
         c._pending["b"] = b
         self.assertTrue(c.skip_waiting("b"))
-        self.assertEqual(c.pending_messages, [a])
-        self.assertFalse(c._take_skip())
+        self.assertEqual(c.pending_messages,[a])
+        self.assertFalse(c.skip_current("missing"))
         c._drop_pending("a")
         self.assertIsNone(c.inflight_message)
 
@@ -305,7 +294,7 @@ class ChatControlsTests(unittest.TestCase):
 
         self.addCleanup(finish)
         w._platform_combo.setCurrentIndex(1)
-        w._video_id_edit.setText("offline-demo")
+        w._video_id_edit.setText("offlineDemo")
         with patch("lindoma.core.runtime._default_engine", return_value=engine):
             w._start_button.click()
         self._wait_until(opened.is_set)
@@ -320,22 +309,26 @@ class ChatControlsTests(unittest.TestCase):
         q.pause_btn.click()
         self.assertTrue(ctrl.paused)
         q.skip_btn.click()
-        self.assertEqual(len(ctrl.pending_messages), 2)
-        q.clear_btn.click()
-        self._wait_until(lambda: not ctrl.pending_messages)
+        # The injected legacy player finishes only after release; its item is
+        # classified as interrupted, and both queued messages survive.
+        release.set()
+        self._wait_until(lambda:ctrl.active_message_id is None)
+        self.assertEqual(len(ctrl.pending_messages),2)
+        self.assertEqual(ctrl.played,0)
         q._sync_from_controller()
+        self.assertEqual(len(q._messages),1)
         self.assertEqual(len(q._messages), 1)
         self.assertFalse(q.skip_btn.isEnabled())
-        release.set()
-        self._wait_until(lambda: ctrl.played == 1)
+        q.clear_btn.click()
+        self._wait_until(lambda:not ctrl.pending_messages)
         q._sync_from_controller()
         q.pause_btn.click()
         self.assertFalse(ctrl.paused)
         m = message("4", "четвёртое")
         m.user = "demo4"
         self.events.on_message(m)
-        self._wait_until(lambda: ctrl.played == 2)
-        self.assertEqual(heard, ["первое", "четвёртое"])
+        self._wait_until(lambda:ctrl.played==1)
+        self.assertEqual(heard,["первое","четвёртое"])
         w._start_button.click()
         self._wait_until(lambda: not ctrl.running and w._start_button.isEnabled())
 

@@ -6,6 +6,8 @@ Fixed mtime, sorted entries, fixed compression; BUILD_INFO.json with the commit.
 
 from __future__ import annotations
 
+import csv
+import io
 import hashlib
 import json
 import pathlib
@@ -51,15 +53,13 @@ def _clean_record(data: bytes) -> bytes:
     ]
     return ("\n".join(keep) + "\n").encode("utf-8")
 
-
 def pack(root: pathlib.Path, out: pathlib.Path, *, prefix: str = "") -> None:
+    prepare_bundle_manifest(root)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(root.rglob("*")):
-            if p.is_file() and not _skip(p):
+            if p.is_file() and not _skip(p.relative_to(root)):
                 rel = p.relative_to(root).as_posix()
                 data = p.read_bytes()
-                if rel.endswith("RECORD"):
-                    data = _clean_record(data)
                 zi = zipfile.ZipInfo(f"{prefix}/{rel}" if prefix else rel, date_time=FIXED_MTIME)
                 zi.compress_type = zipfile.ZIP_DEFLATED
                 z.writestr(zi, data)

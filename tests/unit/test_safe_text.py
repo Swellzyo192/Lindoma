@@ -180,8 +180,8 @@ class TestToastPlainText:
     @pytest.mark.parametrize("payload", PAYLOADS)
     def test_title_label_is_plain(self, qapp, payload):
         toast = _toast("body", title=payload)
-        # The title is rendered verbatim (no type prefix) and must stay plain.
-        found = _labels_with_text(toast, payload)
+        # INFO toast prefixes the title with "INFO: "
+        found = _labels_with_text(toast, "INFO: " + payload)
         assert found, "title label not found in ToastWidget"
         for lbl in found:
             _assert_plain(lbl)

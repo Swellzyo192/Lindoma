@@ -27,6 +27,8 @@ from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from lindoma.core.model_transport import DownloadError, checked_cache_path, stream_artifact
+from lindoma.tts.silero_offline_kit import bundled_v56_kit, stage_kit, OfflineKitError, OfflineKitPlatformError
+from lindoma.tts.silero_worker import CIS_SPEAKERS, CIS_SHA256, CIS_BYTES, SPEAKERS
 
 MODEL_URL = "https://models.silero.ai/models/tts/ru/v5_6_ru.pt"
 # Independently published pin, not a publisher signature. Only official HTTPS bytes
@@ -45,6 +47,51 @@ _GENERATION = re.compile(r"runtime-[0-9a-f]{32}\Z")
 _INSTALL_LOCK = threading.Lock()
 
 
+CIS_URL = "https://models.silero.ai/models/tts/ru/v5_cis_base_nostress.pt"
+_STRESS_WHEEL = {
+    "name": "silero_stress-1.5-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/d4/ca/e5af7cf4f85a1422824463ab885880f00ab39e0fe9589342eadfc98862de/silero_stress-1.5-py3-none-any.whl",
+    "size": 38701152, "sha256": "408e333e67ebb407be656f32e8d5c46ad811c2598ebdbaed0e627ee980579e4a",
+    "platform": "any",
+}
+
+
+def is_cis(voice_id):
+    if voice_id is None or voice_id in tuple("silero_ru_" + s for s in SPEAKERS):
+        return False
+    if voice_id in tuple("silero_cis_" + s for s in CIS_SPEAKERS):
+        return True
+    raise ValueError("Unknown Silero voice ID")
+
+
+def _runtime_lock(cis):
+    lock = json.loads(files("lindoma.tts").joinpath("assets", "silero-runtime.json").read_text("utf8"))
+    if cis:
+        lock["wheels"].append(_STRESS_WHEEL.copy())
+    return lock
+
+
+def _lock_for(cis, device):
+    lock = _runtime_lock(cis)
+    if device == "cpu":
+        return lock
+    if device != "cuda":
+        raise ValueError("Unsupported Silero runtime")
+    from lindoma.tts.silero_cuda_assets import CUDA_WHEEL
+    replaced = 0
+    wheels = []
+    for item in lock["wheels"]:
+        if item["name"].startswith("torch-") and item["platform"] == "windows":
+            wheels.append(dict(CUDA_WHEEL))
+            replaced += 1
+        else:
+            wheels.append(item)
+    if replaced != 1:
+        raise ValueError("Unexpected Torch runtime lock")
+    return {**lock, "runtime_backend":"cuda-cu132-v1", "wheels":wheels}
+
+
+
 def _is_redirect(path):
     return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
 
@@ -54,6 +101,31 @@ def _private_dir(path):
         raise ValueError("Silero cache/runtime directory must not be a link or junction")
     return path
 
+
+
+
+def model_path(cache_dir, voice_id=None):
+    return checked_cache_path(_private_dir(Path(cache_dir)), "v5_cis_base_nostress.pt" if is_cis(voice_id) else "v5_6_ru.pt")
+
+
+def _profile_root(cache_dir, cis, device="cpu"):
+    # Different private runtime and integrity receipt; untouched v5.6 need not reinstall.
+    namespace = Path(cache_dir)/"cis-nostress-v1" if cis else Path(cache_dir)
+    if device == "cuda":
+        namespace = namespace / "cuda-cu132-v1"
+    elif device != "cpu":
+        raise ValueError("Unsupported Silero runtime")
+    return _runtime_root(namespace)
+
+
+def _profile_root(cache_dir, cis, device="cpu"):
+    # Different private runtime and integrity receipt; untouched v5.6 need not reinstall.
+    namespace = Path(cache_dir)/"cis-nostress-v1" if cis else Path(cache_dir)
+    if device == "cuda":
+        namespace = namespace / "cuda-cu132-v1"
+    elif device != "cpu":
+        raise ValueError("Unsupported Silero runtime")
+    return _runtime_root(namespace)
 
 def model_path(cache_dir):
     return checked_cache_path(_private_dir(Path(cache_dir)), "v5_6_ru.pt")

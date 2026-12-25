@@ -1,0 +1,140 @@
+"""Read the Windows v5.6 data kit without running anything from its directory.
+
+All trusted identifiers/digests come from the installed application, never from
+files in the kit. The optional marker only disables network fallback. Copied,
+validated bytes in private staging are used for installation.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+import stat
+
+
+class OfflineKitError(ValueError):
+    code = "offline_kit_invalid"
+
+
+class OfflineKitPlatformError(OfflineKitError):
+    code = "offline_kit_platform"
+
+
+def _invalid():
+    return OfflineKitError("Incomplete or invalid local Silero v5.6 offline kit")
+
+
+def _local_drive(path):
+    if str(path).startswith(("//",chr(92)*2)):
+        return False
+    if os.name == "nt":
+        import ctypes
+        # Reject UNC, mapped network drives, unsupported or unidentified mounts.
+        return ctypes.windll.kernel32.GetDriveTypeW(str(path.anchor)) in (2,3,5,6)
+    return True
+
+
+def _safe_info(st):
+    # Reject all reparse points (including junctions/cloud placeholders) and
+    # offline/recall files. No retrieval of missing cloud content for this kit.
+    return (not stat.S_ISLNK(st.st_mode)
+            and not getattr(st,"st_file_attributes",0) & (0x400|0x1000|0x40000|0x400000))
+
+
+def bundled_v56_kit(paths=None):
+    if paths is None:
+        from lindoma.user_paths import current
+        paths = current()
+    if not paths.portable:
+        return None
+    root = Path(paths.root).absolute()
+    folder = root / "models" / "silero-v56-offline"
+    # If kit location is ambiguous/unsafe, enforce local validation rather than
+    # switching to a network installation after the user chose a portable kit.
+    if not _local_drive(root):
+        return folder
+    try:
+        for directory in (*reversed(root.parents), root):
+            if not _safe_info(directory.lstat()):
+                return folder
+        if os.path.lexists(root / "SILERO-V56-OFFLINE"):
+            return folder
+        model_dir = folder.parent
+        if os.path.lexists(model_dir) and not _safe_info(model_dir.lstat()):
+            return folder
+        return folder if os.path.lexists(folder) else None
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return folder
+
+
+def _check_path(path):
+    if not _local_drive(path) or ".." in path.parts:
+        raise _invalid()
+    for parent in reversed(path.parents):
+        st = parent.lstat()
+        if not _safe_info(st) or not stat.S_ISDIR(st.st_mode):
+            raise _invalid()
+    info = path.lstat()
+    if not _safe_info(info) or not stat.S_ISREG(info.st_mode):
+        raise _invalid()
+
+
+def copy_verified(source, dest, digest, size, limit, check, report=None):
+    """Hash the bytes actually copied; pinned byte count where published."""
+    source = Path(source).absolute()
+    check()
+    try:
+        _check_path(source)
+        fd = os.open(source,os.O_RDONLY|getattr(os,"O_BINARY",0)|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0))
+        with os.fdopen(fd,"rb") as reader:
+            st = os.fstat(reader.fileno())
+            if (not _safe_info(st) or not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= limit
+                    or size is not None and size != st.st_size):
+                raise _invalid()
+            hasher = hashlib.sha256()
+            count = 0
+            with Path(dest).open("xb") as writer:
+                while chunk := reader.read(1024*1024):
+                    check()
+                    count += len(chunk)
+                    if count > st.st_size:
+                        raise _invalid()
+                    hasher.update(chunk)
+                    writer.write(chunk)
+                    if report is not None:
+                        report(count, st.st_size)
+            if count != st.st_size or hasher.hexdigest() != digest:
+                raise _invalid()
+    except InterruptedError:
+        raise
+    except OSError:
+        raise _invalid() from None
+    check()
+
+
+def stage_kit(kit, tmp, model_stage, lock, *, model_name, model_digest, model_size,
+              model_limit, check, component):
+    """Validate all 13 required components *before* extracting CPython or running pip."""
+    kit=Path(kit).absolute()
+    private=Path(tmp)/"offline-inputs"
+    private.mkdir(mode=0o700)
+    def stage(part, src, dest, sha, size, cap):
+        component("verify",part)
+        copy_verified(src,dest,sha,size,cap,check)
+    stage(model_name,kit/model_name,model_stage,model_digest,model_size,model_limit)
+    python=lock["python"]
+    archive=private/"python.tar.gz"
+    stage("CPython",kit/"python.tar.gz",archive,python["sha256"],python.get("size"),60*1024**2)
+    result={python["url"]:archive}
+    for wheel in lock["wheels"]:
+        if wheel["platform"] not in ("windows","any"):
+            continue
+        name=wheel["name"]
+        if Path(name).name != name or not name.endswith(".whl") or "/" in name or chr(92) in name:
+            raise _invalid()
+        dest=private/name
+        stage(name.split("-")[0],kit/"wheels"/name,dest,wheel["sha256"],wheel.get("size"),500*1024**2)
+        result[wheel["url"]]=dest
+    return result

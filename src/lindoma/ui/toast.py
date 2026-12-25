@@ -5,7 +5,8 @@ from __future__ import annotations
 import weakref
 from enum import Enum
 
-from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, pyqtSignal
+
+from lindoma.ui.i18n import tr
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -110,8 +111,8 @@ class ToastWidget(QWidget):
         # Close button
         close_btn = QPushButton("✕")
         close_btn.setFixedSize(28, 28)
-        close_btn.setAccessibleName("Закрыть уведомление")
-        close_btn.setToolTip("Закрыть уведомление")
+        close_btn.setAccessibleName(tr('Закрыть уведомление', 'Dismiss notification'))
+        close_btn.setToolTip(tr('Закрыть уведомление', 'Dismiss notification'))
         close_btn.setProperty("role", "subtle")
         close_btn.clicked.connect(self.dismiss)
         layout.addWidget(close_btn)

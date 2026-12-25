@@ -17,21 +17,8 @@ import wave
 from pathlib import Path
 from typing import Optional
 
-
-def _edge():
-    """Lazy import: edge_tts lives in the vendor bundle and must not be
-    required at package-import time (headless / source-only runs).
-    """
-    import edge_tts
-
-    return edge_tts
-
-
-def _sf():
-    """Lazy import: soundfile is a vendor-only dependency."""
-    import soundfile
-
-    return soundfile
+import edge_tts
+import soundfile
 
 
 from lindoma.tts._base_types import BaseEngine
@@ -121,9 +108,10 @@ class EdgeTTSEngine(BaseEngine):
 
     def _fetch_raw_voices(self) -> list[dict]:
         """Bound the request; this synchronous API belongs off the GUI thread."""
-
+        from lindoma.core.privacy import require_network
+        require_network()
         async def fetch() -> list[dict]:
-            return await asyncio.wait_for(_edge().list_voices(), timeout=8.0)
+            return await asyncio.wait_for(edge_tts.list_voices(), timeout=8.0)
 
         return asyncio.run(fetch())
 
@@ -217,6 +205,8 @@ class EdgeTTSEngine(BaseEngine):
         ``edge_tts.Communicate`` streams MP3; it is decoded with soundfile
         (libsndfile) so downstream volume/play code sees plain PCM WAV.
         """
+        from lindoma.core.privacy import require_network
+        require_network()
         text = text.strip()
         if not text:
             raise ValueError("No text to synthesize")
@@ -227,12 +217,14 @@ class EdgeTTSEngine(BaseEngine):
     @staticmethod
     def _format_rate(speed: float) -> str:
         """edge-tts rate string: 1.0 -> '+0%', 0.5 -> '-50%', 1.25 -> '+25%'."""
-        return f"{int((speed - 1.0) * 100):+d}%"
+        # The UI specifies rates to a whole percent. Truncation turns e.g.
+        # 0.9 into -9% because the binary float is just above -10.
+        return f"{round((speed - 1.0) * 100):+d}%"
 
     @staticmethod
     async def _stream_mp3(text: str, voice_id: str, rate: str) -> bytes:
         """Stream the MP3 body for one utterance from the Edge endpoint."""
-        communicate = _edge().Communicate(text, voice_id, rate=rate)
+        communicate = edge_tts.Communicate(text, voice_id, rate=rate)
         chunks: list[bytes] = []
         async for chunk in communicate.stream():
             if chunk.get("type") == "audio" and chunk.get("data"):
@@ -246,11 +238,11 @@ class EdgeTTSEngine(BaseEngine):
     def _mp3_to_wav(mp3_bytes: bytes) -> bytes:
         """Decode MP3 to 16-bit PCM WAV via soundfile (libsndfile >= 1.1)."""
         try:
-            data, sample_rate = _sf().read(io.BytesIO(mp3_bytes))
-        except Exception as exc:
+            data, sample_rate = soundfile.read(io.BytesIO(mp3_bytes))
+        except Exception as exc:  # noqa: BLE001 — libsndfile raises various types
             raise RuntimeError(f"Failed to decode Edge TTS MP3: {exc}") from exc
         buf = io.BytesIO()
-        _sf().write(buf, data, sample_rate, format="WAV", subtype="PCM_16")
+        soundfile.write(buf, data, sample_rate, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
     def generate_file(self, text: str, voice_id: str, output_path: Path) -> Path:

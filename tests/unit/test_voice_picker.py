@@ -457,3 +457,53 @@ def test_real_picker_and_catalog_cannot_claim_output_together(mock_registry, mon
         app.processEvents()
         catalog.close()
     assert not output.busy
+
+
+def test_rate_buttons_are_explicit_keyboard_usable_and_reach_synthesis(mock_registry, monkeypatch):
+    from PyQt6.QtCore import QEvent, Qt as CoreQt
+    from PyQt6.QtGui import QKeyEvent
+    from PyQt6.QtWidgets import QToolButton
+    from lindoma.ui.voice_picker import VoicePicker
+
+    def press_key(target, key):
+        for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            QApplication.sendEvent(target, QKeyEvent(kind, key, CoreQt.KeyboardModifier.NoModifier))
+
+    picker = VoicePicker(mock_registry)
+    mock_registry.get_voice_by_id.return_value = _voice(id="v1")
+    picker.show()
+    picker._list_widget.setCurrentRow(0)
+    slower = picker.findChild(QToolButton, "speed_slower")
+    faster = picker.findChild(QToolButton, "speed_faster")
+    try:
+        assert slower.text() == "−" and faster.text() == "+"
+        assert "медленнее" in slower.accessibleName() and "быстрее" in faster.accessibleName()
+        for width in (960, 400):
+            picker.resize(width, 600)
+            QApplication.processEvents()
+            for button in (slower, faster):
+                assert button.isVisible()
+                assert button.width() > button.fontMetrics().horizontalAdvance(button.text())
+                assert picker.rect().contains(button.mapTo(picker, button.rect().center()))
+        faster.click()
+        assert picker.preview_speed.value() == 1.1
+        press_key(slower, CoreQt.Key.Key_Space)
+        assert picker.preview_speed.value() == 1.0
+        picker.preview_speed.setValue(.5)
+        assert not slower.isEnabled() and faster.isEnabled()
+        picker.preview_speed.setValue(2.)
+        assert not faster.isEnabled() and slower.isEnabled()
+        press_key(picker.preview_speed, CoreQt.Key.Key_Down)
+        assert picker.preview_speed.value() == 1.9
+        assert faster.isEnabled() and "×" in picker.preview_speed.text()
+        monkeypatch.setattr(picker._output, "play", lambda *args: None)
+        picker.preview_btn.click()
+        picker._preview_worker.join(2)
+        assert not picker._preview_worker.is_alive()
+        QApplication.processEvents()
+        engine = mock_registry.engines[VoiceSource.EDGE]
+        engine.speak.assert_called_once()
+        assert engine.speak.call_args.kwargs["speed"] == 1.9
+    finally:
+        picker.close()
+        QApplication.processEvents()

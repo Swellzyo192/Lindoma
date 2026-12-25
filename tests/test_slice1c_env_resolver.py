@@ -10,16 +10,6 @@ import pytest
 from lindoma.core.env import resolve_twitch_env
 from lindoma.user_paths import UserDataPaths, apply_user_paths
 
-
-@pytest.fixture(autouse=True)
-def _file_env(monkeypatch):
-    """These tests cover the plaintext .env contract; Windows vault is separate."""
-    if os.name == "nt":
-        from lindoma.core import twitch_credentials as cs
-
-        monkeypatch.setattr(cs, "using_windows", lambda: False)
-
-
 K1 = "LINDOMA_TWITCH_CLIENT_ID"
 K2 = "LINDOMA_TWITCH_TOKEN"
 

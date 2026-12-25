@@ -62,14 +62,14 @@ def test_handler_init_defaults():
 
 def test_handler_custom_api_base():
     """Custom API base URL is respected."""
-    handler = _make_handler(api_base="http://localhost:9090")
-    assert handler.api_base == "http://localhost:9090"
+    handler = _make_handler(api_base="http://[::1]:9090")
+    assert handler.api_base == "http://[::1]:9090"
 
 
 def test_handler_trims_trailing_slash():
     """Trailing slash is stripped from API base."""
-    handler = _make_handler(api_base="http://localhost:9090/")
-    assert handler.api_base == "http://localhost:9090"
+    handler = _make_handler(api_base="http://[::1]:9090/")
+    assert handler.api_base == "http://[::1]:9090"
 
 
 def test_handler_no_obs():
@@ -537,6 +537,7 @@ async def test_api_post_success():
         mock_session.__aenter__ = AsyncMock(return_value=mock_session)
         mock_session.__aexit__ = AsyncMock(return_value=None)
         MockSession.return_value = mock_session
+        mock_session.post = MagicMock(return_value=AsyncMock())
         await handler._api_post("/test", {"key": "val"})
         MockSession.assert_called_once()
 
@@ -558,7 +559,11 @@ async def test_api_json_success():
     """_api_json returns parsed JSON on success."""
     handler = _make_handler(mock_deck_methods=False)
     mock_resp = AsyncMock()
-    mock_resp.json = AsyncMock(return_value={"status": "ok"})
+    mock_resp.content_type = "application/json"
+    mock_resp.headers = {}
+    chunks = MagicMock()
+    chunks.__aiter__.return_value = [b'{"status": "ok"}']
+    mock_resp.content.iter_chunked = MagicMock(return_value=chunks)
     mock_resp.status = 200
     mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
     mock_resp.__aexit__ = AsyncMock(return_value=None)

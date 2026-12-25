@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 
-import asyncio
+import json
+import re
 import logging
-from typing import TYPE_CHECKING, Optional
-
+from typing import TYPE_CHECKING
 if TYPE_CHECKING:
-    from lindoma.streamdeck import DeckAction, DeckKeyState, StreamDeckManager
-
+    from lindoma.streamdeck import StreamDeckManager, DeckKeyState
 logger = logging.getLogger(__name__)
+
+
+_BODY_LIMIT = 24 * 1024
+
+
+def _local_origin(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"http://(127\.0\.0\.1|\[::1\])(?::([1-9][0-9]{0,4}))?/?", value)
+    if not match:
+        return None
+    host, port = match.groups()
+    if port and int(port) > 65535:
+        return None
+    return "http://" + host + (":" + port if port else "")
 
 
 class StreamDeckActionHandler:
@@ -33,7 +47,7 @@ class StreamDeckActionHandler:
         self.obs = obs_connection
         self.tts = tts_engine
         self.registry = voice_registry
-        self.api_base = api_base_url.rstrip("/")
+        self.api_base = _local_origin(api_base_url)
 
         # Register all key callbacks
         self._register_all()
@@ -84,15 +98,15 @@ class StreamDeckActionHandler:
         """Switch OBS scene."""
         if not key.param:
             return
-        logger.info("Stream Deck: switch to scene '%s'", key.param)
+        logger.info("Stream Deck: switch to scene")
         self.deck.flash_key(key.key_index)
 
         if self.obs:
             # Use the OBS WebSocket client directly
             try:
                 await self.obs.set_current_program_scene(key.param)
-            except Exception as e:
-                logger.error("OBS scene switch failed: %s", e)
+            except Exception:
+                logger.error("OBS scene switch failed")
 
         # Fallback: HTTP API
         await self._api_post("/obs/scene/program", {"scene_name": key.param})
@@ -107,8 +121,8 @@ class StreamDeckActionHandler:
                     await self.obs.stop_stream()
                 else:
                     await self.obs.start_stream()
-            except Exception as e:
-                logger.error("OBS stream toggle failed: %s", e)
+            except Exception:
+                logger.error("OBS stream toggle failed")
         await self._api_post("/obs/stream-toggle")
 
     async def _handle_toggle_recording(self, key: DeckKeyState) -> None:
@@ -121,8 +135,8 @@ class StreamDeckActionHandler:
                     await self.obs.stop_recording()
                 else:
                     await self.obs.start_recording()
-            except Exception as e:
-                logger.error("OBS recording toggle failed: %s", e)
+            except Exception:
+                logger.error("OBS recording toggle failed")
         await self._api_post("/obs/recording-toggle")
 
     async def _handle_toggle_virtual_cam(self, key: DeckKeyState) -> None:
@@ -135,8 +149,8 @@ class StreamDeckActionHandler:
                     await self.obs.stop_virtual_cam()
                 else:
                     await self.obs.start_virtual_cam()
-            except Exception as e:
-                logger.error("OBS virtual cam toggle failed: %s", e)
+            except Exception:
+                logger.error("OBS virtual cam toggle failed")
         await self._api_post("/obs/virtcam-toggle")
 
     async def _handle_mute_mic(self, key: DeckKeyState) -> None:
@@ -240,27 +254,41 @@ class StreamDeckActionHandler:
     # ─── HTTP helper ────────────────────────────────────────
 
     async def _api_post(self, path: str, body: dict | None = None) -> None:
-        """POST to the local API server."""
-        import aiohttp
-
-        url = f"{self.api_base}{path}"
-        try:
-            async with aiohttp.ClientSession() as session:
-                await session.post(url, json=body or {}, timeout=aiohttp.ClientTimeout(total=3))
-        except Exception as e:
-            logger.debug("API call %s failed: %s", path, e)
-
+        await self._request(path, body, read_json=False)
     async def _api_json(self, path: str, body: dict | None = None) -> dict:
-        """POST and return JSON response."""
+        return await self._request(path, body, read_json=True)
+
+    async def _request(self, path: str, body: dict | None, *, read_json: bool) -> dict:
         import aiohttp
 
-        url = f"{self.api_base}{path}"
+        origin = _local_origin(self.api_base)
+        if not origin or not re.fullmatch(r"/[a-z0-9_-]+(?:/[a-z0-9_-]+)*", path):
+            return {}
         try:
-            async with (
-                aiohttp.ClientSession() as session,
-                session.post(url, json=body or {}, timeout=aiohttp.ClientTimeout(total=3)) as resp,
-            ):
-                return await resp.json()
-        except Exception as e:
-            logger.debug("API call %s failed: %s", path, e)
+            if body and any(isinstance(v, str) and len(v) > _BODY_LIMIT for v in body.values()):
+                return {}
+            data = json.dumps(body or {}, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            if len(data) > _BODY_LIMIT:
+                return {}
+            async with aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=3), trust_env=False,
+                cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=False,
+            ) as session:
+                async with session.post(
+                    origin + path, data=data, headers={"Content-Type": "application/json"},
+                    allow_redirects=False,
+                ) as resp:
+                    if not read_json or not 200 <= resp.status < 300:
+                        return {}
+                    if resp.content_type != "application/json" or resp.headers.get("Content-Encoding", "identity") != "identity":
+                        return {}
+                    raw = bytearray()
+                    async for chunk in resp.content.iter_chunked(4096):
+                        if len(raw) + len(chunk) > _BODY_LIMIT:
+                            return {}
+                        raw.extend(chunk)
+                    result = json.loads(raw.decode("utf-8"))
+                    return result if isinstance(result, dict) else {}
+        except Exception:
+            logger.debug("Stream Deck local API request failed")
             return {}

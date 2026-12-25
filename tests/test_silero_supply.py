@@ -19,7 +19,9 @@ class TestSileroSupply(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.tmp = Path(temp.name)
+        self.tmp = Path(temp.name) / "cache"
+        self.tmp.mkdir()
+        self.replace(Path, "home", lambda: Path(temp.name) / "profile")
 
     def replace(self, obj, name, value):
         patcher = mock.patch.object(obj, name, value)
@@ -100,7 +102,9 @@ class TestSileroSupply(unittest.TestCase):
         (tmp_path / "active.txt").write_text("../../foreign")
         assert not assets.python_path(tmp_path).is_file()
         (tmp_path / "active.txt").write_text(generation.name)
-        assert assets.python_path(tmp_path) == exe
+        assert not assets.python_path(tmp_path).is_file()
+        with self.assertRaises(ValueError):
+            assets.verified_python(tmp_path)
 
     def test_runtime_archive_does_not_escape(self):
         tmp_path = self.tmp
@@ -126,7 +130,7 @@ class TestSileroSupply(unittest.TestCase):
         lock = {"lock": "fixture"}
         exe = tmp_path / "test.bin"
         exe.write_bytes(b"good")
-        (tmp_path / assets._RECEIPT).write_text(assets._tree_hash(tmp_path, lock, lambda: None))
+        (tmp_path.parent / (tmp_path.name + ".sha256")).write_text(assets._tree_hash(tmp_path, lock, lambda: None))
         assert assets._intact(tmp_path, lock, lambda: None)
         assert not assets._intact(tmp_path, {"lock": "future"}, lambda: None)
         exe.write_bytes(b"gone")
@@ -196,13 +200,15 @@ class TestSileroSupply(unittest.TestCase):
         self.replace(assets, "_run", lambda *args: None)
         assert assets.install(tmp_path, accept_license=True).read_bytes() == b"model"
         assert assets.python_path(tmp_path).is_file()
-        first = (tmp_path / "active.txt").read_bytes()
+        runtime_root = assets._runtime_root(tmp_path)
+        assert assets.verified_python(tmp_path).is_file()
+        first = (runtime_root / "active.txt").read_bytes()
         calls.clear()
         assets.install(tmp_path, accept_license=True)
-        assert calls == [] and (tmp_path / "active.txt").read_bytes() == first
+        assert calls == [] and (runtime_root / "active.txt").read_bytes() == first
         assets.model_path(tmp_path).write_bytes(b"other")
         assets.install(tmp_path, accept_license=True)
-        assert calls == [assets.MODEL_URL] and (tmp_path / "active.txt").read_bytes() == first
+        assert calls == [assets.MODEL_URL] and (runtime_root / "active.txt").read_bytes() == first
 
     def test_install_lock_released_after_exception(self):
         tmp_path = self.tmp

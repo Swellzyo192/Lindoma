@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lindoma"
-version = "0.5.1rc3"
+version = "0.5.3a1"
 description = "Twitch/YouTube chat-to-speech via Piper, Edge TTS, Kokoro, or optional local Russian Silero."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -133,4 +133,4 @@ markers = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-lindoma = ["ui/*.qss", "assets/*", "ui/static/*.html", "voices/*.json", "tts/assets/*.json"]
+lindoma = ["ui/*.qss", "assets/*", "ui/static/*.html", "voices/*.json", "voices/demos/*.wav", "voices/demos/*.txt", "tts/assets/*.json"]

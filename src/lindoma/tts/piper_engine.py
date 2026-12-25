@@ -9,6 +9,8 @@ used by ``piper_tts.download_voices``: ``<cache_dir>/<voice_id>.onnx`` plus
 from __future__ import annotations
 
 import io
+import json
+from lindoma.hardware import onnx_backend as hw
 import threading
 import wave
 from pathlib import Path
@@ -219,6 +221,7 @@ class PiperEngine(BaseEngine):
 
     def __init__(self, cache_dir: Path | str | None = None):
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
+        self._device_keys = {}
         self._loaded_voices: dict[str, object] = {}  # voice_id -> PiperVoice
         self._load_lock = threading.Lock()
 
@@ -256,21 +259,25 @@ class PiperEngine(BaseEngine):
         for vid, name, lang, lang_name, quality, gender, accent, size in PIPER_VOICES:
             # Check if model is downloaded
             is_local = self._is_model_downloaded(vid)
-            voices.append(
-                Voice(
-                    id=vid,
-                    name=name,
-                    source=VoiceSource.PIPER,
-                    language=lang,
-                    language_name=lang_name,
-                    quality=quality,
-                    gender=gender,
-                    accent=accent,
-                    is_local=is_local,
-                    download_size_mb=size if not is_local else 0,
-                    tags=[quality.value, gender.value],
-                )
-            )
+            voices.append(Voice(
+                id=vid,
+                name=name,
+                source=VoiceSource.PIPER,
+                language=lang,
+                language_name=lang_name,
+                quality=quality,
+                gender=gender,
+                accent=accent,
+                is_local=is_local,
+                download_size_mb=size if not is_local else 0,
+                tags=[quality.value, gender.value],
+            ))
+        from lindoma.core.community_voices import records
+        for vid, row in records(self._cache_dir, installed_only=True).items():
+            if self._is_model_downloaded(vid):
+                voices.append(Voice(id=vid, name=row["name"], source=VoiceSource.PIPER,
+                                    language=row["language"], language_name=row["language"],
+                                    quality=VoiceQuality.STANDARD, is_local=True, tags=("Пользовательский",)))
         return voices
 
     # ------------------------------------------------------------------
@@ -307,11 +314,10 @@ class PiperEngine(BaseEngine):
         if vd.is_voice_installed(voice_id, self._cache_dir):
             return model_path
 
-        if voice_id not in vd.PINNED_VOICES and (
-            model_path.exists() or self._config_path(voice_id).exists()
-        ):
-            raise PiperModelNotReady("Incomplete custom Piper pair; restore both files manually")
-
+        if voice_id.startswith("userpiper-"):
+            raise PiperModelNotReady("Пользовательский голос не установлен или повреждён.")
+        if voice_id not in vd.PINNED_VOICES:
+            raise PiperModelNotReady("Import this custom Piper pair through the desktop voice catalog")
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         vd.download_voice(voice_id, cache_dir=self._cache_dir)
         self._loaded_voices.pop(voice_id, None)
@@ -325,27 +331,28 @@ class PiperEngine(BaseEngine):
         """
         model_path = self._model_path(voice_id)
         config_path = self._config_path(voice_id)
-        voice = self._loaded_voices.get(voice_id)
-        if voice is not None:
-            return voice
-
         with self._load_lock:
-            # Double-check: another thread may have loaded it while we waited.
-            voice = self._loaded_voices.get(voice_id)
-            if voice is not None:
-                return voice
-
             if not self._is_model_downloaded(voice_id):
                 raise PiperModelNotReady(
                     f"Piper model '{voice_id}' not found in {self._cache_dir}. "
                     f"Download it first via PiperEngine.ensure_voice('{voice_id}')."
                 )
 
+            voice = self._loaded_voices.get(voice_id)
+            plan = hw.plan_for("piper")
+            if voice is not None and self._device_keys.get(voice_id) == hw.key(plan):
+                return voice
+
             from piper_tts.voice import PiperVoice
 
             # Do not delete the live pair merely because its backend failed
             # to initialize; the failure may be an unavailable local runtime.
-            voice = PiperVoice.load(model_path, config_path)
+            from piper_tts.config import PiperConfig
+            with config_path.open("r", encoding="utf-8") as file:
+                config = PiperConfig.from_dict(json.load(file))
+            session = hw.create_session(str(model_path), plan)
+            voice = PiperVoice(config=config, session=session)
+            self._device_keys[voice_id] = hw.key(plan)
             self._loaded_voices[voice_id] = voice
             return voice
 
@@ -358,9 +365,8 @@ class PiperEngine(BaseEngine):
         if speed <= 0:
             raise ValueError(f"speed must be positive, got {speed}")
 
-        from piper_tts.config import SynthesisConfig
-
         voice = self._load_voice(voice_id)
+        from piper_tts.config import SynthesisConfig
         # Piper's length_scale is the inverse of speech speed:
         # speed=2.0 -> length_scale=0.5 (twice as fast).
         syn_config = SynthesisConfig(length_scale=1.0 / speed) if speed != 1.0 else None

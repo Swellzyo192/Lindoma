@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from lindoma.ui.i18n import tr
 
-from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -83,16 +82,9 @@ class QueueCard(QtWidget):
         )
 
     def _apply_style(self):
-        role = (
-            "Подписчик"
-            if self._msg.is_subscriber
-            else "VIP"
-            if self._msg.is_vip
-            else "Модератор"
-            if self._msg.is_mod
-            else ""
-        )
-        self._status_icon.setText("Озвучивается" if self._is_current else role)
+        role = (tr('Подписчик', 'Subscriber') if self._msg.is_subscriber else "VIP" if self._msg.is_vip
+                else tr('Модератор', 'Moderator') if self._msg.is_mod else "")
+        self._status_icon.setText(tr('Озвучивается', 'Playing') if self._is_current else role)
         set_style_state(self._status_icon, "role", "success" if self._is_current else "muted")
         set_style_state(self, "active", self._is_current)
 
@@ -121,6 +113,8 @@ class QueuePanel(QWidget):
         self._controller = controller
         self._controls_allowed = True
         self._inflight_id = None
+        self._skip_pressed_id = None
+        self._skip_requested_id = None
         self._controller_timer = None
         self._controller_sig = None
         self._setup_ui()
@@ -138,17 +132,28 @@ class QueuePanel(QWidget):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
-
-        self.status_label = plain(QLabel("Очередь пуста"))
+        
+        self.status_label = plain(QLabel(tr('Очередь пуста', 'Queue empty')))
         self.status_label.setProperty("role", "muted")
         header.addWidget(self.status_label)
         header.addStretch()
         layout.addLayout(header)
+        self.telemetry = plain(QLabel())
+        self.telemetry.setWordWrap(True)
+        self.telemetry.setProperty("role", "muted")
+        self.telemetry.hide()
+        layout.addWidget(self.telemetry)
+        self.drops = plain(QLabel())
+        self.drops.setObjectName("queueDropSummary")
+        self.drops.setWordWrap(True)
+        self.drops.setProperty("role", "muted")
+        self.drops.hide()
+        layout.addWidget(self.drops)
 
         # Queue list
         self._queue_list = QListWidget(self)
         self._queue_list.setObjectName("queue-list")
-        self._queue_list.setAccessibleName("Сообщения в очереди")
+        self._queue_list.setAccessibleName(tr('Сообщения в очереди', 'Queued messages'))
         self._queue_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._queue_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._queue_list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
@@ -158,24 +163,23 @@ class QueuePanel(QWidget):
         controls = QHBoxLayout()
         controls.setSpacing(8)
         controls.setContentsMargins(0, 8, 0, 0)
-
-        self.pause_btn = QPushButton("Пауза")
+        
+        self.pause_btn = QPushButton(tr('Пауза', 'Pause'))
         self.pause_btn.setObjectName("control-btn")
         self.pause_btn.clicked.connect(self._toggle_pause)
-
-        self.skip_btn = QPushButton("Пропустить")
+        
+        self.skip_btn = QPushButton(tr('Пропустить', 'Skip'))
         self.skip_btn.setObjectName("control-btn")
+        self.skip_btn.pressed.connect(self._capture_skip_target)
         self.skip_btn.clicked.connect(self._skip_message)
-
-        self.clear_btn = QPushButton("Очистить")
+        
+        self.clear_btn = QPushButton(tr('Очистить', 'Clear'))
         self.clear_btn.setObjectName("control-btn")
         self.clear_btn.clicked.connect(self._clear_queue)
-
-        self.pause_btn.setToolTip("Приостановить очередь после текущей реплики")
-        self.skip_btn.setToolTip(
-            "Убрать следующее ожидающее сообщение; текущая реплика не прерывается"
-        )
-        self.clear_btn.setToolTip("Убрать все ожидающие сообщения; текущая реплика не прерывается")
+        
+        self.pause_btn.setToolTip(tr('Приостановить очередь после текущей реплики', 'Pause the queue after the current message'))
+        self.skip_btn.setAccessibleName(tr('Пропустить текущую реплику', 'Skip the current utterance'))
+        self.clear_btn.setToolTip(tr('Убрать все ожидающие сообщения; текущая реплика не прерывается', 'Remove all queued messages without interrupting playback'))
         controls.addWidget(self.pause_btn)
         controls.addWidget(self.skip_btn)
         controls.addWidget(self.clear_btn)
@@ -185,8 +189,8 @@ class QueuePanel(QWidget):
         vol_layout = QHBoxLayout()
         vol_layout.setSpacing(10)
         vol_layout.setContentsMargins(0, 12, 0, 0)
-
-        vol_label = QLabel("Громкость:")
+        
+        vol_label = QLabel(tr('Общая громкость:', 'Master volume:'))
         vol_label.setProperty("role", "muted")
 
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
@@ -194,8 +198,8 @@ class QueuePanel(QWidget):
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(100)
         self.volume_slider.valueChanged.connect(self._set_volume)
-
-        self.volume_slider.setAccessibleName("Общая громкость")
+        
+        self.volume_slider.setAccessibleName(tr('Общая громкость', 'Master volume'))
         vol_label.setBuddy(self.volume_slider)
         self._volume_value = QLabel("100%")
         vol_layout.addWidget(vol_label)
@@ -213,7 +217,15 @@ class QueuePanel(QWidget):
     def _render_queue(self):
         """Show the current messages, reusing the cards that are already in the list."""
         if not self._messages:
-            self._show_placeholder()
+            empty = QLabel(tr('Здесь появятся сообщения из подключённого чата', 'Messages from the connected chat will appear here'))
+            empty.setWordWrap(True)
+            empty.setProperty("role", "muted")
+            empty.setContentsMargins(8, 4, 8, 4)
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            item = QListWidgetItem()
+            item.setSizeHint(QSize(0, self._empty_height(empty)))
+            self._queue_list.addItem(item)
+            self._queue_list.setItemWidget(item, empty)
             return
         scroll = self._queue_list.verticalScrollBar()
         at_end, old = scroll.value() == scroll.maximum(), scroll.value()
@@ -311,7 +323,22 @@ class QueuePanel(QWidget):
         self.volume_slider.setEnabled(True)
         self.pause_btn.setEnabled(enabled and running)
         removable = enabled and running and bool(self._waiting())
-        self.skip_btn.setEnabled(removable)
+        playing = self._displayed_playing_id()
+        can_skip = (enabled and running and bool(playing)
+                    and playing != self._skip_requested_id
+                    and callable(getattr(self._controller, "skip_current", None)))
+        self.skip_btn.setEnabled(can_skip)
+        if self._skip_requested_id and self._skip_requested_id == self._inflight_id:
+            hint = tr("Прерывается текущая реплика. Следующие сообщения сохранены.",
+                      "Stopping the current utterance. Queued messages are kept.")
+        elif can_skip:
+            hint = tr("Прервать только текущую озвучку. Следующие сообщения останутся в очереди.",
+                      "Interrupt only the current utterance. Queued messages are kept.")
+        else:
+            hint = tr("Доступно во время озвучки. Ожидающие сообщения не удаляются.",
+                      "Available during playback. Queued messages are not removed.")
+        self.skip_btn.setToolTip(hint)
+        self.skip_btn.setAccessibleDescription(hint)
         self.clear_btn.setEnabled(removable)
 
     def reflect_master_volume(self, value):
@@ -329,6 +356,7 @@ class QueuePanel(QWidget):
         """
         self._controller = controller
         self._controller_sig = None
+        self._skip_pressed_id = self._skip_requested_id = None
         self._start_controller_sync()
         self._sync_from_controller()
 
@@ -340,20 +368,93 @@ class QueuePanel(QWidget):
         if not self._controller_timer.isActive():
             self._controller_timer.start()
 
+    def _sync_drops(self, counts):
+        # Never show raw diagnostic/category strings or transcript text here.
+        labels = {
+            "queue_full": ("переполнена очередь", "queue full"),
+            "stale": ("устарели", "expired"),
+            "cooldown": ("повтор от зрителя", "viewer cooldown"),
+            "blocked_preset": ("словарь платформы", "platform word list"),
+            "blocked_word": ("фильтр слов", "word filter"),
+            "replacement_invalid": ("недопустимая замена", "invalid replacement"),
+            "link": ("ссылки", "links"),
+            "no_alphanumeric": ("без букв и цифр", "no letters or digits"),
+            "filter": ("фильтр", "filter"),
+            "empty": ("пустые", "empty"),
+            "input_too_long": ("слишком длинное сообщение", "oversized message"),
+            "unsupported_text": ("движок не поддерживает текст", "unsupported text"),
+            "synthesis_failed": ("ошибка синтеза", "synthesis error"),
+            "processing_failed": ("ошибка обработки", "processing error"),
+            "playback_failed": ("ошибка вывода звука", "audio output error"),
+            "skipped": ("пропущены вручную", "manually skipped"),
+            "cleared": ("очищена очередь", "queue cleared"),
+            "stopped": ("остановлена сессия", "session stopped"),
+        }
+        groups = {}
+        for code, count in counts.items() if isinstance(counts, dict) else ():
+            if type(count) is int and count > 0:
+                label = tr(*labels.get(code, ("прочие", "other")))
+                groups[label] = groups.get(label, 0) + count
+        if not groups:
+            self.drops.clear()
+            self.drops.hide()
+            return
+        summary = tr("Не озвучено полностью из полученных: {0}", "Received but not fully played: {0}").format(sum(groups.values()))
+        reasons = [f"{name}: {n}" for name, n in sorted(groups.items(), key=lambda pair: -pair[1])]
+        visible = " · ".join([summary, *reasons[:2]])
+        if len(reasons) > 2:
+            visible += tr(" · ещё: {0}", " · more: {0}").format(len(reasons) - 2)
+        self.drops.setText(visible)
+        self.drops.setToolTip("\n".join([summary, *reasons]))
+        self.drops.setAccessibleDescription(self.drops.toolTip())
+        self.drops.show()
+
+    def sync_playback_state(self, _text, kind):
+        # The periodic poll alone can miss short utterances. Follow playback
+        # transitions, reading current state rather than a delayed signal's text.
+        if kind in ("playing", "idle", "paused", "stopped", "terminal_error"):
+            self._sync_from_controller()
+
     def _sync_from_controller(self):
         """Mirror the controller queue and pause state into the list."""
         if self._controller is None:
             return
+        c = self._controller
+        self._sync_drops(getattr(c, "drop_counts", {}))
+        from lindoma.core.runtime import SimpleModeController
+        if isinstance(c, SimpleModeController):
+            engine = c._engines.get(c._engine_name if c.running else "silero")
+            device = getattr(engine, "active_compute_device", None)
+            parts = []
+            if c.running:
+                parts.append(c._engine_name.capitalize())
+            elif c.warming or getattr(engine, "has_warm_worker", False) is True:
+                parts.append("Silero")
+            if parts and isinstance(device, str):
+                parts.append(device.upper())
+            if c.warming:
+                parts.append(tr("Прогрев", "Warming up"))
+            elif parts and not c.running:
+                parts.append(tr("Готов", "Ready"))
+            if c.running:
+                if c.rendering:
+                    parts.append(tr("Синтез…", "Rendering…"))
+                parts.append(tr("В буфере {0}", "Buffered {0}").format(c.ready_count))
+                if c.last_synth_ms is not None:
+                    parts.append(tr("Синтез {0} мс", "Synthesis {0} ms").format(c.last_synth_ms))
+                if c.last_latency_ms is not None:
+                    parts.append(tr("До звука {0} мс", "To audio {0} ms").format(c.last_latency_ms))
+            self.telemetry.setText(" · ".join(parts))
+            self.telemetry.setVisible(bool(parts))
         pending = list(self._controller.pending_messages)
         paused = bool(self._controller.paused)
         active_id = getattr(self._controller, "active_message_id", None)
         inflight = getattr(self._controller, "inflight_message", None)
         self._inflight_id = getattr(inflight, "message_id", None) or active_id
-        if (
-            inflight is not None
-            and self._inflight_id
-            and not any(getattr(m, "message_id", None) == self._inflight_id for m in pending)
-        ):
+        if self._skip_requested_id != self._inflight_id:
+            self._skip_requested_id = None
+        if inflight is not None and self._inflight_id and not any(
+                getattr(m, "message_id", None) == self._inflight_id for m in pending):
             pending.insert(0, inflight)
         volume = getattr(self._controller, "volume", self._volume)
         if isinstance(volume, (float, int)):
@@ -378,7 +479,7 @@ class QueuePanel(QWidget):
             -1,
         )
         self._is_playing = paused
-        self.pause_btn.setText("Продолжить" if paused else "Пауза")
+        self.pause_btn.setText(tr('Продолжить', 'Resume') if paused else tr('Пауза', 'Pause'))
         self._render_queue()
         self._update_status()
         self._update_controls()
@@ -388,35 +489,38 @@ class QueuePanel(QWidget):
             if self._controller.paused:
                 self._controller.resume()
                 self._is_playing = False
-                self.pause_btn.setText("Пауза")
+                self.pause_btn.setText(tr('Пауза', 'Pause'))
             else:
                 self._controller.pause()
                 self._is_playing = True
-                self.pause_btn.setText("Продолжить")
+                self.pause_btn.setText(tr('Продолжить', 'Resume'))
             self._update_status()
             return
         self._is_playing = not self._is_playing
-        self.pause_btn.setText("Продолжить" if self._is_playing else "Пауза")
+        self.pause_btn.setText(tr('Продолжить', 'Resume') if self._is_playing else tr('Пауза', 'Pause'))
         self._update_status()
 
+    def _displayed_playing_id(self):
+        if 0 <= self._current_index < len(self._messages):
+            return getattr(self._messages[self._current_index], "message_id", None)
+        return None
+
+    def _capture_skip_target(self):
+        # Capture on mouse/key DOWN. A different card may be painted by the
+        # time the button is released; never redirect that click to its successor.
+        self._skip_pressed_id = self._displayed_playing_id()
+
     def _skip_message(self):
-        if self._controller is not None:
-            # Skip drops the next message in the worker queue, leaving the current one alone.
-            waiting = self._waiting()
-            if not waiting:
-                return
-            skip_waiting = getattr(self._controller, "skip_waiting", None)
-            if callable(skip_waiting):
-                skip_waiting(getattr(waiting[0], "message_id", None))
-            else:
-                self._controller.skip()
-            self._sync_from_controller()
+        target = self._skip_pressed_id or self._displayed_playing_id()
+        self._skip_pressed_id = None
+        skip = getattr(self._controller, "skip_current", None)
+        if (not self._controls_allowed or not target or target == self._skip_requested_id
+                or not callable(skip)):
             return
-        if self._messages:
-            self._messages.pop(0)
-            self._current_index = -1
-            self._render_queue()
+        if skip(target):
+            self._skip_requested_id = target
             self._update_status()
+        self._sync_from_controller()
 
     def _clear_queue(self):
         if self._controller is not None:
@@ -437,16 +541,17 @@ class QueuePanel(QWidget):
     def _update_status(self):
         self._update_controls()
         if not self._messages:
-            self.status_label.setText(
-                "Очередь пуста · Пауза" if self._is_playing else "Очередь пуста"
-            )
+            self.status_label.setText(tr('Очередь пуста · Пауза', 'Queue empty · Paused') if self._is_playing else tr('Очередь пуста', 'Queue empty'))
+        elif self._skip_requested_id and self._skip_requested_id == self._inflight_id:
+            self.status_label.setText(tr('Прерываю текущую реплику · ожидают: {0}',
+                                         'Stopping current utterance · waiting: {0}').format(len(self._waiting())))
         elif self._current_index >= 0:
-            rest = " · Пауза после реплики" if self._is_playing else ""
-            self.status_label.setText(f"Играет · ожидают: {len(self._waiting())}{rest}")
+            rest = tr(' · Пауза после реплики', ' · Pause after message') if self._is_playing else ""
+            self.status_label.setText(tr('Играет · ожидают: {v0}{v1}', 'Playing · waiting: {v0}{v1}').format(v0=len(self._waiting()), v1=rest))
         elif self._inflight_id:
-            rest = " · Пауза после реплики" if self._is_playing else ""
-            self.status_label.setText(f"Синтез речи · ожидают: {len(self._waiting())}{rest}")
+            rest = tr(' · Пауза после реплики', ' · Pause after message') if self._is_playing else ""
+            self.status_label.setText(tr('Синтез речи · ожидают: {v0}{v1}', 'Synthesizing speech · waiting: {v0}{v1}').format(v0=len(self._waiting()), v1=rest))
         elif self._is_playing:
-            self.status_label.setText(f"Пауза ({len(self._messages)} в очереди)")
+            self.status_label.setText(tr('Пауза ({v0} в очереди)', 'Paused ({v0} queued)').format(v0=len(self._messages)))
         else:
-            self.status_label.setText(f"Ожидание ({len(self._messages)} в очереди)")
+            self.status_label.setText(tr('Ожидание ({v0} в очереди)', 'Waiting ({v0} queued)').format(v0=len(self._messages)))

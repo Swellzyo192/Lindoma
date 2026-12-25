@@ -1,27 +1,31 @@
-"""TTS engine adapters."""
+"""Public TTS exports. Import optional backends only when requested."""
+from importlib import import_module
 
-from lindoma.tts._base_types import BaseEngine, TTSEngine
-from lindoma.tts.audio_mixer import AudioMixer, DuckMode, MixSlot
-from lindoma.tts.audio_pipeline import (
-    AudioPipeline,
-    PipelineEvent,
-    PipelineState,
-    PipelineStatus,
-)
-from lindoma.tts.audio_utils import apply_volume as _apply_volume
-from lindoma.tts.audio_utils import mix_pcm_streams as _mix_pcm_streams
-from lindoma.tts.edge_engine import EdgeTTSEngine
-from lindoma.tts.instance import (
-    InstanceConfig,
-    InstanceManager,
-    TTSInstance,
-)
-from lindoma.tts.kokoro_engine import KokoroEngine
-from lindoma.tts.piper_engine import PiperEngine
-from lindoma.tts.silero_engine import SileroEngine
-from lindoma.tts.types import AudioMixResult, AudioRoute, InstancePriority, InstanceState
-from lindoma.voices.model import VoiceSource
-
+_EXPORTS = {
+    'BaseEngine': ('lindoma.tts._base_types', 'BaseEngine'),
+    'TTSEngine': ('lindoma.tts._base_types', 'TTSEngine'),
+    'EdgeTTSEngine': ('lindoma.tts.edge_engine', 'EdgeTTSEngine'),
+    'PiperEngine': ('lindoma.tts.piper_engine', 'PiperEngine'),
+    'KokoroEngine': ('lindoma.tts.kokoro_engine', 'KokoroEngine'),
+    'SileroEngine': ('lindoma.tts.silero_engine', 'SileroEngine'),
+    'VoiceSource': ('lindoma.voices.model', 'VoiceSource'),
+    'InstancePriority': ('lindoma.tts.types', 'InstancePriority'),
+    'InstanceState': ('lindoma.tts.types', 'InstanceState'),
+    'AudioRoute': ('lindoma.tts.types', 'AudioRoute'),
+    'AudioMixResult': ('lindoma.tts.types', 'AudioMixResult'),
+    'AudioMixer': ('lindoma.tts.audio_mixer', 'AudioMixer'),
+    'DuckMode': ('lindoma.tts.audio_mixer', 'DuckMode'),
+    'MixSlot': ('lindoma.tts.audio_mixer', 'MixSlot'),
+    '_apply_volume': ('lindoma.tts.audio_utils', 'apply_volume'),
+    '_mix_pcm_streams': ('lindoma.tts.audio_utils', 'mix_pcm_streams'),
+    'AudioPipeline': ('lindoma.tts.audio_pipeline', 'AudioPipeline'),
+    'PipelineState': ('lindoma.tts.audio_pipeline', 'PipelineState'),
+    'PipelineEvent': ('lindoma.tts.audio_pipeline', 'PipelineEvent'),
+    'PipelineStatus': ('lindoma.tts.audio_pipeline', 'PipelineStatus'),
+    'InstanceManager': ('lindoma.tts.instance', 'InstanceManager'),
+    'TTSInstance': ('lindoma.tts.instance', 'TTSInstance'),
+    'InstanceConfig': ('lindoma.tts.instance', 'InstanceConfig'),
+}
 __all__ = [
     "AudioMixResult",
     "AudioMixer",
@@ -46,3 +50,17 @@ __all__ = [
     "_apply_volume",
     "_mix_pcm_streams",
 ]
+
+
+def __getattr__(name):
+    spec = _EXPORTS.get(name)
+    if spec is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module, attribute = spec
+    value = getattr(import_module(module), attribute)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(_EXPORTS))
