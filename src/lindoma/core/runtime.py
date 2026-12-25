@@ -4,8 +4,9 @@ Extracted from ``scripts/test_twitch_slice.py`` (step 3) so the GUI simple
 mode and the slice scripts share ONE copy of the logic:
 
     chat message -> clamp -> FIFO queue -> sequential worker
-    (voice loaded once via ensure_voice, then synth -> play, strictly one
-    message at a time) + auto-reconnect on permanent websocket close.
+    (voice loaded once via ensure_voice, then synth -> play in order; the next
+    message is synthesized while the current one plays) + auto-reconnect on
+    permanent websocket close.
 
 ``SimpleModeController`` is headless (no Qt): status arrives through an
 ``on_status(text, kind)`` callback, so the GUI can marshal it onto the Qt
@@ -23,7 +24,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple, cast
 
 from lindoma.chat.listeners import ChatEventListener, clamp_text
 from lindoma.core import audio_devices
@@ -347,6 +348,14 @@ def _speak_timed(
     return value
 
 
+def _wait_until_idle(engine: object, timeout_s: float, cancel: threading.Event) -> None:
+    """Stop does not end a native call, so the next session can find its engine busy."""
+    deadline = time.monotonic() + timeout_s
+    while id(engine) in _ACTIVE_ENGINES and time.monotonic() < deadline:
+        if cancel.wait(0.05):
+            return
+
+
 def synthesize_with_fallback(
     engine: Any,
     fallback_engine: Any,
@@ -421,6 +430,44 @@ class PendingMessage:
     is_vip: bool = False
     is_mod: bool = False
     message_id: str = ""
+
+
+# user, text, message id, receive time; None ends the worker
+_QueueItem = tuple[str, str, str, float] | None
+
+
+class _Speech(NamedTuple):
+    wav: bytes
+    fell_back: bool
+    synth_ms: float
+
+
+class _SpeechAhead:
+    """One synthesis at a time: an engine must not be called while it is busy."""
+
+    def __init__(self, synthesize: Callable[[str], _Speech]) -> None:
+        self._synthesize = synthesize
+        self._message_id = ""
+        self._task: asyncio.Task[_Speech] | None = None
+
+    def prepare(self, message_id: str, text: str) -> asyncio.Task[_Speech]:
+        if self._task is None:
+            self._message_id = message_id
+            self._task = asyncio.create_task(asyncio.to_thread(self._synthesize, text))
+        return self._task
+
+    async def take(self, message_id: str, text: str) -> _Speech:
+        if self._message_id != message_id:
+            await self.discard()
+        try:
+            return await self.prepare(message_id, text)
+        finally:
+            self._task = None
+
+    async def discard(self) -> None:
+        if self._task is not None:
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
 
 
 class SimpleModeController:
@@ -671,8 +718,8 @@ class SimpleModeController:
     def pause(self) -> None:
         """Hold the worker between messages: the next one is not started.
 
-        The message currently being synthesized or played finishes first;
-        everything behind it waits until :meth:`resume` is called.
+        The current message finishes first; everything behind it
+        waits until :meth:`resume` is called.
         """
         with self._pause_lock:
             if self._pause_started is None:
@@ -918,6 +965,12 @@ class SimpleModeController:
         with self._pending_lock:
             return message_id in self._pending
 
+    def _add_pending(self, message_id: str, user: str, text: str) -> None:
+        with self._pending_lock:
+            self._pending[message_id] = PendingMessage(
+                user=user, message=text, platform=self._platform, message_id=message_id
+            )
+
     def _drop_pending(self, message_id: str) -> None:
         with self._pending_lock:
             self._pending.pop(message_id, None)
@@ -933,7 +986,7 @@ class SimpleModeController:
             return False
 
     def _clear_queue(self, queue: asyncio.Queue) -> None:
-        """Publish the clear atomically on the owner loop, including prefetched work."""
+        """Publish the clear on the owner loop, including the item held by a paused worker."""
         if self._queue is not queue:
             return
         with self._pending_lock:
@@ -993,6 +1046,7 @@ class SimpleModeController:
     def _thread_main(self, channel: str, voice_id: str) -> None:
         loop = asyncio.new_event_loop()
         self._loop = loop
+        self._speech = _SpeechAhead(self._synthesize_timed)
         try:
             asyncio.set_event_loop(loop)
             loop.run_until_complete(self._run(channel, voice_id))
@@ -1059,6 +1113,7 @@ class SimpleModeController:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(worker_task, supervise_task, health_task, return_exceptions=True)
+            await self._speech.discard()
             try:
                 await listener.disconnect()
             except Exception:
@@ -1156,10 +1211,8 @@ class SimpleModeController:
                     )
                     self._drop_pending(dropped[2])
             queue.put_nowait((user, text, msg_id, received_at))
-            with self._pending_lock:
-                self._pending[msg_id] = PendingMessage(
-                    user=user, message=text, platform=self._platform, message_id=msg_id
-                )
+            self._add_pending(msg_id, user, text)
+            self._prepare_next()
             # Queue size AFTER the put: it is the backlog a monitor cares about.
             self._log.chat_message_received(
                 platform=self._platform,
@@ -1202,9 +1255,35 @@ class SimpleModeController:
 
         return handler
 
+    def _prepare_next(self) -> None:
+        # Without an active playback the worker may be loading the voice on this engine.
+        last = self._max_messages and self._played + 1 >= self._max_messages
+        if last or self.paused or self._skip_count or self.active_message_id is None:
+            return
+        for message in self.pending_messages:
+            if message.message_id != self.active_message_id:
+                self._speech.prepare(message.message_id, message.message)
+                return
+
+    def _report_synthesis(self, voice_id: str, message_id: str, speech: _Speech) -> None:
+        if speech.fell_back:
+            self._emit("Сеть недоступна — переключаюсь на Piper (fallback)", "error")
+        self._log.synthesis_completed(
+            engine="piper" if speech.fell_back else self._engine_name,
+            voice_id=voice_id,
+            duration_ms=speech.synth_ms,
+            audio_bytes=len(speech.wav),
+            fallback=speech.fell_back,
+            message_id=message_id,
+        )
+        self._emit(f"Синтез {speech.synth_ms / 1000:.1f}s ({len(speech.wav)} байт)", "info")
+
     async def _worker(self, queue: asyncio.Queue, voice_id: str, stop: asyncio.Event) -> int:
         engine = self._engines[self._engine_name]
         played = 0
+        await asyncio.to_thread(
+            _wait_until_idle, engine, self._synthesis_timeout_s, self._thread_stop
+        )
         if hasattr(engine, "ensure_voice"):
             self._emit(f"Загрузка голоса {voice_id}…", "info")
             t0 = time.perf_counter()
@@ -1227,7 +1306,7 @@ class SimpleModeController:
         while not stop.is_set():
             if self._max_messages and played >= self._max_messages:
                 break
-            item = await queue.get()
+            item = cast("_QueueItem", await queue.get())
             if item is None:
                 break
             user, text, msg_id, received_at = item
@@ -1262,12 +1341,11 @@ class SimpleModeController:
             if not self._claim_pending(msg_id):
                 continue
             self._emit(f"{user}: {text}", "info")
-            t0 = time.perf_counter()
             self._log.synthesis_started(
                 engine=self._engine_name, voice_id=voice_id, message_id=msg_id
             )
             try:
-                wav, fell_back = await asyncio.to_thread(self._synthesize, text, voice_id)
+                speech = await self._speech.take(msg_id, text)
             except _StageStopped:
                 self._drop_pending(msg_id)
                 break
@@ -1287,24 +1365,17 @@ class SimpleModeController:
                 if self._record_failure(exc, "синтез"):
                     break
                 continue
-            synth_ms = monotonic_ms(t0)
-            actual_engine = "piper" if fell_back else self._engine_name
-            self._log.synthesis_completed(
-                engine=actual_engine,
-                voice_id=voice_id,
-                duration_ms=synth_ms,
-                audio_bytes=len(wav),
-                fallback=fell_back,
-                message_id=msg_id,
-            )
-            self._emit(f"Синтез {synth_ms / 1000:.1f}s ({len(wav)} байт)", "info")
+            self._report_synthesis(voice_id, msg_id, speech)
             t_play = time.perf_counter()
-            self._log.playback_started(device=self._device, fallback=fell_back, message_id=msg_id)
+            self._log.playback_started(
+                device=self._device, fallback=speech.fell_back, message_id=msg_id
+            )
             try:
                 with self._pending_lock:
                     self._active_message_id = msg_id
                 self._emit(f"▶ {user}: {text}", "playing")
-                playback = asyncio.create_task(asyncio.to_thread(self._play_current, wav))
+                self._prepare_next()
+                playback = asyncio.create_task(asyncio.to_thread(self._play_current, speech.wav))
                 try:
                     # Cancelling to_thread alone does not stop its native thread.
                     await asyncio.shield(playback)
@@ -1326,7 +1397,7 @@ class SimpleModeController:
                 self._log.playback_failed(
                     error_type=type(exc).__name__,
                     device=self._device,
-                    fallback=fell_back,
+                    fallback=speech.fell_back,
                     message_id=msg_id,
                 )
                 self._emit(f"Воспроизведение не удалось: {exc}", "error")
@@ -1337,7 +1408,7 @@ class SimpleModeController:
             self._log.playback_completed(
                 duration_ms=monotonic_ms(t_play),
                 device=self._device,
-                fallback=fell_back,
+                fallback=speech.fell_back,
                 message_id=msg_id,
             )
             played += 1
@@ -1355,7 +1426,7 @@ class SimpleModeController:
             self._request_stop()
         return played
 
-    def _synthesize(self, text: str, voice_id: str) -> bytes:
+    def _synthesize(self, text: str, voice_id: str) -> tuple[bytes, bool]:
         """Synthesize in the worker thread, falling back to Piper on network error.
 
         G4: the fallback is PER-MESSAGE - every message probes the primary engine
@@ -1395,9 +1466,12 @@ class SimpleModeController:
             cancel=self._thread_stop,
             **speak_kwargs,
         )
-        if fell_back:
-            self._emit("Сеть недоступна — переключаюсь на Piper (fallback)", "error")
         return wav, fell_back
+
+    def _synthesize_timed(self, text: str) -> _Speech:
+        t0 = time.perf_counter()
+        wav, fell_back = self._synthesize(text, self._voice_id)
+        return _Speech(wav, fell_back, monotonic_ms(t0))
 
     def _speak_kwargs(self, voice_id: str) -> dict:
         """Per-voice synthesis kwargs — ``speed`` only when a tuning is saved."""

@@ -13,6 +13,8 @@ import sys
 import threading
 import time
 from datetime import UTC, datetime
+from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -26,6 +28,8 @@ from lindoma.core.runtime import (
     PLAYBACK_LATENCY_S,
     QUEUE_SIZE,
     SimpleModeController,
+    _Speech,
+    _SpeechAhead,
     play_wav,
     resolve_engine_name,
     synthesize_with_fallback,
@@ -1092,6 +1096,208 @@ class TestQueuePauseResumeSkip:
             assert played[0][0].endswith(":keep me")
         finally:
             controller.stop()
+
+    def _play_first_and_prepare_second(self) -> tuple[Any, Any, Any, FakeEngine]:
+        controller, player, _ = make_blocking_controller()
+        engine = controller._engines["piper"]
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u1", "one")
+        assert player.wait_entered(1)
+        listener.push("u2", "two")
+        assert wait_for(lambda: len(engine.speak_calls) == 2)
+        return controller, player, listener, engine
+
+    def test_next_message_is_synthesized_once_during_playback(self) -> None:
+        controller, player, listener, engine = self._play_first_and_prepare_second()
+        listener.push("u3", "three")
+        time.sleep(0.2)
+        assert len(engine.speak_calls) == 2, "only one message is prepared ahead"
+        assert player.played == ["one"]
+        player.release()
+        assert wait_for(lambda: len(player.played) == 3)
+        controller.stop()
+        assert player.played == ["one", "two", "three"]
+        assert [text for text, _ in engine.speak_calls] == ["one", "two", "three"]
+
+    @pytest.mark.parametrize("action", ["skip", "clear", "skip_waiting"])
+    def test_dropped_prepared_message_is_never_played(self, action: str) -> None:
+        controller, player, listener, _ = self._play_first_and_prepare_second()
+        if action == "skip_waiting":
+            assert controller.skip_waiting(controller.pending_messages[-1].message_id)
+        else:
+            getattr(controller, action)()
+        assert action == "skip" or wait_for(lambda: "two" not in _pending_texts(controller))
+        listener.push("u3", "three")
+        player.release()
+        assert wait_for(lambda: len(player.played) == 2)
+        controller.stop()
+        assert player.played == ["one", "three"]
+
+    def test_pause_holds_prepared_message(self) -> None:
+        controller, player, _, engine = self._play_first_and_prepare_second()
+        controller.pause()
+        player.release()
+        time.sleep(0.3)
+        assert player.played == ["one"]
+        controller.resume()
+        assert wait_for(lambda: player.played == ["one", "two"])
+        controller.stop()
+        assert len(engine.speak_calls) == 2
+
+    def test_nothing_is_prepared_while_paused(self) -> None:
+        controller, player, _ = make_blocking_controller()
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u1", "one")
+        assert player.wait_entered(1)
+        controller.pause()
+        listener.push("u2", "two")
+        time.sleep(0.2)
+        assert len(controller._engines["piper"].speak_calls) == 1
+        player.release()
+        controller.stop()
+
+    def test_failed_preparation_drops_only_its_message(self) -> None:
+        controller, player, _ = make_blocking_controller()
+        engine = controller._engines["piper"]
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u1", "one")
+        assert player.wait_entered(1)
+        engine.fail_times = 1
+        listener.push("u2", "two")
+        assert wait_for(lambda: len(engine.speak_attempts) == 2)
+        listener.push("u3", "three")
+        player.release()
+        assert wait_for(lambda: len(player.played) == 2)
+        controller.stop()
+        assert player.played == ["one", "three"]
+
+    def test_stop_during_preparation_does_not_wait_for_it(self) -> None:
+        controller, player, _ = make_blocking_controller()
+        engine = controller._engines["piper"]
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u1", "one")
+        assert player.wait_entered(1)
+        engine.delay = 3.0
+        listener.push("u2", "two")
+        assert wait_for(lambda: len(engine.speak_attempts) == 2)
+        player.release()
+        started = time.monotonic()
+        controller.stop()
+        assert time.monotonic() - started < 1.5
+        assert not controller.running
+        assert controller._speech._task is None
+        assert player.played == ["one"]
+
+    @pytest.mark.parametrize("voice", [DEFAULT_VOICE, EDGE_VOICE])
+    def test_restart_waits_for_the_engine_left_busy_by_stop(self, voice: str) -> None:
+        controller, player, statuses = make_blocking_controller()
+        engine = controller._engines[resolve_engine_name(voice)]
+        controller.start("chan", voice)
+        listener = wait_listener(controller)
+        listener.push("u1", "one")
+        assert player.wait_entered(1)
+        engine.delay = 1.0
+        listener.push("u2", "two")
+        assert wait_for(lambda: len(engine.speak_attempts) == 2)
+        player.release()
+        controller.stop()
+        engine.delay = 0.0
+        second = FakeListener()
+        controller._listener_factory = lambda: second
+        controller.start("chan", voice)
+        assert wait_for(lambda: bool(second.channels))
+        second.push("u3", "three")
+        assert wait_for(lambda: len(player.played) == 2)
+        controller.stop()
+        assert player.played == ["one", "three"]
+        assert controller.error is None
+        assert not [text for text, kind in statuses if kind == "error"]
+
+    def test_dropping_a_message_being_prepared_keeps_the_next_one(self) -> None:
+        controller, player, _ = make_blocking_controller()
+        engine = controller._engines["piper"]
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u1", "one")
+        assert player.wait_entered(1)
+        engine.delay = 0.5
+        listener.push("u2", "two")
+        assert wait_for(lambda: len(engine.speak_attempts) == 2)
+        assert controller.skip_waiting(controller.pending_messages[-1].message_id)
+        listener.push("u3", "three")
+        player.release()
+        assert wait_for(lambda: len(player.played) == 2)
+        controller.stop()
+        assert player.played == ["one", "three"]
+
+    def test_already_queued_message_is_prepared(self) -> None:
+        controller, player, _ = make_blocking_controller()
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        controller.pause()
+        listener.push("u1", "one")
+        listener.push("u2", "two")
+        assert wait_for(lambda: len(controller.pending_messages) == 2)
+        controller.resume()
+        assert player.wait_entered(1)
+        assert wait_for(lambda: len(controller._engines["piper"].speak_calls) == 2)
+        assert player.played == ["one"]
+        player.release()
+        controller.stop()
+
+    @pytest.mark.parametrize("reason", ["limit", "skip"])
+    def test_message_that_will_not_play_is_not_prepared(self, reason: str) -> None:
+        controller, player, _ = make_blocking_controller(max_messages=int(reason == "limit"))
+        controller.start("chan", DEFAULT_VOICE)
+        listener = wait_listener(controller)
+        listener.push("u1", "one")
+        assert player.wait_entered(1)
+        if reason == "skip":
+            controller.skip()
+        listener.push("u2", "two")
+        time.sleep(0.2)
+        assert len(controller._engines["piper"].speak_calls) == 1
+        player.release()
+        controller.stop()
+
+    def test_log_reports_the_real_duration_and_engine(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        controller, player, _ = make_blocking_controller(fallback_engine=FakeEngine(delay=0.2))
+        controller._engines["edge"].fail_with = OSError("net down")
+        completed = Mock()
+        monkeypatch.setattr(controller._log, "synthesis_completed", completed)
+        controller.start("chan", EDGE_VOICE)
+        wait_listener(controller).push("u1", "one")
+        assert player.wait_entered(1)
+        player.release()
+        controller.stop()
+        event = completed.call_args.kwargs
+        assert event["engine"] == "piper"
+        assert event["fallback"] is True
+        assert event["duration_ms"] >= 200
+
+    def test_preparation_waits_for_a_running_synthesis(self) -> None:
+        running = threading.Lock()
+
+        def synthesize(text: str) -> _Speech:
+            assert running.acquire(blocking=False), "overlapping synthesis"
+            time.sleep(0.1)
+            running.release()
+            return _Speech(text.encode(), fell_back=False, synth_ms=0.0)
+
+        async def scenario() -> list[bytes]:
+            speech = _SpeechAhead(synthesize)
+            first = asyncio.create_task(speech.take("1", "one"))
+            await asyncio.sleep(0.03)
+            speech.prepare("2", "two")
+            return [(await first).wav, (await speech.take("2", "two")).wav]
+
+        assert asyncio.run(scenario()) == [b"one", b"two"]
 
     def test_queue_overflow_removes_duplicate_by_id(self):
         controller, player, _ = make_blocking_controller(queue_size=1)
