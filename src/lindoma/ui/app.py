@@ -1,10 +1,14 @@
 """One real top-level Qt window for both installed and portable Lindoma."""
 
+from __future__ import annotations
+
 from pathlib import Path
+from typing import cast
 
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication
 
+from lindoma.ui.i18n import tr
 from lindoma.ui.main_window import MainWindow
 
 
@@ -23,14 +27,17 @@ class LindomaApp(MainWindow):
         )
         missing = [d.name for d in deps if d.status.value == "missing"]
         if missing:
-            raise GuiStartupError(
-                "Не хватает обязательных компонентов: "
-                + ", ".join(missing)
-                + ". Проверьте установку командой --check-deps."
+            text = tr(
+                "Не хватает обязательных компонентов: {0}. "
+                "Проверьте установку командой --check-deps.",
+                "Required components are missing: {0}. Check the installation with --check-deps.",
             )
+            raise GuiStartupError(text.format(", ".join(missing)))
         profile = user_paths if user_paths is not None else resolved.user_paths
         profile.ensure_dirs()
-        super().__init__(VoiceRegistry(user_paths=profile), settings_path=profile.settings_file)
+        super().__init__(
+            VoiceRegistry(user_paths=profile), settings_path=cast("Path", profile.settings_file)
+        )
         self._paths = resolved
         self._user_paths = profile
         icon = QIcon(str(Path(__file__).resolve().parents[1] / "assets" / "lindoma.ico"))

@@ -34,7 +34,7 @@ except ImportError as exc:  # pragma: no cover - CI without Qt libs
     pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
 
 from lindoma.core import audio_devices
-from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE
+from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE, SimpleModeController
 from lindoma.core.voice_settings import VoiceTuning
 from lindoma.hardware import scanner
 from lindoma.ui.simple_mode import SimpleModeWindow
@@ -141,11 +141,11 @@ class TestSimpleModeWindow:
         ):
             assert w[name] is not None, f"виджет {name} отсутствует"
         edits, lists, sliders, combos, buttons, labels = _counts(window)
-        assert edits == 2, "поле канала + поле video_id"
+        assert edits == 3, "поле канала + поле video_id + поиск голоса"
         assert lists == 1, "ровно один список голосов"
         assert sliders == 3, "мастер-громкость + per-voice громкость + per-voice скорость"
-        assert combos == 2, "dropdown устройства вывода (ШАГ A1) + переключатель платформы"
-        assert buttons == 4, "Старт/Стоп, калибровка, применение рекомендации и настройка Twitch"
+        assert combos == 4, "устройство вывода, платформа, фильтры движка и языка"
+        assert buttons == 6, "Старт, калибровка, рекомендация, Twitch, каталог и сброс фильтров"
         assert labels >= 8  # Every adjustable control now has a visible label.
         assert all(
             w[k].accessibleName()
@@ -204,10 +204,12 @@ class TestSimpleModeWindow:
             "jfKfPfyJRdk", DEFAULT_VOICE, device=None, platform="youtube"
         )
 
-    def test_output_device_dropdown_defaults_to_system_default(self, window):
+    def test_output_device_dropdown_defaults_to_system_default(
+        self, window: SimpleModeWindow
+    ) -> None:
         combo = _widgets(window)["output_device"]
         assert combo.count() >= 2, "System default + минимум одно фейковое устройство"
-        assert combo.itemText(0) == audio_devices.DEFAULT_DEVICE_LABEL
+        assert window._device_combo.itemText(0) == "Системное устройство"
         assert combo.currentData() is None, "по умолчанию — System default"
 
     def test_start_passes_selected_device(self, window):
@@ -281,11 +283,9 @@ class TestSimpleModeWindow:
         finally:
             win.close()
 
-    def test_calibrate_done_updates_ui(self, window):
+    def test_calibrate_done_updates_ui(self, window: SimpleModeWindow) -> None:
         w = _widgets(window)
-        window._on_calibrate_done(
-            "рекомендовано: edge (тест)", "Калибровка завершена: edge — тест", "stopped"
-        )
+        window.calibration.show_result("edge", "тест")
         assert w["recommendation"].text() == "рекомендовано: edge (тест)"
         assert w["status"].text() == "Калибровка завершена: edge — тест"
         assert w["calibrate"].isEnabled() is True
@@ -361,6 +361,15 @@ def test_delayed_stop_keeps_start_disabled_until_worker_releases_device(window, 
     assert _wait_for(lambda: button.isEnabled() and button.text() == "Старт", app)
 
 
+@pytest.fixture
+def curated_voices(monkeypatch: pytest.MonkeyPatch) -> None:
+    """List only the built-in voices, without asking the engines."""
+    monkeypatch.setattr(
+        SimpleModeController, "list_voices", MagicMock(return_value=list(CURATED_VOICES))
+    )
+
+
+@pytest.mark.usefixtures("curated_voices")
 def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
     """Actual window, controller and WAV playback path; no account or sound device."""
     import asyncio
@@ -485,9 +494,9 @@ def test_unavailable_voice_reports_failure_and_retains_selection(window):
     assert "недоступен" in window._status_label.text()
 
 
-def test_recommendation_is_explicit_opt_in(window):
+def test_recommendation_is_explicit_opt_in(window: SimpleModeWindow) -> None:
     previous = window._selected_voice_id()
-    window._on_calibrate_done("Edge", "Измерено", "stopped", "edge")
+    window.calibration.show_result("edge", "Измерено")
     assert window._selected_voice_id() == previous
     window._apply_rec.click()
     assert window._selected_voice_id() == "ru-RU-SvetlanaNeural"
@@ -502,17 +511,18 @@ def test_temporary_default_does_not_overwrite_preferred_device(app, monkeypatch)
     ctl.running = False
     win = SimpleModeWindow(controller=ctl)
     win._channel_edit.setText("test")
-    win._device_combo.setCurrentIndex(win._temporary_device_row)
+    win._device_combo.setCurrentIndex(win.audio.temporary_row)
     win._start_button.click()
     assert ctl.start.call_args.kwargs["device"] is None
     assert not saves
     win.close()
 
 
-def test_failed_tuning_save_restores_persisted_value(window):
-    ctrl = window.controller
+def test_failed_tuning_save_restores_persisted_value(window: SimpleModeWindow) -> None:
+    ctrl = MagicMock()
     ctrl.voice_tuning.return_value = VoiceTuning(volume=0.25, speed=1.0)
-    window._load_voice_tuning(window._selected_voice_id())
+    window.voice.controller = ctrl
+    window.voice.load_tuning()
     ctrl.set_voice_tuning.side_effect = OSError("read-only")
     window._voice_volume_slider.setValue(73)
     assert window._voice_volume_slider.value() == 25

@@ -1,0 +1,103 @@
+"""The settings window: a list of sections, each built when it is first opened."""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import TYPE_CHECKING
+
+from PyQt6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QListWidget,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from lindoma import __version__
+from lindoma.ui.appearance import AppearanceSection
+from lindoma.ui.cards import label
+from lindoma.ui.i18n import tr
+from lindoma.ui.lazy_page import LazyPage
+from lindoma.ui.window_geometry import fit_initial
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from lindoma.ui.simple_mode import SimpleModeWindow
+
+
+def _audio(dialog: SettingsDialog) -> QWidget:
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    text = tr(
+        "Устройство вывода и громкость голоса выбираются рядом с кнопкой запуска. "
+        "Новое устройство действует со следующего запуска.",
+        "The output device and the voice volume are next to the start button. "
+        "A new device is used from the next start.",
+    )
+    button = QPushButton(tr("Настроить вывод звука", "Set up the audio output"))
+    button.clicked.connect(lambda: dialog.leave_for(dialog.session.show_audio))
+    layout.addWidget(label(text, "muted"))
+    layout.addWidget(button)
+    layout.addStretch()
+    return page
+
+
+def _about(_dialog: SettingsDialog) -> QWidget:
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    text = tr("Озвучка чата Twitch и YouTube", "Reads Twitch and YouTube chat aloud")
+    layout.addWidget(label(f"Lindoma {__version__}", "heading"))
+    layout.addWidget(label(text, "muted"))
+    layout.addStretch()
+    return page
+
+
+class SettingsDialog(QDialog):
+    """Settings of the application; those of the session stay on the stream page."""
+
+    def __init__(
+        self, session: SimpleModeWindow, show_stream: Callable[[], None], parent: QWidget
+    ) -> None:
+        super().__init__(parent)
+        self.session = session
+        self._show_stream = show_stream
+        self.setWindowTitle(tr("Настройки · Lindoma", "Settings · Lindoma"))
+        self.setMinimumWidth(460)
+        fit_initial(self, 720, 520)
+        self.section_list = QListWidget()
+        self.section_list.setAccessibleName(tr("Раздел настроек", "Settings section"))
+        self.section_list.setFixedWidth(130)
+        self.pages = QStackedWidget()
+        for ru, en, build in SECTIONS:
+            self.section_list.addItem(tr(ru, en))
+            self.pages.addWidget(LazyPage(partial(build, self)))
+        self.section_list.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.section_list.setCurrentRow(0)
+        close = QPushButton(tr("Закрыть", "Close"))
+        close.clicked.connect(self.close)
+        content = QHBoxLayout()
+        content.addWidget(self.section_list)
+        content.addWidget(self.pages, 1)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        buttons.addWidget(close)
+        layout = QVBoxLayout(self)
+        layout.addLayout(content, 1)
+        layout.addLayout(buttons)
+
+    def leave_for(self, show_control: Callable[[], None]) -> None:
+        """Close the settings and show a control of the stream page."""
+        self.close()
+        self._show_stream()
+        show_control()
+
+
+# Title in Russian and English, factory.
+SECTIONS: tuple[tuple[str, str, Callable[[SettingsDialog], QWidget]], ...] = (
+    ("Оформление", "Appearance", lambda _dialog: AppearanceSection()),
+    ("Звук", "Audio", _audio),
+    ("О программе", "About", _about),
+)

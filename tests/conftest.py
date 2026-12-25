@@ -48,6 +48,17 @@ def _no_browser(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _russian_interface(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the interface in Russian whatever the language of the machine is."""
+    try:
+        from lindoma.ui import i18n
+    except ImportError:
+        return
+    monkeypatch.setattr(i18n, "system_language", lambda: "ru")
+    monkeypatch.setattr(i18n, "_STATE", i18n._State())
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_env(tmp_path_factory, monkeypatch, request):
     """Isolate every test from the real .env and shell credentials.
 

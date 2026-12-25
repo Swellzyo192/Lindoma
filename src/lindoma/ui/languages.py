@@ -1,9 +1,12 @@
-"""Russian language names for the voice filters."""
+"""Language names for the voice filters."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from PyQt6.QtCore import QLocale
+
+from lindoma.ui.i18n import language
 from lindoma.voices.model import language_rank
 
 if TYPE_CHECKING:
@@ -92,9 +95,16 @@ NAMES = {
 }
 
 
+def language_code(tag: str) -> str:
+    """Reduce "ru-RU" or "ru_RU" to "ru"."""
+    return tag.strip().lower().replace("_", "-").split("-")[0]
+
+
 def language_label(code: str) -> str:
-    """Return the Russian name, or the code of an unlisted language."""
-    return NAMES.get(code, code)
+    """Return the name in the interface language, or the code of an unlisted language."""
+    if language() == "ru" or code not in NAMES:
+        return NAMES.get(code, code)
+    return QLocale.languageToString(QLocale.codeToLanguage(code))
 
 
 def language_options(codes: Iterable[str]) -> list[tuple[str, str]]:

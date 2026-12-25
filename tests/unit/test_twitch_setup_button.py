@@ -9,7 +9,7 @@ Covers the four criteria from the step:
 
 from __future__ import annotations
 
-import os
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
 import pytest
@@ -19,8 +19,11 @@ try:
 except ImportError as exc:  # pragma: no cover - CI without Qt libs
     pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
 
-from lindoma.ui import simple_mode
+from lindoma.ui import twitch_setup
 from lindoma.ui.simple_mode import SimpleModeWindow, TwitchSetupDialog
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +50,7 @@ class FakeProcess:
     instances: list[FakeProcess] = []
 
     def __init__(self, parent=None):
-        self.args = None
+        self.args: list[str] = []
         self.program = None
         self.stdout = b""
         self.stderr = b""
@@ -66,19 +69,28 @@ class FakeProcess:
     def start(self):
         pass
 
-    def readAllStandardOutput(self):
+    def read(self, _limit: int) -> bytes:
         data, self.stdout = self.stdout, b""
         return data
+
+    def kill(self) -> None:
+        self.stdout = b""
 
     def readAllStandardError(self):
         data, self.stderr = self.stderr, b""
         return data
 
 
+def _dialog(window: SimpleModeWindow) -> TwitchSetupDialog:
+    dialog = window.twitch.dialog
+    assert dialog is not None
+    return dialog
+
+
 @pytest.fixture
-def fake_qprocess(monkeypatch):
+def fake_qprocess(monkeypatch: pytest.MonkeyPatch) -> type[FakeProcess]:
     FakeProcess.instances = []
-    monkeypatch.setattr(simple_mode, "QProcess", FakeProcess)
+    monkeypatch.setattr(twitch_setup, "QProcess", FakeProcess)
     return FakeProcess
 
 
@@ -102,15 +114,17 @@ def test_dialog_shows_device_code(app):
     assert browser.isEnabled()
 
 
-def test_button_launches_qprocess_with_gui_flag(window, fake_qprocess):
+def test_button_launches_qprocess_with_gui_flag(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess]
+) -> None:
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
-    assert proc.args[:3] == ["-m", simple_mode.TWITCH_SETUP_MODULE, "--gui"]
+    assert proc.args[:3] == ["-m", twitch_setup.TWITCH_SETUP_MODULE, "--gui"]
 
 
 def test_browser_failure_shows_manual_url(app, monkeypatch):
     monkeypatch.setattr(
-        simple_mode,
+        twitch_setup,
         "QDesktopServices",
         type("DS", (), {"openUrl": staticmethod(lambda url: False)}),
     )
@@ -131,7 +145,12 @@ def test_qprocess_args_contain_env_file(window, fake_qprocess, monkeypatch):
     assert args[idx + 1].endswith(".env")
 
 
-def test_full_flow_success_reloads_token(window, fake_qprocess, monkeypatch, tmp_path):
+def test_full_flow_success_reloads_token(
+    window: SimpleModeWindow,
+    fake_qprocess: type[FakeProcess],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text("LINDOMA_TWITCH_TOKEN=***\n", encoding="utf-8")
 
@@ -140,24 +159,26 @@ def test_full_flow_success_reloads_token(window, fake_qprocess, monkeypatch, tmp
     proc.stdout = (
         b'{"type": "device_code", "code": "XYZ789", "url": "https://www.twitch.tv/activate"}\n'
     )
-    window._on_twitch_stdout()
-    dialog = window._twitch_dialog
-    assert "XYZ789" in dialog.findChild(QLabel, "twitch_code").text()
+    window.twitch.read_output()
+    dialog = _dialog(window)
+    assert "XYZ789" in dialog._code_label.text()
 
     calls: list[bool] = []
     monkeypatch.setattr(
-        simple_mode.SimpleModeWindow,
-        "_reload_twitch_token",
-        lambda self: calls.append(True) or "verified-token",
+        window.twitch,
+        "reload_token",
+        lambda: calls.append(True) or "verified-token",
     )
     proc.stdout = b'{"type": "success", "token_length": 42}\n'
-    window._on_twitch_stdout()
-    window._on_twitch_finished(0, 0)
+    window.twitch.read_output()
+    window.twitch.finish(0)
     assert calls == [True], "success должен перезагрузить токен"
-    assert "Готово" in dialog.findChild(QLabel, "twitch_status").text()
+    assert "Готово" in dialog._status_label.text()
 
 
-def test_reload_twitch_token_reads_env(window, monkeypatch, tmp_path):
+def test_reload_twitch_token_reads_env(
+    window: SimpleModeWindow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text("LINDOMA_TWITCH_TOKEN=tok123\n", encoding="utf-8")
     monkeypatch.delenv("LINDOMA_TWITCH_TOKEN", raising=False)
@@ -170,49 +191,59 @@ def test_reload_twitch_token_reads_env(window, monkeypatch, tmp_path):
         lambda path=None: ResolveResult("primary", env_file, "cid", "tok123", (), {}),
     )
 
-    assert window._reload_twitch_token() == "tok123"
+    assert window.twitch.reload_token() == "tok123"
 
 
-def test_error_line_shown_in_dialog(window, fake_qprocess):
+def test_error_line_shown_in_dialog(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess]
+) -> None:
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
     proc.stdout = b'{"type": "error", "message": "Timeout"}\n'
-    window._on_twitch_stdout()
-    status = window._twitch_dialog.findChild(QLabel, "twitch_status")
+    window.twitch.read_output()
+    status = _dialog(window)._status_label
     assert "Timeout" in status.text()
 
 
-def test_crash_does_not_show_raw_stderr(window, fake_qprocess):
+def test_crash_does_not_show_raw_stderr(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess]
+) -> None:
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
     proc.stderr = b"Traceback: boom\n"
-    window._on_twitch_stderr()
-    window._on_twitch_finished(1, 0)
-    status = window._twitch_dialog.findChild(QLabel, "twitch_status")
+    window.twitch.discard_errors()
+    window.twitch.finish(1)
+    status = _dialog(window)._status_label
     assert "boom" not in status.text()
     assert "1" in status.text()
 
 
-def test_json_line_split_inside_utf8(window, fake_qprocess):
+def test_json_line_split_inside_utf8(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess]
+) -> None:
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
     data = '{"type":"polling","message":"Ждём"}\n'.encode()
     split = data.index("Ж".encode()) + 1
     proc.stdout = data[:split]
-    window._on_twitch_stdout()
+    window.twitch.read_output()
     proc.stdout = data[split:]
-    window._on_twitch_stdout()
-    assert window._twitch_dialog._status_label.text() == "Ожидание авторизации…"
+    window.twitch.read_output()
+    assert _dialog(window)._status_label.text() == "Ожидание авторизации…"
 
 
-def test_first_run_prompts_for_client_id(window, fake_qprocess, monkeypatch):
+def test_first_run_prompts_for_client_id(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess], monkeypatch: pytest.MonkeyPatch
+) -> None:
     from lindoma.core import env
 
     monkeypatch.delenv("LINDOMA_TWITCH_CLIENT_ID")
     monkeypatch.setattr(
         env, "resolve_twitch_env", lambda: env.ResolveResult("missing", None, None, None, (), {})
     )
-    monkeypatch.setattr(simple_mode.QInputDialog, "getText", lambda *args: ("entered-id", True))
+    monkeypatch.setattr(
+        twitch_setup.QInputDialog, "getText", MagicMock(return_value=("entered-id", True))
+    )
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
     assert proc.args[-2:] == ["--client-id", "entered-id"]
@@ -221,7 +252,7 @@ def test_first_run_prompts_for_client_id(window, fake_qprocess, monkeypatch):
 def test_dialog_never_opens_unapproved_activation_url(app, monkeypatch):
     attempted = []
     monkeypatch.setattr(
-        simple_mode,
+        twitch_setup,
         "QDesktopServices",
         type("DS", (), {"openUrl": staticmethod(lambda url: attempted.append(url))}),
     )
@@ -233,26 +264,33 @@ def test_dialog_never_opens_unapproved_activation_url(app, monkeypatch):
 
 
 @pytest.mark.parametrize("blob", [b'{"type":"success"}\n', b""])
-def test_success_without_readable_token_is_not_success(window, fake_qprocess, monkeypatch, blob):
+def test_success_without_readable_token_is_not_success(
+    window: SimpleModeWindow,
+    fake_qprocess: type[FakeProcess],
+    monkeypatch: pytest.MonkeyPatch,
+    blob: bytes,
+) -> None:
     window._twitch_button.click()
-    monkeypatch.setattr(window, "_reload_twitch_token", lambda: None)
+    monkeypatch.setattr(window.twitch, "reload_token", lambda: None)
     fake_qprocess.instances[-1].stdout = blob
-    window._on_twitch_finished(0, 0)
-    assert "Не удалось подтвердить" in window._twitch_dialog._status_label.text()
+    window.twitch.finish(0)
+    assert "Не удалось подтвердить" in _dialog(window)._status_label.text()
 
 
-def test_oversize_child_line_fails_closed(window, fake_qprocess):
+def test_oversize_child_line_fails_closed(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess]
+) -> None:
     window._twitch_button.click()
     fake_qprocess.instances[-1].stdout = b"A" * 17000
-    window._on_twitch_stdout()
-    assert window._twitch_stdout_buffer == b""
-    assert window._twitch_bad_protocol
+    window.twitch.read_output()
+    assert window.twitch._buffer == b""
+    assert window.twitch._bad_protocol
 
 
 def test_button_opens_the_setup_dialog(window: SimpleModeWindow) -> None:
     window._twitch_button.click()
-    assert window._twitch_dialog.isVisible()
-    window._twitch_dialog.hide()
+    assert _dialog(window).isVisible()
+    _dialog(window).hide()
 
 
 def test_dialog_refuses_a_foreign_activation_address(app: QApplication) -> None:

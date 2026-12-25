@@ -192,7 +192,7 @@ class ChatControlsTests(unittest.TestCase):
     def test_twitch_only_opens_valid_activation_and_clears_on_error(self):
         dlg = TwitchSetupDialog()
         self.addCleanup(dlg.close)
-        with patch("lindoma.ui.simple_mode.QDesktopServices") as browser:
+        with patch("lindoma.ui.twitch_setup.QDesktopServices") as browser:
             dlg.show_code("TEST", "https://example.invalid/activate")
             dlg._browser_button.click()
             browser.openUrl.assert_not_called()

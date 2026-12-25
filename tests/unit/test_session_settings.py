@@ -92,7 +92,7 @@ def test_missing_voice_is_selected_once_it_appears(make_window: MakeWindow) -> N
     window = make_window(voices=("a", DEFAULT_VOICE))
     assert window._selected_voice_id() == DEFAULT_VOICE
     voices = [VoiceOption(name, name, "edge") for name in ("a", DEFAULT_VOICE, "b")]
-    window._controller = MagicMock(list_voices=lambda: voices)
+    window.voice.controller = MagicMock(list_voices=lambda: voices)
     window.refresh_voices()
     assert window._selected_voice_id() == "b"
     window.close()

@@ -306,22 +306,11 @@ class TestSimpleModePlainText:
 class TestMainWindowPlainText:
     @pytest.fixture
     def window(self, qapp):
-        from PyQt6.QtWidgets import QWidget
-
-        from lindoma.ui import main_window as mw_mod
         from lindoma.ui.main_window import MainWindow
 
         registry = MagicMock()
         registry.list_voices.return_value = []
-        with (
-            patch("lindoma.ui.main_window.VoicePicker") as MockVP,
-            patch("lindoma.ui.main_window.QueuePanel") as MockQP,
-        ):
-            vp = QWidget()
-            qp = QWidget()
-            MockVP.return_value = vp
-            MockQP.return_value = qp
-            win = MainWindow(registry)
+        win = MainWindow(registry)
         yield win
         win.close()
 
