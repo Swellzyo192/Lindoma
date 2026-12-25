@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -40,7 +41,7 @@ class FakeClock:
 
 def make_filter(**settings_kwargs) -> tuple[MessageFilter, FakeClock]:
     clock = FakeClock()
-    settings = FilterSettings(**settings_kwargs)
+    settings = replace(FilterSettings(), **settings_kwargs)
     return MessageFilter(settings=settings, clock=clock), clock
 
 

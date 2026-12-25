@@ -27,8 +27,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 from lindoma.core.settings_store import read_settings, update_settings
+from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, is_text_limit, text_limit
 from lindoma.user_paths import UserDataPaths
 
 # Profile-mode default via the user-data paths object; portable mode overrides
@@ -78,6 +80,30 @@ class FilterSettings:
     link_mode: str = LINK_MODE_SKIP  # "skip" | "replace"
     swear_words: list[str] = field(default_factory=list)  # default empty
     swear_mode: str = SWEAR_MODE_SKIP  # "skip" | "replace"
+    stream_text_limit: int = DEFAULT_TEXT_LIMIT
+    test_text_limit: int = DEFAULT_TEXT_LIMIT
+
+
+class FilterSettingsError(ValueError):
+    """A value is out of range; ``field`` is its name in FilterSettings."""
+
+    def __init__(self, field: str) -> None:
+        self.field = field
+        super().__init__(field)
+
+
+# Stable codes for logs and counters -> the text of the "filtered (reason)" line.
+SKIP_REASONS = {
+    "no_alphanumeric": "нет букв/цифр",
+    "link": "ссылка",
+    "cooldown": "кулдаун",
+    "blocked_word": "мат",
+    "replacement_invalid": "мат",
+    # SileroInputError
+    "no_speech": "нечего произнести",
+    "input_length": "слишком длинное сообщение",
+    "expanded_length": "слишком длинное после чтения чисел",
+}
 
 
 @dataclass
@@ -87,6 +113,11 @@ class FilterDecision:
     action: str  # "keep" | "skip"
     text: str  # text to enqueue (possibly replaced); "" when skipped
     reason: str  # human-readable why (for the "filtered (reason)" log)
+    reason_code: str = "accepted"
+
+    @classmethod
+    def skip(cls, code: str) -> FilterDecision:
+        return cls("skip", "", SKIP_REASONS[code], code)
 
 
 # -- settings storage (merge; other keys preserved) -------------------------
@@ -98,9 +129,8 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
     Unknown / malformed values fall back to the documented defaults so a bad
     config never crashes the controller.
     """
-    raw = read_settings(path or SETTINGS_PATH).get("filters", {})
-    if not isinstance(raw, dict):
-        raw = {}
+    saved = read_settings(path or SETTINGS_PATH).get("filters")
+    raw = cast("dict[str, Any]", saved) if isinstance(saved, dict) else {}
     settings = FilterSettings()
 
     try:
@@ -127,19 +157,38 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
     if sm in (SWEAR_MODE_SKIP, SWEAR_MODE_REPLACE):
         settings.swear_mode = sm
 
+    settings.stream_text_limit = text_limit(raw.get("stream_text_limit"))
+    settings.test_text_limit = text_limit(raw.get("test_text_limit"))
     return settings
 
 
 def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> None:
-    """Persist filter settings under ``filters`` (merged; other keys preserved)."""
+    """Persist filter settings under ``filters`` (merged; other keys preserved).
+
+    FilterSettingsError, with the file untouched, when a value is out of range.
+    """
+    if not is_text_limit(settings.stream_text_limit):
+        raise FilterSettingsError(field="stream_text_limit")
+    if not is_text_limit(settings.test_text_limit):
+        raise FilterSettingsError(field="test_text_limit")
     filters = {
         "cooldown_seconds": settings.cooldown_seconds,
         "max_message_age_s": settings.max_message_age_s,
         "link_mode": settings.link_mode,
         "swear_words": list(settings.swear_words),
         "swear_mode": settings.swear_mode,
+        "stream_text_limit": settings.stream_text_limit,
+        "test_text_limit": settings.test_text_limit,
     }
-    update_settings(path or SETTINGS_PATH, lambda data: data.update(filters=filters))
+
+    def merge(data: dict[str, Any]) -> None:
+        saved = data.get("filters")
+        data["filters"] = {
+            **(cast("dict[str, Any]", saved) if isinstance(saved, dict) else {}),
+            **filters,
+        }
+
+    update_settings(path or SETTINGS_PATH, merge)
 
 
 # -- the filter --------------------------------------------------------------
@@ -175,37 +224,43 @@ class MessageFilter:
         this method does not mutate that state — call :meth:`mark_seen` when the
         message is actually enqueued.
         """
-        s = self._settings
-
         # 1. no letters/digits — junk like "(", emoji-only, punctuation-only.
-        if not any(ch.isalnum() for ch in text):
-            return FilterDecision("skip", "", "нет букв/цифр")
-
         # 2. links - skip, or replace each URL with the word "link".
-        if _URL_RE.search(text):
-            if s.link_mode == LINK_MODE_REPLACE:
-                text = _URL_RE.sub(LINK_REPLACEMENT, text)
-            else:
-                return FilterDecision("skip", "", "ссылка")
+        decision = self._check_shape(text)
+        if decision.action == "skip":
+            return decision
 
         # 3. per-user cooldown — ignore repeats inside the window.
-        now = self._clock()
         last = self._last_seen.get(user)
-        if last is not None and (now - last) < s.cooldown_seconds:
-            return FilterDecision("skip", "", "кулдаун")
+        if last is not None and (self._clock() - last) < self._settings.cooldown_seconds:
+            return FilterDecision.skip("cooldown")
 
         # 4. swear — configurable word list (default empty = nothing blocked).
-        if s.swear_words:
-            for word in s.swear_words:
-                if not word:
-                    continue
-                pattern = re.compile(re.escape(word), re.IGNORECASE)
-                if pattern.search(text):
-                    if s.swear_mode == SWEAR_MODE_REPLACE:
-                        text = pattern.sub(SWEAR_REPLACEMENT, text)
-                    else:
-                        return FilterDecision("skip", "", "мат")
+        return self._check_words(decision.text)
 
+    def check_content(self, text: str) -> FilterDecision:
+        """Run every filter except the cooldown, for text derived from an accepted message."""
+        decision = self._check_shape(text)
+        return decision if decision.action == "skip" else self._check_words(decision.text)
+
+    def _check_shape(self, text: str) -> FilterDecision:
+        if not any(ch.isalnum() for ch in text):
+            return FilterDecision.skip("no_alphanumeric")
+        if _URL_RE.search(text):
+            if self._settings.link_mode != LINK_MODE_REPLACE:
+                return FilterDecision.skip("link")
+            text = _URL_RE.sub(LINK_REPLACEMENT, text)
+        return FilterDecision("keep", text, "")
+
+    def _check_words(self, text: str) -> FilterDecision:
+        for word in self._settings.swear_words:
+            if not word:
+                continue
+            pattern = re.compile(re.escape(word), re.IGNORECASE)
+            if pattern.search(text):
+                if self._settings.swear_mode != SWEAR_MODE_REPLACE:
+                    return FilterDecision.skip("blocked_word")
+                text = pattern.sub(SWEAR_REPLACEMENT, text)
         return FilterDecision("keep", text, "")
 
     def mark_seen(self, user: str) -> None:

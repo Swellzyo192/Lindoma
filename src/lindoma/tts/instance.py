@@ -20,6 +20,7 @@ from lindoma.tts.edge_engine import EdgeTTSEngine
 from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
 from lindoma.tts.piper_engine import PiperEngine
 from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
+from lindoma.tts.silero_text import SileroInputError
 from lindoma.tts.types import (
     _PRIORITY_ORDER,
     AudioMixResult,
@@ -147,8 +148,8 @@ class TTSInstance:
                 await self._on_speak_complete(text)
             return audio
 
-        except (SileroNotReadyError, KokoroModelNotReady):
-            # A user may install the pack and retry this same named instance.
+        except (SileroNotReadyError, SileroInputError, KokoroModelNotReady):
+            # The instance works: the user can install the pack or send another text.
             self.state = InstanceState.IDLE
             self._current_text = None
             raise

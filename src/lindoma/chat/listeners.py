@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timezone
 from typing import Optional
 
 from lindoma.core.logger import get_logger
+from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT
 
 
 @dataclass
@@ -31,7 +32,7 @@ class ChatMessage:
     channel: str = ""
 
 
-def clamp_text(text: str, limit: int = 200) -> str:
+def clamp_text(text: str, limit: int = DEFAULT_TEXT_LIMIT) -> str:
     """Normalize chat text: collapse whitespace, truncate to ``limit`` chars."""
     text = " ".join(text.split())
     return text[:limit]

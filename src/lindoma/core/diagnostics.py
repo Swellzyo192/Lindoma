@@ -61,6 +61,13 @@ _ENUMS = {
         "disconnected",
         "cleared",
         "skipped",
+        "no_alphanumeric",
+        "link",
+        "blocked_word",
+        "replacement_invalid",
+        "no_speech",
+        "input_length",
+        "expanded_length",
     },
     "error_type": {
         "Timeout",

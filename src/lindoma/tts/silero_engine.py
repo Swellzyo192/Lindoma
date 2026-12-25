@@ -14,9 +14,9 @@ import weakref
 from pathlib import Path
 
 from lindoma.tts._base_types import BaseEngine
+from lindoma.tts.silero_text import prepare_silero_speech
 from lindoma.tts.silero_worker import (
     MAX_REQUEST,
-    MAX_TEXT,
     MAX_WAV,
     SAMPLE_RATE,
     SPEAKERS,
@@ -206,8 +206,7 @@ class SileroEngine(BaseEngine):
     def speak(self, text: str, voice_id: str, speed: float = 1.0, *, cancel_event=None) -> bytes:
         generation = self._session.generation
         self.ensure_voice(voice_id)
-        if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
-            raise ValueError(f"Silero: требуется текст от 1 до {MAX_TEXT} символов")
+        text = prepare_silero_speech(text, voice_id)
         if not math.isfinite(speed) or not 0.5 <= speed <= 2.0:
             raise ValueError("Silero: скорость от 0.5 до 2.0")
         payload = json.dumps(
