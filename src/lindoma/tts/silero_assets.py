@@ -24,9 +24,15 @@ import threading
 import time
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from lindoma.core.model_transport import DownloadError, checked_cache_path, stream_artifact
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from lindoma.core.voice_downloader import ProgressCallback
 
 MODEL_URL = "https://models.silero.ai/models/tts/ru/v5_6_ru.pt"
 # Independently published pin, not a publisher signature. Only official HTTPS bytes
@@ -458,6 +464,15 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
             if not published:
                 shutil.rmtree(generation, ignore_errors=True)
     return model_path(root)
+
+
+def install_with_consent(
+    cache_dir: Path, on_progress: ProgressCallback, check_cancelled: Callable[[], None]
+) -> None:
+    """Install after the user accepted the licence in the catalog."""
+    install(
+        cache_dir, accept_license=True, on_progress=on_progress, check_cancelled=check_cancelled
+    )
 
 
 def main(argv=None):

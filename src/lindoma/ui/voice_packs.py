@@ -1,0 +1,111 @@
+"""Models that serve many voices and are installed as one package."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from lindoma.user_paths import current
+from lindoma.voices.engines import ENGINES
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from lindoma.core.voice_downloader import ProgressCallback
+
+    Install = Callable[[Path, ProgressCallback, Callable[[], None]], None]
+
+
+@dataclass(frozen=True)
+class VoicePack:
+    """One package: how to install it and what its cards say."""
+
+    key: str
+    engine: str
+    sample_voice: str  # announced after the installation so that lists refresh
+    install: Install
+    is_installed: Callable[[Path], bool]
+    button: str
+    tooltip: str
+    question_title: str
+    question: str
+    notice: str = ""
+    # Set when an installed package can be checked and installed again.
+    repair_button: str = ""
+
+    def directory(self) -> Path:
+        """Return the package folder of the active profile."""
+        return ENGINES[self.engine].cache_dir(current())
+
+
+def _install_kokoro(
+    directory: Path, on_progress: ProgressCallback, check_cancelled: Callable[[], None]
+) -> None:
+    from lindoma.tts.kokoro_engine import KokoroEngine
+
+    KokoroEngine(directory).ensure_model(on_progress=on_progress, check_cancelled=check_cancelled)
+
+
+def _kokoro_installed(directory: Path) -> bool:
+    from lindoma.tts.kokoro_engine import KokoroEngine
+
+    return KokoroEngine(directory).is_ready()
+
+
+def _silero_installed(directory: Path) -> bool:
+    from lindoma.tts.silero_engine import SileroEngine
+
+    return SileroEngine(directory).is_ready()
+
+
+def _install_silero(
+    directory: Path, on_progress: ProgressCallback, check_cancelled: Callable[[], None]
+) -> None:
+    from lindoma.tts.silero_assets import install_with_consent
+
+    install_with_consent(directory, on_progress, check_cancelled)
+    if not _silero_installed(directory):
+        message = "пакет Silero не готов после установки"
+        raise OSError(message)
+
+
+KOKORO_PACK = VoicePack(
+    key="@kokoro-v1.0",
+    engine="kokoro",
+    sample_voice="af_heart",
+    install=_install_kokoro,
+    is_installed=_kokoro_installed,
+    button="Установить пакет Kokoro",
+    tooltip="Общий пакет всех голосов Kokoro: 337,4 МиБ",
+    question_title="Установка Kokoro",
+    question=(
+        "Скачать общий пакет для всех голосов Kokoro (353 746 785 байт, "
+        "337,4 МиБ)? После установки они будут работать офлайн."
+    ),
+)
+SILERO_PACK = VoicePack(
+    key="@silero-v5.6-ru",
+    engine="silero",
+    sample_voice="silero_ru_aidar",
+    install=_install_silero,
+    is_installed=_silero_installed,
+    button="Установить Silero RU",
+    tooltip="Общий пакет пяти русских голосов и отдельная среда CPU",
+    question_title="Установка Silero v5.6 RU",
+    question=(
+        "Будут скачаны общий пакет пяти голосов и отдельная среда PyTorch CPU. "
+        "Модель Silero распространяется по CC BY-NC-SA 4.0: только некоммерческое "
+        "использование, с указанием авторства и сохранением лицензии для производных. "
+        "Для монетизированных трансляций могут потребоваться отдельные права. "
+        "Принять условия и установить?"
+    ),
+    notice="Silero v5.6 RU · CC BY-NC-SA 4.0",
+    repair_button="Проверить и восстановить",
+)
+PACKS = {pack.key: pack for pack in (KOKORO_PACK, SILERO_PACK)}
+
+
+def pack_for(engine: str) -> VoicePack | None:
+    """Return the package that brings the voices of the engine."""
+    return next((pack for pack in PACKS.values() if pack.engine == engine), None)

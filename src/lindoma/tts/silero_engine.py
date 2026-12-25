@@ -129,7 +129,7 @@ class SileroEngine(BaseEngine):
                 and self._session.process.poll() is None
             )
 
-    def is_ready(self):
+    def is_ready(self) -> bool:
         from lindoma.tts import silero_assets as assets
 
         try:

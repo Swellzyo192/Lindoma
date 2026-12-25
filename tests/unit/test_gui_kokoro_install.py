@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from lindoma.tts import kokoro_engine as k
 from lindoma.ui import voice_catalog as vc
+from lindoma.ui.voice_packs import KOKORO_PACK
 
 
 class InstallTests(unittest.TestCase):
@@ -41,7 +42,7 @@ class InstallTests(unittest.TestCase):
                     archive.writestr(voice + ".npy", "fixture")
             assets = {k.MODEL_URL: b"model", k.VOICES_URL: buf.getvalue()}
             stop = threading.Event()
-            events = []
+            events: list[float] = []
 
             def transfer(url, path, *, expected_size, origins, on_progress, check_cancelled):
                 self.assertEqual(origins, k.KOKORO_ORIGINS)
@@ -49,6 +50,9 @@ class InstallTests(unittest.TestCase):
                 path.write_bytes(assets[url])
                 on_progress(100, expected_size / 2**20, expected_size / 2**20)
                 return expected_size
+
+            def cancel(*_: float) -> None:
+                stop.set()
 
             def check():
                 if stop.is_set():
@@ -60,7 +64,7 @@ class InstallTests(unittest.TestCase):
                 patch.object(k, "stream_artifact", transfer),
             ):
                 with self.assertRaises(InterruptedError):
-                    engine.ensure_model(on_progress=lambda *_: stop.set(), check_cancelled=check)
+                    engine.ensure_model(on_progress=cancel, check_cancelled=check)
                 self.assertEqual(list(Path(root).iterdir()), [])
                 stop.clear()
                 engine.ensure_model(
@@ -72,7 +76,7 @@ class InstallTests(unittest.TestCase):
     def test_gui_decline_single_job_cancel_then_install_all(self):
         with (
             tempfile.TemporaryDirectory() as root,
-            patch.object(vc, "_kokoro_pack_key", return_value=(Path(root), vc._KOKORO_PACK)),
+            patch.object(vc, "_pack_key", return_value=(Path(root), KOKORO_PACK.key)),
             patch.object(vc.voice_downloader, "ensure_voice_index_copy"),
         ):
             ids = ["af_heart", "af_bella"]
@@ -163,7 +167,7 @@ class InstallTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as root,
         ):
             try:
-                manager.start((Path(root), vc._KOKORO_PACK), None)
+                manager.start((Path(root), KOKORO_PACK.key), None)
                 self.assertTrue(started.wait(1))
                 self.assertFalse(vc.request_catalog_shutdown())
                 self.assertTrue(next(iter(manager._jobs.values())).isInterruptionRequested())

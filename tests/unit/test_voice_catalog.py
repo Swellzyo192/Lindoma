@@ -800,7 +800,7 @@ def test_silero_pack_requires_explicit_consent(qapp, tmp_path, monkeypatch):
     start.assert_not_called()
     monkeypatch.setattr(vc.QMessageBox, "question", lambda *args: vc.QMessageBox.StandardButton.Yes)
     card._on_download()
-    start.assert_called_once_with(vc._silero_pack_key(), None)
+    start.assert_called_once_with(vc._pack_key(vc.PACKS["@silero-v5.6-ru"]), None)
     card.deleteLater()
 
 
@@ -809,7 +809,7 @@ def test_silero_install_reveals_other_voices_while_filtered(qapp, fake_index_cop
     win = VoiceCatalogWindow(entries=voices)
     win._engine_combo.setCurrentIndex(win._engine_combo.findData("piper"))
     assert win.card_count() == 0
-    win._on_catalog_download_completed(vc._silero_pack_key(), None)
+    win._on_catalog_download_completed(vc._pack_key(vc.PACKS["@silero-v5.6-ru"]), None)
     win._engine_combo.setCurrentIndex(win._engine_combo.findData("silero"))
     assert win.card_count() == 2
     assert all(

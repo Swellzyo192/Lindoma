@@ -27,7 +27,7 @@ import time
 import wave
 import zipfile
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -48,6 +48,11 @@ from lindoma.voices.model import (
     VoiceQuality,
     VoiceSource,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from lindoma.core.voice_downloader import ProgressCallback
 
 # ---------------------------------------------------------------------------
 # Model artifacts (real URLs, verified HTTP 200 on 2026-12-10)
@@ -300,7 +305,12 @@ class KokoroEngine(BaseEngine):
     def is_ready(self) -> bool:
         return self._is_model_downloaded()
 
-    def ensure_model(self, *, on_progress=None, check_cancelled=None) -> tuple[Path, Path]:
+    def ensure_model(
+        self,
+        *,
+        on_progress: ProgressCallback | None = None,
+        check_cancelled: Callable[[], None] | None = None,
+    ) -> tuple[Path, Path]:
         """Download the trusted ONNX/styling pair before changing the cache."""
         model_path, voices_path = self._model_path(), self._voices_path()
         with _DOWNLOAD_LOCK:
@@ -321,7 +331,7 @@ class KokoroEngine(BaseEngine):
                     model = Path(work) / MODEL_FILENAME
                     voices = Path(work) / VOICES_FILENAME
 
-                    def progress(_percent, mib, _total):
+                    def progress(_percent: float, mib: float, _total: float) -> None:
                         if on_progress is not None:
                             size = (MODEL_BYTES + VOICES_BYTES) / (1024 * 1024)
                             done = written / (1024 * 1024) + mib
@@ -364,7 +374,8 @@ class KokoroEngine(BaseEngine):
         if voice_id is not None and voice_id not in KOKORO_VOICE_IDS:
             raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
         if not self.is_ready():
-            raise KokoroModelNotReady("Установите общий пакет Kokoro в каталоге голосов")
+            message = "Установите общий пакет Kokoro в каталоге голосов."
+            raise KokoroModelNotReady(message)
 
     def _ensure_engine(self):
         """Lazily load (and memoize) the ``kokoro_onnx.Kokoro`` instance."""

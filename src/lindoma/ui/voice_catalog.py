@@ -15,11 +15,10 @@ signal lets any open simple-mode window refresh its voice dropdown automatically
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event, Thread
-from typing import Optional
+from typing import TYPE_CHECKING, cast
 
 from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -47,16 +46,13 @@ from lindoma.core.voice_downloader import (
 )
 from lindoma.ui.languages import language_label, language_options
 from lindoma.ui.safe_text import plain, tooltip
+from lindoma.ui.voice_packs import PACKS, VoicePack, pack_for
+from lindoma.voices.engines import ENGINES
 
-# Engine badge colours, shared with voice_picker for visual consistency.
-ENGINE_COLORS = {
-    "edge": "#0078d4",
-    "piper": "#2ecc71",
-    "kokoro": "#e74c3c",
-    "silero": "#4c6cb9",
-    "azure": "#9b59b6",
-    "elevenlabs": "#f39c12",
-}
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+    from lindoma.tts._base_types import BaseEngine
 
 GENDER_LABELS = {"female": "Женский", "male": "Мужской", "neutral": "Нейтральный"}
 QUALITY_LABELS = {
@@ -67,7 +63,6 @@ QUALITY_LABELS = {
     "neural": "Нейро",
 }
 
-GRID_COLUMNS = 3
 PAGE_SIZE = 18
 
 
@@ -97,7 +92,7 @@ class CatalogVoice:
 
     id: str
     name: str
-    engine: str  # "piper" | "kokoro" | "edge"
+    engine: str  # a key of ENGINES
     language: str
     gender: str  # "male" | "female" | "neutral" | ""
     quality: str
@@ -105,6 +100,11 @@ class CatalogVoice:
     download_url: str | None = None
     is_local: bool = False
     tags: list[str] = field(default_factory=list)
+
+    @property
+    def is_available(self) -> bool:
+        """True for a cloud voice and for an installed local one."""
+        return self.is_local or ENGINES[self.engine].cloud
 
 
 def _parse_voice_id(voice_id: str) -> tuple[str, str, str, str] | None:
@@ -127,8 +127,9 @@ def display_name(voice_id: str, engine: str) -> str:
         if parsed:
             return parsed[2].replace("_", " ").title() or voice_id
         return voice_id
-    if engine == "silero":
-        return voice_id.removeprefix("silero_ru_").title()
+    prefix = ENGINES[engine].id_prefix
+    if prefix:
+        return voice_id.removeprefix(prefix).title()
     if engine == "kokoro":
         return voice_id.split("_", 1)[-1].replace("_", " ").title() or voice_id
     # Edge ids look like ru-RU-SvetlanaNeural / en-US-JennyMultilingualNeural.
@@ -165,20 +166,14 @@ def catalog_voice_from_metadata(meta) -> CatalogVoice:
     )
 
 
-def _installed_entries(entries, piper_dir=None):
+def _installed_entries(entries: Iterable[CatalogVoice], piper_dir: Path | None = None) -> set[str]:
     """Cold hashes may read hundreds of MiB; never run this on the Qt thread."""
-    from lindoma.tts.kokoro_engine import KokoroEngine
-    from lindoma.tts.silero_engine import SileroEngine
-    from lindoma.user_paths import current
-
-    silero = SileroEngine().is_ready()
-    kokoro = KokoroEngine(current().kokoro_cache_dir).is_ready()
+    ready = {pack.engine for pack in PACKS.values() if pack.is_installed(pack.directory())}
     return {
         entry.id
         for entry in entries
-        if (entry.engine == "piper" and is_voice_installed(entry.id, piper_dir))
-        or (entry.engine == "silero" and silero)
-        or (entry.engine == "kokoro" and kokoro)
+        if entry.engine in ready
+        or (entry.engine == "piper" and is_voice_installed(entry.id, piper_dir))
     }
 
 
@@ -201,22 +196,9 @@ def build_catalog_entries(*, check_installed=True) -> list[CatalogVoice]:
 # Download worker thread
 # ============================================
 
-_KOKORO_PACK = "@kokoro-v1.0"
 
-
-def _kokoro_pack_key():
-    from lindoma.user_paths import current
-
-    return current().kokoro_cache_dir.resolve(), _KOKORO_PACK
-
-
-_SILERO_PACK = "@silero-v5.6-ru"
-
-
-def _silero_pack_key() -> tuple[Path, str]:
-    from lindoma.user_paths import current
-
-    return (current().cache_dir / "silero").resolve(), _SILERO_PACK
+def _pack_key(pack: VoicePack) -> tuple[Path, str]:
+    return pack.directory().resolve(), pack.key
 
 
 class _DownloadThread(QThread):
@@ -226,7 +208,7 @@ class _DownloadThread(QThread):
 
     def __init__(self, key, download_url: str | None, parent: QObject) -> None:
         super().__init__(parent)
-        self.key = key
+        self.key: tuple[Path, str] = key
         self.download_url = download_url
         self.error: str | None = None
 
@@ -237,26 +219,13 @@ class _DownloadThread(QThread):
     def run(self) -> None:
         directory, voice_id = self.key
         try:
-            if voice_id == _KOKORO_PACK:
-                from lindoma.tts.kokoro_engine import KokoroEngine
-
-                KokoroEngine(directory).ensure_model(
-                    on_progress=lambda p, d, t: self.progress.emit(self.key, p, d, t),
-                    check_cancelled=self._check_interrupted,
-                )
-                return
-            if voice_id == _SILERO_PACK:
-                from lindoma.tts.silero_assets import install
-                from lindoma.tts.silero_engine import SileroEngine
-
-                install(
+            pack = PACKS.get(voice_id)
+            if pack is not None:
+                pack.install(
                     directory,
-                    accept_license=True,
-                    on_progress=lambda p, d, t: self.progress.emit(self.key, p, d, t),
-                    check_cancelled=self._check_interrupted,
+                    lambda p, d, t: self.progress.emit(self.key, p, d, t),
+                    self._check_interrupted,
                 )
-                if not SileroEngine(directory).is_ready():
-                    raise OSError("пакет Silero не готов после установки")
                 return
             voice_downloader.download_voice(
                 voice_id,
@@ -320,7 +289,7 @@ class _CatalogDownloads(QObject):
             self.progress.emit(key, percent, downloaded, total)
 
     def _on_finished(self) -> None:
-        thread = self.sender()
+        thread = cast("_DownloadThread", self.sender())
         key = thread.key
         self._jobs.pop(key, None)
         self._progress.pop(key, None)
@@ -328,9 +297,8 @@ class _CatalogDownloads(QObject):
             self.completed.emit(key, thread.error)
             if thread.error is None:
                 # One installed event refreshes all voices in Simple Mode.
-                catalog_signals.voice_installed.emit(
-                    {_SILERO_PACK: "silero_ru_aidar", _KOKORO_PACK: "af_heart"}.get(key[1], key[1])
-                )
+                pack = PACKS.get(key[1])
+                catalog_signals.voice_installed.emit(pack.sample_voice if pack else key[1])
         thread.deleteLater()
 
     def _shutdown(self) -> None:
@@ -399,7 +367,7 @@ def _preview_audio(
     engine: Callable[[], object],
     cancel_event: Event | None = None,
 ) -> bytes:
-    if voice.engine in ("piper", "kokoro", "silero") and not voice.is_local:
+    if not voice.is_available:
         raise RuntimeError("Сначала установите голос в каталоге.")
     cache = preview_path(voice.id, previews_dir)
     if cache.is_file() and cache.stat().st_size <= _MAX_PREVIEW_BYTES:
@@ -408,15 +376,12 @@ def _preview_audio(
         if _valid_preview(cached):
             return cached
     preview_engine = engine()
+    own_process = ENGINES[voice.engine].own_process
     try:
-        kw = (
-            {"cancel_event": cancel_event}
-            if voice.engine == "silero" and cancel_event is not None
-            else {}
-        )
+        kw = {"cancel_event": cancel_event} if own_process and cancel_event is not None else {}
         audio = preview_engine.speak(preview_text(voice.language), voice.id, **kw)
     finally:
-        if voice.engine == "silero":
+        if own_process:
             preview_engine.close()
     if not _valid_preview(audio):
         raise ValueError("Движок вернул некорректное WAV-превью.")
@@ -455,7 +420,7 @@ class _CatalogPreviews(QObject):
         self._closing = Event()
         self._cancel = Event()
         self._result.connect(self._finish)
-        self._silero_engine = None
+        self._cancellable_engine = None
         app.aboutToQuit.connect(self._shutdown)
 
     def _shutdown(self):
@@ -466,7 +431,7 @@ class _CatalogPreviews(QObject):
         if key is None or self.active != key:
             return
         self._cancel.set()
-        engine = self._silero_engine
+        engine = self._cancellable_engine
         if engine is not None:
             engine.cancel()
 
@@ -494,8 +459,8 @@ class _CatalogPreviews(QObject):
 
                 def preview_engine():
                     instance = engine()
-                    if voice.engine == "silero":
-                        self._silero_engine = instance
+                    if ENGINES[voice.engine].own_process:
+                        self._cancellable_engine = instance
                     return instance
 
                 audio = _preview_audio(voice, previews_dir, preview_engine, cancel)
@@ -521,7 +486,7 @@ class _CatalogPreviews(QObject):
     def _finish(self, key: Path, error: str | None) -> None:
         self.active = None
         self.surface = None
-        self._silero_engine = None
+        self._cancellable_engine = None
         self.output.finish(self)
         self.completed.emit(key, error)
 
@@ -534,25 +499,8 @@ def _catalog_previews() -> _CatalogPreviews:
     return previews
 
 
-def _build_preview_engine(engine: str, cache_dir: Path | None):
-    if engine == "silero":
-        from lindoma.tts.silero_engine import SileroEngine
-
-        return SileroEngine()
-    if engine == "piper":
-        from lindoma.tts.piper_engine import PiperEngine
-
-        return PiperEngine(cache_dir)
-    if engine == "kokoro":
-        from lindoma.tts.kokoro_engine import KokoroEngine
-
-        # Kokoro uses its own shared model cache, never the Piper cache.
-        return KokoroEngine()
-    if engine == "edge":
-        from lindoma.tts.edge_engine import EdgeTTSEngine
-
-        return EdgeTTSEngine()
-    raise ValueError(f"неподдерживаемый движок: {engine}")
+def _build_preview_engine(engine: str, piper_dir: Path | None) -> BaseEngine:
+    return ENGINES[engine].create(piper_dir if engine == "piper" else None)
 
 
 # ============================================
@@ -583,6 +531,7 @@ class VoiceCatalogCard(QFrame):
     ) -> None:
         super().__init__(parent)
         self._voice = voice
+        self._pack = pack_for(voice.engine)
         self._piper_engine = piper_engine
         self._edge_engine = edge_engine
         self._kokoro_engine = kokoro_engine
@@ -604,7 +553,7 @@ class VoiceCatalogCard(QFrame):
             self._preview_btn.setEnabled(False)
             self._status_label.setText("подготовка превью…")
         self._sync_cancel()
-        if self._voice.engine in ("piper", "silero", "kokoro"):
+        if not ENGINES[self._voice.engine].cloud:
             self._downloads.progress.connect(self._on_job_progress)
             self._downloads.completed.connect(self._on_job_completed)
             self._restore_download()
@@ -631,11 +580,7 @@ class VoiceCatalogCard(QFrame):
         # Flags row: engine / language / gender / quality badges.
         flags = QHBoxLayout()
         flags.setSpacing(4)
-        flags.addWidget(
-            self._badge(
-                self._voice.engine.upper(), ENGINE_COLORS.get(self._voice.engine, "#808080")
-            )
-        )
+        flags.addWidget(self._badge(self._voice.engine.upper(), ENGINES[self._voice.engine].color))
         if self._voice.language:
             flags.addWidget(self._badge(language_label(self._voice.language)))
         if self._voice.gender:
@@ -705,27 +650,27 @@ class VoiceCatalogCard(QFrame):
         self._cancel_btn.hide()
         layout.addWidget(self._cancel_btn)
 
-        if self._voice.engine == "edge":
-            self._download_btn.hide()
-            self._cloud_badge.show()
-        else:
-            self._cloud_badge.hide()
-        if self._voice.engine not in ("piper", "silero", "kokoro"):
-            self._download_btn.hide()
-        if self._voice.engine == "silero":
-            self._download_btn.setText(
-                "Проверить и восстановить" if self._voice.is_local else "Установить Silero RU"
-            )
-            self._download_btn.setToolTip("Общий пакет пяти русских голосов и отдельная среда CPU")
-            self._preview_btn.setEnabled(self._voice.is_local)
-            self._status_label.setText("Silero v5.6 RU · CC BY-NC-SA 4.0")
-        if self._voice.engine == "kokoro":
-            self._download_btn.setText("Установить пакет Kokoro")
-            self._download_btn.setToolTip("Общий пакет всех голосов Kokoro: 337,4 МиБ")
-        if self._voice.engine in ("piper", "kokoro", "silero") and not self._voice.is_local:
+        cloud = ENGINES[self._voice.engine].cloud
+        self._cloud_badge.setVisible(cloud)
+        self._download_btn.setVisible(not cloud)
+        pack = self._pack
+        if pack is not None:
+            self._download_btn.setText(self._install_text(pack))
+            self._download_btn.setToolTip(pack.tooltip)
+            self._status_label.setText(pack.notice)
+        if not self._voice.is_available:
             self._preview_btn.setEnabled(False)
             self._preview_btn.setToolTip("Сначала установите голос или общий пакет")
-        self._select_btn.setVisible(self._voice.engine == "edge" or self._voice.is_local)
+        self._select_btn.setVisible(self._voice.is_available)
+
+    def _install_text(self, pack: VoicePack) -> str:
+        return (self._voice.is_local and pack.repair_button) or pack.button
+
+    @property
+    def _can_download(self) -> bool:
+        if not self._voice.is_local:
+            return not ENGINES[self._voice.engine].cloud
+        return self._pack is not None and bool(self._pack.repair_button)
 
     def _badge(self, text: str, color: str | None = None) -> QLabel:
         label = plain(QLabel(text))
@@ -742,13 +687,8 @@ class VoiceCatalogCard(QFrame):
         return self._voice
 
     def _refresh_installed(self) -> None:
-        if self._voice.is_local:
-            self._installed_label.setText("✅")
-            self._download_btn.setVisible(self._voice.engine == "silero")
-        else:
-            self._installed_label.setText("")
-            if self._voice.engine in ("piper", "silero", "kokoro"):
-                self._download_btn.show()
+        self._installed_label.setText("✅" if self._voice.is_local else "")
+        self._download_btn.setVisible(self._can_download)
 
     # -- preview -----------------------------------------------------------
 
@@ -764,9 +704,6 @@ class VoiceCatalogCard(QFrame):
         kind, cache_dir = self._voice.engine, self._cache_dir
         return lambda: _build_preview_engine(kind, cache_dir)
 
-    def _engine_for(self):
-        return self._engine_factory()()
-
     def ensure_preview_audio(self) -> bytes:
         """Return cached preview WAV or generate it, without playing."""
         return _preview_audio(self._voice, self._previews_dir, self._engine_factory())
@@ -775,7 +712,7 @@ class VoiceCatalogCard(QFrame):
         return preview_path(self._voice.id, self._previews_dir).resolve()
 
     def _on_preview(self) -> None:
-        if self._voice.engine in ("piper", "kokoro", "silero") and not self._voice.is_local:
+        if not self._voice.is_available:
             self._status_label.setText("Сначала установите голос в каталоге.")
             return
         if not self._previews.start(
@@ -821,43 +758,19 @@ class VoiceCatalogCard(QFrame):
     # -- download ----------------------------------------------------------
 
     def _download_key(self) -> tuple[Path, str]:
-        if self._voice.engine == "kokoro":
-            return _kokoro_pack_key()
-        if self._voice.engine == "silero":
-            return _silero_pack_key()
+        if self._pack is not None:
+            return _pack_key(self._pack)
         return self._downloads.key(self._cache_dir, self._voice.id)
 
     def _on_download(self) -> None:
-        if self._voice.engine not in ("piper", "silero", "kokoro") or (
-            self._voice.engine in ("piper", "kokoro") and self._voice.is_local
-        ):
+        if not self._can_download:
             return
-        if (
-            self._voice.engine == "kokoro"
-            and self._downloads.snapshot(self._download_key()) is None
-        ):
+        pack = self._pack
+        if pack is not None and self._downloads.snapshot(self._download_key()) is None:
             answer = QMessageBox.question(
                 self,
-                "Установка Kokoro",
-                "Скачать общий пакет для всех голосов Kokoro (353 746 785 байт, "
-                "337,4 МиБ)? После установки они будут работать офлайн.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-        if (
-            self._voice.engine == "silero"
-            and self._downloads.snapshot(self._download_key()) is None
-        ):
-            answer = QMessageBox.question(
-                self,
-                "Установка Silero v5.6 RU",
-                "Будут скачаны общий пакет пяти голосов и отдельная среда PyTorch CPU. "
-                "Модель Silero распространяется по CC BY-NC-SA 4.0: только некоммерческое "
-                "использование, с указанием авторства и сохранением лицензии для производных. "
-                "Для монетизированных трансляций могут потребоваться отдельные права. "
-                "Принять условия и установить?",
+                pack.question_title,
+                pack.question,
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -899,11 +812,10 @@ class VoiceCatalogCard(QFrame):
 
     def _on_downloaded(self, *, notify: bool = True) -> None:
         self._voice.is_local = True
-        self._installed_label.setText("✅")
-        self._download_btn.setVisible(self._voice.engine == "silero")
-        if self._voice.engine == "silero":
+        self._refresh_installed()
+        if self._pack is not None:
             self._download_btn.setEnabled(True)
-            self._download_btn.setText("Проверить и восстановить")
+            self._download_btn.setText(self._install_text(self._pack))
         self._progress.hide()
         self._select_btn.show()
         self._preview_btn.setEnabled(True)
@@ -1232,19 +1144,14 @@ class VoiceCatalogWindow(QMainWindow):
 
     # -- installed callback ------------------------------------------------
 
-    def _on_catalog_download_completed(self, key, error: str | None) -> None:
-        if key == _kokoro_pack_key() and error is None:
+    def _on_catalog_download_completed(self, key: tuple[Path, str], error: str | None) -> None:
+        pack = PACKS.get(key[1])
+        if pack is not None and error is None and key == _pack_key(pack):
+            # Update even the entries hidden by the current filter.
             for entry in self._entries:
-                if entry.engine == "kokoro":
+                if entry.engine == pack.engine:
                     entry.is_local = True
-            self.voice_installed.emit("af_heart")
-            return
-        if key == _silero_pack_key() and error is None:
-            # Shares one pack: update even the entries hidden by the current filter.
-            for entry in self._entries:
-                if entry.engine == "silero":
-                    entry.is_local = True
-            self.voice_installed.emit("silero_ru_aidar")
+            self.voice_installed.emit(pack.sample_voice)
             return
         voice_id = key[1]
         if (
