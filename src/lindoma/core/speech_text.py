@@ -2,26 +2,36 @@
 
 from __future__ import annotations
 
-from lindoma.core.message_filters import FilterDecision, MessageFilter
-from lindoma.tts.silero_text import normalize_silero_text, prepare_silero_speech
+from typing import TYPE_CHECKING
+
+from lindoma.tts.silero_text import (
+    SileroInputError,
+    normalize_silero_text,
+    prepare_silero_speech,
+)
+
+if TYPE_CHECKING:
+    from lindoma.core.message_filters import MessageFilter
 
 
-def checked_silero_text(text: str, voice_id: str, message_filter: MessageFilter) -> FilterDecision:
-    """Return the exact text for ``voice_id``, or a skip when the rewrite is blocked.
+def _allowed(text: str, message_filter: MessageFilter) -> str:
+    decision = message_filter.check_content(text)
+    if decision.action == "skip":
+        raise SileroInputError(decision.reason_code)
+    return decision.text
+
+
+def checked_silero_text(text: str, voice_id: str, message_filter: MessageFilter) -> str:
+    """Return the exact text for ``voice_id``; SileroInputError when it must not be spoken.
 
     Normalization and number words can spell a blocked word the raw message did not
-    contain. The user's cooldown is neither consulted nor started. SileroInputError
-    means there is nothing to say or the expanded text is too long.
+    contain. The user's cooldown is neither consulted nor started.
     """
-    decision = message_filter.check_content(normalize_silero_text(text))
-    if decision.action == "skip":
-        return decision
-    decision = message_filter.check_content(prepare_silero_speech(decision.text, voice_id))
-    if decision.action == "skip":
-        return decision
+    text = _allowed(normalize_silero_text(text), message_filter)
+    text = _allowed(prepare_silero_speech(text, voice_id), message_filter)
     # A replacement phrase may contain digits of its own.
-    spoken = prepare_silero_speech(decision.text, voice_id)
-    final = message_filter.check_content(spoken)
-    if final.action == "keep" and final.text != spoken:
-        return FilterDecision.skip("replacement_invalid")
-    return final
+    spoken = prepare_silero_speech(text, voice_id)
+    if _allowed(spoken, message_filter) != spoken:
+        code = "replacement_invalid"
+        raise SileroInputError(code)
+    return spoken

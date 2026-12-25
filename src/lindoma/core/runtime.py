@@ -23,6 +23,7 @@ from lindoma.core import audio_devices
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.logger import get_logger, monotonic_ms
 from lindoma.core.message_filters import (
+    SKIP_REASONS,
     FilterSettings,
     MessageFilter,
     load_synthesis_timeout_s,
@@ -44,6 +45,7 @@ from lindoma.core.speech import (
     Speaker,
     Speech,
 )
+from lindoma.core.speech_text import checked_silero_text
 from lindoma.core.voice_options import (
     CURATED_VOICES,
     DEFAULT_VOICE,
@@ -57,6 +59,7 @@ from lindoma.core.voice_settings import (
     get_voice_tuning,
     save_voice_tuning,
 )
+from lindoma.tts.silero_text import SileroInputError
 from lindoma.voices.engines import ENGINES, EngineSpec
 from lindoma.voices.model import VoiceSource
 
@@ -74,7 +77,6 @@ __all__ = [
     "synthesize_with_fallback",
 ]
 
-MAX_TEXT = 200
 QUEUE_SIZE = 100
 
 # G4: a single synthesis/playback failure only skips that message; the stream
@@ -144,7 +146,7 @@ class SimpleModeController:
         player: Callable[..., None] | None = None,
         on_status: Callable[[str, str], None] | None = None,
         max_messages: int = 0,
-        max_text: int = MAX_TEXT,
+        max_text: int | None = None,
         queue_size: int = QUEUE_SIZE,
         max_consecutive_failures: int = MAX_CONSECUTIVE_FAILURES,
         join_timeout: float = 15.0,
@@ -707,7 +709,8 @@ class SimpleModeController:
 
     def _filter_text(self, user: str, message: str) -> str | None:
         """Return the text to speak, or None for junk and spam."""
-        text = clamp_text(message, self._max_text)
+        limit = self._max_text or self._filter.settings.stream_text_limit
+        text = clamp_text(message, limit)
         if not text:
             return None
         decision = self._filter.check(user, text)
@@ -847,6 +850,10 @@ class SimpleModeController:
             speech = await self._speech.take(item.message_id, item.text)
         except StageStoppedError:
             return False
+        except SileroInputError as exc:
+            self._note_drop(exc.code, item.user, item.text, message_id=item.message_id)
+            self._emit(f"отфильтровано ({SKIP_REASONS[exc.code]}): {item.user}", "info")
+            return False
         except Exception as exc:
             self._log.synthesis_failed(
                 error_type=type(exc).__name__,
@@ -917,6 +924,8 @@ class SimpleModeController:
         )
 
     def _synthesize(self, text: str, voice_id: str) -> Speech:
+        if self._engine_name == "silero":
+            text = checked_silero_text(text, voice_id, self._filter)
         return self._speaker(voice_id).synthesize(text)
 
     async def _supervise(self, listener: Any, channel: str, stop: asyncio.Event) -> None:

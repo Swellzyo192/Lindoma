@@ -18,7 +18,7 @@ NO_SPEECH = "no_speech"
 
 
 class SileroInputError(ValueError):
-    """The text cannot be spoken; ``code`` is one of the constants above."""
+    """The text must not be spoken; ``code`` is a constant above or a word filter's code."""
 
     def __init__(self, code: str) -> None:
         self.code = code

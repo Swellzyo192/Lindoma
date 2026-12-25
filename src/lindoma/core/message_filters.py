@@ -93,12 +93,16 @@ class FilterSettingsError(ValueError):
 
 
 # Stable codes for logs and counters -> the text of the "filtered (reason)" line.
-_REASONS = {
+SKIP_REASONS = {
     "no_alphanumeric": "нет букв/цифр",
     "link": "ссылка",
     "cooldown": "кулдаун",
     "blocked_word": "мат",
     "replacement_invalid": "мат",
+    # SileroInputError
+    "no_speech": "нечего произнести",
+    "input_length": "слишком длинное сообщение",
+    "expanded_length": "слишком длинное после чтения чисел",
 }
 
 
@@ -113,7 +117,7 @@ class FilterDecision:
 
     @classmethod
     def skip(cls, code: str) -> FilterDecision:
-        return cls("skip", "", _REASONS[code], code)
+        return cls("skip", "", SKIP_REASONS[code], code)
 
 
 # -- settings storage (merge; other keys preserved) -------------------------
