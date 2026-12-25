@@ -18,6 +18,9 @@ from PyQt6.QtWidgets import (
 from lindoma import __version__
 from lindoma.ui.appearance import AppearanceSection
 from lindoma.ui.cards import label
+from lindoma.ui.connections_section import ConnectionsSection
+from lindoma.ui.diagnostics_section import DiagnosticsSection
+from lindoma.ui.filters_section import FiltersSection
 from lindoma.ui.i18n import tr
 from lindoma.ui.lazy_page import LazyPage
 from lindoma.ui.window_geometry import fit_initial
@@ -26,6 +29,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from lindoma.ui.simple_mode import SimpleModeWindow
+
+
+def _connections(dialog: SettingsDialog) -> QWidget:
+    session = dialog.session
+    return ConnectionsSection(session.twitch, lambda: dialog.leave_for(session.show_youtube))
 
 
 def _audio(dialog: SettingsDialog) -> QWidget:
@@ -98,6 +106,9 @@ class SettingsDialog(QDialog):
 # Title in Russian and English, factory.
 SECTIONS: tuple[tuple[str, str, Callable[[SettingsDialog], QWidget]], ...] = (
     ("Оформление", "Appearance", lambda _dialog: AppearanceSection()),
+    ("Подключения", "Connections", _connections),
+    ("Фильтры чата", "Chat filters", lambda _dialog: FiltersSection()),
     ("Звук", "Audio", _audio),
+    ("Диагностика", "Diagnostics", lambda _dialog: DiagnosticsSection()),
     ("О программе", "About", _about),
 )

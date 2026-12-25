@@ -235,6 +235,11 @@ class SimpleModeWindow(QMainWindow):
         self._scroll.ensureWidgetVisible(control, 0, 16)
         control.setFocus(Qt.FocusReason.OtherFocusReason)
 
+    def show_youtube(self) -> None:
+        if not self._running:
+            self._platform_combo.setCurrentIndex(self._platform_combo.findData("youtube"))
+        self._show_control(self._video_id_edit)
+
     def show_audio(self) -> None:
         self._show_control(self._device_combo)
 
