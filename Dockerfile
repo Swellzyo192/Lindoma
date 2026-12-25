@@ -5,7 +5,7 @@ WORKDIR /build
 # Dependencies come first, so a code change does not rebuild them. The headless
 # service has no windows and does not need PyQt6 (274 MB).
 COPY pyproject.toml ./
-RUN python -c "import tomllib; project = tomllib.load(open('pyproject.toml', 'rb'))['project']; print(*(name for name in project['dependencies'] if not name.startswith('PyQt6')), sep='\n')" > requirements.txt \
+RUN python -c "import tomllib; project = tomllib.load(open('pyproject.toml', 'rb'))['project']; print(*(name for name in project['dependencies'] if not name.lower().startswith('pyqt6')), sep='\n')" > requirements.txt \
     && python -m pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
 COPY README.md LICENSE ./
 COPY src/ src/
@@ -20,7 +20,7 @@ RUN --mount=type=bind,from=builder,source=/build/requirements.txt,target=/requir
     --mount=type=bind,from=builder,source=/wheels,target=/wheels \
     python -m pip install --no-cache-dir --no-index --find-links=/wheels -r /requirements.txt
 RUN --mount=type=bind,from=builder,source=/app,target=/app \
-    python -m pip install --no-cache-dir --no-deps /app/*.whl
+    python -m pip install --no-cache-dir --no-index --no-deps /app/*.whl
 
 ENV PYTHONUNBUFFERED=1
 USER lindoma

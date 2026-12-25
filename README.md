@@ -213,9 +213,8 @@ QT_QPA_PLATFORM=offscreen pytest tests/ -q -rs
 
 The full suite passes in CI, including the PyQt6 tests, which run headless via
 `QT_QPA_PLATFORM=offscreen` (CI installs the headless Qt system libraries and
-verifies the PyQt6 import before the suite runs). As of this commit:
-**1405 passed, 5 skipped** — the skips are network tests, run explicitly with
-`--run-network`. CI runs the same command plus a verbose per-test Qt proof
+verifies the PyQt6 import before the suite runs). Network tests are skipped; run
+them explicitly with `--run-network`. CI runs the same command
 (`.github/workflows/ci.yml`).
 
 ## Logs and diagnostics
