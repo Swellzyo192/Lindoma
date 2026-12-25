@@ -1,7 +1,6 @@
 # Security hardening and release checklist
 
-This candidate applies the defensive changes below to the previously reviewed
-Lindoma source. It is not a new tagged release. The Desktop is the normal mode.
+The defensive measures below apply to every release. The Desktop is the normal mode.
 
 ## 1. Restrict attack surface first (S1, S2, S3, S6, S9)
 
@@ -55,14 +54,18 @@ Lindoma source. It is not a new tagged release. The Desktop is the normal mode.
 
 ## Before publishing
 
-- Run the full tests and secret scan and review the published security
-  advisories for the exact shipped dependency inventory.
-- Run the actual Windows portable ZIP with both launchers from a relocated
-  directory. Check native Credential Manager, Twitch login and token
-  renewal with a test account, and a fresh Piper/Kokoro model download
-  from an allowed origin.
-- Verify the isolated Docker build and check that no port is published.
-  Test the integrations on real hardware before describing them as
-  supported. Do not assume Linux/offscreen tests cover any of these.
-- Keep LAN support out of scope until authentication, permissions, a
-  protected transport and independent verification are in place.
+CI runs the full tests, the secret and vulnerability scans, both launchers from the
+relocated Windows ZIP and the isolated Docker service. Check by hand on Windows
+what CI cannot:
+
+- [ ] Sound: a Piper voice downloaded from the catalog, several phrases, Stop.
+- [ ] A live Twitch chat: sign-in, Credential Manager, token renewal.
+- [ ] A live YouTube chat.
+- [ ] Silero with the real model: installation, all five voices, Stop.
+- [ ] Kokoro: model download and speech.
+- [ ] Two running copies saving settings at the same time.
+- [ ] Windows Narrator, keyboard navigation, 125-200% display scale.
+- [ ] OBS and Stream Deck on real hardware before calling them supported.
+
+Keep LAN support out of scope until authentication, permissions, a protected
+transport and independent verification are in place.
