@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The portable ZIP is about half the size: unused parts of Qt and Piper are
+  gone. Custom Arabic and Hebrew Piper voices do not work in it.
+
 ## [0.5.1] - 2026-12-25
 
 - Optional Russian Silero v5.6 engine: five local voices, CPU only. Piper stays

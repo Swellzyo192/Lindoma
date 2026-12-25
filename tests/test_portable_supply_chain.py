@@ -65,3 +65,31 @@ def test_portable_lock_includes_settings_dependencies():
     hashes = build.validated_lock(build.PORTABLE_LOCK)
     assert "4847e7bee4579e8cc3c74beb22e462807270811e6aaadb4d07271a481e9daa75" in hashes
     assert "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc" in hashes
+
+
+def test_prune_keeps_only_what_the_gui_and_catalog_voices_load(tmp_path: Path) -> None:
+    kept = {
+        *(f"PyQt6/{pattern.replace('*', 'x')}" for pattern in build.QT_KEEP),
+        "piper_tts/voice.py",
+        "numpy/__init__.py",
+    }
+    unused = {
+        "PyQt6/QtQml.pyd",
+        "PyQt6/Qt6/bin/Qt6Quick.dll",
+        "PyQt6/Qt6/plugins/sqldrivers/qsqlite.dll",
+        *(f"piper_tts/{name}" for name in build.PIPER_UNUSED),
+    }
+    for name in kept | unused:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+
+    build.prune_packages(tmp_path)
+
+    left = {path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*") if path.is_file()}
+    assert left == kept
+
+
+def test_prune_stops_when_a_needed_qt_file_is_missing(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        build.prune_packages(tmp_path)

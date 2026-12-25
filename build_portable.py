@@ -373,6 +373,42 @@ def bundle_embedded_python():
     print(f"  embedded Python {EMBEDDED_PYTHON_VERSION} ready in python/")
 
 
+# QtCore, QtGui and QtWidgets are the only imports; the icon plugins need Qt6Svg.
+QT_KEEP = (
+    "__init__.py",
+    "sip.*.pyd",
+    "QtCore.pyd",
+    "QtGui.pyd",
+    "QtWidgets.pyd",
+    "Qt6/bin/Qt6Core.dll",
+    "Qt6/bin/Qt6Gui.dll",
+    "Qt6/bin/Qt6Svg.dll",
+    "Qt6/bin/Qt6Widgets.dll",
+    "Qt6/bin/msvcp140*.dll",
+    "Qt6/bin/vcruntime140*.dll",
+    "Qt6/plugins/iconengines/*",
+    "Qt6/plugins/imageformats/*",
+    "Qt6/plugins/platforms/*",
+    "Qt6/plugins/styles/*",
+)
+# Needed only by Arabic and Hebrew Piper voices; the catalog has none.
+PIPER_UNUSED = ("hebrew/nakdimon.onnx", "tashkeel/model.onnx")
+
+
+def prune_packages(site_packages: Path) -> None:
+    qt = site_packages / "PyQt6"
+    keep: set[Path] = set()
+    for pattern in QT_KEEP:
+        matches = set(qt.glob(pattern))
+        if not matches:
+            raise FileNotFoundError(qt / pattern)
+        keep |= matches
+    unused = [path for path in qt.rglob("*") if path.is_file() and path not in keep]
+    unused += [site_packages / "piper_tts" / name for name in PIPER_UNUSED]
+    for path in unused:
+        path.unlink()
+
+
 def clean_build_junk():
     """Strip build detritus (__pycache__, *.pyc, tests/, vendor wheels) before zipping."""
     print("\nCleaning build junk...")
@@ -502,6 +538,7 @@ def main():
     create_directory_structure()
 
     bundle_python_packages(PORTABLE_LOCK)
+    prune_packages(VENDOR_DIR / "site-packages")
     bundle_source_code()
 
     # Settings + manifest
