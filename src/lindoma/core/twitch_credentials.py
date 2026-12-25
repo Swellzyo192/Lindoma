@@ -9,13 +9,15 @@ import math
 import os
 from ctypes import wintypes
 from pathlib import Path
+from typing import cast
 from urllib.parse import parse_qsl, urlsplit
 
 CLIENT_KEY = "LINDOMA_TWITCH_CLIENT_ID"
 ACCESS_KEY = "LINDOMA_TWITCH_TOKEN"
 REFRESH_KEY = "LINDOMA_TWITCH_REFRESH_TOKEN"
 EXPIRES_KEY = "LINDOMA_TWITCH_EXPIRES_AT"
-STORED_KEYS = (CLIENT_KEY, ACCESS_KEY, REFRESH_KEY, EXPIRES_KEY)
+LOGIN_KEY = "LINDOMA_TWITCH_LOGIN"
+STORED_KEYS = (CLIENT_KEY, ACCESS_KEY, REFRESH_KEY, EXPIRES_KEY, LOGIN_KEY)
 _ERROR_NOT_FOUND = 1168
 _CRED_TYPE_GENERIC = 1
 _CRED_PERSIST_LOCAL_MACHINE = 2
@@ -115,9 +117,14 @@ class _Credential(ctypes.Structure):
     ]
 
 
+def _advapi() -> ctypes.CDLL:
+    api = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
+    return cast("ctypes.CDLL", api)
+
+
 def _native_functions():
     try:
-        api = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
+        api = _advapi()
         read, write, free = api.CredReadW, api.CredWriteW, api.CredFree
         read.argtypes = [
             wintypes.LPCWSTR,
@@ -175,3 +182,17 @@ def write_windows(profile: Path, values: dict[str, str]) -> None:
             raise CredentialStoreError("Windows Credential Manager unavailable")
     finally:
         ctypes.memset(buffer, 0, len(buffer))
+
+
+def delete_windows(profile: Path) -> None:
+    """Forget the record of this profile; a missing record is not an error."""
+    try:
+        delete = _advapi().CredDeleteW
+    except (AttributeError, OSError):
+        message = "Windows Credential Manager unavailable"
+        raise CredentialStoreError(message) from None
+    delete.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+    delete.restype = wintypes.BOOL
+    if not delete(_profile_target(profile), _CRED_TYPE_GENERIC, 0) and read_windows(profile):
+        message = "Twitch credential record was not deleted"
+        raise CredentialStoreError(message)

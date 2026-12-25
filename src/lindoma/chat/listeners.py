@@ -3,16 +3,33 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import threading
 from abc import ABC, abstractmethod
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timezone
-from typing import Optional
+from http import HTTPStatus
+from typing import TYPE_CHECKING, cast
 
+from lindoma.chat.twitch_session import (
+    SessionFailure,
+    TwitchSessionError,
+    normalize_twitch_channel,
+)
+from lindoma.chat.youtube_target import youtube_video_id
+from lindoma.chat.youtube_text import YouTubeTextProcessor
 from lindoma.core.logger import get_logger
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT
+
+if TYPE_CHECKING:
+    import twitchio
+    from pytchat.core.pytchat import PytchatCore
+
+_SERVER_ERROR = 500
+_EARLY_LIMIT = 1024
 
 
 @dataclass
@@ -47,6 +64,16 @@ class ChatEventListener:
     on_connect: Callable[[], None] | None = None
 
 
+def _deliver(listener: ChatEventListener, message: ChatMessage) -> None:
+    """Hand over one message; a handler failure costs that message, not the chat."""
+    if listener.on_message is None:
+        return
+    try:
+        listener.on_message(message)
+    except Exception:
+        get_logger("chat").log("chat_handler_failed", level="error", platform=message.platform)
+
+
 class BaseChatListener(ABC):
     """Abstract base for chat platform listeners."""
 
@@ -71,74 +98,58 @@ class BaseChatListener(ABC):
         ...
 
 
-class _TwitchConnectionConfigError(RuntimeError):
-    """Locally produced connection error whose message is safe to show."""
+def _http_status(exc: BaseException) -> int | None:
+    # TwitchIO answers a 401 by refreshing from its own token store, which is empty
+    # here, and fails with IndexError. The rejection remains in the context.
+    source = exc.__context__ if isinstance(exc, IndexError) else exc
+    status = getattr(source, "status", None)
+    return status if isinstance(status, int) else None
 
 
-def _twitch_connect_error(exc: BaseException) -> RuntimeError | None:
-    """G5: classify a Twitch connect error into fatal vs. transient.
+def _rejection(status: int) -> TwitchSessionError:
+    if status == HTTPStatus.UNAUTHORIZED:
+        return TwitchSessionError(
+            SessionFailure.AUTH,
+            "Токен Twitch недействителен или истёк — обнови его: setup_twitch(.bat)",
+        )
+    if status == HTTPStatus.FORBIDDEN:
+        return TwitchSessionError(
+            SessionFailure.FORBIDDEN,
+            "Twitch отказал в доступе (403) — проверь права и scopes токена канала",
+        )
+    return TwitchSessionError(SessionFailure.API, f"Twitch API error {status}")
 
-    Returns a ``RuntimeError`` (fatal - the supervisor must NOT reconnect) for
-    auth/permission/config failures, or ``None`` for transient errors (network
-    timeout/DNS/refused, HTTP 5xx) that the supervisor should retry with
-    backoff. twitchio raises ``HTTPException`` (carrying ``.status``) for any
-    HTTP >= 400 and ``InvalidTokenException`` (a subclass) for bad tokens;
-    network failures carry no ``.status``.
-    """
-    status = getattr(exc, "status", None)
-    if isinstance(exc, _TwitchConnectionConfigError):
-        return exc
-    if not isinstance(status, int):
-        status = None
-    log = get_logger("chat")
-    if status == 401:
-        log.log(
-            "connect_failed",
-            level="error",
-            platform="twitch",
-            error_type="auth",
-            fatal=True,
-        )
-        return RuntimeError(
-            "Токен Twitch недействителен или истёк — обнови его: setup_twitch(.bat)"
-        )
-    if status == 403:
-        log.log(
-            "connect_failed",
-            level="error",
-            platform="twitch",
-            error_type="forbidden",
-            fatal=True,
-        )
-        return RuntimeError("Twitch отказал в доступе (403) — проверь права и scopes токена канала")
-    if status is not None and (status == 429 or status >= 500):
-        log.log(
-            "connect_failed",
-            level="warning",
-            platform="twitch",
-            error_type="server",
-            status=status,
-            fatal=False,
-        )
-        return None  # transient server error — reconnect
-    if status is not None:
-        log.log(
-            "connect_failed",
-            level="error",
-            platform="twitch",
-            error_type="api",
-            status=status,
-            fatal=True,
-        )
-        return RuntimeError(f"Twitch API error {status}")
-    log.log(
+
+def _twitch_connect_error(exc: BaseException, stage: str) -> TwitchSessionError | None:
+    """Return the error that ends the session, or ``None`` when a retry can help."""
+    status = _http_status(exc)
+    if isinstance(exc, TwitchSessionError):
+        error = exc
+    elif status is None or status == HTTPStatus.TOO_MANY_REQUESTS or status >= _SERVER_ERROR:
+        error = None
+    else:
+        error = _rejection(status)
+    get_logger("chat").log(
         "connect_failed",
-        level="warning",
+        level="error" if error else "warning",
         platform="twitch",
-        error_type="network",
-        fatal=False,
+        stage=stage,
+        error_type=error.code if error else "network",
+        status=status,
+        fatal=error is not None,
     )
-    return None  # network error (no status) — reconnect
+    return error
+
+
+def _revocation_reason(event: object) -> str:
+    reason = getattr(getattr(event, "status", None), "value", None)
+    explanations = {
+        "authorization_revoked": "доступ Twitch отозван, нужна повторная авторизация",
+        "user_removed": "учётная запись Twitch больше недоступна",
+        "version_removed": "версия подписки больше не поддерживается",
+    }
+    detail = explanations.get(reason, "проверь настройки Twitch")
+    return f"Подписка на чат отозвана — {detail}."
 
 
 class TwitchListener(BaseChatListener):
@@ -160,8 +171,11 @@ class TwitchListener(BaseChatListener):
         self._client = None
         self._validation_task: asyncio.Task | None = None
         self._channel = ""
+        self._stage = "login"
         self._listener = ChatEventListener()
         self._connected = False
+        # Messages that overtook the confirmation of the subscription.
+        self._early: deque[ChatMessage] | None = None
         self._disconnected: asyncio.Event | None = None
         self._fatal_disconnect_reason: str | None = None  # G5: mid-stream fatal cause
 
@@ -177,7 +191,7 @@ class TwitchListener(BaseChatListener):
     def _resolve_credentials(self, rejected_token: str | None = None) -> tuple[str, str]:
         if self._client_id or self._token:
             if rejected_token is not None:
-                raise RuntimeError("Токен Twitch недействителен — обнови его: setup_twitch(.bat)")
+                raise _rejection(HTTPStatus.UNAUTHORIZED)
             return (
                 (self._client_id or "").strip(),
                 (self._token or "").strip().removeprefix("oauth:").strip(),
@@ -189,15 +203,19 @@ class TwitchListener(BaseChatListener):
             if auth.status == "temporary":
                 raise ConnectionError(auth.error or "Авторизация Twitch временно недоступна")
             if auth.status == "config_error":
-                raise RuntimeError(auth.error or "Ошибка настроек Twitch")
-            if auth.status == "reauth_required":
-                raise RuntimeError(
-                    "Требуется повторная авторизация Twitch: обнови токен через setup_twitch(.bat)"
+                raise TwitchSessionError(
+                    SessionFailure.STORAGE, auth.error or "Ошибка настроек Twitch"
                 )
-            raise RuntimeError(
+            if auth.status == "reauth_required":
+                raise TwitchSessionError(
+                    SessionFailure.AUTH,
+                    "Требуется повторная авторизация Twitch: обнови токен через setup_twitch(.bat)",
+                )
+            raise TwitchSessionError(
+                SessionFailure.NOT_CONFIGURED,
                 "Twitch credentials missing: set LINDOMA_TWITCH_CLIENT_ID and "
                 "LINDOMA_TWITCH_TOKEN (user access token, scope user:read:chat) "
-                "in the environment or configure the active profile — see README."
+                "in the environment or configure the active profile — see README.",
             )
         return auth.client_id or "", (auth.token or "").removeprefix("oauth:").strip()
 
@@ -209,6 +227,7 @@ class TwitchListener(BaseChatListener):
         drops on its own; a permanent close fires ``event_websocket_closed``
         -> ``on_disconnect`` callback and sets ``wait_disconnected()``.
         """
+        channel = normalize_twitch_channel(channel)
         client_id, access_token = await asyncio.to_thread(self._resolve_credentials)
         for attempt in range(2):
             try:
@@ -219,12 +238,12 @@ class TwitchListener(BaseChatListener):
                 raise
             except Exception as exc:
                 await self._close_client()
-                if getattr(exc, "status", None) == 401 and attempt == 0:
+                if attempt == 0 and _http_status(exc) == HTTPStatus.UNAUTHORIZED:
                     client_id, access_token = await asyncio.to_thread(
                         self._resolve_credentials, access_token
                     )
                     continue
-                fatal = _twitch_connect_error(exc)
+                fatal = _twitch_connect_error(exc, self._stage)
                 if fatal is not None:
                     raise fatal from None
                 raise ConnectionError("Соединение с Twitch временно недоступно.") from None
@@ -233,17 +252,16 @@ class TwitchListener(BaseChatListener):
         # Detach first so late callbacks from an old websocket cannot change a
         # new session, including callbacks caused by close() itself.
         self._connected = False
+        self._early = None
         client, self._client = self._client, None
         task, self._validation_task = self._validation_task, None
         if task is not None and task is not asyncio.current_task():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         if client is not None:
-            try:
+            # Best-effort cleanup cannot hide the original connection error.
+            with contextlib.suppress(Exception):
                 await client.close()
-            except Exception:
-                # Best-effort cleanup cannot hide the original connection error.
-                pass
 
     @staticmethod
     async def _validate_access(client_id: str, access_token: str):
@@ -257,10 +275,12 @@ class TwitchListener(BaseChatListener):
         finally:
             await oauth.close()
         if not result.user_id:
-            raise _TwitchConnectionConfigError("LINDOMA_TWITCH_TOKEN is not a user access token.")
+            raise TwitchSessionError(
+                SessionFailure.AUTH, "LINDOMA_TWITCH_TOKEN is not a user access token."
+            )
         if result.client_id != client_id or "user:read:chat" not in {str(x) for x in result.scopes}:
-            raise _TwitchConnectionConfigError(
-                "Токен Twitch не соответствует приложению или правам чата."
+            raise TwitchSessionError(
+                SessionFailure.AUTH, "Токен Twitch не соответствует приложению или правам чата."
             )
         return result
 
@@ -301,7 +321,7 @@ class TwitchListener(BaseChatListener):
                     except RuntimeError as err:
                         reason = str(err)  # sanitized by _resolve_credentials
                 else:
-                    fatal = _twitch_connect_error(exc)
+                    fatal = _twitch_connect_error(exc, self._stage)
                     reason = str(fatal) if fatal is not None else None
             if self._client is client and not disconnected.is_set():
                 self._connected = False
@@ -313,12 +333,71 @@ class TwitchListener(BaseChatListener):
                         self._listener.on_disconnect()
             return
 
+    def _chat_message(self, event: object) -> ChatMessage | None:
+        text = (getattr(event, "text", "") or "").strip()
+        if not text:
+            return None
+        badges = getattr(event, "badges", None) or []
+        chatter = getattr(event, "chatter", None)
+        user = getattr(chatter, "display_name", None) or getattr(chatter, "name", None) or "?"
+        colour = getattr(event, "colour", None)
+        return ChatMessage(
+            user=user,
+            message=text,
+            timestamp=datetime.now(UTC),
+            platform="twitch",
+            user_color=str(colour) if colour else None,
+            is_mod=any(getattr(b, "set_id", "") == "moderator" for b in badges),
+            badges=[b.set_id for b in badges if getattr(b, "set_id", "")],
+            channel=self._channel,
+        )
+
+    def _receive(self, event: object) -> None:
+        message = self._chat_message(event)
+        if message is None:
+            return
+        if self._early is not None:
+            self._early.append(message)
+        elif self._connected:
+            _deliver(self._listener, message)
+
+    def _end_session(self, reason: str | None = None) -> None:
+        self._connected = False
+        # The socket closes after a revocation; that must not erase the reason.
+        self._fatal_disconnect_reason = reason or self._fatal_disconnect_reason
+        if self._disconnected is not None:
+            self._disconnected.set()
+        if self._listener.on_disconnect:
+            self._listener.on_disconnect()
+
+    def _register_events(self, client: twitchio.Client) -> None:
+        # twitchio maps subscription_type "channel.chat.message" to event
+        # name "message" (Websocket._process_notification + _SUB_MAPPING),
+        # so the listener function MUST be named event_message.
+        @client.listen()
+        async def event_message(event: object) -> None:
+            if self._client is client:
+                self._receive(event)
+
+        @client.listen()
+        async def event_websocket_closed(_event):
+            if self._client is client:
+                self._end_session()
+
+        @client.listen()
+        async def event_subscription_revoked(event: object) -> None:
+            # EventSub has no documented "expired token" revocation reason.
+            # Do not silently retry a subscription whose grant was revoked.
+            if self._client is client:
+                self._end_session(_revocation_reason(event))
+
     async def _connect_once(self, channel: str, client_id: str, access_token: str):
         import twitchio
         from twitchio.eventsub import ChatMessageSubscription
 
         await self._close_client()
-        self._channel = channel.lower().lstrip("#")
+        self._channel = channel
+        self._stage = "login"
         self._fatal_disconnect_reason = None  # G5: fresh connect, no stale fatal reason
         self._disconnected = asyncio.Event()
         self._client = client = twitchio.Client(client_id=client_id)
@@ -326,71 +405,19 @@ class TwitchListener(BaseChatListener):
         # validates nothing itself when a token is passed, so do it here.
         await self._client.login(token=access_token, load_tokens=False, save_tokens=False)
 
+        self._stage = "validate"
         validated = await self._validate_access(client_id, access_token)
         reader_id = validated.user_id
 
+        self._stage = "channel"
         users = await self._client.fetch_users(logins=[self._channel])
         if not users:
-            raise _TwitchConnectionConfigError("Twitch channel not found.")
+            raise TwitchSessionError(SessionFailure.CHANNEL_NOT_FOUND, "Канал Twitch не найден.")
         broadcaster_id = users[0].id
 
-        # twitchio maps subscription_type "channel.chat.message" to event
-        # name "message" (Websocket._process_notification + _SUB_MAPPING),
-        # so the listener function MUST be named event_message.
-        @self._client.listen()
-        async def event_message(event):
-            if self._client is not client or not self._connected:
-                return
-            text = (getattr(event, "text", "") or "").strip()
-            if not text:
-                return
-            badges = getattr(event, "badges", None) or []
-            chatter = getattr(event, "chatter", None)
-            user = getattr(chatter, "display_name", None) or getattr(chatter, "name", None) or "?"
-            colour = getattr(event, "colour", None)
-            msg = ChatMessage(
-                user=user,
-                message=text,
-                timestamp=datetime.utcnow(),
-                platform="twitch",
-                user_color=str(colour) if colour else None,
-                is_mod=any(getattr(b, "set_id", "") == "moderator" for b in badges),
-                badges=[b.set_id for b in badges if getattr(b, "set_id", "")],
-                channel=self._channel,
-            )
-            if self._listener.on_message:
-                self._listener.on_message(msg)
-
-        @self._client.listen()
-        async def event_websocket_closed(_event):
-            if self._client is not client:
-                return
-            self._connected = False
-            if self._disconnected is not None:
-                self._disconnected.set()
-            if self._listener is not None and self._listener.on_disconnect:
-                self._listener.on_disconnect()
-
-        @self._client.listen()
-        async def event_subscription_revoked(_event):
-            if self._client is not client:
-                return
-            # EventSub has no documented "expired token" revocation reason.
-            # Do not silently retry a subscription whose grant was revoked.
-            self._connected = False
-            reason = getattr(getattr(_event, "status", None), "value", None)
-            explanations = {
-                "authorization_revoked": "доступ Twitch отозван, нужна повторная авторизация",
-                "user_removed": "учётная запись Twitch больше недоступна",
-                "version_removed": "версия подписки больше не поддерживается",
-            }
-            detail = explanations.get(reason, "проверь настройки Twitch")
-            self._fatal_disconnect_reason = f"Подписка на чат отозвана — {detail}."
-            if self._disconnected is not None:
-                self._disconnected.set()
-            if self._listener is not None and self._listener.on_disconnect:
-                self._listener.on_disconnect()
-
+        self._stage = "subscribe"
+        self._early = deque(maxlen=_EARLY_LIMIT)
+        self._register_events(client)
         subscription = await self._client.subscribe_websocket(
             ChatMessageSubscription(
                 broadcaster_user_id=broadcaster_id,
@@ -401,8 +428,9 @@ class TwitchListener(BaseChatListener):
         if subscription is None:
             # TwitchIO returns None on a 409 and does not register a
             # subscription on this websocket. Do not claim to be receiving chat.
-            raise _TwitchConnectionConfigError(
-                "Подписка на чат Twitch уже занята. Закрой другое подключение и повтори."
+            raise TwitchSessionError(
+                SessionFailure.CONFLICT,
+                "Подписка на чат Twitch уже занята. Закрой другое подключение и повтори.",
             )
         if self._disconnected.is_set():
             raise ConnectionError("Twitch отключился во время подписки.")
@@ -413,6 +441,10 @@ class TwitchListener(BaseChatListener):
         )
         if self._listener.on_connect:
             self._listener.on_connect()
+        # No await up to here, so later messages cannot overtake the early ones.
+        early, self._early = self._early, None
+        for message in early:
+            _deliver(self._listener, message)
 
     async def wait_disconnected(self):
         """Block until the websocket permanently closes (or disconnect())."""
@@ -485,7 +517,10 @@ class YouTubeListener(BaseChatListener):
         """Start polling the live chat of ``video_id`` (or ``channel`` URL)."""
         import pytchat
 
-        target = (video_id or channel or "").strip()
+        try:
+            target = youtube_video_id(video_id or channel)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from None
         if self._chat is not None:
             await self._terminate_chat()
         if self._thread is not None and self._thread.is_alive():
@@ -501,7 +536,13 @@ class YouTubeListener(BaseChatListener):
         # interruptable=False: pytchat's default installs a SIGINT handler,
         # which raises outside the main thread — and the controller connects
         # from its worker thread.
-        self._chat = pytchat.create(target, interruptable=False, hold_exception=False)
+        create = cast("Callable[..., PytchatCore]", pytchat.create)
+        self._chat = create(
+            target,
+            interruptable=False,
+            hold_exception=False,
+            processor=YouTubeTextProcessor(),
+        )
         self._connected = True
         self._thread = threading.Thread(target=self._pump, name="lindoma-youtube-chat", daemon=True)
         self._thread.start()
@@ -577,8 +618,7 @@ class YouTubeListener(BaseChatListener):
             platform="youtube",
             channel=self._channel,
         )
-        if self._listener.on_message:
-            self._listener.on_message(msg)
+        _deliver(self._listener, msg)
 
     def _set_disconnected(self) -> None:
         ev = self._disconnected

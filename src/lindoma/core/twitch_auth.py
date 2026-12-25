@@ -12,9 +12,14 @@ import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from enum import StrEnum
+from http import HTTPStatus
 from pathlib import Path
+from typing import Any, cast
 
 import httpx
+
+from lindoma.user_paths import current
 
 from . import twitch_credentials as credential_store
 from .env import read_private_env_text, resolve_twitch_env
@@ -23,7 +28,9 @@ KEY_ACCESS = credential_store.ACCESS_KEY
 KEY_REFRESH = credential_store.REFRESH_KEY
 KEY_EXPIRES = credential_store.EXPIRES_KEY
 TOKEN_URL = "https://id.twitch.tv/oauth2/token"
+_VALIDATE_URL = "https://id.twitch.tv/oauth2/validate"
 _LOCK = threading.Lock()
+_TokenRequest = Callable[[dict[str, str]], dict[str, Any]]
 _SOURCES = {"primary", "legacy", "environment", "windows_vault"}
 
 
@@ -37,7 +44,27 @@ class AuthResult:
 
 
 class RefreshRejected(Exception):
-    """Twitch refused to renew these credentials."""
+    """Twitch refused to issue a token."""
+
+
+class SignInFailure(StrEnum):
+    """Stable codes for translated texts."""
+
+    CLIENT_INVALID = "client_invalid"
+    NETWORK = "network"
+    DENIED = "denied"
+    EXPIRED = "expired"
+    REJECTED = "rejected"
+    STORAGE = "storage"
+    CALLBACK_UNAVAILABLE = "callback_unavailable"
+    CANCELLED = "cancelled"
+    UNEXPECTED = "unexpected"
+
+
+class SignInError(Exception):
+    def __init__(self, code: SignInFailure) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 @contextmanager
@@ -86,7 +113,8 @@ def profile_write_lock(path: Path):
         os.close(fd)
 
 
-def _post_refresh(body: dict) -> dict:
+def request_token(body: dict[str, str]) -> dict[str, Any]:
+    """Call the token endpoint; blocks up to ten seconds."""
     response = httpx.post(TOKEN_URL, data=body, timeout=10.0, follow_redirects=False)
     if response.status_code in (400, 401, 403):
         raise RefreshRejected
@@ -94,7 +122,7 @@ def _post_refresh(body: dict) -> dict:
     payload = response.json()
     if not isinstance(payload, dict):
         raise ValueError("Invalid OAuth response")
-    return payload
+    return cast("dict[str, Any]", payload)
 
 
 def write_private_env(path: Path, text: str) -> None:
@@ -167,7 +195,7 @@ def get_valid_token(
         )
     if res.source not in _SOURCES or not res.token or not res.client_id:
         return AuthResult(False, status="missing")
-    token = _raw_token(res.token)
+    token: str = _raw_token(cast("str", res.token))
     rejected = rejected_token is not None and _raw_token(rejected_token) == token
     if not rejected and not _expired(res.env, clock):
         if validate is None:
@@ -209,7 +237,7 @@ def get_valid_token(
             if not refresh or latest.path is None:
                 return AuthResult(False, status="reauth_required")
             try:
-                payload = (post or _post_refresh)(
+                payload = cast("_TokenRequest", post or request_token)(
                     {
                         "grant_type": "refresh_token",
                         "refresh_token": refresh,
@@ -255,6 +283,7 @@ def get_valid_token(
                     credential_store.write_windows(
                         latest.path,
                         {
+                            **latest.env,
                             **updates,
                             credential_store.CLIENT_KEY: latest.client_id,
                         },
@@ -270,3 +299,39 @@ def get_valid_token(
     except (OSError, UnicodeError):
         return AuthResult(False, status="config_error", error="Не удалось открыть хранилище Twitch")
     return AuthResult(True, token=access, client_id=latest.client_id)
+
+
+def _is_accepted(token: str) -> bool:
+    headers = {"Authorization": f"OAuth {_raw_token(token)}"}
+    response = httpx.get(_VALIDATE_URL, headers=headers, timeout=10.0)
+    if response.status_code == HTTPStatus.UNAUTHORIZED:
+        return False
+    response.raise_for_status()
+    return True
+
+
+def verify_sign_in() -> AuthResult:
+    """Ask Twitch about the saved sign-in, renewing it if needed. Blocks on the network."""
+    return get_valid_token(validate=_is_accepted)
+
+
+def sign_out() -> str:
+    """Forget the saved sign-in and return the source that is still active, if any.
+
+    ``missing`` means signed out. Environment variables and an old ``.env`` belong to the
+    user and stay. Access granted on twitch.tv is not revoked.
+    """
+    profile = current().env_file
+    with _LOCK, profile_write_lock(profile):
+        if credential_store.using_windows():
+            credential_store.delete_windows(profile)
+        else:
+            lines = read_private_env_text(profile).splitlines()
+            kept = [
+                line
+                for line in lines
+                if line.partition("=")[0].strip() not in credential_store.STORED_KEYS
+            ]
+            if kept != lines:
+                write_private_env(profile, "".join(f"{line}\n" for line in kept))
+    return resolve_twitch_env().source

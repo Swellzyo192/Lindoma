@@ -396,9 +396,9 @@ class TestYouTubeListener:
         l.set_event_listener(ChatEventListener(on_message=received.append))
         await l.connect("https://www.youtube.com/watch?v=jfKfPfyJRdk")
 
-        # pytchat.create receives the raw URL and interruptable=False.
+        # pytchat.create receives the id and interruptable=False.
         args, kwargs = fake.create.call_args
-        assert args[0] == "https://www.youtube.com/watch?v=jfKfPfyJRdk"
+        assert args[0] == "jfKfPfyJRdk"
         assert kwargs.get("interruptable") is False
 
         # Wait for the pump thread to deliver the message.

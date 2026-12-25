@@ -28,7 +28,7 @@ async def test_youtube_poll_interruption_reconnects_without_duplicate(monkeypatc
     listener.set_event_listener(ChatEventListener(on_message=seen.append))
     controller = SimpleModeController(platform="youtube", reconnect_delay=0.01)
     stop = asyncio.Event()
-    supervise = asyncio.create_task(controller._supervise(listener, "video-stub", stop))
+    supervise = asyncio.create_task(controller._supervise(listener, "video-stub1", stop))
     try:
         for _ in range(125):
             await asyncio.sleep(0.02)

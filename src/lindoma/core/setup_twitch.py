@@ -1,31 +1,18 @@
-"""Interactive Twitch credential setup via the Device Code Flow.
+"""Twitch sign-in as a separate process, for the console and for the window.
 
-Step 3 (B4) needs a Twitch user access token. Instead of manual token
-pasting, this script uses the Device Code Flow built into twitchio 3.3.2
-(`OAuth.device_code_flow` / `OAuth.device_code_authorization`):
+Two flows give the same result, a validated token pair in the profile storage:
 
-  1. resolves the Client ID (--client-id, LINDOMA_TWITCH_CLIENT_ID, or one
-     interactive prompt);
-  2. requests a device code from Twitch and prints the activation URL plus
-     the user code;
-  3. polls until the user clicks "Authorize" in the browser (twitchio polls
-     internally; we only add an overall timeout);
-  4. validates the new credentials;
-  5. atomically saves the credential set and reports success.
+- ``device``: the user types a code on twitch.tv/activate; works without a local port;
+- ``browser``: the user confirms on the Twitch page, which returns to Lindoma.
 
-The access token is NEVER printed to stdout or logs.
-
-Usage:
-    python -m lindoma.core.setup_twitch [--client-id ID] [--yes] [--gui]
-
-``--gui`` switches stdout to machine-readable JSON lines (one per event):
+Tokens are never printed. ``--gui`` switches stdout to JSON lines:
     {"type": "device_code", "code": "...", "url": "..."}
     {"type": "polling", "message": "..."}
-    {"type": "success"}
-    {"type": "error", "message": "..."}
-Without the flag the output stays human-readable (CLI).
+    {"type": "browser", "url": "..."}
+    {"type": "success", "login": "..."}
+    {"type": "error", "code": "...", "message": "..."}
 
-Exit codes: 0 — success; 1 — error (bad Client ID, denied, expired); 130 — Ctrl-C.
+Exit codes: 0 - success; 1 - error; 130 - Ctrl-C.
 """
 
 from __future__ import annotations
@@ -36,13 +23,25 @@ import json
 import os
 import sys
 import time
+import webbrowser
+from http import HTTPStatus
 from pathlib import Path
+from typing import TYPE_CHECKING, TypeGuard
+
+import aiohttp
+import httpx
 
 from . import twitch_credentials as credential_store
+from . import twitch_pkce
 from .env import _parse_env, _read_env_dict, read_private_env_text, resolve_twitch_env
+from .twitch_auth import RefreshRejected, SignInError, SignInFailure, profile_write_lock
+
+if TYPE_CHECKING:
+    from twitchio.types_.responses import DeviceCodeFlowResponse
 
 _VT = "LINDOMA_TWITCH_"
-SCOPES = ["user:read:chat"]
+SCOPES = [twitch_pkce.SCOPE]
+ACTIVATE_URL = "https://www.twitch.tv/activate"
 
 
 def default_env_path() -> Path:
@@ -75,21 +74,10 @@ def gui_emit(kind: str, **fields) -> None:
     print(json.dumps({"type": kind, **fields}), flush=True)
 
 
-def resolve_client_id(cli_value: str | None = None) -> str:
-    """Client ID from CLI, environment/.env, or a single interactive prompt."""
-    client_id = (cli_value or os.environ.get(vt_key("CLIENT_ID"), "") or "").strip()
-    if client_id:
-        return client_id
-    if not sys.stdin.isatty():
-        raise SystemExit(
-            f"{vt_key('CLIENT_ID')} is not set and stdin is not a terminal.\n"
-            "Pass --client-id <id> or set it in .env / environment.\n"
-            "Register an app at https://dev.twitch.tv/console/apps (name it Lindoma)."
-        )
-    client_id = input("Twitch Client ID (dev.twitch.tv/console/apps): ").strip()
-    if not client_id:
-        raise SystemExit("Empty Client ID — aborting.")
-    return client_id
+def resolve_client_id(cli_value: str | None = None, saved: str | None = None) -> str:
+    """Return the Twitch application to sign in with; Lindoma's own one by default."""
+    configured = cli_value or os.environ.get(vt_key("CLIENT_ID")) or saved or ""
+    return configured.strip() or twitch_pkce.PROJECT_CLIENT_ID
 
 
 def merge_env_text(
@@ -150,20 +138,38 @@ def _confirm_replacement(assume_yes: bool):
     return confirm
 
 
-def _error(gui: bool, message: str) -> int:
+_FAILURES = {
+    SignInFailure.CLIENT_INVALID: "Twitch не принял Client ID. Проверь приложение: "
+    "https://dev.twitch.tv/console/apps",
+    SignInFailure.NETWORK: "Нет связи с Twitch. Попробуй позже.",
+    SignInFailure.DENIED: "Вход отклонён на странице Twitch.",
+    SignInFailure.EXPIRED: "Timeout — время на вход истекло. Начни вход заново.",
+    SignInFailure.REJECTED: "Twitch не подтвердил вход. Старые настройки сохранены.",
+    SignInFailure.STORAGE: "Хранилище учётных данных Twitch недоступно. Данные не сохранены.",
+    SignInFailure.CALLBACK_UNAVAILABLE: "Адрес для возврата из браузера занят. Войди по коду.",
+    SignInFailure.CANCELLED: "Прервано пользователем.",
+    SignInFailure.UNEXPECTED: "Настройка Twitch завершилась ошибкой.",
+}
+
+
+def _say(text: str) -> None:
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
+
+
+def _fail(code: SignInFailure, *, gui: bool) -> int:
     if gui:
-        gui_emit("error", message=message)
+        gui_emit("error", code=code, message=_FAILURES[code])
     else:
-        print(message, flush=True)
+        _say(_FAILURES[code])
     return 1
 
 
 def migrate_legacy_credentials(source: Path, profile: Path, *, assume_yes: bool) -> int:
     """Import an explicitly selected legacy file without rewriting or deleting it."""
-    from .twitch_auth import profile_write_lock
-
     if not credential_store.using_windows():
-        return _error(False, "Перенос в диспетчер учётных данных доступен только на Windows.")
+        _say("Перенос в диспетчер учётных данных доступен только на Windows.")
+        return 1
     try:
         # Migration never follows an indirect file or uses one from an
         # implicit search path. All unrelated settings are excluded.
@@ -174,7 +180,8 @@ def migrate_legacy_credentials(source: Path, profile: Path, *, assume_yes: bool)
         if not values.get(credential_store.CLIENT_KEY) or not values.get(
             credential_store.ACCESS_KEY
         ):
-            return _error(False, "Файл не содержит полной пары Twitch Client ID и access token.")
+            _say("Файл не содержит полной пары Twitch Client ID и access token.")
+            return 1
         with profile_write_lock(profile):
             existing = credential_store.read_windows(profile)
             if (
@@ -182,187 +189,191 @@ def migrate_legacy_credentials(source: Path, profile: Path, *, assume_yes: bool)
                 and existing != values
                 and not _confirm_replacement(assume_yes)("Twitch credentials", "")
             ):
-                return _error(False, "Данные не изменены.")
+                _say("Данные не изменены.")
+                return 1
             credential_store.write_windows(profile, values)
     except (OSError, UnicodeError):
-        return _error(False, "Не удалось перенести данные Twitch в диспетчер учётных данных.")
+        _say("Не удалось перенести данные Twitch в диспетчер учётных данных.")
+        return 1
     print(
         "Данные перенесены в диспетчер учётных данных Windows. Старый файл не изменён.", flush=True
     )
     return 0
 
 
-async def run_setup(
-    client_id: str, *, env_path: Path, assume_yes: bool = False, gui: bool = False
-) -> int:
-    from twitchio import DeviceCodeFlowException, Scopes
-    from twitchio.authentication.oauth import OAuth
-
-    from .twitch_auth import profile_write_lock
-
+def _check_storage(env_path: Path) -> None:
+    """Fail before the user spends time on Twitch."""
     try:
         if credential_store.using_windows():
             credential_store.read_windows(env_path)
     except credential_store.CredentialStoreError:
-        return _error(gui, "Диспетчер учётных данных Windows недоступен. Данные не сохранены.")
+        raise SignInError(SignInFailure.STORAGE) from None
+
+
+def _show_device_code(flow: DeviceCodeFlowResponse, *, gui: bool) -> None:
+    code = flow["user_code"]
+    url = flow.get("verification_uri", ACTIVATE_URL)
+    if not (
+        credential_store.is_twitch_activation_url(url)
+        and credential_store.is_twitch_user_code(code)
+    ):
+        raise SignInError(SignInFailure.REJECTED)
+    if gui:
+        gui_emit("device_code", code=code, url=url)
+        gui_emit("polling", message="Ожидание авторизации...")
+    else:
+        _say(f"Открой в браузере: {url}\nКод: {code}\nЖду подтверждения...")
+
+
+async def _device_sign_in(client_id: str, *, gui: bool) -> dict[str, object]:
+    """Run the Device Code Flow and return the token response."""
+    from twitchio import HTTPException, Scopes
+    from twitchio.authentication.oauth import OAuth
 
     oauth = OAuth(client_id=client_id, scopes=Scopes(SCOPES))
     try:
-        if not gui:
-            print("[1/4] Запрашиваю device-код у Twitch...", flush=True)
         try:
             flow = await oauth.device_code_flow()
-        except Exception as exc:  # noqa: BLE001 - CLI script, print a clear error
-            if gui:
-                gui_emit("error", message=f"Не удалось получить device-код: {type(exc).__name__}")
-            else:
-                print(f"    Не удалось получить device-код: {type(exc).__name__}", flush=True)
-                print(
-                    "    Проверь Client ID: приложение должно быть зарегистрировано на "
-                    "https://dev.twitch.tv/console/apps",
-                    flush=True,
-                )
-            return 1
-
-        uri = (
-            flow.get("verification_uri_complete")
-            or flow.get("verification_uri")
-            or "https://www.twitch.tv/activate"
-        )
-        if not isinstance(uri, str) or not credential_store.is_twitch_activation_url(uri):
-            return _error(gui, "Twitch вернул неподдерживаемый адрес активации.")
-        code = flow.get("user_code")
-        if not isinstance(code, str) or not credential_store.is_twitch_user_code(code):
-            return _error(gui, "Twitch вернул неподдерживаемый код активации.")
-        try:
-            interval = max(1, int(flow.get("interval", 5)))
-            expires_in = int(flow.get("expires_in", 1800))
-            if expires_in <= 0:
-                raise ValueError("Invalid OAuth response")
-        except (TypeError, ValueError):
-            return _error(gui, "Twitch вернул неподдерживаемый срок активации.")
-        if gui:
-            gui_emit("device_code", code=code, url=uri)
-        else:
-            print()
-            print(f"    Открой в браузере: {uri}", flush=True)
-            print(
-                f"    Или зайди на https://www.twitch.tv/activate и введи код: {code}", flush=True
+        except HTTPException as exc:
+            refused = exc.status < HTTPStatus.INTERNAL_SERVER_ERROR
+            code = SignInFailure.CLIENT_INVALID if refused else SignInFailure.NETWORK
+            raise SignInError(code) from None
+        _show_device_code(flow, gui=gui)
+        async with asyncio.timeout(flow.get("expires_in", 1800)):
+            response = await oauth.device_code_authorization(
+                device_code=flow["device_code"], interval=flow.get("interval", 5)
             )
-            print("    Жми «Authorize» — скрипт проверит и сохранит учётные данные.", flush=True)
-            print("    (Токен на экран не выводится.)", flush=True)
-            print(flush=True)
-            print(
-                f"[2/4] Жду подтверждения (код живёт ~{expires_in} c)...",
-                flush=True,
-            )
-
-        timeout = expires_in + 30
-        if gui:
-            gui_emit("polling", message="Ожидание авторизации...")
-        try:
-            resp = await asyncio.wait_for(
-                oauth.device_code_authorization(device_code=flow["device_code"], interval=interval),
-                timeout=timeout,
-            )
-        except TimeoutError:
-            if gui:
-                gui_emit("error", message="Timeout — код больше не действует.")
-            else:
-                print(
-                    "    Время истекло — код больше не действует. Запусти скрипт заново.",
-                    flush=True,
-                )
-            return 1
-        except (DeviceCodeFlowException, ValueError) as exc:
-            # twitchio 3.3.2 bug: denial messages outside its enum
-            # (access_denied / expired_token / slow_down) surface as ValueError.
-            if gui:
-                gui_emit("error", message=f"Twitch отклонил авторизацию: {type(exc).__name__}")
-            else:
-                print(f"    Twitch отклонил авторизацию: {type(exc).__name__}", flush=True)
-                print("    Если нажал «Отказ» или код истёк — запусти скрипт заново.", flush=True)
-            return 1
-
-        try:
-            access = resp["access_token"]
-            refresh = resp["refresh_token"]
-            lifetime = int(resp["expires_in"])
-            if (
-                not all(
-                    isinstance(value, str) and value and not any(c.isspace() for c in value)
-                    for value in (client_id, access, refresh)
-                )
-                or lifetime <= 0
-            ):
-                raise ValueError("Invalid OAuth response")
-            payload = await oauth.validate_token(access)
-            if (
-                not payload.user_id
-                or payload.client_id != client_id
-                or not set(SCOPES).issubset({str(scope) for scope in payload.scopes})
-            ):
-                raise ValueError("Unexpected Twitch application, user or scopes")
-        except Exception:  # noqa: BLE001 - never echo response data
-            message = "Не удалось проверить новые данные Twitch. Старые настройки сохранены."
-            if gui:
-                gui_emit("error", message=message)
-            else:
-                print(message, flush=True)
-            return 1
-        updates = {
-            vt_key("CLIENT_ID"): client_id,
-            vt_key("TOKEN"): access,
-            vt_key("REFRESH_TOKEN"): refresh,
-            vt_key("EXPIRES_AT"): str(int(time.time() + lifetime)),
-        }
-        try:
-            with profile_write_lock(env_path):
-                use_vault = credential_store.using_windows()
-                existing = "" if use_vault else read_private_env_text(env_path)
-                current_values = (
-                    credential_store.read_windows(env_path) if use_vault else _parse_env(existing)
-                )
-                if any(
-                    current_values.get(k) and current_values[k] != v for k, v in updates.items()
-                ) and not _confirm_replacement(assume_yes or gui)("Twitch credentials", ""):
-                    print("Старые настройки Twitch сохранены.", flush=True)
-                    return 1
-                if use_vault:
-                    credential_store.write_windows(env_path, updates)
-                else:
-                    write_env_atomic(env_path, existing, updates, confirm=lambda *_: True)
-        except (OSError, UnicodeError):
-            message = "Не удалось сохранить настройки Twitch в выбранном хранилище."
-            if gui:
-                gui_emit("error", message=message)
-            else:
-                print(message, flush=True)
-            return 1
-        if gui:
-            gui_emit("success")
-        if not gui:
-            print(
-                "    Готово: учётные данные сохранены.",
-                flush=True,
-            )
-            print(flush=True)
-            print(
-                "Можно запускать срез: python scripts/test_twitch_slice.py --channel <name>",
-                flush=True,
-            )
-        return 0
+        return dict(response)
+    except TimeoutError:
+        raise SignInError(SignInFailure.EXPIRED) from None
+    except aiohttp.ClientError:
+        raise SignInError(SignInFailure.NETWORK) from None
+    except (HTTPException, KeyError, TypeError, ValueError):
+        # TwitchIO turns a refusal it does not know, such as access_denied, into ValueError.
+        raise SignInError(SignInFailure.REJECTED) from None
     finally:
-        try:
-            await oauth.close()
-        except Exception:
-            pass  # The outcome of validation/storage is already known.
+        await oauth.close()
+
+
+def _is_token(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and value != "" and not any(c.isspace() for c in value)
+
+
+async def _confirm(client_id: str, response: dict[str, object]) -> dict[str, str]:
+    """Return the values to save once Twitch confirms the application, user and scope."""
+    from twitchio import HTTPException
+    from twitchio.authentication.oauth import OAuth
+
+    access, refresh = response.get("access_token"), response.get("refresh_token")
+    lifetime = response.get("expires_in")
+    if not (
+        _is_token(access) and _is_token(refresh) and isinstance(lifetime, int) and lifetime > 0
+    ):
+        raise SignInError(SignInFailure.REJECTED)
+    oauth = OAuth(client_id=client_id)
+    try:
+        account = await oauth.validate_token(access)
+    except (HTTPException, KeyError, ValueError):
+        raise SignInError(SignInFailure.REJECTED) from None
+    except (aiohttp.ClientError, TimeoutError):
+        raise SignInError(SignInFailure.NETWORK) from None
+    finally:
+        await oauth.close()
+    if (
+        not account.user_id
+        or not _is_token(account.login)
+        or account.client_id != client_id
+        or not set(SCOPES).issubset(account.scopes)
+    ):
+        raise SignInError(SignInFailure.REJECTED)
+    return {
+        credential_store.CLIENT_KEY: client_id,
+        credential_store.ACCESS_KEY: access,
+        credential_store.REFRESH_KEY: refresh,
+        credential_store.EXPIRES_KEY: str(int(time.time() + lifetime)),
+        credential_store.LOGIN_KEY: account.login,
+    }
+
+
+def _save(env_path: Path, updates: dict[str, str], *, assume_yes: bool) -> bool:
+    """Store the sign-in; ``False`` when the user keeps the old one."""
+    with profile_write_lock(env_path):
+        use_vault = credential_store.using_windows()
+        existing = "" if use_vault else read_private_env_text(env_path)
+        saved = credential_store.read_windows(env_path) if use_vault else _parse_env(existing)
+        changed = any(saved.get(key) and saved[key] != value for key, value in updates.items())
+        if changed and not _confirm_replacement(assume_yes)("Twitch credentials", ""):
+            return False
+        if use_vault:
+            credential_store.write_windows(env_path, updates)
+        else:
+            write_env_atomic(env_path, existing, updates, confirm=lambda *_: True)
+    return True
+
+
+def _browser_sign_in(client_id: str, *, gui: bool) -> dict[str, object]:
+    def open_url(url: str) -> None:
+        if gui:
+            gui_emit("browser", url=url)
+        else:
+            _say(f"Подтверди вход в браузере: {url}")
+            webbrowser.open(url)
+
+    try:
+        return twitch_pkce.sign_in(client_id, open_url)
+    except RefreshRejected:
+        raise SignInError(SignInFailure.REJECTED) from None
+    except (httpx.HTTPError, ValueError):
+        raise SignInError(SignInFailure.NETWORK) from None
+
+
+async def _finish(
+    client_id: str, response: dict[str, object], *, env_path: Path, assume_yes: bool, gui: bool
+) -> int:
+    try:
+        values = await _confirm(client_id, response)
+        if not _save(env_path, values, assume_yes=assume_yes or gui):
+            _say("Старые настройки Twitch сохранены.")
+            return 1
+    except SignInError as exc:
+        return _fail(exc.code, gui=gui)
+    except (OSError, UnicodeError):
+        return _fail(SignInFailure.STORAGE, gui=gui)
+    if gui:
+        gui_emit("success", login=values[credential_store.LOGIN_KEY])
+    else:
+        _say("Готово: учётные данные сохранены.")
+    return 0
+
+
+async def run_setup(
+    client_id: str, *, env_path: Path, assume_yes: bool = False, gui: bool = False
+) -> int:
+    """Sign in with a code typed on twitch.tv/activate."""
+    try:
+        _check_storage(env_path)
+        response = await _device_sign_in(client_id, gui=gui)
+    except SignInError as exc:
+        return _fail(exc.code, gui=gui)
+    return await _finish(client_id, response, env_path=env_path, assume_yes=assume_yes, gui=gui)
+
+
+def run_browser_setup(client_id: str, *, env_path: Path, assume_yes: bool, gui: bool) -> int:
+    """Sign in on the Twitch page that returns to Lindoma by itself."""
+    try:
+        _check_storage(env_path)
+        response = _browser_sign_in(client_id, gui=gui)
+    except SignInError as exc:
+        return _fail(exc.code, gui=gui)
+    return asyncio.run(
+        _finish(client_id, response, env_path=env_path, assume_yes=assume_yes, gui=gui)
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Настройка Twitch-кредов через Device Code Flow. Секреты не выводятся. "
+            "Вход в Twitch по коду или через браузер. Секреты не выводятся. "
             "Windows: диспетчер учётных данных. POSIX: приватный .env."
         )
     )
@@ -393,37 +404,36 @@ def main(argv: list[str] | None = None) -> int:
         metavar="OLD_ENV",
         help="явно импортировать старый файл в хранилище Windows, не меняя его",
     )
+    parser.add_argument(
+        "--flow",
+        choices=("device", "browser"),
+        default="device",
+        help="device: код на twitch.tv/activate; browser: вход на странице Twitch",
+    )
     args = parser.parse_args(argv)
 
     try:
         env_path = Path(args.env_file) if args.env_file else default_env_path()
         if args.migrate_legacy:
-            if args.gui:
-                return _error(True, "Импорт подписки Twitch запускается в консоли.")
             return migrate_legacy_credentials(args.migrate_legacy, env_path, assume_yes=args.yes)
         saved = resolve_twitch_env(env_path)
-        client_id = resolve_client_id(
-            args.client_id or os.environ.get(vt_key("CLIENT_ID")) or saved.client_id
-        )
     except (OSError, UnicodeError):
-        return _error(args.gui, "Не удалось прочитать хранилище Twitch.")
-    except SystemExit:
-        if args.gui:
-            gui_emit("error", message="LINDOMA_TWITCH_CLIENT_ID не задан")
-            return 1
-        raise
+        return _fail(SignInFailure.STORAGE, gui=args.gui)
+    assume_yes: bool = args.yes
+    gui: bool = args.gui
     try:
-        return asyncio.run(
-            run_setup(client_id, env_path=env_path, assume_yes=args.yes, gui=args.gui)
-        )
+        if args.flow == "browser":
+            app = args.client_id or twitch_pkce.PROJECT_CLIENT_ID
+            return run_browser_setup(app, env_path=env_path, assume_yes=assume_yes, gui=gui)
+        saved_app: str | None = saved.client_id
+        app = resolve_client_id(args.client_id, saved_app)
+        return asyncio.run(run_setup(app, env_path=env_path, assume_yes=assume_yes, gui=gui))
     except KeyboardInterrupt:
-        if args.gui:
-            gui_emit("error", message="Прервано пользователем")
-        else:
-            print("\nПрервано пользователем.", flush=True)
+        _fail(SignInFailure.CANCELLED, gui=args.gui)
         return 130
-    except Exception:  # noqa: BLE001 - never echo an auth exception or response
-        return _error(args.gui, "Настройка Twitch завершилась ошибкой.")
+    except Exception:
+        # The text of an OAuth exception can quote the response.
+        return _fail(SignInFailure.UNEXPECTED, gui=args.gui)
 
 
 if __name__ == "__main__":

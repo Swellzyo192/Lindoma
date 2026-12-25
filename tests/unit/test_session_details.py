@@ -131,6 +131,6 @@ def test_youtube_forgets_seen_messages_only_for_another_stream(
         return len(received)
 
     async def scenario() -> list[int]:
-        return [await watch(stream) for stream in ("first", "first", "second")]
+        return [await watch(stream) for stream in ("first-video", "first-video", "other-video")]
 
     assert asyncio.run(scenario()) == [1, 1, 2]
