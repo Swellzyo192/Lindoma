@@ -74,8 +74,11 @@ class PreviewController(QObject):
         self.changed.emit()
         return not self.busy
 
-    def play(self, audio: bytes, cancel: Event) -> None:
-        """Worker thread. Live gain sampled by native writer once per PCM block."""
+    def play(self, audio: bytes, cancel: Event, gain: float = 1.0) -> None:
+        """Worker thread. ``gain`` is the volume of the voice.
+
+        The master volume is read by the writer once per PCM block.
+        """
         from lindoma.core import audio_devices, runtime
 
         if cancel.is_set():
@@ -95,7 +98,7 @@ class PreviewController(QObject):
             if not cancel.is_set():
                 runtime.play_wav(
                     audio,
-                    volume=1.0,
+                    volume=gain,
                     device=index,
                     cancel=cancel,
                     strict_device=bool(desired),

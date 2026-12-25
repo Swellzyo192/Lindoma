@@ -21,6 +21,12 @@ def _allowed(text: str, message_filter: MessageFilter) -> str:
     return decision.text
 
 
+def phrase_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:
+    """Return what the stream would say for this message; SileroInputError when nothing."""
+    text = _allowed(text, message_filter)
+    return checked_silero_text(text, voice_id, message_filter) if engine == "silero" else text
+
+
 def checked_silero_text(text: str, voice_id: str, message_filter: MessageFilter) -> str:
     """Return the exact text for ``voice_id``; SileroInputError when it must not be spoken.
 

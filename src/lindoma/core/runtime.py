@@ -395,8 +395,7 @@ class SimpleModeController:
         self._device = self._resolve_output_device(device)
 
         for name in ("piper", self._engine_name):
-            if name not in self._engines:
-                self._engines[name] = _default_engine(name)
+            self._create_engine(name)
         if self._engine_spec.packaged:
             self._engines[self._engine_name].ensure_voice(voice_id)
         if self._fallback_engine is None:
@@ -946,6 +945,26 @@ class SimpleModeController:
             raise
         finally:
             self._messages.playing_id = None
+
+    def _create_engine(self, name: str) -> None:
+        if name not in self._engines:
+            self._engines[name] = _default_engine(name)
+
+    def test_speaker(self, voice_id: str, cancel: threading.Event) -> Speaker:
+        """Speak without a session, on its engines: a model is loaded once for both.
+
+        There is no fallback voice, so a test never passes with another one.
+        """
+        name = self._resolve_engine(voice_id)
+        self._create_engine(name)
+        return Speaker(
+            ENGINES[name],
+            self._engines[name],
+            voice_id,
+            synthesis_timeout_s=self._synthesis_timeout_s,
+            loading_timeout_s=self._model_prepare_timeout_s,
+            cancel=cancel,
+        )
 
     def _speaker(self, voice_id: str) -> Speaker:
         return Speaker(

@@ -221,7 +221,7 @@ class TestMainWindowStructure:
     def test_tabs_name_the_pages(self, main_window: MainWindow) -> None:
         tabs = main_window.tabs
         titles = [tabs.tabText(index) for index in range(tabs.count())]
-        assert titles == ["Стрим", "История", "Библиотека", "Каталог"]
+        assert titles == ["Стрим", "Тест-чат", "История", "Библиотека", "Каталог"]
 
     def test_right_panel_has_queue_title(self, main_window):
         from PyQt6.QtWidgets import QLabel
