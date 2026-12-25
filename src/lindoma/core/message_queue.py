@@ -1,0 +1,194 @@
+"""Messages that wait for speech, the pause, and the speech prepared ahead."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from lindoma.core.speech import Speech
+
+
+@dataclass
+class PendingMessage:
+    """A message as the queue panel shows it."""
+
+    user: str
+    message: str
+    platform: str = "twitch"
+    is_subscriber: bool = False
+    is_vip: bool = False
+    is_mod: bool = False
+    message_id: str = ""
+
+
+class QueueItem(NamedTuple):
+    """A message as the worker takes it."""
+
+    user: str
+    text: str
+    message_id: str
+    received_at: float
+
+
+def drain(queue: asyncio.Queue[QueueItem | None]) -> None:
+    """Empty the queue but keep the ``None`` that stops the worker."""
+    while not queue.empty():
+        if queue.get_nowait() is None:
+            queue.put_nowait(None)
+            return
+
+
+class PendingMessages:
+    """Messages not spoken yet, in the order of arrival. Safe for any thread.
+
+    A message that is no longer here is not spoken, even if the worker already holds it.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._messages: dict[str, PendingMessage] = {}
+        self._inflight: PendingMessage | None = None
+        self._playing_id: str | None = None
+        self._skips = 0
+
+    def __contains__(self, message_id: str) -> bool:
+        with self._lock:
+            return message_id in self._messages
+
+    def snapshot(self) -> list[PendingMessage]:
+        with self._lock:
+            return list(self._messages.values())
+
+    @property
+    def inflight(self) -> PendingMessage | None:
+        """The message being synthesized or played."""
+        with self._lock:
+            return self._inflight
+
+    @property
+    def playing_id(self) -> str | None:
+        with self._lock:
+            return self._playing_id
+
+    @playing_id.setter
+    def playing_id(self, message_id: str | None) -> None:
+        with self._lock:
+            self._playing_id = message_id
+
+    def add(self, message: PendingMessage) -> None:
+        with self._lock:
+            self._messages[message.message_id] = message
+
+    def claim(self, message_id: str) -> bool:
+        """Mark the message as being spoken; False if it was removed meanwhile."""
+        with self._lock:
+            self._inflight = self._messages.get(message_id)
+            return self._inflight is not None
+
+    def discard(self, message_id: str) -> None:
+        with self._lock:
+            self._messages.pop(message_id, None)
+            if self._inflight and self._inflight.message_id == message_id:
+                self._inflight = None
+
+    def remove_waiting(self, message_id: str) -> bool:
+        """Remove the message unless it is already being spoken."""
+        with self._lock:
+            if self._inflight and self._inflight.message_id == message_id:
+                return False
+            return self._messages.pop(message_id, None) is not None
+
+    def next_waiting(self) -> PendingMessage | None:
+        """Return the message after the one that plays; None while a skip is due."""
+        with self._lock:
+            if self._skips:
+                return None
+            waiting = (m for m in self._messages.values() if m.message_id != self._playing_id)
+            return next(waiting, None)
+
+    def request_skip(self) -> None:
+        with self._lock:
+            self._skips += 1
+
+    def take_skip(self) -> bool:
+        """Consume one skip request."""
+        with self._lock:
+            if not self._skips:
+                return False
+            self._skips -= 1
+            return True
+
+    def clear(self) -> None:
+        with self._lock:
+            self._messages.clear()
+
+    def reset(self) -> None:
+        """Forget everything between two sessions."""
+        with self._lock:
+            self._messages.clear()
+            self._inflight = None
+            self._playing_id = None
+            self._skips = 0
+
+
+class PauseClock:
+    """A pause switch and a clock that stands still while it is on. Safe for any thread."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._paused_at: float | None = None
+        self._paused_total = 0.0
+
+    @property
+    def paused(self) -> bool:
+        return self._paused_at is not None
+
+    def pause(self) -> None:
+        with self._lock:
+            if self._paused_at is None:
+                self._paused_at = time.perf_counter()
+
+    def resume(self) -> None:
+        with self._lock:
+            if self._paused_at is not None:
+                self._paused_total += time.perf_counter() - self._paused_at
+                self._paused_at = None
+
+    def now(self) -> float:
+        with self._lock:
+            now = time.perf_counter() if self._paused_at is None else self._paused_at
+            return now - self._paused_total
+
+
+class SpeechAhead:
+    """One synthesis at a time: an engine must not be called while it is busy."""
+
+    def __init__(self, synthesize: Callable[[str], Speech]) -> None:
+        self._synthesize = synthesize
+        self._message_id = ""
+        self._task: asyncio.Task[Speech] | None = None
+
+    def prepare(self, message_id: str, text: str) -> asyncio.Task[Speech]:
+        if self._task is None:
+            self._message_id = message_id
+            self._task = asyncio.create_task(asyncio.to_thread(self._synthesize, text))
+        return self._task
+
+    async def take(self, message_id: str, text: str) -> Speech:
+        if self._message_id != message_id:
+            await self.discard()
+        try:
+            return await self.prepare(message_id, text)
+        finally:
+            self._task = None
+
+    async def discard(self) -> None:
+        if self._task is not None:
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None

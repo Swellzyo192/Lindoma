@@ -6,6 +6,7 @@ In part 2 the branch was not covered.
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import pytest
 
@@ -66,7 +67,7 @@ def test_queue_full_drop_is_logged() -> None:
     log = _FakeLog()
     ctl = SimpleModeController(listener_factory=lambda: _FakeListener(), reconnect_delay=0.01)
     ctl._log = log
-    queue: asyncio.Queue = asyncio.Queue(maxsize=1)
+    queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=1)
     handler = ctl._make_handler(queue)
 
     class _Msg:

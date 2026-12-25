@@ -15,7 +15,7 @@ try:
 except ImportError as exc:
     raise unittest.SkipTest("Qt 6 is not installed") from exc
 
-from lindoma.core.runtime import CURATED_VOICES, SimpleModeController
+from lindoma.core.runtime import CURATED_VOICES, PendingMessage, SimpleModeController
 from lindoma.ui.queue_panel import QueueCard, QueuePanel
 from lindoma.ui.simple_mode import SimpleModeWindow, TwitchSetupDialog
 
@@ -251,16 +251,16 @@ class ChatControlsTests(unittest.TestCase):
 
     def test_skip_target_does_not_consume_a_later_arrival(self):
         c = SimpleModeController()
-        a, b = message("a"), message("b")
-        c._pending["a"] = a
-        self.assertTrue(c._claim_pending("a"))
+        a, b = (PendingMessage("viewer", "text", message_id=mid) for mid in ("a", "b"))
+        c._messages.add(a)
+        assert c._messages.claim("a")
         self.assertFalse(c.skip_waiting("a"))
         self.assertFalse(c.skip_waiting("not-present"))
-        c._pending["b"] = b
+        c._messages.add(b)
         self.assertTrue(c.skip_waiting("b"))
         self.assertEqual(c.pending_messages, [a])
-        self.assertFalse(c._take_skip())
-        c._drop_pending("a")
+        assert not c._messages.take_skip()
+        c._messages.discard("a")
         self.assertIsNone(c.inflight_message)
 
     def test_real_controller_pipeline_with_offline_listener_and_player(self):

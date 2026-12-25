@@ -20,20 +20,21 @@ import pytest
 
 from lindoma.chat.listeners import ChatMessage
 from lindoma.core import audio_devices
+from lindoma.core.bounded import Stage, StageStoppedError, is_busy
 from lindoma.core.message_filters import FilterSettings
+from lindoma.core.message_queue import SpeechAhead
+from lindoma.core.playback import PLAYBACK_LATENCY_S, Output, write_samples
 from lindoma.core.runtime import (
     CURATED_VOICES,
     DEFAULT_VOICE,
     FALLBACK_VOICE,
-    PLAYBACK_LATENCY_S,
     QUEUE_SIZE,
     SimpleModeController,
-    _Speech,
-    _SpeechAhead,
     play_wav,
     resolve_engine_name,
     synthesize_with_fallback,
 )
+from lindoma.core.speech import Speech
 from lindoma.core.voice_settings import VoiceTuning
 
 EDGE_VOICE = "ru-RU-SvetlanaNeural"
@@ -616,7 +617,7 @@ class TestControllerReconnect:
 class TestHandler:
     def test_clamps_text(self):
         controller, _, _ = make_controller(max_text=10)
-        queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
+        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=QUEUE_SIZE)
         handler = controller._make_handler(queue)
         long_text = "а" * 50
         handler(
@@ -633,7 +634,7 @@ class TestHandler:
 
     def test_blank_text_dropped(self):
         controller, _, _ = make_controller()
-        queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
+        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=QUEUE_SIZE)
         handler = controller._make_handler(queue)
         handler(
             ChatMessage(
@@ -647,7 +648,7 @@ class TestHandler:
 
     def test_drop_oldest_when_full(self):
         controller, _, _ = make_controller(queue_size=2)
-        queue: asyncio.Queue = asyncio.Queue(maxsize=2)
+        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=2)
         handler = controller._make_handler(queue)
 
         def push(text):
@@ -689,7 +690,7 @@ def _handler_for(controller, **filter_kwargs):
         filter_settings=FilterSettings(**filter_kwargs),
         clock=_HandlerClock(),
     )
-    queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
+    queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=QUEUE_SIZE)
     handler = controller._make_handler(queue)
     return controller, queue, handler, statuses
 
@@ -773,7 +774,7 @@ class TestHandlerFilters:
             filter_settings=FilterSettings(swear_words=["крол"], swear_mode="skip"),
             clock=_HandlerClock(),
         )
-        queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
+        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=QUEUE_SIZE)
         handler = controller._make_handler(queue)
         # "krol" lands in the first 10 chars -> filtered out.
         handler(_msg("u", "крол " + "х" * 50))
@@ -1284,14 +1285,14 @@ class TestQueuePauseResumeSkip:
     def test_preparation_waits_for_a_running_synthesis(self) -> None:
         running = threading.Lock()
 
-        def synthesize(text: str) -> _Speech:
+        def synthesize(text: str) -> Speech:
             assert running.acquire(blocking=False), "overlapping synthesis"
             time.sleep(0.1)
             running.release()
-            return _Speech(text.encode(), fell_back=False, synth_ms=0.0)
+            return Speech(text.encode(), fell_back=False, synth_ms=0.0)
 
         async def scenario() -> list[bytes]:
-            speech = _SpeechAhead(synthesize)
+            speech = SpeechAhead(synthesize)
             first = asyncio.create_task(speech.take("1", "one"))
             await asyncio.sleep(0.03)
             speech.prepare("2", "two")
@@ -1588,9 +1589,7 @@ class TestSynthesisDeadline:
         assert any("Синтез не удался" in t for t, _ in statuses)
         # Do not call the same engine concurrently with an abandoned attempt.
         # Once the engine really finishes, a fresh message can recover normally.
-        from lindoma.core import runtime
-
-        assert wait_for(lambda: id(slow) not in runtime._ACTIVE_ENGINES)
+        assert wait_for(lambda: not is_busy(slow))
         listener.push("u", "короткое")
         assert wait_for(lambda: len(played) >= 1)
         assert controller._consecutive_failures == 0
@@ -1600,11 +1599,13 @@ class TestSynthesisDeadline:
         ]
         controller.stop()
 
-    def test_hung_primary_call_keeps_slot_but_fallback_still_works(self, monkeypatch):
-        from lindoma.core import runtime
+    def test_hung_primary_call_keeps_slot_but_fallback_still_works(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from lindoma.core import speech
 
         # Force one slot: an expired call must not release it before the worker exits.
-        monkeypatch.setattr(runtime, "_PRIMARY_SLOTS", threading.BoundedSemaphore(1))
+        monkeypatch.setattr(speech, "SYNTHESIS", Stage("синтез", threading.BoundedSemaphore(1)))
         entered = threading.Event()
         unblock = threading.Event()
         workers = []
@@ -1671,8 +1672,6 @@ class TestSynthesisDeadline:
                 worker.join(1)
 
     def test_initial_model_preparation_has_a_deadline(self):
-        from lindoma.core.runtime import Timeout
-
         entered = threading.Event()
         unblock = threading.Event()
         workers = []
@@ -1692,7 +1691,7 @@ class TestSynthesisDeadline:
         try:
             assert entered.wait(1)
             assert wait_for(lambda: not controller.running, timeout=1.5)
-            assert isinstance(controller.error, Timeout)
+            assert isinstance(controller.error, TimeoutError)
             assert workers[0].is_alive() and workers[0].daemon
             assert not played and not engine.speak_attempts
         finally:
@@ -1702,8 +1701,6 @@ class TestSynthesisDeadline:
                 worker.join(1)
 
     def test_fallback_model_preparation_cannot_stall_forever(self):
-        from lindoma.core.runtime import Timeout
-
         unblock = threading.Event()
         workers = []
 
@@ -1714,7 +1711,7 @@ class TestSynthesisDeadline:
 
         fallback = HangingPreparation()
         try:
-            with pytest.raises(Timeout, match="подготовка резервного голоса"):
+            with pytest.raises(TimeoutError, match="подготовка резервного голоса"):
                 synthesize_with_fallback(
                     FakeEngine(fail_with=OSError("network down")),
                     fallback,
@@ -1813,10 +1810,12 @@ def test_completed_clip_count_is_live_before_session_finishes():
         controller.stop()
 
 
-def test_cancelled_output_discards_buffer_without_reopening_default():
+def test_cancelled_output_discards_buffer_without_reopening_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from types import SimpleNamespace
 
-    from lindoma.core.runtime import _StageStopped, _write_to_device
+    import numpy as np
 
     stopped = threading.Event()
     wrote, opened, aborted = [], [], []
@@ -1838,21 +1837,20 @@ def test_cancelled_output_discards_buffer_without_reopening_default():
         def abort(self):
             aborted.append(True)
 
-    with pytest.raises(_StageStopped):
-        _write_to_device(
-            SimpleNamespace(OutputStream=Stream), range(3000), 1000, "usb", cancel=stopped
-        )
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(OutputStream=Stream))
+    with pytest.raises(StageStoppedError):
+        write_samples(np.arange(3000, dtype=np.float32), 1000, Output(device="usb", cancel=stopped))
     assert wrote == list(range(20))
     assert opened == ["usb"]
     assert aborted == [True]
 
 
-def test_output_applies_master_volume_changes_to_current_clip():
+def test_output_applies_master_volume_changes_to_current_clip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from types import SimpleNamespace
 
     import numpy as np
-
-    from lindoma.core.runtime import _write_to_device
 
     blocks: list[list[float]] = []
     latencies: list[object] = []
@@ -1872,13 +1870,8 @@ def test_output_applies_master_volume_changes_to_current_clip():
             blocks.append(list(block))
             volume[0] = 0.25
 
-    _write_to_device(
-        SimpleNamespace(OutputStream=Stream),
-        np.ones(40),
-        1000,
-        None,
-        live_volume=lambda: volume[0],
-    )
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(OutputStream=Stream))
+    write_samples(np.ones(40, dtype=np.float32), 1000, Output(volume=lambda: volume[0]))
     samples = [sample for block in blocks for sample in block]
     assert samples[:40] == [1.0] * 20 + [0.25] * 20
     assert latencies == [PLAYBACK_LATENCY_S]
@@ -1901,10 +1894,10 @@ def test_latest_registry_edge_voice_can_be_selected_and_routed():
     assert labels["ru-RU-DmitryNeural"] != labels["ru-RU-SvetlanaNeural"]
 
 
-def test_strict_output_does_not_retry_system_device():
+def test_strict_output_does_not_retry_system_device(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
 
-    from lindoma.core.runtime import _write_to_device
+    import numpy as np
 
     called = []
 
@@ -1912,8 +1905,9 @@ def test_strict_output_does_not_retry_system_device():
         called.append(kw["device"])
         raise OSError("disconnected")
 
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(OutputStream=fail))
     with pytest.raises(OSError):
-        _write_to_device(SimpleNamespace(OutputStream=fail), [], 24000, 13, strict_device=True)
+        write_samples(np.zeros(0, dtype=np.float32), 24000, Output(device=13, strict=True))
     assert called == [13]
 
 

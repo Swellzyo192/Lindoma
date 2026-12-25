@@ -110,7 +110,7 @@ def test_timeout_raises_timeout_error():
 
     import pytest
 
-    from lindoma.core.runtime import Timeout, synthesize_with_fallback
+    from lindoma.core.runtime import synthesize_with_fallback
 
     class _SlowEngine:
         name = "edge"
@@ -119,5 +119,5 @@ def test_timeout_raises_timeout_error():
             time.sleep(1.0)
             return b"RIFF"
 
-    with pytest.raises(Timeout):
+    with pytest.raises(TimeoutError):
         synthesize_with_fallback(_SlowEngine(), None, "тест", "v", timeout_s=0.1)

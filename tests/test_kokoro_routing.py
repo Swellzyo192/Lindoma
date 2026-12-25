@@ -43,7 +43,7 @@ def test_explicit_kokoro_timeout_never_switches_to_piper():
 
     import pytest
 
-    from lindoma.core.runtime import SimpleModeController, Timeout
+    from lindoma.core.runtime import SimpleModeController
 
     release = threading.Event()
     engine = Mock()
@@ -53,7 +53,7 @@ def test_explicit_kokoro_timeout_never_switches_to_piper():
     c._engine_name = "kokoro"
     c._synthesis_timeout_s = 0.02
     try:
-        with pytest.raises(Timeout):
+        with pytest.raises(TimeoutError):
             c._synthesize("Test", "af_heart")
         fallback.ensure_voice.assert_not_called()
         fallback.speak.assert_not_called()
