@@ -2,7 +2,8 @@
 
 ``SimpleModeController`` connects the parts and owns the session thread:
 
-    chat listener -> filter -> queue (message_queue) -> synthesis (speech) -> playback
+    chat listener -> filter -> queue (message_queue) -> synthesis (speech)
+        -> effect (voice_effect) -> playback
 
 It is headless: status arrives through ``on_status(text, kind)``, so the GUI can
 marshal it onto the Qt thread.
@@ -51,6 +52,7 @@ from lindoma.core.speech import (
     Speech,
 )
 from lindoma.core.speech_text import checked_silero_text
+from lindoma.core.voice_effect import EffectError, SessionEffect
 from lindoma.core.voice_options import (
     CURATED_VOICES,
     DEFAULT_VOICE,
@@ -146,7 +148,8 @@ class SimpleModeController:
     Thread model: ``start()`` spawns a daemon thread running its own asyncio
     loop; ``stop()`` is safe from any thread (it schedules the stop on the
     loop and joins the thread). Status is pushed to ``on_status(text, kind)``
-    where kind is one of ``info`` / ``error`` / ``playing`` / ``stopped``.
+    where kind is one of ``info`` / ``error`` / ``playing`` / ``stopped``. A ``warning``
+    lasts until the next one; an empty text removes it.
     """
 
     # Set by the GUI: no other output than the selected one, errors in its language.
@@ -394,6 +397,7 @@ class SimpleModeController:
         self._dropped = 0
         self._pause_clock = PauseClock()
         self._queue_settings = load_queue_settings()
+        self._effect = SessionEffect(self._report_effect)
         self._messages.reset()
         self._voice_id = voice_id
         self._engine_name = self._resolve_engine(voice_id)
@@ -571,7 +575,7 @@ class SimpleModeController:
     def _thread_main(self, channel: str, voice_id: str) -> None:
         loop = asyncio.new_event_loop()
         self._loop = loop
-        self._speech = SpeechAhead(lambda text: self._synthesize(text, self._voice_id))
+        self._speech = SpeechAhead(self._prepare_speech)
         try:
             asyncio.set_event_loop(loop)
             loop.run_until_complete(self._run(channel, voice_id))
@@ -997,6 +1001,17 @@ class SimpleModeController:
         if self._engine_name == "silero":
             text = checked_silero_text(text, voice_id, self._filter)
         return self._speaker(voice_id).synthesize(text)
+
+    def _prepare_speech(self, message_id: str, text: str) -> Speech:
+        speech = self._synthesize(text, self._voice_id)
+
+        def cancelled() -> bool:
+            return self._thread_stop.is_set() or not self._messages.wanted(message_id)
+
+        return speech._replace(wav=self._effect.apply(speech.wav, cancelled))
+
+    def _report_effect(self, failure: EffectError | None) -> None:
+        self._emit(self.describe_error(failure) if failure else "", "warning")
 
     async def _supervise(self, listener: Any, channel: str, stop: asyncio.Event) -> None:
         attempt = 0

@@ -20,6 +20,7 @@ from lindoma.ui.appearance import AppearanceSection
 from lindoma.ui.cards import label
 from lindoma.ui.connections_section import ConnectionsSection
 from lindoma.ui.diagnostics_section import DiagnosticsSection
+from lindoma.ui.effect_section import EffectSection
 from lindoma.ui.filters_section import FiltersSection
 from lindoma.ui.i18n import tr
 from lindoma.ui.lazy_page import LazyPage
@@ -110,6 +111,7 @@ SECTIONS: tuple[tuple[str, str, Callable[[SettingsDialog], QWidget]], ...] = (
     ("Подключения", "Connections", _connections),
     ("Фильтры чата", "Chat filters", lambda _dialog: FiltersSection()),
     ("Звук", "Audio", _audio),
+    ("Эффект голоса", "Voice effect", lambda _dialog: EffectSection()),
     ("Производительность", "Performance", lambda _dialog: PerformanceSection()),
     ("Диагностика", "Diagnostics", lambda _dialog: DiagnosticsSection()),
     ("О программе", "About", _about),

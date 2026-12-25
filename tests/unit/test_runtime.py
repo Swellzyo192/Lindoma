@@ -1256,7 +1256,7 @@ class TestQueuePauseResumeSkip:
     def test_preparation_waits_for_a_running_synthesis(self) -> None:
         running = threading.Lock()
 
-        def synthesize(text: str) -> Speech:
+        def synthesize(_message_id: str, text: str) -> Speech:
             assert running.acquire(blocking=False), "overlapping synthesis"
             time.sleep(0.1)
             running.release()

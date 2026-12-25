@@ -14,6 +14,7 @@ from lindoma.chat.listeners import clamp_text
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.message_filters import SKIP_REASONS, MessageFilter, load_filter_settings
 from lindoma.core.speech_text import phrase_text
+from lindoma.core.voice_effect import EffectError, apply_effect
 from lindoma.core.voice_options import find_engine_name
 from lindoma.core.voice_settings import get_voice_tuning
 from lindoma.tts.silero_text import SileroInputError
@@ -160,6 +161,8 @@ class PhrasePage(QWidget):
             reason = tr(SKIP_REASONS[exc.code], _REASONS_EN[exc.code])
             skipped = tr("Фильтр не пропустит сообщение: {0}.", "The filter skips this: {0}.")
             text_shown, role = skipped.format(reason), "warning"
+        except EffectError as exc:
+            text_shown, role = error_text(exc), "warning"
         except (OSError, ImportError, RuntimeError, ValueError) as exc:
             failed = tr("Не удалось озвучить: {0}", "Could not speak: {0}")
             text_shown = failed.format(error_text(exc))
@@ -184,7 +187,14 @@ class PhrasePage(QWidget):
             MessageFilter(settings, platform=platform),
         )
         speech = self._load(voice_id, cancel).synthesize(spoken)
-        self._output.play(speech.wav, cancel, get_voice_tuning(voice_id).volume)
+        wav, failure = speech.wav, None
+        try:
+            wav = apply_effect(wav, cancel.is_set)
+        except EffectError as exc:
+            failure = exc
+        self._output.play(wav, cancel, get_voice_tuning(voice_id).volume)
+        if failure is not None:
+            raise failure
 
     def _finish(self, text: str, role: str) -> None:
         self.busy = False
