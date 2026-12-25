@@ -18,6 +18,7 @@ from lindoma.tts.audio_utils import apply_volume as _apply_volume
 from lindoma.tts.audio_utils import mix_pcm_streams as _mix_pcm_streams
 from lindoma.tts.edge_engine import EdgeTTSEngine
 from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
+from lindoma.tts.kokoro_ru import KokoroRuEngine
 from lindoma.tts.piper_engine import PiperEngine
 from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
 from lindoma.tts.silero_text import SileroInputError
@@ -61,7 +62,7 @@ class TTSInstance:
         self.id: str = instance_id or str(uuid.uuid4())[:8]
         self.config = config
         self.state = InstanceState.IDLE
-        self._engine = self._create_engine(config)
+        self._engine: Any = self._create_engine(config)
         self._silero_inflight = False
         self._silero_cancel = None
         self._current_text: str | None = None
@@ -98,6 +99,7 @@ class TTSInstance:
             VoiceSource.EDGE: EdgeTTSEngine,
             VoiceSource.PIPER: PiperEngine,
             VoiceSource.KOKORO: KokoroEngine,
+            VoiceSource.KOKORO_RU: KokoroRuEngine,
             VoiceSource.SILERO: SileroEngine,
         }
         engine_class = source_map.get(config.source)

@@ -9,7 +9,6 @@ card, and the index copy seed is neutralised for hermeticity.
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
@@ -29,6 +28,9 @@ from lindoma.ui.voice_catalog import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
     from lindoma.ui.main_window import MainWindow
 
 
@@ -229,12 +231,11 @@ class TestVoiceCatalogCard:
         assert played == [_wav()]
         assert engine.calls == [("Привет, это тест голоса", "ru-RU-SvetlanaNeural")]
 
-    def test_on_downloaded_marks_installed_and_notifies(self, qapp):
-        notified = []
-        card = VoiceCatalogCard(
-            _cv("ru_RU-irina-medium", engine="piper", is_local=False),
-            on_installed=notified.append,
-        )
+    @pytest.mark.usefixtures("qapp")
+    def test_on_downloaded_marks_installed_and_notifies(self) -> None:
+        notified: list[str] = []
+        card = VoiceCatalogCard(_cv("ru_RU-irina-medium", engine="piper", is_local=False))
+        card.voice_installed.connect(notified.append)
         card._on_downloaded()
         assert card._voice.is_local is True
         assert card._installed_label.text() == "✅"
@@ -309,8 +310,8 @@ class TestVoiceCatalogWindow:
     def test_shows_all_entries(self, window):
         assert window.card_count() == 4
 
-    def test_count_label(self, window):
-        assert window._count_label.text() == "Найдено: 4"
+    def test_count_label(self, window: VoiceCatalogWindow) -> None:
+        assert window._count_label.text() == "Найдено голосов: 4"
 
     def test_search_filters(self, window):
         window._search.setText("p-ru")
@@ -321,13 +322,13 @@ class TestVoiceCatalogWindow:
         window._search.setText("zzz-nope")
         assert window.card_count() == 0
 
-    def test_engine_filter_piper(self, window):
-        window._engine_combo.setCurrentIndex(1)  # "Piper"
+    def test_engine_filter_piper(self, window: VoiceCatalogWindow) -> None:
+        window._engine_combo.setCurrentIndex(window._engine_combo.findData("piper"))
         assert window.card_count() == 2
         assert all(c.voice.engine == "piper" for c in window.cards())
 
-    def test_engine_filter_edge(self, window):
-        window._engine_combo.setCurrentIndex(2)  # "Edge"
+    def test_engine_filter_edge(self, window: VoiceCatalogWindow) -> None:
+        window._engine_combo.setCurrentIndex(window._engine_combo.findData("edge"))
         assert window.card_count() == 2
         assert all(c.voice.engine == "edge" for c in window.cards())
 
@@ -350,15 +351,15 @@ class TestVoiceCatalogWindow:
         assert window.card_count() == 2
         assert all(c.voice.quality == "high" for c in window.cards())
 
-    def test_combined_filters(self, window):
-        window._engine_combo.setCurrentIndex(1)  # piper
+    def test_combined_filters(self, window: VoiceCatalogWindow) -> None:
+        window._engine_combo.setCurrentIndex(window._engine_combo.findData("piper"))
         idx = window._gender_combo.findData("female")
         window._gender_combo.setCurrentIndex(idx)
         assert window.card_count() == 1
         assert window.cards()[0].voice.id == "p-ru-fem"
 
-    def test_reset_filter_restores_all(self, window):
-        window._engine_combo.setCurrentIndex(1)
+    def test_reset_filter_restores_all(self, window: VoiceCatalogWindow) -> None:
+        window._engine_combo.setCurrentIndex(window._engine_combo.findData("piper"))
         assert window.card_count() == 2
         window._engine_combo.setCurrentIndex(0)  # "all"
         assert window.card_count() == 4
@@ -790,17 +791,56 @@ def test_silero_pack_requires_explicit_consent(qapp, tmp_path, monkeypatch):
     card.deleteLater()
 
 
-def test_silero_install_reveals_other_voices_while_filtered(qapp, fake_index_copy):
+@pytest.mark.usefixtures("qapp", "fake_index_copy")
+def test_voices_of_one_package_share_a_card(tmp_path: Path) -> None:
     voices = [_cv("silero_ru_baya", "silero"), _cv("silero_ru_xenia", "silero")]
-    win = VoiceCatalogWindow(entries=voices)
-    win._engine_combo.setCurrentIndex(win._engine_combo.findData("piper"))
-    assert win.card_count() == 0
-    win._on_catalog_download_completed(vc._pack_key(vc.PACKS["@silero-v5.6-ru"]), None)
-    win._engine_combo.setCurrentIndex(win._engine_combo.findData("silero"))
+    win = VoiceCatalogWindow(entries=[*voices, _cv("ru_RU-irina-medium")], cache_dir=tmp_path)
+    selected: list[str] = []
+    win.voice_selected.connect(selected.append)
     assert win.card_count() == 2
-    assert all(
-        card._preview_btn.isEnabled() and not card._select_btn.isHidden() for card in win.cards()
-    )
+    assert win._count_label.text() == "Найдено голосов: 3"
+    win._search.setText("irina")
+    win._on_catalog_download_completed(vc._pack_key(vc.PACKS["@silero-v5.6-ru"]), None)
+    win._search.setText("silero")
+    (card,) = win.cards()
+    assert [card._voice_box.itemText(row) for row in range(2)] == [
+        "silero_ru_baya · Русский · Женский",
+        "silero_ru_xenia · Русский · Женский",
+    ]
+    assert card._preview_btn.isEnabled()
+    card._voice_box.setCurrentIndex(1)
+    card._select_btn.click()
+    assert selected == ["silero_ru_xenia"]
+    win.close()
+
+
+@pytest.mark.usefixtures("fake_index_copy")
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_catalog_fits_a_narrow_window(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    from lindoma.ui.theme import WINUI_STYLESHEET
+
+    monkeypatch.setattr("lindoma.ui.i18n.language", lambda: language)
+    entries = [
+        _cv("ru_RU-irina-medium"),
+        _cv("ru-RU-SvetlanaNeural", "edge"),
+        _cv("silero_ru_baya", "silero", is_local=True),
+        _cv("silero_ru_xenia", "silero", is_local=True),
+        _cv("af_heart", "kokoro"),
+        _cv("af_bella", "kokoro"),
+    ]
+    win = VoiceCatalogWindow(entries=entries, cache_dir=tmp_path)
+    win.setStyleSheet(WINUI_STYLESHEET)
+    win.show()
+    win.resize(600, 600)
+    qapp.processEvents()
+    win.resize(440, 600)
+    qapp.processEvents()
+    assert win.width() == 440
+    bar = win._scroll.horizontalScrollBar()
+    assert bar is not None
+    assert bar.maximum() == 0
     win.close()
 
 
@@ -930,3 +970,30 @@ def test_catalog_close_stops_its_preview_but_unrelated_close_does_not(
     finally:
         release.set()
         _wait_for(qapp, lambda: not vc._catalog_previews().output.busy)
+
+
+def test_progress_of_a_download_is_reported_a_few_times_per_second(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    chunks = 2000
+
+    def download(
+        *_: object, on_progress: Callable[[float, float, float], None], **__: object
+    ) -> None:
+        for number in range(chunks):
+            on_progress(100 * number / chunks, number, chunks)
+        message = "stopped"
+        raise OSError(message)
+
+    monkeypatch.setattr(vc.voice_downloader, "download_voice", download)
+    thread = vc._DownloadThread((tmp_path, "en_US-fixture-medium"), None, qapp)
+    reports: list[float] = []
+
+    def collect(_key: object, percent: float, _downloaded: float, _total: float) -> None:
+        reports.append(percent)
+
+    thread.progress.connect(collect)
+    thread.run()
+    assert reports[0] == 0
+    assert len(reports) < 5
+    assert thread.error == "stopped"

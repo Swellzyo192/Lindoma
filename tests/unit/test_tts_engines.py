@@ -1,5 +1,6 @@
 """Unit tests for TTS engine adapters."""
 
+import hashlib
 import sys
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from lindoma.tts.base import BaseEngine, TTSEngine
+from lindoma.tts.kokoro_engine import KokoroEngine
 from lindoma.voices.model import (
     Voice,
     VoiceGender,
@@ -394,19 +396,20 @@ class TestKokoroEngine:
         assert engine._cache_dir == cache
 
     def test_is_model_downloaded_needs_both_files_in_full(self, tmp_path: Path) -> None:
-        from lindoma.tts.kokoro_engine import MODEL_BYTES, VOICES_BYTES, KokoroEngine
+        from lindoma.core.voice_pins import KOKORO_MODEL, KOKORO_STYLES
+        from lindoma.tts.kokoro_engine import KokoroEngine
 
         engine = KokoroEngine(cache_dir=tmp_path)
         for path, size in (
-            (engine._model_path(), MODEL_BYTES),
-            (engine._voices_path(), VOICES_BYTES),
+            (engine._model_path(), KOKORO_MODEL.size),
+            (engine._voices_path(), KOKORO_STYLES.size),
         ):
             assert engine._is_model_downloaded() is False
             with path.open("wb") as stream:
                 stream.truncate(size)  # sparse, takes no disk space
         assert engine._is_model_downloaded() is True
         with engine._voices_path().open("r+b") as stream:
-            stream.truncate(VOICES_BYTES - 1)
+            stream.truncate(KOKORO_STYLES.size - 1)
         assert engine._is_model_downloaded() is False
 
     @patch("pathlib.Path.exists")
@@ -415,7 +418,7 @@ class TestKokoroEngine:
 
         mock_exists.return_value = False
         engine = KokoroEngine(cache_dir="/tmp/lindoma_test")
-        assert engine._is_model_downloaded("af") is False
+        assert engine._is_model_downloaded() is False
 
 
 # ─── KokoroEngine (headless, fake kokoro_onnx) ────────────────────
@@ -430,12 +433,12 @@ class TestKokoroEngineHeadless:
     """
 
     @pytest.fixture
-    def fake_engine(self, tmp_path, monkeypatch):
+    def fake_engine(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> KokoroEngine:
         import types
 
         import numpy as np
 
-        from lindoma.tts.kokoro_engine import KOKORO_VOICE_IDS, KokoroEngine
+        from lindoma.tts.kokoro_engine import KOKORO_VOICE_IDS
 
         class FakeKokoro:
             def __init__(self, model_path, voices_path, *args, **kwargs):
@@ -461,10 +464,12 @@ class TestKokoroEngineHeadless:
         cache.mkdir(parents=True, exist_ok=True)
         engine = KokoroEngine(cache_dir=cache)
         # Pre-create the model + voices files so ensure_model() skips download.
+        from lindoma.core.voice_pins import PinnedFile
         from lindoma.tts import kokoro_engine as kokoro_mod
 
-        monkeypatch.setattr(kokoro_mod, "MODEL_BYTES", 1)
-        monkeypatch.setattr(kokoro_mod, "VOICES_BYTES", 1)
+        digest = hashlib.sha256(b"x").hexdigest()
+        monkeypatch.setattr(kokoro_mod, "KOKORO_MODEL", PinnedFile("host/model", 1, digest))
+        monkeypatch.setattr(kokoro_mod, "KOKORO_STYLES", PinnedFile("host/styles", 1, digest))
         engine._model_path().write_bytes(b"x")
         engine._voices_path().write_bytes(b"x")
         return engine

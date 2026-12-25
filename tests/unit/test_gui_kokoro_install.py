@@ -1,16 +1,20 @@
 """Offline regression fixtures: no native inference, speakers or remote assets."""
 
+import hashlib
 import io
 import tempfile
 import threading
 import time
 import unittest
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
+from lindoma.core import model_transport
+from lindoma.core.voice_pins import KOKORO_MODEL, KOKORO_STYLES, PinnedFile
 from lindoma.tts import kokoro_engine as k
 from lindoma.ui import voice_catalog as vc
 from lindoma.ui.voice_packs import KOKORO_PACK
@@ -21,7 +25,7 @@ class InstallTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def spin(self, done):
+    def spin(self, done: Callable[[], bool]) -> None:
         deadline = time.monotonic() + 3
         while not done() and time.monotonic() < deadline:
             self.app.processEvents()
@@ -31,7 +35,7 @@ class InstallTests(unittest.TestCase):
     def test_explicit_download_progress_cancellation_and_no_hidden_fetch(self):
         with tempfile.TemporaryDirectory() as root:
             engine = k.KokoroEngine(root)
-            with patch.object(k, "stream_artifact", side_effect=AssertionError):
+            with patch.object(model_transport, "open_trusted", side_effect=AssertionError):
                 with self.assertRaises(k.KokoroModelNotReady):
                     engine.ensure_voice("af_heart")
                 with self.assertRaises(k.KokoroModelNotReady):
@@ -40,16 +44,13 @@ class InstallTests(unittest.TestCase):
             with zipfile.ZipFile(buf, "w") as archive:
                 for voice in k.KOKORO_VOICE_IDS:
                     archive.writestr(voice + ".npy", "fixture")
-            assets = {k.MODEL_URL: b"model", k.VOICES_URL: buf.getvalue()}
+            assets = {KOKORO_MODEL.url: b"model", KOKORO_STYLES.url: buf.getvalue()}
             stop = threading.Event()
             events: list[float] = []
 
-            def transfer(url, path, *, expected_size, origins, on_progress, check_cancelled):
-                self.assertEqual(origins, k.KOKORO_ORIGINS)
-                check_cancelled()
-                path.write_bytes(assets[url])
-                on_progress(100, expected_size / 2**20, expected_size / 2**20)
-                return expected_size
+            def respond(url: str, origins: frozenset[str]) -> io.BytesIO:
+                assert origins == k.KOKORO_ORIGINS
+                return io.BytesIO(assets[url])
 
             def cancel(*_: float) -> None:
                 stop.set()
@@ -59,9 +60,21 @@ class InstallTests(unittest.TestCase):
                     raise InterruptedError
 
             with (
-                patch.object(k, "MODEL_BYTES", len(assets[k.MODEL_URL])),
-                patch.object(k, "VOICES_BYTES", len(assets[k.VOICES_URL])),
-                patch.object(k, "stream_artifact", transfer),
+                patch.object(
+                    k,
+                    "KOKORO_MODEL",
+                    PinnedFile(KOKORO_MODEL.url, 5, hashlib.sha256(b"model").hexdigest()),
+                ),
+                patch.object(
+                    k,
+                    "KOKORO_STYLES",
+                    PinnedFile(
+                        KOKORO_STYLES.url,
+                        len(buf.getvalue()),
+                        hashlib.sha256(buf.getvalue()).hexdigest(),
+                    ),
+                ),
+                patch.object(model_transport, "open_trusted", respond),
             ):
                 with self.assertRaises(InterruptedError):
                     engine.ensure_model(on_progress=cancel, check_cancelled=check)
@@ -82,8 +95,11 @@ class InstallTests(unittest.TestCase):
             ids = ["af_heart", "af_bella"]
             voices = [vc.CatalogVoice(v, v, "kokoro", "en", "female", "high") for v in ids]
             win = vc.VoiceCatalogWindow(entries=voices)
-            a, b = win.cards()
-            self.assertFalse(a._preview_btn.isEnabled())
+            (a,) = win.cards()
+            # Only af_heart has a published recording to play before the installation.
+            assert a._preview_btn.isEnabled()
+            a._voice_box.setCurrentIndex(1)
+            assert not a._preview_btn.isEnabled()
             self.assertTrue(a._select_btn.isHidden())
             with patch.object(
                 QMessageBox, "question", return_value=QMessageBox.StandardButton.No
@@ -105,15 +121,15 @@ class InstallTests(unittest.TestCase):
             ):
                 try:
                     a._download_btn.click()
-                    self.spin(lambda: b._progress.value() == 10)
+                    self.spin(lambda: a._progress.value() == 10)
                     self.assertEqual(len(win._downloads._jobs), 1)
-                    b._cancel_btn.click()
+                    a._cancel_btn.click()
                     self.spin(lambda: not win._downloads._jobs)
                     self.assertFalse(a.voice.is_local)
                     go.set()
                     a._download_btn.click()
                     self.spin(lambda: all(v.is_local for v in voices))
-                    self.assertTrue(b._preview_btn.isEnabled())
+                    assert a._preview_btn.isEnabled()
                 finally:
                     go.set()
                     win.close()

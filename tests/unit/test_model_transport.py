@@ -5,13 +5,18 @@ from __future__ import annotations
 import hashlib
 import io
 import zipfile
+from typing import TYPE_CHECKING
 from urllib.request import Request
 
 import pytest
 
 from lindoma.core import model_transport as mt
 from lindoma.core import voice_downloader as vd
+from lindoma.core.voice_pins import KOKORO_MODEL, KOKORO_STYLES, PinnedFile
 from lindoma.tts import kokoro_engine as kokoro
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _CONFIG = b'{"audio": {"sample_rate": 22050}}'
 
@@ -90,22 +95,34 @@ def test_cache_link_is_not_treated_as_installed_data(tmp_path):
     assert regular.read_bytes() == _CONFIG
 
 
-def test_kokoro_pair_uses_only_fixed_release_assets(tmp_path, monkeypatch):
+def test_kokoro_pair_uses_only_fixed_release_assets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     model = b"fixture model bytes"
     styles = io.BytesIO()
     with zipfile.ZipFile(styles, mode="w") as archive:
         for voice in kokoro.KOKORO_VOICE_IDS:
             archive.writestr(f"{voice}.npy", "fixture")
-    models = {kokoro.MODEL_URL: model, kokoro.VOICES_URL: styles.getvalue()}
-    monkeypatch.setattr(kokoro, "MODEL_BYTES", len(model))
-    monkeypatch.setattr(kokoro, "VOICES_BYTES", len(styles.getvalue()))
-    requests = []
+    models = {KOKORO_MODEL.url: model, KOKORO_STYLES.url: styles.getvalue()}
+    monkeypatch.setattr(
+        kokoro,
+        "KOKORO_MODEL",
+        PinnedFile(KOKORO_MODEL.url, len(model), hashlib.sha256(model).hexdigest()),
+    )
+    monkeypatch.setattr(
+        kokoro,
+        "KOKORO_STYLES",
+        PinnedFile(
+            KOKORO_STYLES.url, len(styles.getvalue()), hashlib.sha256(styles.getvalue()).hexdigest()
+        ),
+    )
+    requests: list[str] = []
     interrupted = True
 
-    def fake_open(url, origins):
+    def fake_open(url: str, origins: frozenset[str]) -> io.BytesIO:
         assert origins == mt.KOKORO_ORIGINS
         requests.append(url)
-        if url == kokoro.VOICES_URL and interrupted:
+        if url == KOKORO_STYLES.url and interrupted:
             raise OSError("fixture stopped")
         return _FixtureResponse(models[url])
 
@@ -120,4 +137,11 @@ def test_kokoro_pair_uses_only_fixed_release_assets(tmp_path, monkeypatch):
     assert model_path.read_bytes() == model
     assert styles_path.read_bytes() == styles.getvalue()
     assert engine._is_model_downloaded()
-    assert requests == [kokoro.MODEL_URL, kokoro.VOICES_URL] * 2
+    assert requests == [KOKORO_MODEL.url, KOKORO_STYLES.url] * 2
+
+    model_path.write_bytes(b"x" * len(model))
+    with pytest.raises(kokoro.KokoroModelNotReady):
+        engine.speak("test", "af_heart")
+    assert not engine.is_ready()
+    engine.ensure_model()
+    assert model_path.read_bytes() == model

@@ -25,6 +25,7 @@ def test_empty_cache_has_edge_seed_and_local_engines_without_network(tmp_path, m
     assert set(voices.available_sources) == {
         VoiceSource.PIPER,
         VoiceSource.KOKORO,
+        VoiceSource.KOKORO_RU,
         VoiceSource.EDGE,
         VoiceSource.SILERO,
     }

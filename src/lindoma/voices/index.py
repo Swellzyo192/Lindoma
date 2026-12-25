@@ -34,7 +34,7 @@ class VoiceMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     voice_id: str = Field(min_length=1)
-    engine: Literal["piper", "edge", "kokoro", "silero"]
+    engine: Literal["piper", "edge", "kokoro", "kokoro_ru", "silero"]
     language: str = Field(pattern=r"^[a-z]{2,3}$")
     gender: Literal["male", "female", "neutral"]
     quality: Literal["low", "medium", "high"]

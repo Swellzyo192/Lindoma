@@ -21,30 +21,20 @@ API facts (read from the installed ``kokoro_onnx``, not guessed):
 from __future__ import annotations
 
 import io
-import tempfile
 import threading
-import time
 import wave
-import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from lindoma.core.logger import get_logger
-from lindoma.core.model_transport import (
-    KOKORO_ORIGINS,
-    DownloadError,
-    checked_cache_path,
-    publish_pair,
-    stream_artifact,
-)
+from lindoma.core.model_transport import KOKORO_ORIGINS, looks_installed, matches_digest
+from lindoma.core.voice_files import all_match, file_path, install_files
+from lindoma.core.voice_pins import KOKORO_MODEL, KOKORO_STYLES
 from lindoma.tts._base_types import BaseEngine
-from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
     Voice,
     VoiceGender,
-    VoicePreview,
     VoiceQuality,
     VoiceSource,
 )
@@ -52,25 +42,9 @@ from lindoma.voices.model import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from lindoma.core.voice_downloader import ProgressCallback
+    from numpy.typing import NDArray
 
-# ---------------------------------------------------------------------------
-# Model artifacts (real URLs, verified HTTP 200 on 2026-12-10)
-# ---------------------------------------------------------------------------
-MODEL_URL = (
-    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
-    "model-files-v1.0/kokoro-v1.0.onnx"
-)
-VOICES_URL = (
-    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
-)
-MODEL_FILENAME = "kokoro-v1.0.onnx"
-VOICES_FILENAME = "voices-v1.0.bin"
-MODEL_BYTES = 325_532_387
-VOICES_BYTES = 28_214_398
-# Published asset sizes from github.com/thewh1teagle/kokoro-onnx,
-# release model-files-v1.0; upstream metadata does not publish digests.
-_DOWNLOAD_LOCK = threading.Lock()
+    from lindoma.core.voice_downloader import ProgressCallback
 
 LICENSE = "Apache-2.0"
 
@@ -175,22 +149,6 @@ def kokoro_language(voice_id: str) -> tuple[str, str | None]:
     return _KOKORO_LANG.get(voice_id[:1], ("en", "us"))
 
 
-def load_kokoro_voice_ids(voices_path: Path | str) -> list[str]:
-    """Read the REAL voice ids from a ``voices-v1.0.bin`` file.
-
-    Used by the live run / cross-check tests; falls back to the hardcoded
-    :data:`KOKORO_VOICE_IDS` when the file is absent.
-    """
-    p = Path(voices_path)
-    if not p.exists():
-        return list(KOKORO_VOICE_IDS)
-    try:
-        voices = np.load(p)
-        return sorted(voices.keys())
-    except Exception:
-        return list(KOKORO_VOICE_IDS)
-
-
 def _kokoro_display_name(voice_id: str) -> str:
     """Human-readable name for a voice id, e.g. ``af_heart`` -> ``Heart``."""
     part = voice_id.split("_", 1)[-1]
@@ -221,23 +179,23 @@ def _build_kokoro_voice(voice_id: str, is_local: bool) -> Voice:
 KOKORO_VOICES: list[Voice] = [_build_kokoro_voice(vid, False) for vid in KOKORO_VOICE_IDS]
 
 
-def _check_styles_archive(path: Path) -> None:
-    """Check that the styles archive contains bounded NumPy data members."""
-    try:
-        with zipfile.ZipFile(path) as archive:
-            members = archive.infolist()
-            expected = {f"{voice}.npy" for voice in KOKORO_VOICE_IDS}
-            names = {member.filename for member in members}
-            if (
-                not expected.issubset(names)
-                or len(members) != len(names)
-                or len(members) > 128
-                or any("/" in name or "\\" in name or not name.endswith(".npy") for name in names)
-                or sum(member.file_size for member in members) > 64 * 1024 * 1024
-            ):
-                raise DownloadError("Kokoro voice styles contain unexpected NumPy members")
-    except (zipfile.BadZipFile, OSError):
-        raise DownloadError("Kokoro voice styles are not a valid NumPy archive") from None
+def to_pcm(audio: NDArray[np.float32]) -> bytes:
+    """Convert samples in [-1, 1] to 16-bit PCM."""
+    return (np.minimum(np.maximum(audio, -1.0), 1.0) * 32767.0).astype(np.int16).tobytes()
+
+
+def pcm_wav(pcm: bytes, sample_rate: int) -> bytes:
+    """Wrap mono 16-bit PCM into a WAV container."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(pcm)
+    return buf.getvalue()
+
+
+_NOT_READY = "Установите общий пакет Kokoro в каталоге голосов."
 
 
 class KokoroModelNotReady(FileNotFoundError):
@@ -287,20 +245,13 @@ class KokoroEngine(BaseEngine):
         return cache
 
     def _model_path(self) -> Path:
-        return checked_cache_path(self._cache_dir, MODEL_FILENAME)
+        return file_path(self._cache_dir, KOKORO_MODEL)
 
     def _voices_path(self) -> Path:
-        return checked_cache_path(self._cache_dir, VOICES_FILENAME)
+        return file_path(self._cache_dir, KOKORO_STYLES)
 
-    def _is_model_downloaded(self, voice_id: str | None = None) -> bool:
-        """True only for a complete, size-matching model and styles pair."""
-        try:
-            return (
-                self._model_path().stat().st_size == MODEL_BYTES
-                and self._voices_path().stat().st_size == VOICES_BYTES
-            )
-        except (OSError, ValueError):
-            return False
+    def _is_model_downloaded(self) -> bool:
+        return all_match(self._cache_dir, (KOKORO_STYLES, KOKORO_MODEL), looks_installed)
 
     def is_ready(self) -> bool:
         return self._is_model_downloaded()
@@ -311,71 +262,22 @@ class KokoroEngine(BaseEngine):
         on_progress: ProgressCallback | None = None,
         check_cancelled: Callable[[], None] | None = None,
     ) -> tuple[Path, Path]:
-        """Download the trusted ONNX/styling pair before changing the cache."""
-        model_path, voices_path = self._model_path(), self._voices_path()
-        with _DOWNLOAD_LOCK:
-            if self._is_model_downloaded():
-                return model_path, voices_path
-
-            log = get_logger("kokoro")
-            voice_id = MODEL_FILENAME
-            log.voice_download_started(voice_id=voice_id)
-            started = time.perf_counter()
-            written = 0
-            self._cache_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                with tempfile.TemporaryDirectory(
-                    prefix=".kokoro-download-",
-                    dir=self._cache_dir,
-                ) as work:
-                    model = Path(work) / MODEL_FILENAME
-                    voices = Path(work) / VOICES_FILENAME
-
-                    def progress(_percent: float, mib: float, _total: float) -> None:
-                        if on_progress is not None:
-                            size = (MODEL_BYTES + VOICES_BYTES) / (1024 * 1024)
-                            done = written / (1024 * 1024) + mib
-                            on_progress(100 * done / size, done, size)
-
-                    written += stream_artifact(
-                        MODEL_URL,
-                        model,
-                        origins=KOKORO_ORIGINS,
-                        expected_size=MODEL_BYTES,
-                        on_progress=progress,
-                        check_cancelled=check_cancelled,
-                    )
-                    written += stream_artifact(
-                        VOICES_URL,
-                        voices,
-                        origins=KOKORO_ORIGINS,
-                        expected_size=VOICES_BYTES,
-                        on_progress=progress,
-                        check_cancelled=check_cancelled,
-                    )
-                    _check_styles_archive(voices)
-                    if check_cancelled is not None:
-                        check_cancelled()
-                    publish_pair(voices, model, voices_path, model_path)
-            except Exception as exc:
-                log.voice_download_failed(
-                    voice_id=voice_id, error_type=type(exc).__name__, bytes_written=written
-                )
-                raise
-            log.voice_download_completed(
-                voice_id=voice_id,
-                bytes_written=written,
-                duration_ms=(time.perf_counter() - started) * 1000.0,
-            )
-        return model_path, voices_path
+        """Download the missing files of the shared package."""
+        install_files(
+            self._cache_dir,
+            (KOKORO_MODEL, KOKORO_STYLES),
+            KOKORO_ORIGINS,
+            on_progress,
+            check_cancelled,
+        )
+        return self._model_path(), self._voices_path()
 
     def ensure_voice(self, voice_id: str | None = None) -> None:
         """Ensure the shared assets, rejecting unknown voice IDs before a fetch."""
         if voice_id is not None and voice_id not in KOKORO_VOICE_IDS:
             raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
         if not self.is_ready():
-            message = "Установите общий пакет Kokoro в каталоге голосов."
-            raise KokoroModelNotReady(message)
+            raise KokoroModelNotReady(_NOT_READY)
 
     def _ensure_engine(self):
         """Lazily load (and memoize) the ``kokoro_onnx.Kokoro`` instance."""
@@ -384,7 +286,8 @@ class KokoroEngine(BaseEngine):
         with self._load_lock:
             if self._engine is not None:
                 return self._engine
-            self.ensure_voice()
+            if not all_match(self._cache_dir, (KOKORO_STYLES, KOKORO_MODEL), matches_digest):
+                raise KokoroModelNotReady(_NOT_READY)
             model_path, voices_path = self._model_path(), self._voices_path()
             from kokoro_onnx import Kokoro
 
@@ -416,43 +319,8 @@ class KokoroEngine(BaseEngine):
             raise ValueError(f"Kokoro voice '{voice_id}' not found. Available: {available}")
 
         audio, sr = engine.create(text, voice=voice_id, speed=speed, lang=kokoro_lang(voice_id))
-        # audio is float32 in [-1, 1] -> 16-bit PCM, mono.
-        pcm = (np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0) * 32767.0).astype(np.int16)
-
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wav:
-            wav.setnchannels(1)
-            wav.setsampwidth(2)
-            wav.setframerate(sr)
-            wav.writeframes(pcm.tobytes())
-        return buf.getvalue()
+        return pcm_wav(to_pcm(audio), sr)
 
     def speak(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
         """Generate speech and return WAV bytes (16-bit PCM, 24 kHz mono)."""
         return self._synthesize_wav(text, voice_id, speed)
-
-    def generate_file(
-        self,
-        text: str,
-        voice_id: str,
-        output_path: Path | str,
-        speed: float = 1.0,
-    ) -> Path:
-        """Generate speech to a WAV file."""
-        audio = self._synthesize_wav(text, voice_id, speed)
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(audio)
-        return output_path
-
-    def preview(self, voice_id: str, sample_text: str) -> VoicePreview:
-        """Generate a short preview clip."""
-        audio = self.speak(sample_text[:30], voice_id)
-        with wave.open(io.BytesIO(audio)) as wav:
-            duration_ms = int(wav.getnframes() * 1000 / wav.getframerate())
-        return VoicePreview(
-            voice_id=voice_id,
-            audio_data=audio,
-            duration_ms=duration_ms,
-            engine="kokoro",
-        )

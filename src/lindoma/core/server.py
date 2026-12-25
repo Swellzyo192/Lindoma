@@ -327,7 +327,7 @@ class InstanceCreateRequest(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=64)
     voice_id: str = Field(..., pattern=_VOICE_ID)
-    source: str = Field(default="edge", pattern="^(edge|piper|kokoro|silero)$")
+    source: str = Field(default="edge", pattern="^(edge|piper|kokoro|kokoro_ru|silero)$")
     volume: float = Field(default=1.0, ge=0.0, le=1.0)
     speed: float = Field(default=1.0, ge=0.25, le=4.0)
     priority: str = Field(default="normal", pattern="^(low|normal|high)$")
@@ -883,6 +883,7 @@ class APIServer:
                 "edge": VoiceSource.EDGE,
                 "piper": VoiceSource.PIPER,
                 "kokoro": VoiceSource.KOKORO,
+                "kokoro_ru": VoiceSource.KOKORO_RU,
                 "silero": VoiceSource.SILERO,
             }
             _validate_silero_route(req.source, req.voice_id, req.speed)
@@ -956,6 +957,7 @@ class APIServer:
                 "edge": VoiceSource.EDGE,
                 "piper": VoiceSource.PIPER,
                 "kokoro": VoiceSource.KOKORO,
+                "kokoro_ru": VoiceSource.KOKORO_RU,
                 "silero": VoiceSource.SILERO,
             }
             source = source_map.get(req.source if req.source is not None else "piper")

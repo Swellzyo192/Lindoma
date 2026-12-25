@@ -24,7 +24,7 @@ import threading
 import time
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from lindoma.core.model_transport import DownloadError, checked_cache_path, stream_artifact
@@ -329,7 +329,7 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
         raise RuntimeError("Для изолированной среды Silero под Linux требуется CPython 3.12")
     root = _private_dir(Path(cache_dir).absolute())
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    check = check_cancelled or (lambda: None)
+    check = cast("Callable[[], None]", check_cancelled or (lambda: None))
     lock = json.loads(
         files("lindoma.tts").joinpath("assets", "silero-runtime.json").read_text("utf8")
     )
@@ -340,7 +340,7 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
     def fetch(url, dest, origins, digest, size=None, limit=500 * 1024**2):
         nonlocal idx
 
-        def report(pct, mb, total_mb):
+        def report(pct: float, mb: float, total_mb: float) -> None:
             if on_progress:
                 on_progress(100 * (idx + pct / 100) / steps, mb, total_mb)
 
