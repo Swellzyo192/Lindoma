@@ -27,7 +27,7 @@ def test_portable_entrypoint_uses_one_window(qapp, tmp_path, monkeypatch):
     assert not isinstance(win.centralWidget(), QMainWindow)
     assert not win.windowIcon().isNull()
     assert win._user_paths is up
-    assert win.tabs.count() == 3
+    assert win.tabs.count() == 4
     assert win._simple_window is not None
     win.close()
 

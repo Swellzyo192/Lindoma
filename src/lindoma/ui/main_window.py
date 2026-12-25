@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from PyQt6.QtGui import QCloseEvent, QResizeEvent, QShowEvent
 
     from lindoma.core.runtime import PendingMessage
+    from lindoma.ui.history_page import HistoryPage
     from lindoma.ui.settings_dialog import SettingsDialog
     from lindoma.ui.simple_mode import SimpleModeWindow
     from lindoma.ui.voice_catalog import VoiceCatalogWindow
@@ -93,11 +94,10 @@ class MainWindow(QMainWindow):
         layout.addLayout(self._masthead())
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._stream_page(), tr("Озвучка стрима", "Stream speech"))
-        self.library_page = self._add_page(
-            tr("Библиотека голосов", "Voice library"), self._build_library
-        )
-        self.catalog_page = self._add_page(tr("Каталог голосов", "Catalog"), self._build_catalog)
+        self.tabs.addTab(self._stream_page(), tr("Стрим", "Stream"))
+        self.history_page = self._add_page(tr("История", "History"), self._build_history)
+        self.library_page = self._add_page(tr("Библиотека", "Library"), self._build_library)
+        self.catalog_page = self._add_page(tr("Каталог", "Catalog"), self._build_catalog)
         layout.addWidget(self.tabs, 1)
         self._setup_status_bar()
 
@@ -236,6 +236,11 @@ class MainWindow(QMainWindow):
         self._reflow()
         self._share_space()
         return session
+
+    def _build_history(self) -> HistoryPage:
+        from lindoma.ui.history_page import HistoryPage
+
+        return HistoryPage(self._session().controller)
 
     def _build_library(self) -> VoicePicker:
         from lindoma.ui.voice_picker import VoicePicker
