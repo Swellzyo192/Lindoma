@@ -12,7 +12,6 @@ from typing_extensions import override
 from lindoma.chat.listeners import clamp_text
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.message_filters import SKIP_REASONS, MessageFilter, load_filter_settings
-from lindoma.core.speech import NETWORK_ERRORS
 from lindoma.core.speech_text import phrase_text
 from lindoma.core.voice_settings import get_voice_tuning
 from lindoma.tts.silero_text import SileroInputError
@@ -141,7 +140,7 @@ class PhrasePage(QWidget):
             reason = tr(SKIP_REASONS[exc.code], _REASONS_EN[exc.code])
             skipped = tr("Фильтр не пропустит сообщение: {0}.", "The filter skips this: {0}.")
             text_shown, role = skipped.format(reason), "warning"
-        except (*NETWORK_ERRORS, ImportError, RuntimeError, ValueError) as exc:
+        except (OSError, ImportError, RuntimeError, ValueError) as exc:
             failed = tr("Не удалось озвучить: {0}", "Could not speak: {0}")
             text_shown = failed.format(str(exc) or type(exc).__name__)
         else:

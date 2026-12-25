@@ -1,6 +1,6 @@
 """Step 4 - edge-tts slice: real voice catalog -> MP3 -> WAV -> sound.
 
-Reworked in step 6: shares play_wav / NETWORK_ERRORS / synthesize_with_fallback
+Reworked in step 6: shares play_wav / synthesize_with_fallback
 with lindoma.core.runtime, so the fallback logic lives in ONE place.
 
 Run from the repo root:
@@ -30,7 +30,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from lindoma.core.runtime import (
-    NETWORK_ERRORS,
     play_wav,
     synthesize_with_fallback,
 )
@@ -98,7 +97,7 @@ def main() -> int:
         wav, fell_back = synthesize_with_fallback(
             edge, PiperEngine(), args.text, voice_id, fallback_voice, speed=args.speed
         )
-    except NETWORK_ERRORS as exc:
+    except OSError as exc:
         log("edge", f"network error: {type(exc).__name__}: {exc}")
         log("edge", "fallback failed too")
         raise

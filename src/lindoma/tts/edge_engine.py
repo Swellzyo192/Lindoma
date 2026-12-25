@@ -216,12 +216,19 @@ class EdgeTTSEngine(BaseEngine):
 
         ``edge_tts.Communicate`` streams MP3; it is decoded with soundfile
         (libsndfile) so downstream volume/play code sees plain PCM WAV.
+        A failure of the service is a ConnectionError.
         """
+        from aiohttp import ClientError
+        from edge_tts.exceptions import EdgeTTSException
+
         text = text.strip()
         if not text:
             raise ValueError("No text to synthesize")
         rate = self._format_rate(speed)
-        mp3_bytes = asyncio.run(self._stream_mp3(text, voice_id, rate))
+        try:
+            mp3_bytes = asyncio.run(self._stream_mp3(text, voice_id, rate))
+        except (ClientError, EdgeTTSException) as exc:
+            raise ConnectionError(str(exc)) from exc
         return self._mp3_to_wav(mp3_bytes)
 
     @staticmethod

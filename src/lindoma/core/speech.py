@@ -8,9 +8,6 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-import aiohttp
-from edge_tts.exceptions import EdgeTTSException
-
 from lindoma.core.bounded import (
     FALLBACK_LOADING,
     FALLBACK_SYNTHESIS,
@@ -33,9 +30,6 @@ DEFAULT_SYNTHESIS_TIMEOUT_S = 10.0
 DEFAULT_MODEL_PREP_TIMEOUT_S = 120.0
 # The start of an engine process includes model verification and loading.
 _COLD_PROCESS_TIMEOUT_S = 45.0
-
-# Errors that switch a message to the fallback voice. OSError covers a time limit.
-NETWORK_ERRORS: tuple[type[Exception], ...] = (OSError, aiohttp.ClientError, EdgeTTSException)
 
 
 class Speech(NamedTuple):
@@ -91,7 +85,7 @@ class Speaker:
         else:
             try:
                 wav = self._speak(text, options)
-            except NETWORK_ERRORS:
+            except OSError:  # no network, or a time limit
                 if not self.spec.cloud or self.fallback_engine in (None, self.engine):
                     raise
                 wav = self._speak_on_fallback(text, options)

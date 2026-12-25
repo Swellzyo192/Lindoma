@@ -45,7 +45,6 @@ from lindoma.core.speech import (
     DEFAULT_MODEL_PREP_TIMEOUT_S,
     DEFAULT_SYNTHESIS_TIMEOUT_S,
     FALLBACK_VOICE,
-    NETWORK_ERRORS,
     Speaker,
     Speech,
 )
@@ -74,7 +73,6 @@ __all__ = [
     "CURATED_VOICES",
     "DEFAULT_VOICE",
     "FALLBACK_VOICE",
-    "NETWORK_ERRORS",
     "PendingMessage",
     "SimpleModeController",
     "VoiceOption",
