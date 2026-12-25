@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,7 +25,7 @@ class InstallTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def spin(self, done):
+    def spin(self, done: Callable[[], bool]) -> None:
         deadline = time.monotonic() + 3
         while not done() and time.monotonic() < deadline:
             self.app.processEvents()
@@ -94,7 +95,7 @@ class InstallTests(unittest.TestCase):
             ids = ["af_heart", "af_bella"]
             voices = [vc.CatalogVoice(v, v, "kokoro", "en", "female", "high") for v in ids]
             win = vc.VoiceCatalogWindow(entries=voices)
-            a, b = win.cards()
+            (a,) = win.cards()
             self.assertFalse(a._preview_btn.isEnabled())
             self.assertTrue(a._select_btn.isHidden())
             with patch.object(
@@ -117,15 +118,15 @@ class InstallTests(unittest.TestCase):
             ):
                 try:
                     a._download_btn.click()
-                    self.spin(lambda: b._progress.value() == 10)
+                    self.spin(lambda: a._progress.value() == 10)
                     self.assertEqual(len(win._downloads._jobs), 1)
-                    b._cancel_btn.click()
+                    a._cancel_btn.click()
                     self.spin(lambda: not win._downloads._jobs)
                     self.assertFalse(a.voice.is_local)
                     go.set()
                     a._download_btn.click()
                     self.spin(lambda: all(v.is_local for v in voices))
-                    self.assertTrue(b._preview_btn.isEnabled())
+                    assert a._preview_btn.isEnabled()
                 finally:
                     go.set()
                     win.close()
