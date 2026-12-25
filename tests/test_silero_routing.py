@@ -51,7 +51,7 @@ def test_silero_timeout_cancels_worker_without_changing_voice():
     controller._engine_name = "silero"
     controller._synthesis_timeout_s = 0.02
     try:
-        with pytest.raises(runtime.Timeout):
+        with pytest.raises(TimeoutError):
             controller._synthesize("Привет", SILERO_VOICE_IDS[0])
         silero.cancel.assert_called_once()
         fallback.speak.assert_not_called()
