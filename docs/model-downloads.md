@@ -7,10 +7,10 @@ from that revision's Git LFS tree metadata, and the JSON sizes and
 SHA-256 digests were recorded from the configuration bytes at the same
 revision. Additional canonical Piper IDs still use the same fixed
 repository revision, but have no local digest entry. Local custom models
-are not silently updated or deleted when initialization fails. Managed catalog
-pairs are checked against the pinned sizes and hashes before they count as
-installed; an unchanged file is not rehashed on every catalog scan. Select
-Download in the desktop voice catalog to repair a damaged pair. The catalog
+are not silently updated or deleted when initialization fails. Lists of voices
+compare file sizes only. The SHA-256 of a managed pair is checked before the
+model is loaded, once per file version. A damaged pair is not loaded: a session
+start downloads it again, and the catalog offers Download for it. The catalog
 uses the same redirect policy, read limits and integrity checks as the runtime.
 
 The local `POST /instances/speak` endpoint never downloads a missing Piper

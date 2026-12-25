@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+from pathlib import Path
 
 import pytest
 
@@ -16,8 +17,10 @@ MODEL = b"Local synthetic test fixture"
 CONFIG = b'{"audio":{"sample_rate":22050}}'
 
 
-def _pin(monkeypatch):
-    digest = lambda data: hashlib.sha256(data).hexdigest()
+def _pin(monkeypatch: pytest.MonkeyPatch) -> None:
+    def digest(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()
+
     monkeypatch.setattr(
         vd,
         "PINNED_VOICES",
@@ -27,12 +30,14 @@ def _pin(monkeypatch):
     )
 
 
-def _response(url, origins):
+def _response(url: str, origins: frozenset[str]) -> io.BytesIO:
     assert origins == mt.PIPER_ORIGINS
     return io.BytesIO(CONFIG if ".onnx.json?" in url else MODEL)
 
 
-def test_managed_pair_detects_and_repairs_damage_without_touching_custom(tmp_path, monkeypatch):
+def test_managed_pair_detects_and_repairs_damage_without_touching_custom(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _pin(monkeypatch)
     monkeypatch.setattr(mt, "open_trusted", _response)
     engine = PiperEngine(tmp_path)
@@ -41,6 +46,8 @@ def test_managed_pair_detects_and_repairs_damage_without_touching_custom(tmp_pat
     m = engine.ensure_voice(VOICE)
     assert vd.is_voice_installed(VOICE, tmp_path)
     m.write_bytes(b"x" * len(MODEL))
+    with pytest.raises(PiperModelNotReady):
+        engine.speak("test", VOICE)
     assert not vd.is_voice_installed(VOICE, tmp_path)
     assert engine.ensure_voice(VOICE).read_bytes() == MODEL
     cfg = vd.config_path(VOICE, tmp_path)
@@ -51,6 +58,17 @@ def test_managed_pair_detects_and_repairs_damage_without_touching_custom(tmp_pat
     with pytest.raises(PiperModelNotReady):
         engine.ensure_voice("custom")
     assert custom.read_bytes() == b"local only"
+
+
+def test_voice_list_does_not_read_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def read(*_: object) -> None:
+        pytest.fail("a list of voices read a model")
+
+    _pin(monkeypatch)
+    vd.model_path(VOICE, tmp_path).write_bytes(b"x" * len(MODEL))
+    vd.config_path(VOICE, tmp_path).write_bytes(CONFIG)
+    monkeypatch.setattr(hashlib, "file_digest", read)
+    assert vd.installed_piper_voices(tmp_path) == [VOICE]
 
 
 def test_catalog_worker_uses_common_transport_and_preserves_pair_on_cancel(tmp_path, monkeypatch):

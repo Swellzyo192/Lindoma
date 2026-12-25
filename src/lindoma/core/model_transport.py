@@ -75,6 +75,32 @@ def checked_cache_path(cache_dir: Path, filename: str) -> Path:
     return path
 
 
+# SHA-256 by file version, so that an unchanged file is read once per process.
+_digests: dict[tuple[Path, tuple[int, ...]], str] = {}
+
+
+def _version(path: Path) -> tuple[Path, tuple[int, ...]]:
+    info = path.stat()
+    return path, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def matches_digest(path: Path, size: int, sha256: str) -> bool:
+    """Check the content of a model file. Call it before the file is loaded."""
+    version = _version(path)
+    if version[1][2] != size:
+        return False
+    if version not in _digests:
+        with path.open("rb") as stream:
+            _digests[version] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return _digests[version] == sha256
+
+
+def looks_installed(path: Path, size: int, sha256: str) -> bool:
+    """Check the size only; a digest counts when ``matches_digest`` has read the file."""
+    version = _version(path)
+    return version[1][2] == size and _digests.get(version, sha256) == sha256
+
+
 def ensure_https_origin(url: str, origins: frozenset[str]) -> None:
     try:
         parts = urlsplit(url)
