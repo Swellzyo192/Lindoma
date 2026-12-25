@@ -19,14 +19,12 @@ Storage layout (matches ``PiperEngine._default_cache()`` and the task spec):
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import shutil
 import tempfile
 import time
 from collections.abc import Callable
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 
@@ -36,6 +34,8 @@ from lindoma.core.model_transport import (
     PIPER_ORIGINS,
     DownloadError,
     checked_cache_path,
+    looks_installed,
+    matches_digest,
     publish_pair,
     stream_artifact,
 )
@@ -125,32 +125,29 @@ def preview_path(voice_id: str, previews_dir: Path | None = None) -> Path:
     return checked_cache_path(directory, f"{voice_id}.wav")
 
 
-@lru_cache(maxsize=128)
-def _digest_matches(path: Path, identity: tuple[int, ...], expected: str) -> bool:
-    """Hash each distinct file version at most once in ordinary catalog scans."""
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest() == expected
-
-
-def _matches_pin(path: Path, size: int, digest: str) -> bool:
-    info = path.stat()
-    if info.st_size != size:
-        return False
-    identity = (info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size)
-    return _digest_matches(path, identity, digest)
-
-
-def is_voice_installed(voice_id: str, cache_dir: Path | None = None) -> bool:
-    """Check managed pairs against their pins, leaving custom local pairs alone."""
+def _check_pair(
+    voice_id: str, cache_dir: Path | None, check: Callable[[Path, int, str], bool]
+) -> bool:
+    """Check a managed pair against its pins; a custom local pair has none."""
     try:
         onnx = model_path(voice_id, cache_dir)
         config = config_path(voice_id, cache_dir)
         pin = PINNED_VOICES.get(voice_id)
         if pin is not None:
-            return _matches_pin(config, pin[2], pin[3]) and _matches_pin(onnx, pin[0], pin[1])
+            return check(config, pin[2], pin[3]) and check(onnx, pin[0], pin[1])
         return onnx.stat().st_size > 0 and 0 < config.stat().st_size <= _MAX_CONFIG_BYTES
     except (OSError, ValueError):
         return False
+
+
+def is_voice_installed(voice_id: str, cache_dir: Path | None = None) -> bool:
+    """Check the sizes of the pair, for lists of voices."""
+    return _check_pair(voice_id, cache_dir, looks_installed)
+
+
+def is_voice_intact(voice_id: str, cache_dir: Path | None = None) -> bool:
+    """Check the content of the pair, before the model is loaded."""
+    return _check_pair(voice_id, cache_dir, matches_digest)
 
 
 def installed_piper_voices(cache_dir: Path | None = None) -> list[str]:

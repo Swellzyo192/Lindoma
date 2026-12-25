@@ -44,7 +44,7 @@ def test_piper_checksums_before_publishing_a_complete_pair(tmp_path, monkeypatch
         stale = _CONFIG.replace(b"22050", b"24000")
         return _FixtureResponse(stale if ".onnx.json?" in url else model)
 
-    with pytest.raises(mt.DownloadError, match="checksum"):
+    with pytest.raises(mt.DownloadError, match="контрольная сумма"):
         vd.download_voice(voice, cache_dir=tmp_path, url_opener=stale_config)
     assert installed.read_bytes() == model
     assert vd.config_path(voice, tmp_path).read_bytes() == _CONFIG
@@ -63,7 +63,7 @@ def test_redirect_policy_permits_expected_piper_cdn_only():
         "https://us.aws.cdn.hf.co/benign-fixture",
     )
     assert request.host == "us.aws.cdn.hf.co"
-    with pytest.raises(mt.DownloadError, match="origin"):
+    with pytest.raises(mt.DownloadError, match="неизвестный адрес"):
         redirect.redirect_request(
             source,
             None,

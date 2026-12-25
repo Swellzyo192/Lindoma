@@ -304,7 +304,7 @@ class PiperEngine(BaseEngine):
         from lindoma.core import voice_downloader as vd
 
         model_path = self._model_path(voice_id)
-        if vd.is_voice_installed(voice_id, self._cache_dir):
+        if vd.is_voice_intact(voice_id, self._cache_dir):
             return model_path
 
         if voice_id not in vd.PINNED_VOICES and (
@@ -323,6 +323,8 @@ class PiperEngine(BaseEngine):
         Thread-safe: the slow ONNX load runs under ``self._load_lock`` with a
         double-check, so concurrent callers share a single loaded model.
         """
+        from lindoma.core.voice_downloader import is_voice_intact
+
         model_path = self._model_path(voice_id)
         config_path = self._config_path(voice_id)
         voice = self._loaded_voices.get(voice_id)
@@ -335,11 +337,9 @@ class PiperEngine(BaseEngine):
             if voice is not None:
                 return voice
 
-            if not self._is_model_downloaded(voice_id):
-                raise PiperModelNotReady(
-                    f"Piper model '{voice_id}' not found in {self._cache_dir}. "
-                    f"Download it first via PiperEngine.ensure_voice('{voice_id}')."
-                )
+            if not is_voice_intact(voice_id, self._cache_dir):
+                message = f"Голос {voice_id} не установлен или повреждён. Скачайте его в каталоге."
+                raise PiperModelNotReady(message)
 
             from piper_tts.voice import PiperVoice
 
