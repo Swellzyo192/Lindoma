@@ -64,6 +64,7 @@ _ENUMS = {
         "no_alphanumeric",
         "link",
         "blocked_word",
+        "blocked_preset",
         "replacement_invalid",
         "no_speech",
         "input_length",

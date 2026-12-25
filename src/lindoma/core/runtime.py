@@ -188,7 +188,7 @@ class SimpleModeController:
         self._run_started_at: float | None = None
         self._current_channel: str = ""
         # Per-run message-hygiene filter (recreated in _run to reset cooldown).
-        self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
+        self._filter = self._create_filter()
 
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -418,6 +418,9 @@ class SimpleModeController:
 
     # -- internals ----------------------------------------------------------
 
+    def _create_filter(self) -> MessageFilter:
+        return MessageFilter(self._filter_settings, self._clock, platform=self._platform)
+
     def _emit(self, text: str, kind: str) -> None:
         callback = self.on_status
         if callback is None:
@@ -573,7 +576,7 @@ class SimpleModeController:
         queue: asyncio.Queue[QueueItem | None] = asyncio.Queue(maxsize=self._queue_size)
         self._queue = queue
         # Fresh filter per run so the per-user cooldown starts empty.
-        self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
+        self._filter = self._create_filter()
 
         listener = (
             self._listener_factory()
@@ -829,7 +832,7 @@ class SimpleModeController:
             return False
         age_s = self._pause_clock.now() - item.received_at
         max_age = self._filter.settings.max_message_age_s
-        if age_s > max_age:
+        if 0 < max_age < age_s:
             self._note_drop(
                 "stale", item.user, item.text, queue.qsize(), message_id=item.message_id
             )
