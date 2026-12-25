@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from lindoma.voices.model import Voice
 
 
 @runtime_checkable
@@ -22,7 +25,7 @@ class TTSEngine(Protocol):
     @property
     def ram_impact_mb(self) -> int: ...
 
-    def list_voices(self) -> list: ...
+    def list_voices(self) -> list[Voice]: ...
     def speak(self, text: str, voice_id: str, speed: float = 1.0) -> bytes: ...
     def generate_file(self, text: str, voice_id: str, output_path: Path) -> Path: ...
     def preview(self, voice_id: str, sample_text: str) -> object: ...
@@ -52,7 +55,7 @@ class BaseEngine(ABC):
         return 10 if self.is_cloud else 100
 
     @abstractmethod
-    def list_voices(self) -> list: ...
+    def list_voices(self) -> list[Voice]: ...
 
     @abstractmethod
     def speak(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:

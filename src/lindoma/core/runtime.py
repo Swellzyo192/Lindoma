@@ -34,16 +34,37 @@ from lindoma.core.message_filters import (
     MessageFilter,
     load_synthesis_timeout_s,
 )
-from lindoma.core.voice_downloader import installed_piper_voices, is_voice_installed
+from lindoma.core.voice_options import (
+    CURATED_VOICES,
+    DEFAULT_VOICE,
+    VoiceOption,
+    find_engine_name,
+    list_voice_options,
+    resolve_engine_name,
+)
 from lindoma.core.voice_settings import (
     DEFAULT_SPEED,
     VoiceTuning,
     get_voice_tuning,
     save_voice_tuning,
 )
+from lindoma.voices.engines import ENGINES, EngineSpec
+from lindoma.voices.model import VoiceSource
 
-DEFAULT_VOICE = "ru_RU-irina-medium"
-FALLBACK_VOICE = "ru_RU-irina-medium"
+__all__ = [
+    "CURATED_VOICES",
+    "DEFAULT_VOICE",
+    "PendingMessage",
+    "SimpleModeController",
+    "Timeout",
+    "VoiceOption",
+    "build_listener",
+    "play_wav",
+    "resolve_engine_name",
+    "synthesize_with_fallback",
+]
+
+FALLBACK_VOICE = DEFAULT_VOICE
 MAX_TEXT = 200
 QUEUE_SIZE = 100
 
@@ -64,101 +85,6 @@ try:
     NETWORK_ERRORS = NETWORK_ERRORS + (EdgeTTSException,)
 except ImportError:  # pragma: no cover
     pass
-
-
-@dataclass(frozen=True)
-class VoiceOption:
-    """A curated voice offered by the simple-mode GUI."""
-
-    id: str
-    label: str
-    engine: str  # "piper" | "edge"
-    is_default: bool = False
-
-
-# Curated list for the simple mode (5-10 voices, step 6). Piper first —
-# it is the default engine; edge voices are cloud and fall back to Piper
-# on network errors.
-CURATED_VOICES: tuple[VoiceOption, ...] = (
-    VoiceOption("ru_RU-irina-medium", "Ирина (Piper, RU, локально)", "piper", True),
-    VoiceOption("ru_RU-denis-medium", "Денис (Piper, RU, локально)", "piper"),
-    VoiceOption("en_US-lessac-medium", "Lessac (Piper, EN, локально)", "piper"),
-    VoiceOption("ru-RU-SvetlanaNeural", "Светлана (Edge, RU, облако)", "edge"),
-    VoiceOption("ru-RU-DmitryNeural", "Дмитрий (Edge, RU, облако)", "edge"),
-    VoiceOption("en-US-AriaNeural", "Aria (Edge, EN, облако)", "edge"),
-    VoiceOption("en-US-GuyNeural", "Guy (Edge, EN, облако)", "edge"),
-    VoiceOption("af_heart", "Heart (Kokoro, EN, локально)", "kokoro"),
-    VoiceOption("am_michael", "Michael (Kokoro, EN, локально)", "kokoro"),
-    VoiceOption("jf_alpha", "Alpha (Kokoro, JA, локально)", "kokoro"),
-)
-
-
-def resolve_engine_name(voice_id: str) -> str:
-    """Map a voice id to its engine; unknown voices default to Piper."""
-    if voice_id.startswith("silero_ru_"):
-        from lindoma.tts.silero_engine import SILERO_VOICE_IDS
-
-        if voice_id not in SILERO_VOICE_IDS:
-            raise ValueError(f"Неизвестный голос Silero: {voice_id}")
-        return "silero"
-    for option in CURATED_VOICES:
-        if option.id == voice_id:
-            return option.engine
-    return "piper"
-
-
-def _display_name(voice_id: str, engine: str) -> str:
-    """Human-readable voice name from a voice id (Piper/Edge conventions)."""
-    if engine == "edge":
-        stem = voice_id.rsplit("-", 1)[-1].removesuffix("Neural")
-        return stem.replace("-", " ").replace("_", " ").strip() or voice_id
-    # Piper: <lang>_<region>-<name>-<quality>
-    if "-" in voice_id:
-        parts = voice_id.split("-")
-        if len(parts) >= 2:
-            return parts[1].replace("_", " ").strip() or voice_id
-    return voice_id.replace("_", " ").strip()
-
-
-_EDGE_VOICE_IDS: set[str] | None = None
-_INDEX_META: dict[str, Any] | None = None
-
-
-def _edge_voice_ids() -> set[str]:
-    """Cached set of every Edge voice id in the bundled index (no network)."""
-    global _EDGE_VOICE_IDS
-    if _EDGE_VOICE_IDS is None:
-        ids: set[str] = set()
-        try:
-            from lindoma.voices.index import load_voice_index
-
-            for meta in load_voice_index():
-                if getattr(meta, "engine", "") == "edge":
-                    vid = getattr(meta, "voice_id", "")
-                    if vid:
-                        ids.add(vid)
-        except Exception:  # noqa: BLE001 - index is optional at runtime
-            pass
-        _EDGE_VOICE_IDS = ids
-    return _EDGE_VOICE_IDS
-
-
-def _index_meta_by_id() -> dict[str, Any]:
-    """Cached ``voice_id -> VoiceMetadata`` map from the bundled index."""
-    global _INDEX_META
-    if _INDEX_META is None:
-        mapping: dict[str, Any] = {}
-        try:
-            from lindoma.voices.index import load_voice_index
-
-            for meta in load_voice_index():
-                vid = getattr(meta, "voice_id", "")
-                if vid:
-                    mapping[vid] = meta
-        except Exception:  # noqa: BLE001 - index is optional at runtime
-            pass
-        _INDEX_META = mapping
-    return _INDEX_META
 
 
 def play_wav(
@@ -479,6 +405,9 @@ class SimpleModeController:
     where kind is one of ``info`` / ``error`` / ``playing`` / ``stopped``.
     """
 
+    _voice_registry: Any = None
+    _live_edge_ids: frozenset[str] = frozenset()
+
     def __init__(
         self,
         *,
@@ -628,71 +557,22 @@ class SimpleModeController:
         return self._error
 
     def list_voices(self) -> list[VoiceOption]:
-        """Offline voice catalog: Edge, installed Piper and Kokoro from the index."""
-        options: list[VoiceOption] = []
-        seen: set[str] = set()
-        meta_by_id = _index_meta_by_id()
-        edge_ids = set(_edge_voice_ids())
-        live = {}
-        registry = getattr(self, "_voice_registry", None)
-        if registry is not None:
-            from lindoma.voices.model import VoiceSource
+        """List Edge voices and the installed local ones without a network request."""
+        live = (
+            self._voice_registry.get_voices_by_source(VoiceSource.EDGE)
+            if self._voice_registry is not None
+            else ()
+        )
+        live_edge = {voice.id: voice for voice in live}
+        self._live_edge_ids = frozenset(live_edge)
+        return list_voice_options(live_edge, self._engine_ready)
 
-            for voice in registry.get_voices_by_source(VoiceSource.EDGE):
-                edge_ids.add(voice.id)
-                live[voice.id] = voice
-        self._session_edge_ids = edge_ids
-        for voice_id in sorted(edge_ids):
-            seen.add(voice_id)
-            meta = live.get(voice_id) or meta_by_id.get(voice_id)
-            language = getattr(meta, "language", "") if meta is not None else ""
-            name = _display_name(voice_id, "edge")
-            label = f"{name} (Edge, {language}, облако)" if language else f"{name} (Edge, облако)"
-            options.append(VoiceOption(id=voice_id, label=label, engine="edge"))
-        for voice_id in installed_piper_voices():
-            if voice_id in seen:
-                continue
-            seen.add(voice_id)
-            meta = meta_by_id.get(voice_id)
-            language = getattr(meta, "language", "") if meta is not None else ""
-            name = _display_name(voice_id, "piper")
-            label = (
-                f"{name} (Piper, {language}, локально)" if language else f"{name} (Piper, локально)"
-            )
-            options.append(VoiceOption(id=voice_id, label=label, engine="piper"))
+    def _engine_ready(self, name: str) -> bool:
         try:
-            from lindoma.tts.silero_engine import SILERO_VOICE_IDS, SileroEngine
-
-            silero_ids = SILERO_VOICE_IDS if SileroEngine().is_ready() else ()
-        except ImportError:
-            silero_ids = ()
-        for voice_id in silero_ids:
-            options.append(
-                VoiceOption(
-                    voice_id,
-                    f"{voice_id.removeprefix('silero_ru_').title()} (Silero, RU, локально)",
-                    "silero",
-                )
-            )
-        try:
-            kokoro = self._engines.get("kokoro") or _default_engine("kokoro")
-            if not kokoro.is_ready():
-                return options  # The separate catalog offers installation.
+            engine = self._engines.get(name) or _default_engine(name)
+            return bool(engine.is_ready())
         except (ImportError, OSError):
-            return options
-        for voice_id, meta in sorted(meta_by_id.items()):
-            if voice_id in seen or getattr(meta, "engine", "") != "kokoro":
-                continue
-            seen.add(voice_id)
-            language = getattr(meta, "language", "")
-            name = _display_name(voice_id, "kokoro")
-            label = (
-                f"{name} (Kokoro, {language}, локально)"
-                if language
-                else f"{name} (Kokoro, локально)"
-            )
-            options.append(VoiceOption(id=voice_id, label=label, engine="kokoro"))
-        return options
+            return False
 
     def set_voice_registry(self, registry) -> None:
         """Share the desktop library's local Edge snapshot without a network call."""
@@ -812,20 +692,11 @@ class SimpleModeController:
         self._engine_name = self._resolve_engine(voice_id)
         self._device = self._resolve_output_device(device)
 
-        if "piper" not in self._engines:
-            self._engines["piper"] = _default_engine("piper")
-        if self._engine_name == "edge" and "edge" not in self._engines:
-            self._engines["edge"] = _default_engine("edge")
-        if self._engine_name == "kokoro":
-            if "kokoro" not in self._engines:
-                self._engines["kokoro"] = _default_engine("kokoro")
-            ready = getattr(self._engines["kokoro"], "is_ready", None)
-            if callable(ready) and not ready():
-                raise ValueError("Установите общий пакет Kokoro в каталоге голосов.")
-        if self._engine_name == "silero":
-            if "silero" not in self._engines:
-                self._engines["silero"] = _default_engine("silero")
-            self._engines["silero"].ensure_voice(voice_id)
+        for name in ("piper", self._engine_name):
+            if name not in self._engines:
+                self._engines[name] = _default_engine(name)
+        if self._engine_spec.packaged:
+            self._engines[self._engine_name].ensure_voice(voice_id)
         if self._fallback_engine is None:
             self._fallback_engine = self._engines["piper"]
 
@@ -842,8 +713,9 @@ class SimpleModeController:
         """Request stop and wait up to the timeout; running stays true while draining."""
         self._stop_requested = True
         self._thread_stop.set()
-        if self._engine_name == "silero" and "silero" in self._engines:
-            self._engines["silero"].cancel()
+        engine = self._engines.get(self._engine_name)
+        if self._engine_spec.own_process and engine is not None:
+            engine.cancel()
         loop = self._loop
         if loop is not None:
             try:
@@ -902,29 +774,12 @@ class SimpleModeController:
         index = audio_devices.resolve_device_index(name, devices)
         return index if index is not None else resolved
 
+    @property
+    def _engine_spec(self) -> EngineSpec:
+        return ENGINES[self._engine_name]
+
     def _resolve_engine(self, voice_id: str) -> str:
-        """Resolve a voice id to its engine without touching the network.
-
-        Prefer curated options, installed Piper models and the local index.
-        Older installs without an index can still resolve known Kokoro voices.
-        """
-        if voice_id.startswith("silero_ru_"):
-            return resolve_engine_name(voice_id)
-        for option in CURATED_VOICES:
-            if option.id == voice_id:
-                return option.engine
-        if is_voice_installed(voice_id):
-            return "piper"
-        if voice_id in getattr(self, "_session_edge_ids", ()) or voice_id in _edge_voice_ids():
-            return "edge"
-        meta = _index_meta_by_id().get(voice_id)
-        if getattr(meta, "engine", "") == "kokoro":
-            return "kokoro"
-        from lindoma.tts.kokoro_engine import KOKORO_VOICE_IDS
-
-        if voice_id in KOKORO_VOICE_IDS:
-            return "kokoro"
-        return resolve_engine_name(voice_id)
+        return find_engine_name(voice_id, self._live_edge_ids)
 
     def _play_current(self, wav: bytes) -> None:
         """Invoke the injected player, forwarding the selected output device.
@@ -1106,8 +961,8 @@ class SimpleModeController:
             # Release any default-executor thread waiting on bounded daemon
             # work, even if a listener failure (rather than Stop) ended the run.
             self._thread_stop.set()
-            if self._engine_name == "silero":
-                self._engines["silero"].close()
+            if self._engine_spec.own_process:
+                self._engines[self._engine_name].close()
             self._request_stop()
             for task in (worker_task, supervise_task, health_task):
                 if not task.done():
@@ -1355,7 +1210,7 @@ class SimpleModeController:
                 self._log.synthesis_failed(
                     error_type=type(exc).__name__,
                     fallback_to=getattr(self._fallback_engine, "name", None)
-                    if self._engine_name == "edge"
+                    if self._engine_spec.cloud
                     else None,
                     engine=self._engine_name,
                     message_id=msg_id,
@@ -1436,7 +1291,7 @@ class SimpleModeController:
         """
         speak_kwargs = self._speak_kwargs(voice_id)
         engine = self._engines[self._engine_name]
-        if self._engine_name == "silero":
+        if self._engine_spec.own_process:
             # Never reroute a deliberately chosen local voice.
             # Startup includes model verification, PyTorch import and loading.
             # Do not keep killing a cold CPU worker at the warm 10-second budget.
@@ -1458,7 +1313,7 @@ class SimpleModeController:
             return wav, False
         wav, fell_back = synthesize_with_fallback(
             engine,
-            self._fallback_engine if self._engine_name == "edge" else None,
+            self._fallback_engine if self._engine_spec.cloud else None,
             text,
             voice_id,
             timeout_s=self._synthesis_timeout_s,
@@ -1545,21 +1400,7 @@ class SimpleModeController:
 
 
 def _default_engine(name: str) -> Any:
-    if name == "edge":
-        from lindoma.tts.edge_engine import EdgeTTSEngine
-
-        return EdgeTTSEngine()
-    if name == "silero":
-        from lindoma.tts.silero_engine import SileroEngine
-
-        return SileroEngine()
-    if name == "kokoro":
-        from lindoma.tts.kokoro_engine import KokoroEngine
-
-        return KokoroEngine()
-    from lindoma.tts.piper_engine import PiperEngine
-
-    return PiperEngine()
+    return ENGINES[name].create(None)
 
 
 def build_listener(platform: str) -> Any:
