@@ -12,11 +12,11 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import itertools
 import threading
 import time
 import uuid
-from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.core import audio_devices
@@ -34,6 +34,8 @@ from lindoma.core.message_queue import (
     PendingMessages,
     QueueItem,
     SpeechAhead,
+    SpokenHistory,
+    SpokenMessage,
     drain,
 )
 from lindoma.core.playback import Output, play
@@ -62,6 +64,9 @@ from lindoma.core.voice_settings import (
 from lindoma.tts.silero_text import SileroInputError
 from lindoma.voices.engines import ENGINES, EngineSpec
 from lindoma.voices.model import VoiceSource
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
 
 __all__ = [
     "CURATED_VOICES",
@@ -126,6 +131,12 @@ def synthesize_with_fallback(
     )
     speech = speaker.synthesize(text, speed)
     return speech.wav, speech.fell_back
+
+
+def _message_ids() -> Iterator[str]:
+    session_id = uuid.uuid4().hex[:8]
+    for number in itertools.count(1):
+        yield f"{session_id}:{number}"
 
 
 class SimpleModeController:
@@ -215,11 +226,11 @@ class SimpleModeController:
         # message_id: monotonic per-session counter, joined through every
         # synthesis_*/playback_*/message_dropped event so accounting can be
         # per-message, not just per-count.
-        self._session_id = uuid.uuid4().hex[:8]
-        self._msg_seq = 0
+        self._message_ids = _message_ids()
         self._last_message_at: float | None = None
         self._idle_emitted = False
         self._messages = PendingMessages()
+        self._history = SpokenHistory()
         self._pause_clock = PauseClock()
 
     # -- public API ---------------------------------------------------------
@@ -260,6 +271,14 @@ class SimpleModeController:
     def pending_messages(self) -> list[PendingMessage]:
         """Snapshot in enqueue order; may include the current utterance."""
         return self._messages.snapshot()
+
+    @property
+    def spoken_history(self) -> list[SpokenMessage]:
+        """Snapshot, the oldest first; it survives a restart of the session."""
+        return self._history.snapshot()
+
+    def clear_spoken_history(self) -> None:
+        self._history.clear()
 
     @property
     def error(self) -> BaseException | None:
@@ -318,13 +337,13 @@ class SimpleModeController:
         self._pause_clock.resume()
         self._emit("Возобновлено", "playing" if self.active_message_id else "idle")
 
-    def skip(self) -> None:
-        """Drop the next queued message; current playback is not interrupted.
+    def skip(self, message_id: str) -> bool:
+        """Drop the message if it is being synthesized or played; the next one follows.
 
-        The drop happens at the next dequeue, so a skip pressed while the
-        queue is still empty consumes the first message that arrives.
+        False, and nothing happens, for any other message: a late or a double
+        click never reaches the message after it.
         """
-        self._messages.request_skip()
+        return self._messages.cancel(message_id)
 
     def clear(self) -> None:
         """Drop awaiting work; do not interrupt synthesis or playback already started."""
@@ -395,7 +414,7 @@ class SimpleModeController:
     def stop(self, timeout: float | None = None) -> None:
         """Request stop and wait up to the timeout; running stays true while draining."""
         self._stop_requested = True
-        self._thread_stop.set()
+        self._cancel_work()
         engine = self._engines.get(self._engine_name)
         if self._engine_spec.own_process and engine is not None:
             engine.cancel()
@@ -467,7 +486,7 @@ class SimpleModeController:
     def _resolve_engine(self, voice_id: str) -> str:
         return find_engine_name(voice_id, self._live_edge_ids)
 
-    def _play_current(self, wav: bytes) -> None:
+    def _play_current(self, wav: bytes, cancel: threading.Event) -> None:
         """Play on the selected output, or through the injected player.
 
         An injected player takes ``(wav, volume)`` and optionally the device.
@@ -481,7 +500,7 @@ class SimpleModeController:
             output = Output(
                 device=self._device,
                 volume=lambda: self._volume,
-                cancel=self._thread_stop,
+                cancel=cancel,
                 strict=self.strict_device,
             )
             play(wav, output, voice_gain)
@@ -514,6 +533,10 @@ class SimpleModeController:
         if self._stop_requested:
             return "user"
         return "completed"
+
+    def _cancel_work(self) -> None:
+        self._thread_stop.set()
+        self._messages.cancel_inflight()
 
     def _request_stop(self) -> None:
         stop = self._asyncio_stop
@@ -600,7 +623,7 @@ class SimpleModeController:
         finally:
             # Release any default-executor thread waiting on bounded daemon
             # work, even if a listener failure (rather than Stop) ended the run.
-            self._thread_stop.set()
+            self._cancel_work()
             if self._engine_spec.own_process:
                 self._engines[self._engine_name].close()
             self._request_stop()
@@ -726,8 +749,7 @@ class SimpleModeController:
 
     def _enqueue(self, queue: asyncio.Queue[QueueItem | None], user: str, text: str) -> None:
         """Add the message; a full queue loses its oldest one."""
-        self._msg_seq += 1
-        msg_id = f"{self._session_id}:{self._msg_seq}"
+        msg_id = next(self._message_ids)
         received_at = self._pause_clock.now()
         dropped = queue.get_nowait() if queue.full() else None
         if dropped is not None:
@@ -789,9 +811,16 @@ class SimpleModeController:
             item = await queue.get()
             if item is None:
                 break
-            spoken = await self._wait_turn(item, queue, stop) and await self._speak(item, voice_id)
+            cancel = await self._wait_turn(item, queue, stop)
+            spoken = skipped = False
+            if cancel is not None:
+                spoken = await self._speak(item, voice_id, cancel)
+                skipped = not spoken and cancel.is_set() and not self._thread_stop.is_set()
             self._messages.discard(item.message_id)
-            if spoken:
+            if skipped:
+                self._note_drop("skipped", item.user, item.text, message_id=item.message_id)
+                self._emit(f"⏭ пропущено: {item.user}", "info")
+            if spoken or skipped:
                 self._emit(
                     "Пауза" if self.paused else "Ожидаю сообщение",
                     "paused" if self.paused else "idle",
@@ -818,8 +847,11 @@ class SimpleModeController:
 
     async def _wait_turn(
         self, item: QueueItem, queue: asyncio.Queue[QueueItem | None], stop: asyncio.Event
-    ) -> bool:
-        """Hold the message during a pause; False when it must not be spoken."""
+    ) -> threading.Event | None:
+        """Hold the message during a pause; None when it must not be spoken.
+
+        The returned event cancels this message only.
+        """
         # The user can remove a message that the paused worker already holds.
         while (
             self.paused
@@ -829,7 +861,7 @@ class SimpleModeController:
         ):
             await asyncio.sleep(0.1)
         if stop.is_set() or self._thread_stop.is_set() or item.message_id not in self._messages:
-            return False
+            return None
         age_s = self._pause_clock.now() - item.received_at
         max_age = self._filter.settings.max_message_age_s
         if 0 < max_age < age_s:
@@ -837,13 +869,10 @@ class SimpleModeController:
                 "stale", item.user, item.text, queue.qsize(), message_id=item.message_id
             )
             self._emit(f"⏱ устарело ({age_s:.1f}s > {max_age:.0f}s): {item.user}", "info")
-            return False
-        if self._messages.take_skip():
-            self._emit(f"⏭ пропущено: {item.user}: {item.text}", "info")
-            return False
+            return None
         return self._messages.claim(item.message_id)
 
-    async def _speak(self, item: QueueItem, voice_id: str) -> bool:
+    async def _speak(self, item: QueueItem, voice_id: str, cancel: threading.Event) -> bool:
         """Synthesize and play one message; False when it was not played."""
         self._emit(f"{item.user}: {item.text}", "info")
         self._log.synthesis_started(
@@ -870,9 +899,9 @@ class SimpleModeController:
             self._record_failure(exc, "синтез")
             return False
         self._report_synthesis(voice_id, item.message_id, speech)
-        return await self._play(item, speech)
+        return not cancel.is_set() and await self._play(item, speech, cancel)
 
-    async def _play(self, item: QueueItem, speech: Speech) -> bool:
+    async def _play(self, item: QueueItem, speech: Speech, cancel: threading.Event) -> bool:
         started = time.perf_counter()
         self._log.playback_started(
             device=self._device, fallback=speech.fell_back, message_id=item.message_id
@@ -881,7 +910,7 @@ class SimpleModeController:
         self._emit(f"▶ {item.user}: {item.text}", "playing")
         try:
             self._prepare_next()
-            await self._play_to_end(speech.wav)
+            await self._play_to_end(speech.wav, cancel)
         except StageStoppedError:
             return False
         except Exception as exc:
@@ -900,13 +929,16 @@ class SimpleModeController:
             fallback=speech.fell_back,
             message_id=item.message_id,
         )
+        self._history.add(
+            PendingMessage(item.user, item.text, self._platform, message_id=item.message_id)
+        )
         self._played += 1
         self._consecutive_failures = 0
         return True
 
-    async def _play_to_end(self, wav: bytes) -> None:
+    async def _play_to_end(self, wav: bytes, cancel: threading.Event) -> None:
         """Play the clip; a cancelled session still waits, so two players never overlap."""
-        playback = asyncio.create_task(asyncio.to_thread(self._play_current, wav))
+        playback = asyncio.create_task(asyncio.to_thread(self._play_current, wav, cancel))
         try:
             await asyncio.shield(playback)
         except asyncio.CancelledError:
