@@ -215,6 +215,9 @@ _SPOKEN_SEPARATORS = {
     "−": " минус ",
 }
 _SIGNS = {"+": "плюс ", "-": "минус ", "−": "минус "}
+# Before these words "4к" is a picture size, not four thousand.
+_SCREEN_SIZES = frozenset({"2", "4", "5", "8"})
+_SCREEN_WORDS = ("видео", "разрешени", "качеств", "монитор", "экран", "дисплей", "телевизор")
 _FRACTIONS = ("десят", "сот", "тысячн")
 _CONTEXT = 40
 _PUNCTUATION = '.,!?;:()"«»'
@@ -395,8 +398,11 @@ def _with_unit(number: str, unit: str) -> str:
 
 
 def _write_thousands(match: re.Match[str]) -> str:
-    """Turn "10к" into "10000" and "2.5кк" into "2500000"."""
+    """Turn "10к" into "10000" and "2.5кк" into "2500000", but keep "4к видео"."""
     whole, fraction, letters = match.groups(default="")
+    screen = _next_word(match.string, match.end()).startswith(_SCREEN_WORDS)
+    if screen and match[0][:-1] in _SCREEN_SIZES:
+        return f"{whole} ка"
     return str(int(whole + fraction.ljust(3 * len(letters), "0")))
 
 

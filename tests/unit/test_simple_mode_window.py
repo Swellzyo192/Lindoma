@@ -527,3 +527,13 @@ def test_failed_tuning_save_restores_persisted_value(window: SimpleModeWindow) -
     window._voice_volume_slider.setValue(73)
     assert window._voice_volume_slider.value() == 25
     assert "не сохранены" in window._status_label.text()
+
+
+def test_warning_stays_until_it_is_removed(window: SimpleModeWindow) -> None:
+    window._on_status("нет эффекта", "warning")
+    window._on_status("▶ user: привет", "playing")
+    assert window.warning.text() == "нет эффекта"
+    assert not window.warning.isHidden()
+    assert window._status_label.text() == "▶ user: привет"
+    window._on_status("", "warning")
+    assert window.warning.isHidden()

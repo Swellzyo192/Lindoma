@@ -11,6 +11,7 @@ pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QLabel
+from stream_session import wait_for
 
 from lindoma.core.runtime import PendingMessage
 from lindoma.ui.queue_panel import QueueCard, QueuePanel
@@ -192,3 +193,19 @@ def test_rows_keep_accessible_text_and_height(
         assert item is not None
         assert item.data(Qt.ItemDataRole.AccessibleTextRole) == card.accessibleName()
         assert item.sizeHint().height() == card.row_height(width)
+
+
+def test_rows_follow_the_width_of_the_panel(panel: QueuePanel, controller: FakeController) -> None:
+    for messages in ([], [make_message("one", "ok")]):
+        controller.pending_messages = messages
+        panel.resize(700, 400)
+        sync(panel)
+        panel.resize(360, 400)
+        assert wait_for(lambda: _row_fits(panel))
+
+
+def _row_fits(panel: QueuePanel) -> bool:
+    QApplication.processEvents()
+    rows = panel._queue_list
+    row, viewport = rows.itemWidget(rows.item(0)), rows.viewport()
+    return row is not None and viewport is not None and row.width() <= viewport.width()

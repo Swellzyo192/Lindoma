@@ -15,14 +15,38 @@ import os
 import struct
 import sys
 import wave
+from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING, BinaryIO
 from xml.sax.saxutils import escape
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 SPEAKERS = ("aidar", "baya", "kseniya", "xenia", "eugene")
 SAMPLE_RATE = 24000
 MAX_TEXT = 1000
 MAX_REQUEST = 8192
 MAX_WAV = 16 * 1024 * 1024
+
+# The first byte of every reply. The first reply comes when the model is ready.
+OK, DAMAGED, NO_MEMORY, PHRASE = range(4)
+_SELF_CHECK = {"text": "Проверка.", "speaker": "baya", "speed": 1}
+# Linux, Windows, and a Windows page file too small to load the torch libraries.
+_NO_MEMORY_SIGNS = ("can't allocate memory", "not enough memory", "WinError 1455")
+# What torch and the model can raise; anything else ends the process.
+_ERRORS = (
+    ArithmeticError,
+    AssertionError,
+    AttributeError,
+    ImportError,
+    LookupError,
+    MemoryError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 def _read(stream, n):
@@ -137,7 +161,39 @@ def _offline(event, args):
         raise PermissionError("offline synthesis")
 
 
-def main():
+def _reply(response: BinaryIO, status: int, payload: bytes = b"") -> None:
+    write_all(response, struct.pack(">BI", status, len(payload)) + payload)
+
+
+def _status(exc: Exception, other: int) -> int:
+    """Tell a lack of memory, which torch reports only in the text, from other failures."""
+    text = str(exc)
+    if isinstance(exc, MemoryError) or any(sign in text for sign in _NO_MEMORY_SIGNS):
+        return NO_MEMORY
+    return other
+
+
+def _serve(response: BinaryIO, synthesize: Callable[[object], bytes]) -> int:
+    while True:
+        try:
+            (n,) = struct.unpack(">I", _read(sys.stdin.buffer, 4))
+            if not 0 < n <= MAX_REQUEST:
+                return 2
+            request = json.loads(_read(sys.stdin.buffer, n).decode("utf8"))
+            payload = synthesize(request)
+        except EOFError:
+            return 0
+        except _ERRORS as exc:
+            status = _status(exc, PHRASE)
+            _reply(response, status)
+            if status == NO_MEMORY:
+                return 1
+        else:
+            _reply(response, OK, payload)
+
+
+def main() -> int:
+    """Load the model, check it with a phrase nobody hears, then answer the requests."""
     sys.addaudithook(_offline)
     if os.name == "nt":
         # Explicitly avoid CRT newline translation in binary pipe frames.
@@ -146,28 +202,20 @@ def main():
         msvcrt.setmode(0, os.O_BINARY)
         msvcrt.setmode(1, os.O_BINARY)
     # Keep upstream prints (including native writes to fd 1) out of framing.
+    # A reply never carries chat text, paths or exception messages.
     with os.fdopen(os.dup(1), "wb", buffering=0) as response:
         os.dup2(2, 1)
-        model = None
-        while True:
-            try:
-                (n,) = struct.unpack(">I", _read(sys.stdin.buffer, 4))
-                if not 0 < n <= MAX_REQUEST:
-                    return 2
-                request = json.loads(_read(sys.stdin.buffer, n).decode("utf8"))
-                if model is None:
-                    model, torch, _model_file = _load(
-                        sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-                    )
-                payload = _synthesize(model, torch, request)
-                write_all(response, struct.pack(">BI", 0, len(payload)))
-                write_all(response, payload)
-            except EOFError:
-                return 0
-            except Exception:
-                # Do not echo chat text, paths, or exception messages.
-                write_all(response, struct.pack(">BI", 1, 0))
-                return 1
+        try:
+            model, torch, _model_file = _load(
+                sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+            )
+            synthesize = partial(_synthesize, model, torch)
+            synthesize(_SELF_CHECK)
+        except _ERRORS as exc:
+            _reply(response, _status(exc, DAMAGED))
+            return 1
+        _reply(response, OK)
+        return _serve(response, synthesize)
 
 
 if __name__ == "__main__":

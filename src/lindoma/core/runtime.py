@@ -2,7 +2,8 @@
 
 ``SimpleModeController`` connects the parts and owns the session thread:
 
-    chat listener -> filter -> queue (message_queue) -> synthesis (speech) -> playback
+    chat listener -> filter -> queue (message_queue) -> synthesis (speech)
+        -> effect (voice_effect) -> playback
 
 It is headless: status arrives through ``on_status(text, kind)``, so the GUI can
 marshal it onto the Qt thread.
@@ -11,6 +12,7 @@ marshal it onto the Qt thread.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import itertools
 import threading
@@ -41,6 +43,7 @@ from lindoma.core.message_queue import (
     drain,
 )
 from lindoma.core.playback import Output, play
+from lindoma.core.queue_settings import QueueSettings, load_queue_settings
 from lindoma.core.speech import (
     DEFAULT_MODEL_PREP_TIMEOUT_S,
     DEFAULT_SYNTHESIS_TIMEOUT_S,
@@ -49,6 +52,7 @@ from lindoma.core.speech import (
     Speech,
 )
 from lindoma.core.speech_text import checked_silero_text
+from lindoma.core.voice_effect import EffectError, SessionEffect
 from lindoma.core.voice_options import (
     CURATED_VOICES,
     DEFAULT_VOICE,
@@ -62,6 +66,7 @@ from lindoma.core.voice_settings import (
     get_voice_tuning,
     save_voice_tuning,
 )
+from lindoma.tts.silero_errors import SileroError
 from lindoma.tts.silero_text import SileroInputError
 from lindoma.voices.engines import ENGINES, EngineSpec
 from lindoma.voices.model import VoiceSource
@@ -81,8 +86,6 @@ __all__ = [
     "resolve_engine_name",
     "synthesize_with_fallback",
 ]
-
-QUEUE_SIZE = 100
 
 # G4: a single synthesis/playback failure only skips that message; the stream
 # stops after this many failures IN A ROW. Named constant, not a magic number.
@@ -145,8 +148,13 @@ class SimpleModeController:
     Thread model: ``start()`` spawns a daemon thread running its own asyncio
     loop; ``stop()`` is safe from any thread (it schedules the stop on the
     loop and joins the thread). Status is pushed to ``on_status(text, kind)``
-    where kind is one of ``info`` / ``error`` / ``playing`` / ``stopped``.
+    where kind is one of ``info`` / ``error`` / ``playing`` / ``stopped``. A ``warning``
+    lasts until the next one; an empty text removes it.
     """
+
+    # Set by the GUI: no other output than the selected one, errors in its language.
+    strict_device = False
+    describe_error: Callable[[BaseException], str] = str
 
     def __init__(
         self,
@@ -158,7 +166,6 @@ class SimpleModeController:
         on_status: Callable[[str, str], None] | None = None,
         max_messages: int = 0,
         max_text: int | None = None,
-        queue_size: int = QUEUE_SIZE,
         max_consecutive_failures: int = MAX_CONSECUTIVE_FAILURES,
         join_timeout: float = 15.0,
         reconnect_delay: float = 2.0,
@@ -172,12 +179,11 @@ class SimpleModeController:
         self._engines = dict(engines) if engines else {}
         self._fallback_engine: Any = fallback_engine
         self._listener_factory = listener_factory
-        self.strict_device = False  # GUI opts in for an explicitly selected route.
         self._player = player
         self.on_status = on_status
         self._max_messages = max_messages
         self._max_text = max_text
-        self._queue_size = queue_size
+        self._queue_settings = QueueSettings()
         self._max_consecutive_failures = max_consecutive_failures
         # G4: consecutive synthesis/playback failures within one active run.
         self._consecutive_failures = 0
@@ -390,6 +396,8 @@ class SimpleModeController:
         self._played = 0
         self._dropped = 0
         self._pause_clock = PauseClock()
+        self._queue_settings = load_queue_settings()
+        self._effect = SessionEffect(self._report_effect)
         self._messages.reset()
         self._voice_id = voice_id
         self._engine_name = self._resolve_engine(voice_id)
@@ -567,7 +575,7 @@ class SimpleModeController:
     def _thread_main(self, channel: str, voice_id: str) -> None:
         loop = asyncio.new_event_loop()
         self._loop = loop
-        self._speech = SpeechAhead(lambda text: self._synthesize(text, self._voice_id))
+        self._speech = SpeechAhead(self._prepare_speech)
         try:
             asyncio.set_event_loop(loop)
             loop.run_until_complete(self._run(channel, voice_id))
@@ -584,7 +592,7 @@ class SimpleModeController:
                 self._queue = self._asyncio_stop = None
                 self._emit("Остановлено", "stopped")
                 if self._error is not None:
-                    self._emit(f"Ошибка: {self._error}", "error")
+                    self._emit(f"Ошибка: {self.describe_error(self._error)}", "error")
 
     async def _run(self, channel: str, voice_id: str) -> None:
         if self._thread_stop.is_set():
@@ -596,7 +604,7 @@ class SimpleModeController:
         )
         stop = asyncio.Event()
         self._asyncio_stop = stop
-        queue: asyncio.Queue[QueueItem | None] = asyncio.Queue(maxsize=self._queue_size)
+        queue: asyncio.Queue[QueueItem | None] = asyncio.Queue(maxsize=self._queue_settings.size)
         self._queue = queue
         # Fresh filter per run so the per-user cooldown starts empty.
         self._filter = self._create_filter()
@@ -781,6 +789,8 @@ class SimpleModeController:
         return bool(self._max_messages) and self._played >= self._max_messages
 
     def _prepare_next(self) -> None:
+        if not self._queue_settings.prepare_ahead:
+            return
         # Without an active playback the worker may be loading the voice on this engine.
         last = self._max_messages and self._played + 1 >= self._max_messages
         if last or self.paused or self.active_message_id is None:
@@ -817,17 +827,23 @@ class SimpleModeController:
                 spoken = await self._speak(item, voice_id, cancel)
                 skipped = not spoken and cancel.is_set() and not self._thread_stop.is_set()
             self._messages.discard(item.message_id)
-            if skipped:
-                self._note_drop("skipped", item.user, item.text, message_id=item.message_id)
-                self._emit(f"⏭ пропущено: {item.user}", "info")
             if spoken or skipped:
-                self._emit(
-                    "Пауза" if self.paused else "Ожидаю сообщение",
-                    "paused" if self.paused else "idle",
-                )
+                self._finish_turn(item, skipped=skipped)
+            if spoken:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), self._queue_settings.pause_s)
         if self._limit_reached:
             self._emit(f"Готово: озвучено {self._played} сообщений", "info")
             self._request_stop()
+
+    def _finish_turn(self, item: QueueItem, *, skipped: bool) -> None:
+        if skipped:
+            self._note_drop("skipped", item.user, item.text, message_id=item.message_id)
+            self._emit(f"⏭ пропущено: {item.user}", "info")
+        self._emit(
+            "Пауза" if self.paused else "Ожидаю сообщение",
+            "paused" if self.paused else "idle",
+        )
 
     async def _load_voice(self, voice_id: str) -> bool:
         """Load the voice; False when the session was stopped meanwhile."""
@@ -842,6 +858,9 @@ class SimpleModeController:
             await asyncio.to_thread(speaker.load)
         except StageStoppedError:
             return False
+        except Exception as exc:
+            self._log.synthesis_failed(error_type=_error_type(exc), engine=self._engine_name)
+            raise
         self._emit(f"Голос готов: {voice_id} ({time.perf_counter() - started:.1f}s)", "info")
         return True
 
@@ -888,14 +907,14 @@ class SimpleModeController:
             return False
         except Exception as exc:
             self._log.synthesis_failed(
-                error_type=type(exc).__name__,
+                error_type=_error_type(exc),
                 fallback_to=getattr(self._fallback_engine, "name", None)
                 if self._engine_spec.cloud
                 else None,
                 engine=self._engine_name,
                 message_id=item.message_id,
             )
-            self._emit(f"Синтез не удался: {exc}", "error")
+            self._emit(f"Синтез не удался: {self.describe_error(exc)}", "error")
             self._record_failure(exc, "синтез")
             return False
         self._report_synthesis(voice_id, item.message_id, speech)
@@ -983,6 +1002,17 @@ class SimpleModeController:
             text = checked_silero_text(text, voice_id, self._filter)
         return self._speaker(voice_id).synthesize(text)
 
+    def _prepare_speech(self, message_id: str, text: str) -> Speech:
+        speech = self._synthesize(text, self._voice_id)
+
+        def cancelled() -> bool:
+            return self._thread_stop.is_set() or not self._messages.wanted(message_id)
+
+        return speech._replace(wav=self._effect.apply(speech.wav, cancelled))
+
+    def _report_effect(self, failure: EffectError | None) -> None:
+        self._emit(self.describe_error(failure) if failure else "", "warning")
+
     async def _supervise(self, listener: Any, channel: str, stop: asyncio.Event) -> None:
         attempt = 0
         while not stop.is_set():
@@ -1044,6 +1074,10 @@ class SimpleModeController:
                 backoff_s=delay,
             )
             await asyncio.sleep(delay)
+
+
+def _error_type(exc: Exception) -> str:
+    return exc.code if isinstance(exc, SileroError) else type(exc).__name__
 
 
 def _default_engine(name: str) -> Any:

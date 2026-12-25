@@ -32,6 +32,7 @@ def read(n):
         if not part: raise EOFError
         buf.extend(part)
     return bytes(buf)
+sys.stdout.buffer.write(struct.pack('>BI',0,0));sys.stdout.buffer.flush()
 while True:
     try: n,=struct.unpack('>I',read(4))
     except EOFError: break
@@ -136,6 +137,7 @@ class EngineTests(unittest.TestCase):
         t.join(1)
         self.assertEqual(done, [True])
         self.assertLess(time.monotonic() - start, 1)
+        assert process is not None
         self.assertIsNotNone(process.poll())
         self.assertFalse(self.e.has_warm_worker)
         self.assertTrue(self.e.speak("после остановки", self.vid).startswith(b"RIFF"))
@@ -191,6 +193,7 @@ class EngineTests(unittest.TestCase):
     def test_exit_while_idle_restarts_without_dropping_next_message(self):
         self.e.speak("первая", self.vid)
         old = self.e._session.process
+        assert old is not None
         old.kill()
         old.wait(2)
         self.assertFalse(self.e.has_warm_worker)

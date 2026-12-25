@@ -3,24 +3,31 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
 from PyQt6.QtWidgets import QApplication
+from rvc_server import MODEL_ID, RvcServer, make_wav
+from silero_process import FakeSilero
 from stream_session import SILERO_VOICE, VOICE, Engine, Speakers, wait_for
 
 from lindoma.core import audio_devices
 from lindoma.core.message_filters import FilterSettings, save_filter_settings
 from lindoma.core.runtime import SimpleModeController
+from lindoma.core.voice_effect import EffectSettings, save_effect_settings
 from lindoma.core.voice_options import VoiceOption
+from lindoma.tts.silero_errors import FAILURES
 from lindoma.ui.phrase_page import PhrasePage
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.simple_mode import SimpleModeWindow
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
+    from threading import Event
 
 OPTIONS = [
     VoiceOption(VOICE, "Ирина (Piper, RU, локально)", "piper"),
@@ -142,3 +149,60 @@ def test_error_is_shown_and_the_page_stays_usable(page: PhrasePage, engine: Engi
     _say(page, "два")
     assert _settled(page)
     assert page.status.text() == "Готово."
+
+
+def test_opening_the_page_loads_the_process_of_the_voice(
+    page: PhrasePage, speakers: Speakers, tmp_path: Path
+) -> None:
+    silero = FakeSilero(tmp_path)
+    page._session.controller._engines["silero"] = silero
+    page._session.select_voice(SILERO_VOICE)
+    page.hide()
+    page.show()
+    assert page.status.text() == "Загружаю голос…"
+    assert _settled(page)
+    assert page.status.text() == "Голос готов."
+    assert silero.has_warm_worker
+    assert not speakers.started
+    page.hide()
+    assert not silero.has_warm_worker
+
+
+def test_failed_self_check_is_explained(page: PhrasePage, tmp_path: Path) -> None:
+    silero = FakeSilero(tmp_path)
+    silero.first_reply = "exit"
+    page._session.controller._engines["silero"] = silero
+    page._session.select_voice(SILERO_VOICE)
+    page.hide()
+    page.show()
+    assert _settled(page)
+    assert FAILURES["process_failed"][0] in page.status.text()
+
+
+def test_effect_changes_the_test_message(
+    page: PhrasePage, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    played: list[bytes] = []
+
+    def play(wav: bytes, _cancel: Event, _gain: float) -> None:
+        played.append(wav)
+
+    monkeypatch.setattr(engine, "speak", Mock(return_value=make_wav()))
+    monkeypatch.setattr(page._output, "play", play)
+    with RvcServer() as server:
+        settings = EffectSettings(enabled=True, port=server.port, model_id=MODEL_ID)
+        save_effect_settings(settings)
+        _say(page, "раз")
+        assert _settled(page)
+        assert page.status.text() == "Готово."
+        server.status = 404
+        _say(page, "два")
+        assert _settled(page)
+        assert "модель не загружена" in page.status.text()
+        server.hold()
+        _say(page, "три")
+        assert wait_for(lambda: len(server.requests) == 3)
+        page.stop_button.click()
+        assert _settled(page)
+        assert page.status.text() == "Остановлено."
+    assert played == [server.reply, make_wav()]

@@ -27,6 +27,7 @@ from lindoma.core.session_settings import load_session, save_session
 from lindoma.ui.audio_section import AudioSection
 from lindoma.ui.calibration import CalibrationPanel
 from lindoma.ui.cards import Card, caption, label, name_widget
+from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.safe_text import plain, tooltip
@@ -94,6 +95,7 @@ class SimpleModeWindow(QMainWindow):
         self._bridge.status.connect(self.status_changed)
         self._controller = controller or SimpleModeController(on_status=self._bridge.status.emit)
         self._controller.strict_device = True
+        self._controller.describe_error = error_text
         if registry is not None:
             cast("_TakesRegistry", self._controller).set_voice_registry(registry)
         self.voice = VoiceSection(self._controller)
@@ -154,6 +156,8 @@ class SimpleModeWindow(QMainWindow):
             )
         )
         name_widget(self._status_label, "status")
+        self.warning = plain(label("", "warning"))
+        self.warning.hide()
         # The controls of the cards that the session reads or locks.
         self._voice_list = self.voice.list
         self._voice_volume_slider = self.voice.volume
@@ -193,6 +197,7 @@ class SimpleModeWindow(QMainWindow):
         self._shell = QVBoxLayout(root)
         self._shell.addWidget(self._scroll, 1)
         self._shell.addWidget(self._status_label)
+        self._shell.addWidget(self.warning)
         self._shell.addWidget(self._start_button)
         self.setCentralWidget(root)
 
@@ -388,6 +393,7 @@ class SimpleModeWindow(QMainWindow):
         return False
 
     def _start(self) -> bool:
+        self._show_warning("")
         try:
             self._controller.start(
                 self._target(),
@@ -398,7 +404,8 @@ class SimpleModeWindow(QMainWindow):
         except Exception as exc:
             preview_controller().set_streaming(active=False)
             self._on_status(
-                tr("Не удалось запустить: {0}", "Could not start: {0}").format(exc), "error"
+                tr("Не удалось запустить: {0}", "Could not start: {0}").format(error_text(exc)),
+                "error",
             )
             return False
         self._set_running(running=True)
@@ -447,7 +454,14 @@ class SimpleModeWindow(QMainWindow):
             self._closing_after_stop = False
             QTimer.singleShot(0, self.close)
 
+    def _show_warning(self, text: str) -> None:
+        self.warning.setText(text)
+        self.warning.setVisible(bool(text))
+
     def _on_status(self, text: str, kind: str) -> None:
+        if kind == "warning":
+            self._show_warning(text)
+            return
         self._status_label.setText(text)
         set_style_state(self._status_label, "role", _STATUS_ROLES.get(kind, "normal"))
         if kind == "stopped" and self._running:

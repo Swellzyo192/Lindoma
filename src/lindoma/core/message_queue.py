@@ -110,6 +110,13 @@ class PendingMessages:
             self._inflight_cancel.set()
             return True
 
+    def wanted(self, message_id: str) -> bool:
+        """Tell whether the speech is still needed; clearing the queue keeps the current one."""
+        with self._lock:
+            if self._inflight and self._inflight.message_id == message_id:
+                return not self._inflight_cancel.is_set()
+            return message_id in self._messages
+
     def cancel_inflight(self) -> None:
         with self._lock:
             self._inflight_cancel.set()
@@ -204,7 +211,7 @@ class PauseClock:
 class SpeechAhead:
     """One synthesis at a time: an engine must not be called while it is busy."""
 
-    def __init__(self, synthesize: Callable[[str], Speech]) -> None:
+    def __init__(self, synthesize: Callable[[str, str], Speech]) -> None:
         self._synthesize = synthesize
         self._message_id = ""
         self._task: asyncio.Task[Speech] | None = None
@@ -212,7 +219,7 @@ class SpeechAhead:
     def prepare(self, message_id: str, text: str) -> asyncio.Task[Speech]:
         if self._task is None:
             self._message_id = message_id
-            self._task = asyncio.create_task(asyncio.to_thread(self._synthesize, text))
+            self._task = asyncio.create_task(asyncio.to_thread(self._synthesize, message_id, text))
         return self._task
 
     async def take(self, message_id: str, text: str) -> Speech:

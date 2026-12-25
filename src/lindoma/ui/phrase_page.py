@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from threading import Event, Thread
 from typing import TYPE_CHECKING
 
@@ -13,15 +14,21 @@ from lindoma.chat.listeners import clamp_text
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.message_filters import SKIP_REASONS, MessageFilter, load_filter_settings
 from lindoma.core.speech_text import phrase_text
+from lindoma.core.voice_effect import EffectError, apply_effect
+from lindoma.core.voice_options import find_engine_name
 from lindoma.core.voice_settings import get_voice_tuning
 from lindoma.tts.silero_text import SileroInputError
 from lindoma.ui.cards import label, name_widget
+from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.safe_text import plain
 from lindoma.ui.style_state import set_style_state
+from lindoma.voices.engines import ENGINES
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from PyQt6.QtGui import QHideEvent, QShowEvent
 
     from lindoma.core.speech import Speaker
@@ -113,55 +120,81 @@ class PhrasePage(QWidget):
     def speak(self) -> None:
         if not self.text.text().strip():
             return
+        job = partial(
+            self._speak,
+            self.text.text(),
+            self._session.voice.selected_id(),
+            self._session.platform,
+        )
+        self._run(job, tr("Готовлю речь…", "Preparing the speech…"), tr("Готово.", "Done."))
+
+    def _load_voice(self) -> None:
+        """Start an engine process before the first phrase, which would wait for it."""
+        voice_id = self._session.voice.selected_id()
+        if voice_id and ENGINES[find_engine_name(voice_id)].own_process:
+            self._run(
+                partial(self._load, voice_id),
+                tr("Загружаю голос…", "Loading the voice…"),
+                tr("Голос готов.", "The voice is ready."),
+            )
+
+    def _run(self, job: Callable[[Event], object], start: str, done: str) -> None:
         cancel = self._output.begin(self)
         if cancel is None:
             return
         self.busy = True
         self._sync()
-        self._show(tr("Готовлю речь…", "Preparing the speech…"), "muted")
-        arguments = (
-            self.text.text(),
-            self._session.voice.selected_id(),
-            self._session.platform,
-            cancel,
-        )
+        self._show(start, "muted")
+        arguments = (partial(job, cancel), done)
         Thread(target=self._work, args=arguments, daemon=True, name="lindoma-test-chat").start()
 
     def stop(self) -> None:
         self._output.cancel(self)
 
-    def _work(self, text: str, voice_id: str, platform: str, cancel: Event) -> None:
+    def _work(self, job: Callable[[], None], done: str) -> None:
         text_shown, role = tr("Не удалось озвучить.", "Could not speak."), "error"
         try:
-            self._speak(text, voice_id, platform, cancel)
+            job()
         except StageStoppedError:
             text_shown, role = tr("Остановлено.", "Stopped."), "muted"
         except SileroInputError as exc:
             reason = tr(SKIP_REASONS[exc.code], _REASONS_EN[exc.code])
             skipped = tr("Фильтр не пропустит сообщение: {0}.", "The filter skips this: {0}.")
             text_shown, role = skipped.format(reason), "warning"
+        except EffectError as exc:
+            text_shown, role = error_text(exc), "warning"
         except (OSError, ImportError, RuntimeError, ValueError) as exc:
             failed = tr("Не удалось озвучить: {0}", "Could not speak: {0}")
-            text_shown = failed.format(str(exc) or type(exc).__name__)
+            text_shown = failed.format(error_text(exc))
         else:
-            text_shown, role = tr("Готово.", "Done."), "success"
+            text_shown, role = done, "success"
         finally:
             self._finished.emit(text_shown, role)
 
-    def _speak(self, text: str, voice_id: str, platform: str, cancel: Event) -> None:
-        settings = load_filter_settings()
+    def _load(self, voice_id: str, cancel: Event) -> Speaker:
         speaker = self._speaker = self._session.controller.test_speaker(voice_id, cancel)
-        spoken = phrase_text(
-            clamp_text(text, settings.test_text_limit),
-            speaker.spec.name,
-            voice_id,
-            MessageFilter(settings, platform=platform),
-        )
         speaker.wait_until_idle()
         if speaker.needs_loading:
             speaker.load()
-        speech = speaker.synthesize(spoken)
-        self._output.play(speech.wav, cancel, get_voice_tuning(voice_id).volume)
+        return speaker
+
+    def _speak(self, text: str, voice_id: str, platform: str, cancel: Event) -> None:
+        settings = load_filter_settings()
+        spoken = phrase_text(
+            clamp_text(text, settings.test_text_limit),
+            find_engine_name(voice_id),
+            voice_id,
+            MessageFilter(settings, platform=platform),
+        )
+        speech = self._load(voice_id, cancel).synthesize(spoken)
+        wav, failure = speech.wav, None
+        try:
+            wav = apply_effect(wav, cancel.is_set)
+        except EffectError as exc:
+            failure = exc
+        self._output.play(wav, cancel, get_voice_tuning(voice_id).volume)
+        if failure is not None:
+            raise failure
 
     def _finish(self, text: str, role: str) -> None:
         self.busy = False
@@ -177,6 +210,7 @@ class PhrasePage(QWidget):
         voice = tr("Голос: {0}", "Voice: {0}")
         self.voice.setText(voice.format(self._session.voice.selected_name()))
         self.text.setFocus()
+        self._load_voice()
 
     @override
     def hideEvent(self, a0: QHideEvent | None) -> None:

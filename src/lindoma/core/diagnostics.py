@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 
 from lindoma.chat.twitch_session import SessionFailure
+from lindoma.core.voice_effect import EFFECT_FAILURES
+from lindoma.tts.silero_errors import FAILURES
 
 _EVENTS = frozenset(
     {
@@ -31,6 +33,8 @@ _EVENTS = frozenset(
         "voice_download_completed",
         "voice_download_failed",
         "system_health",
+        "voice_effect_completed",
+        "voice_effect_failed",
     }
 )
 _NUMBERS = {
@@ -89,6 +93,8 @@ _ENUMS = {
         "HTTPStatusError",
         "network",
         *SessionFailure,
+        *FAILURES,
+        *EFFECT_FAILURES,
     },
 }
 _MAX_LOG_LINE = 1024 * 1024

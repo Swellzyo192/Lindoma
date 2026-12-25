@@ -28,6 +28,13 @@ from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from lindoma.core.model_transport import DownloadError, checked_cache_path, stream_artifact
+from lindoma.tts.silero_errors import (
+    PROCESS_FAILED,
+    TIMEOUT,
+    UNSUPPORTED_SYSTEM,
+    SileroError,
+    start_failure,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -61,7 +68,7 @@ def _private_dir(path):
     return path
 
 
-def model_path(cache_dir):
+def model_path(cache_dir: Path | str) -> Path:
     return checked_cache_path(_private_dir(Path(cache_dir)), "v5_6_ru.pt")
 
 
@@ -208,26 +215,28 @@ def _run(args, check, cwd, timeout):
         TORCH_HOME=str(cwd / ".torch"),
     )
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    with subprocess.Popen(
-        args,
-        cwd=cwd,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=flags,
-    ) as proc:
+    try:
+        process = subprocess.Popen(
+            args,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+    except OSError as exc:
+        raise SileroError(start_failure(exc)) from exc
+    with process as proc:
         try:
             deadline = time.monotonic() + timeout
             while proc.poll() is None:
                 check()
                 if time.monotonic() >= deadline:
-                    raise RuntimeError("Истекло время проверки локального пакета Silero")
+                    raise SileroError(TIMEOUT)
                 time.sleep(0.08)
             if proc.returncode:
-                raise RuntimeError(
-                    f"Не удалось подготовить локальный пакет Silero (код {proc.returncode})"
-                )
+                raise SileroError(PROCESS_FAILED)
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -322,11 +331,11 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
     machine = platform.machine().lower()
     target = "windows" if os.name == "nt" else "linux" if sys.platform == "linux" else ""
     if machine not in ("amd64", "x86_64") or not target or struct.calcsize("P") != 8:
-        raise RuntimeError("Пакет Silero доступен для Windows x64 и Linux x86_64")
+        raise SileroError(UNSUPPORTED_SYSTEM)
     if target == "linux" and (
         sys.version_info[:2] != (3, 12) or sys.implementation.name != "cpython"
     ):
-        raise RuntimeError("Для изолированной среды Silero под Linux требуется CPython 3.12")
+        raise SileroError(UNSUPPORTED_SYSTEM)
     root = _private_dir(Path(cache_dir).absolute())
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     check = cast("Callable[[], None]", check_cancelled or (lambda: None))

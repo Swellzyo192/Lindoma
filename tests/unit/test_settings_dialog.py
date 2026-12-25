@@ -10,6 +10,8 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
 from PyQt6.QtWidgets import QApplication, QWidget
+from rvc_server import MODEL_ID, RvcServer
+from stream_session import wait_for
 
 from lindoma.core.logger import LOG_FILENAME
 from lindoma.core.message_filters import (
@@ -17,10 +19,14 @@ from lindoma.core.message_filters import (
     load_filter_settings,
     save_filter_settings,
 )
+from lindoma.core.queue_settings import QueueSettings, load_queue_settings
+from lindoma.core.voice_effect import EffectSettings, load_effect_settings
 from lindoma.ui.connections_section import ConnectionsSection
 from lindoma.ui.diagnostics_section import DiagnosticsSection
+from lindoma.ui.effect_section import EffectSection
 from lindoma.ui.filters_section import FiltersSection
 from lindoma.ui.lazy_page import LazyPage
+from lindoma.ui.performance_section import PerformanceSection
 from lindoma.ui.settings_dialog import SECTIONS, SettingsDialog
 from lindoma.ui.simple_mode import SimpleModeWindow
 from lindoma.user_paths import current
@@ -162,3 +168,53 @@ def test_report_never_replaces_a_file(tmp_path: Path) -> None:
     assert "Отчёт сохранён" in section.status.text()
     section.export(target)
     assert "Файл уже есть" in section.status.text()
+
+
+def test_performance_section_saves_the_queue_options() -> None:
+    section = PerformanceSection()
+    assert (section.pause.value(), section.size_limit.value()) == (0, 100)
+    assert section.prepare_ahead.isChecked()
+    section.pause.setValue(1.5)
+    section.size_limit.setValue(20)
+    section.prepare_ahead.setChecked(False)
+    section.save_button.click()
+    assert load_queue_settings() == QueueSettings(pause_s=1.5, prepare_ahead=False, size=20)
+    assert "Сохранено" in section.status.text()
+    assert PerformanceSection().size_limit.value() == 20
+    assert "Производительность" in [title for title, _en, _build in SECTIONS]
+
+
+def _find_models(section: EffectSection) -> None:
+    section.find_button.click()
+
+    def answered() -> bool:
+        QApplication.processEvents()
+        return section.find_button.isEnabled()
+
+    assert wait_for(answered)
+
+
+def test_effect_is_set_up_with_a_model_of_the_server() -> None:
+    with RvcServer() as server:
+        section = EffectSection()
+        assert not section.enabled.isChecked()
+        section.enabled.setChecked(True)
+        section.save_button.click()
+        assert section.status.text() == "Выберите модель."
+        section.port.setValue(server.port)
+        _find_models(section)
+        assert section.models.currentText() == "Мой голос"
+        section.save_button.click()
+        saved = EffectSettings(
+            enabled=True, port=server.port, model_id=MODEL_ID, model_name="Мой голос"
+        )
+        assert load_effect_settings() == saved
+        server.models = {"models": []}
+        _find_models(section)
+        assert "модели на нём не загружены" in section.status.text()
+    _find_models(section)
+    assert "не отвечает" in section.status.text()
+    assert EffectSection().models.currentText() == "Мой голос"
+    section.enabled.setChecked(False)
+    section.save_button.click()
+    assert not load_effect_settings().enabled

@@ -11,9 +11,26 @@ import subprocess
 import threading
 import wave
 import weakref
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from typing_extensions import override
+
+from lindoma.tts import silero_worker
 from lindoma.tts._base_types import BaseEngine
+from lindoma.tts.silero_errors import (
+    BUSY,
+    CANCELLED,
+    DAMAGED,
+    NO_MEMORY,
+    NOT_INSTALLED,
+    PHRASE,
+    PROCESS_FAILED,
+    TIMEOUT,
+    SileroError,
+    start_failure,
+)
 from lindoma.tts.silero_text import prepare_silero_speech
 from lindoma.tts.silero_worker import (
     MAX_REQUEST,
@@ -25,16 +42,27 @@ from lindoma.tts.silero_worker import (
 from lindoma.user_paths import current
 from lindoma.voices.model import Voice, VoiceGender, VoicePreview, VoiceQuality, VoiceSource
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+
 SILERO_VOICE_IDS = tuple("silero_ru_" + s for s in SPEAKERS)
 _NAMES = ("Айдар", "Байя", "Ксения", "Ксения (Xenia)", "Евгений")
 
 
-class SileroNotReadyError(RuntimeError):
-    """Explicit local request cannot run until optional dependencies are installed."""
+# What the process reports; anything else means that it crashed or is not ours.
+_REPORTED = {
+    silero_worker.DAMAGED: DAMAGED,
+    silero_worker.NO_MEMORY: NO_MEMORY,
+    silero_worker.PHRASE: PHRASE,
+}
 
 
-class SileroWorkerError(RuntimeError):
-    pass
+class SileroNotReadyError(SileroError):
+    """The package must be installed before any request."""
+
+
+class SileroWorkerError(SileroError):
+    """A request to the installed package failed."""
 
 
 def _read_exact(stream, n):
@@ -45,6 +73,19 @@ def _read_exact(stream, n):
             raise EOFError
         data.extend(b)
     return bytes(data)
+
+
+def _read_reply(p: subprocess.Popen[bytes]) -> bytes:
+    status, size = struct.unpack(">BI", _read_exact(p.stdout, 5))
+    if status != silero_worker.OK or size > MAX_WAV:
+        raise SileroWorkerError(_REPORTED.get(status, PROCESS_FAILED))
+    return _read_exact(p.stdout, size)
+
+
+def _close_pipes(p: subprocess.Popen[bytes]) -> None:
+    for pipe in (p.stdin, p.stdout):
+        if pipe is not None:
+            pipe.close()
 
 
 def _worker_env():
@@ -78,9 +119,9 @@ def _worker_env():
 class _Session:
     """One owned process; cancel may interrupt blocking pipe I/O from any thread."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.process = None
+        self.process: subprocess.Popen[bytes] | None = None
         self.generation = 0
         self.warm = False
 
@@ -101,9 +142,7 @@ class _Session:
             pass
         finally:
             # Pipes are unbuffered. Kill before close to unblock I/O on Windows.
-            for pipe in (p.stdin, p.stdout):
-                if pipe is not None:
-                    pipe.close()
+            _close_pipes(p)
 
 
 class SileroEngine(BaseEngine):
@@ -113,11 +152,13 @@ class SileroEngine(BaseEngine):
     cpu_impact = "medium"
     ram_impact_mb = 600  # planning estimate, not a measured working set
 
-    def __init__(self, cache_dir=None):
+    def __init__(self, cache_dir: Path | str | None = None) -> None:
         self._cache = Path(cache_dir) if cache_dir is not None else current().cache_dir / "silero"
         self._session = _Session()
         self._active = threading.Lock()
+        # Of the engine itself, for callers without limits of their own.
         self._deadline = 45.0
+        self._loading_limit = 120.0
         self._finalizer = weakref.finalize(self, self._session.stop)
 
     @property
@@ -165,11 +206,20 @@ class SileroEngine(BaseEngine):
             for vid, name, speaker in zip(SILERO_VOICE_IDS, _NAMES, SPEAKERS)
         ]
 
-    def ensure_voice(self, voice_id):
+    def ensure_voice(self, voice_id: str) -> None:
         if voice_id not in SILERO_VOICE_IDS:
             raise ValueError("Неизвестный голос Silero")
         if not self.is_ready():
-            raise SileroNotReadyError("Установите дополнительный пакет Silero v5.6 RU.")
+            raise SileroNotReadyError(self._missing_part())
+
+    def _missing_part(self) -> str:
+        from lindoma.tts.silero_assets import model_path
+
+        try:
+            installed = model_path(self._cache).exists()
+        except ValueError:  # a link in place of the package
+            installed = True
+        return DAMAGED if installed else NOT_INSTALLED
 
     def _command(self):
         from lindoma.tts import silero_assets as assets
@@ -185,26 +235,124 @@ class SileroEngine(BaseEngine):
             str(assets.MODEL_MAX_BYTES),
         ]
 
-    def _exchange(self, p, payload):
-        write_all(p.stdin, struct.pack(">I", len(payload)) + payload)
-        p.stdin.flush()
-        status, n = struct.unpack(">BI", _read_exact(p.stdout, 5))
-        if status != 0 or not 44 < n <= MAX_WAV:
-            raise SileroWorkerError(
-                "Ошибка синтеза Silero. Проверьте установку модели и пакета CPU."
+    def _start_process(self) -> subprocess.Popen[bytes]:
+        try:
+            return subprocess.Popen(
+                self._command(),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                env=_worker_env(),
             )
-        data = _read_exact(p.stdout, n)
+        except OSError as exc:
+            raise SileroWorkerError(start_failure(exc)) from exc
+
+    def _exchange(self, p: subprocess.Popen[bytes], payload: bytes) -> bytes:
+        write_all(p.stdin, struct.pack(">I", len(payload)) + payload)
+        data = _read_reply(p)
         with wave.open(io.BytesIO(data)) as w:
             if (
                 (w.getframerate(), w.getsampwidth(), w.getnchannels()) != (SAMPLE_RATE, 2, 1)
                 or w.getcomptype() != "NONE"
-                or n != 44 + 2 * w.getnframes()
+                or len(data) != 44 + 2 * w.getnframes()
+                or not w.getnframes()
             ):
-                raise SileroWorkerError("Некорректный формат WAV Silero")
+                raise SileroWorkerError(PROCESS_FAILED)
         return data
 
-    def speak(self, text: str, voice_id: str, speed: float = 1.0, *, cancel_event=None) -> bytes:
+    def _wait_for(
+        self,
+        p: subprocess.Popen[bytes],
+        call: Callable[[], bytes],
+        limit_s: float,
+        cancelled: Callable[[], bool],
+    ) -> bytes:
+        """Return the reply; stop the process unless it stays usable."""
+        replies: list[bytes | SileroWorkerError] = []
+        done = threading.Event()
+
+        def run() -> None:
+            try:
+                replies.append(call())
+            except SileroWorkerError as exc:
+                replies.append(exc)
+            except (EOFError, OSError, ValueError, wave.Error):
+                replies.append(SileroWorkerError(PROCESS_FAILED))
+            finally:
+                done.set()
+
+        threading.Thread(target=run, daemon=True, name="lindoma-silero-ipc").start()
+        if not done.wait(limit_s):
+            self._session.stop(p)
+            raise SileroWorkerError(TIMEOUT)
+        reply = replies[0]
+        was_cancelled = cancelled()
+        if isinstance(reply, SileroWorkerError) and reply.code != PHRASE:
+            self._session.stop(p)
+        if was_cancelled:
+            raise SileroWorkerError(CANCELLED)
+        if isinstance(reply, SileroWorkerError):
+            raise reply
+        return reply
+
+    def _ready_process(self, cancelled: Callable[[], bool]) -> subprocess.Popen[bytes]:
+        """Return the running process, or start one and wait for its self-check."""
+        with self._session.lock:
+            if cancelled():
+                raise SileroWorkerError(CANCELLED)
+            p = self._session.process
+            if p is not None and p.poll() is None:
+                self._session.warm = True
+                return p
+            if p is not None:
+                # It crashed between two messages, which must not cost the next one.
+                _close_pipes(p)
+            self._session.process = None
+            self._session.warm = False
+            p = self._session.process = self._start_process()
+        self._wait_for(p, lambda: _read_reply(p), self._loading_limit, cancelled)
+        with self._session.lock:
+            self._session.warm = True
+        return p
+
+    def _cancel_check(self, cancel_event: threading.Event | None) -> Callable[[], bool]:
         generation = self._session.generation
+
+        def cancelled() -> bool:
+            return self._session.generation != generation or (
+                cancel_event is not None and cancel_event.is_set()
+            )
+
+        return cancelled
+
+    @contextmanager
+    def _one_call(self) -> Generator[None]:
+        if not self._active.acquire(blocking=False):
+            raise SileroWorkerError(BUSY)
+        try:
+            yield
+        finally:
+            self._active.release()
+
+    def warm_up(self, voice_id: str, cancel_event: threading.Event | None = None) -> None:
+        """Start the process and load the model before the first phrase."""
+        cancelled = self._cancel_check(cancel_event)
+        self.ensure_voice(voice_id)
+        with self._one_call():
+            self._ready_process(cancelled)
+
+    @override
+    def speak(
+        self,
+        text: str,
+        voice_id: str,
+        speed: float = 1.0,
+        *,
+        cancel_event: threading.Event | None = None,
+    ) -> bytes:
+        cancelled = self._cancel_check(cancel_event)
         self.ensure_voice(voice_id)
         text = prepare_silero_speech(text, voice_id)
         if not math.isfinite(speed) or not 0.5 <= speed <= 2.0:
@@ -215,70 +363,9 @@ class SileroEngine(BaseEngine):
         ).encode("utf-8")
         if len(payload) > MAX_REQUEST:
             raise ValueError("Silero: превышен размер запроса")
-        if not self._active.acquire(blocking=False):
-            raise SileroWorkerError("Silero занят предыдущим запросом")
-        try:
-            with self._session.lock:
-                if (
-                    cancel_event is not None and cancel_event.is_set()
-                ) or generation != self._session.generation:
-                    raise SileroWorkerError("Синтез Silero отменён")
-                p = self._session.process
-                if p is not None and p.poll() is not None:
-                    # An idle child may have crashed between chat messages.
-                    # Its request had already completed, so don't drop the next one.
-                    for pipe in (p.stdin, p.stdout):
-                        if pipe is not None:
-                            pipe.close()
-                    self._session.process = p = None
-                    self._session.warm = False
-                if p is None:
-                    try:
-                        p = subprocess.Popen(
-                            self._command(),
-                            stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL,
-                            bufsize=0,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                            env=_worker_env(),
-                        )
-                    except OSError:
-                        raise SileroNotReadyError(
-                            "Не удалось запустить локальный модуль Silero."
-                        ) from None
-                    self._session.process = p
-            result = []
-            done = threading.Event()
-
-            def run():
-                try:
-                    result.append(self._exchange(p, payload))
-                except (EOFError, OSError, ValueError, wave.Error, SileroWorkerError) as exc:
-                    result.append(exc)
-                finally:
-                    done.set()
-
-            threading.Thread(target=run, daemon=True, name="lindoma-silero-ipc").start()
-            if not done.wait(self._deadline):
-                self._session.stop(p)
-                raise SileroWorkerError("Истекло время ожидания Silero")
-            if not result or not isinstance(result[0], bytes):
-                self._session.stop(p)
-                raise SileroWorkerError(
-                    "Silero не создал WAV. Если ошибка повторяется, переустановите дополнительный пакет."
-                ) from None
-            with self._session.lock:
-                if (
-                    (cancel_event is not None and cancel_event.is_set())
-                    or generation != self._session.generation
-                    or self._session.process is not p
-                ):
-                    raise SileroWorkerError("Синтез Silero отменён")
-                self._session.warm = True
-                return result[0]
-        finally:
-            self._active.release()
+        with self._one_call():
+            p = self._ready_process(cancelled)
+            return self._wait_for(p, lambda: self._exchange(p, payload), self._deadline, cancelled)
 
     def cancel(self):
         self._session.stop()

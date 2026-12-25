@@ -1,10 +1,18 @@
 """Shared test fixtures for Lindoma."""
 
+from __future__ import annotations
+
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from PyQt6.QtWidgets import QApplication
 
 # The portable build leaves dist/Lindoma-Portable/src first on a global
 # PYTHONPATH; without this, the imports below would resolve to that build copy
@@ -31,6 +39,23 @@ def _one_qapplication():
         return
     app = QApplication.instance() or QApplication([])
     yield app
+
+
+@pytest.fixture(autouse=True)
+def _delete_windows(_one_qapplication: QApplication | None) -> Iterator[None]:
+    """Delete the windows that a test has left.
+
+    Otherwise the garbage collector does it at any moment. Inside a slot of a child widget
+    that is an error in the slot, and PyQt aborts the process.
+    """
+    yield
+    if _one_qapplication is None:
+        return
+    from PyQt6.QtCore import QEvent
+
+    for window in _one_qapplication.topLevelWidgets():
+        window.deleteLater()
+    _one_qapplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 @pytest.fixture(autouse=True)

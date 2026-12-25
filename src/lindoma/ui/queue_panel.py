@@ -307,6 +307,8 @@ class QueuePanel(QWidget):
         if not hasattr(self, "_queue_list"):
             return
         self._update_row_heights()
+        # Qt lays the rows out again only when a height changes, not the width.
+        self._queue_list.scheduleDelayedItemsLayout()
 
     # -- Controller binding (slice 1) ----------------------------------------
 

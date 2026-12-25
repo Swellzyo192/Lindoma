@@ -25,11 +25,11 @@ from lindoma.core.bounded import Stage, StageStoppedError, is_busy
 from lindoma.core.message_filters import FilterSettings
 from lindoma.core.message_queue import SpeechAhead
 from lindoma.core.playback import PLAYBACK_LATENCY_S, Output, write_samples
+from lindoma.core.queue_settings import QueueSettings, save_queue_settings
 from lindoma.core.runtime import (
     CURATED_VOICES,
     DEFAULT_VOICE,
     FALLBACK_VOICE,
-    QUEUE_SIZE,
     SimpleModeController,
     play_wav,
     resolve_engine_name,
@@ -618,7 +618,7 @@ class TestControllerReconnect:
 class TestHandler:
     def test_clamps_text(self):
         controller, _, _ = make_controller(max_text=10)
-        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=QUEUE_SIZE)
+        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=100)
         handler = controller._make_handler(queue)
         long_text = "а" * 50
         handler(
@@ -635,7 +635,7 @@ class TestHandler:
 
     def test_blank_text_dropped(self):
         controller, _, _ = make_controller()
-        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=QUEUE_SIZE)
+        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=100)
         handler = controller._make_handler(queue)
         handler(
             ChatMessage(
@@ -648,7 +648,7 @@ class TestHandler:
         assert queue.empty()
 
     def test_drop_oldest_when_full(self):
-        controller, _, _ = make_controller(queue_size=2)
+        controller = make_controller()[0]
         queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=2)
         handler = controller._make_handler(queue)
 
@@ -691,7 +691,7 @@ def _handler_for(controller, **filter_kwargs):
         filter_settings=replace(FilterSettings(), **filter_kwargs),
         clock=_HandlerClock(),
     )
-    queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=QUEUE_SIZE)
+    queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=100)
     handler = controller._make_handler(queue)
     return controller, queue, handler, statuses
 
@@ -775,7 +775,7 @@ class TestHandlerFilters:
             filter_settings=FilterSettings(swear_words=["крол"], swear_mode="skip"),
             clock=_HandlerClock(),
         )
-        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=QUEUE_SIZE)
+        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=100)
         handler = controller._make_handler(queue)
         # "krol" lands in the first 10 chars -> filtered out.
         handler(_msg("u", "крол " + "х" * 50))
@@ -1256,7 +1256,7 @@ class TestQueuePauseResumeSkip:
     def test_preparation_waits_for_a_running_synthesis(self) -> None:
         running = threading.Lock()
 
-        def synthesize(text: str) -> Speech:
+        def synthesize(_message_id: str, text: str) -> Speech:
             assert running.acquire(blocking=False), "overlapping synthesis"
             time.sleep(0.1)
             running.release()
@@ -1272,7 +1272,8 @@ class TestQueuePauseResumeSkip:
         assert asyncio.run(scenario()) == [b"one", b"two"]
 
     def test_queue_overflow_removes_duplicate_by_id(self):
-        controller, player, _ = make_blocking_controller(queue_size=1)
+        save_queue_settings(QueueSettings(size=1))
+        controller, player, _ = make_blocking_controller()
         controller.start("chan", DEFAULT_VOICE)
         try:
             listener = wait_listener(controller)
