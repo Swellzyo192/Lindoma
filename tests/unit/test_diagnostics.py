@@ -1,8 +1,15 @@
+from __future__ import annotations
+
 import json
+from typing import TYPE_CHECKING
 
 import pytest
 
+from lindoma.chat.twitch_session import SessionFailure
 from lindoma.core.diagnostics import export_diagnostics
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def test_diagnostics_only_exports_allowlisted_telemetry(tmp_path):
@@ -47,3 +54,21 @@ def test_diagnostics_does_not_replace_an_existing_file(tmp_path):
         export_diagnostics(source, source)
     assert source.read_bytes() == b'{"event":"system_health"}\n'
     assert list(tmp_path.iterdir()) == [source]
+
+
+def test_failed_connection_keeps_its_stage_and_code(tmp_path: Path) -> None:
+    source = tmp_path / "runtime.log"
+    failure = {
+        "event": "connect_failed",
+        "level": "error",
+        "platform": "twitch",
+        "stage": "subscribe",
+        "error_type": SessionFailure.FORBIDDEN,
+    }
+    handler = {"event": "chat_handler_failed", "level": "error", "platform": "twitch"}
+    lines = [failure | {"channel": "name"}, handler, handler | {"stage": "https://example.com"}]
+    source.write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
+    export = tmp_path / "share.jsonl"
+    export_diagnostics(source, export)
+    exported = export.read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line) for line in exported] == [failure, handler, handler]

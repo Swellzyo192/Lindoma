@@ -105,7 +105,8 @@ def read_private_env_text(path: Path) -> str:
     with os.fdopen(fd, encoding="utf-8-sig") as file:
         info = os.fstat(file.fileno())
         if hasattr(os, "getuid"):
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            # Zero links: another connection has just replaced the file with a renewed token.
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink > 1:
                 raise OSError("Unsafe Twitch settings file")
             if stat.S_IMODE(info.st_mode) != 0o600:
                 os.fchmod(file.fileno(), 0o600)

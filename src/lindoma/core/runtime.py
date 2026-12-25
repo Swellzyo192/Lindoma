@@ -19,6 +19,8 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
+from lindoma.chat.twitch_session import normalize_twitch_channel
+from lindoma.chat.youtube_target import youtube_video_id
 from lindoma.core import audio_devices
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.logger import get_logger, monotonic_ms
@@ -43,7 +45,6 @@ from lindoma.core.speech import (
     DEFAULT_MODEL_PREP_TIMEOUT_S,
     DEFAULT_SYNTHESIS_TIMEOUT_S,
     FALLBACK_VOICE,
-    NETWORK_ERRORS,
     Speaker,
     Speech,
 )
@@ -72,7 +73,6 @@ __all__ = [
     "CURATED_VOICES",
     "DEFAULT_VOICE",
     "FALLBACK_VOICE",
-    "NETWORK_ERRORS",
     "PendingMessage",
     "SimpleModeController",
     "VoiceOption",
@@ -381,6 +381,7 @@ class SimpleModeController:
 
         if platform is not None:
             self._platform = platform.lower()
+        channel = _chat_target(channel, self._platform)
         self._stop_requested = False
         self._thread_stop.clear()
         self._error = None
@@ -395,8 +396,7 @@ class SimpleModeController:
         self._device = self._resolve_output_device(device)
 
         for name in ("piper", self._engine_name):
-            if name not in self._engines:
-                self._engines[name] = _default_engine(name)
+            self._create_engine(name)
         if self._engine_spec.packaged:
             self._engines[self._engine_name].ensure_voice(voice_id)
         if self._fallback_engine is None:
@@ -947,6 +947,26 @@ class SimpleModeController:
         finally:
             self._messages.playing_id = None
 
+    def _create_engine(self, name: str) -> None:
+        if name not in self._engines:
+            self._engines[name] = _default_engine(name)
+
+    def test_speaker(self, voice_id: str, cancel: threading.Event) -> Speaker:
+        """Speak without a session, on its engines: a model is loaded once for both.
+
+        There is no fallback voice, so a test never passes with another one.
+        """
+        name = self._resolve_engine(voice_id)
+        self._create_engine(name)
+        return Speaker(
+            ENGINES[name],
+            self._engines[name],
+            voice_id,
+            synthesis_timeout_s=self._synthesis_timeout_s,
+            loading_timeout_s=self._model_prepare_timeout_s,
+            cancel=cancel,
+        )
+
     def _speaker(self, voice_id: str) -> Speaker:
         return Speaker(
             self._engine_spec,
@@ -1028,6 +1048,11 @@ class SimpleModeController:
 
 def _default_engine(name: str) -> Any:
     return ENGINES[name].create(None)
+
+
+def _chat_target(text: str, platform: str) -> str:
+    """Return the channel or the video id from a name or a pasted link."""
+    return youtube_video_id(text) if platform == "youtube" else normalize_twitch_channel(text)
 
 
 def build_listener(platform: str) -> Any:

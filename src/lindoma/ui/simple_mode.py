@@ -116,6 +116,10 @@ class SimpleModeWindow(QMainWindow):
     def running(self) -> bool:
         return self._running
 
+    @property
+    def platform(self) -> str:
+        return str(self._platform_combo.currentData())
+
     # -- widgets -------------------------------------------------------------
 
     def _create_controls(self) -> None:
@@ -257,7 +261,7 @@ class SimpleModeWindow(QMainWindow):
 
     def _save_session(self) -> None:
         changes: dict[str, str | int] = {
-            "platform": str(self._platform_combo.currentData()),
+            "platform": self.platform,
             "channel": self._channel_edit.text().strip(),
             "video_id": self._video_id_edit.text().strip(),
             "master_volume": self._volume_slider.value(),
@@ -329,7 +333,7 @@ class SimpleModeWindow(QMainWindow):
     # -- state of the controls -----------------------------------------------
 
     def _is_youtube(self) -> bool:
-        return self._platform_combo.currentData() == "youtube"
+        return self.platform == "youtube"
 
     def _target(self) -> str:
         edit = self._video_id_edit if self._is_youtube() else self._channel_edit
@@ -389,7 +393,7 @@ class SimpleModeWindow(QMainWindow):
                 self._target(),
                 self._selected_voice_id(),
                 device=self._selected_device(),
-                platform=str(self._platform_combo.currentData()),
+                platform=self.platform,
             )
         except Exception as exc:
             preview_controller().set_streaming(active=False)

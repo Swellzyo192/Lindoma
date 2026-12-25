@@ -9,12 +9,16 @@ import os
 import tempfile
 from pathlib import Path
 
+from lindoma.chat.twitch_session import SessionFailure
+
 _EVENTS = frozenset(
     {
         "session_started",
         "session_stopped",
         "chat_message_received",
         "chat_idle",
+        "connect_failed",
+        "chat_handler_failed",
         "message_dropped",
         "synthesis_started",
         "synthesis_completed",
@@ -70,6 +74,8 @@ _ENUMS = {
         "input_length",
         "expanded_length",
     },
+    # The steps of a Twitch connection.
+    "stage": {"login", "validate", "channel", "subscribe"},
     "error_type": {
         "Timeout",
         "TimeoutError",
@@ -81,6 +87,8 @@ _ENUMS = {
         "ValueError",
         "PortAudioError",
         "HTTPStatusError",
+        "network",
+        *SessionFailure,
     },
 }
 _MAX_LOG_LINE = 1024 * 1024

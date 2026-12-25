@@ -1,0 +1,191 @@
+"""The test chat: one typed message, spoken as the stream would speak it."""
+
+from __future__ import annotations
+
+from threading import Event, Thread
+from typing import TYPE_CHECKING
+
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from typing_extensions import override
+
+from lindoma.chat.listeners import clamp_text
+from lindoma.core.bounded import StageStoppedError
+from lindoma.core.message_filters import SKIP_REASONS, MessageFilter, load_filter_settings
+from lindoma.core.speech_text import phrase_text
+from lindoma.core.voice_settings import get_voice_tuning
+from lindoma.tts.silero_text import SileroInputError
+from lindoma.ui.cards import label, name_widget
+from lindoma.ui.i18n import tr
+from lindoma.ui.preview_controller import preview_controller
+from lindoma.ui.safe_text import plain
+from lindoma.ui.style_state import set_style_state
+
+if TYPE_CHECKING:
+    from PyQt6.QtGui import QHideEvent, QShowEvent
+
+    from lindoma.core.speech import Speaker
+    from lindoma.ui.simple_mode import SimpleModeWindow
+
+_REASONS_EN = {
+    "no_alphanumeric": "no letters or digits",
+    "link": "a link",
+    "blocked_word": "a blocked word",
+    "blocked_preset": "a word from a preset",
+    "replacement_invalid": "the replacement phrase cannot be used",
+    "no_speech": "nothing to say",
+    "input_length": "the message is too long",
+    "expanded_length": "too long after the numbers are spelled out",
+}
+
+
+class PhrasePage(QWidget):
+    """Shares the audio output with the previews, which a running stream blocks."""
+
+    # Text and role of the status line.
+    _finished = pyqtSignal(str, str)
+
+    def __init__(self, session: SimpleModeWindow) -> None:
+        super().__init__()
+        self._session = session
+        self._output = preview_controller()
+        self._speaker: Speaker | None = None
+        self.busy = False
+        self.voice = plain(label("", "normal"))
+        self.voice_button = QPushButton(tr("Сменить голос", "Change the voice"))
+        self.text = QLineEdit()
+        name_widget(self.text, "test-message")
+        self.text.setAccessibleName(tr("Сообщение", "Message"))
+        self.text.setPlaceholderText(tr("Напишите сообщение", "Type a message"))
+        self.speak_button = QPushButton(tr("Озвучить", "Speak"))
+        self.speak_button.setProperty("role", "accent")
+        self.stop_button = QPushButton(tr("Стоп", "Stop"))
+        self.status = plain(label("", "muted"))
+        self.blocked = label(
+            tr(
+                "Идёт озвучка стрима. Остановите её, чтобы проверить голос.",
+                "The stream is being read. Stop it to test the voice.",
+            ),
+            "warning",
+        )
+        self._setup_ui()
+        self.text.textChanged.connect(self._sync)
+        self.text.returnPressed.connect(self.speak)
+        self.speak_button.clicked.connect(self.speak)
+        self.stop_button.clicked.connect(self.stop)
+        self._output.changed.connect(self._sync)
+        self._finished.connect(self._finish)
+        self._sync()
+
+    def _setup_ui(self) -> None:
+        note = tr(
+            "Сообщение проходит те же фильтры и звучит тем же голосом, что и чат стрима. "
+            "Подключаться к чату не нужно.",
+            "The message passes the same filters and has the same voice as the stream chat. "
+            "No chat connection is needed.",
+        )
+        voice_row, buttons = QHBoxLayout(), QHBoxLayout()
+        voice_row.addWidget(self.voice, 1)
+        voice_row.addWidget(self.voice_button)
+        buttons.addWidget(self.speak_button, 1)
+        buttons.addWidget(self.stop_button)
+        layout = QVBoxLayout(self)
+        layout.addWidget(label(note, "muted"))
+        layout.addLayout(voice_row)
+        layout.addWidget(self.text)
+        layout.addLayout(buttons)
+        layout.addWidget(self.blocked)
+        layout.addWidget(self.status)
+        layout.addStretch()
+
+    def _sync(self) -> None:
+        free = not self._output.busy and not self._output.streaming
+        self.speak_button.setEnabled(free and bool(self.text.text().strip()))
+        self.stop_button.setEnabled(self.busy)
+        self.blocked.setVisible(self._output.streaming)
+
+    def _show(self, text: str, role: str) -> None:
+        set_style_state(self.status, "role", role)
+        self.status.setText(text)
+
+    # -- speech --------------------------------------------------------------
+
+    def speak(self) -> None:
+        if not self.text.text().strip():
+            return
+        cancel = self._output.begin(self)
+        if cancel is None:
+            return
+        self.busy = True
+        self._sync()
+        self._show(tr("Готовлю речь…", "Preparing the speech…"), "muted")
+        arguments = (
+            self.text.text(),
+            self._session.voice.selected_id(),
+            self._session.platform,
+            cancel,
+        )
+        Thread(target=self._work, args=arguments, daemon=True, name="lindoma-test-chat").start()
+
+    def stop(self) -> None:
+        self._output.cancel(self)
+
+    def _work(self, text: str, voice_id: str, platform: str, cancel: Event) -> None:
+        text_shown, role = tr("Не удалось озвучить.", "Could not speak."), "error"
+        try:
+            self._speak(text, voice_id, platform, cancel)
+        except StageStoppedError:
+            text_shown, role = tr("Остановлено.", "Stopped."), "muted"
+        except SileroInputError as exc:
+            reason = tr(SKIP_REASONS[exc.code], _REASONS_EN[exc.code])
+            skipped = tr("Фильтр не пропустит сообщение: {0}.", "The filter skips this: {0}.")
+            text_shown, role = skipped.format(reason), "warning"
+        except (OSError, ImportError, RuntimeError, ValueError) as exc:
+            failed = tr("Не удалось озвучить: {0}", "Could not speak: {0}")
+            text_shown = failed.format(str(exc) or type(exc).__name__)
+        else:
+            text_shown, role = tr("Готово.", "Done."), "success"
+        finally:
+            self._finished.emit(text_shown, role)
+
+    def _speak(self, text: str, voice_id: str, platform: str, cancel: Event) -> None:
+        settings = load_filter_settings()
+        speaker = self._speaker = self._session.controller.test_speaker(voice_id, cancel)
+        spoken = phrase_text(
+            clamp_text(text, settings.test_text_limit),
+            speaker.spec.name,
+            voice_id,
+            MessageFilter(settings, platform=platform),
+        )
+        speaker.wait_until_idle()
+        if speaker.needs_loading:
+            speaker.load()
+        speech = speaker.synthesize(spoken)
+        self._output.play(speech.wav, cancel, get_voice_tuning(voice_id).volume)
+
+    def _finish(self, text: str, role: str) -> None:
+        self.busy = False
+        self._output.finish(self)
+        self._show(text, role)
+
+    # -- visibility ----------------------------------------------------------
+
+    @override
+    def showEvent(self, a0: QShowEvent | None) -> None:
+        super().showEvent(a0)
+        self.text.setMaxLength(load_filter_settings().test_text_limit)
+        voice = tr("Голос: {0}", "Voice: {0}")
+        self.voice.setText(voice.format(self._session.voice.selected_name()))
+        self.text.setFocus()
+
+    @override
+    def hideEvent(self, a0: QHideEvent | None) -> None:
+        self.stop()
+        self._close_process()
+        super().hideEvent(a0)
+
+    def _close_process(self) -> None:
+        """Keep an engine process warm between two phrases, but not after the page."""
+        speaker, self._speaker = self._speaker, None
+        if speaker is not None and speaker.spec.own_process and not self._output.streaming:
+            speaker.engine.close()

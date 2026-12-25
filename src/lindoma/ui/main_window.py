@@ -42,6 +42,8 @@ if TYPE_CHECKING:
     from PyQt6.QtGui import QCloseEvent, QResizeEvent, QShowEvent
 
     from lindoma.core.runtime import PendingMessage
+    from lindoma.ui.history_page import HistoryPage
+    from lindoma.ui.phrase_page import PhrasePage
     from lindoma.ui.settings_dialog import SettingsDialog
     from lindoma.ui.simple_mode import SimpleModeWindow
     from lindoma.ui.voice_catalog import VoiceCatalogWindow
@@ -64,6 +66,7 @@ class MainWindow(QMainWindow):
         self._simple_window: SimpleModeWindow | None = None
         self._settings_window: SettingsDialog | None = None
         self.voice_picker: VoicePicker | None = None
+        self._phrase_page: PhrasePage | None = None
         self._pending_voice = ""
         self._status_color = ""
         i18n.configure(settings_path)
@@ -93,11 +96,11 @@ class MainWindow(QMainWindow):
         layout.addLayout(self._masthead())
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._stream_page(), tr("Озвучка стрима", "Stream speech"))
-        self.library_page = self._add_page(
-            tr("Библиотека голосов", "Voice library"), self._build_library
-        )
-        self.catalog_page = self._add_page(tr("Каталог голосов", "Catalog"), self._build_catalog)
+        self.tabs.addTab(self._stream_page(), tr("Стрим", "Stream"))
+        self.test_page = self._add_page(tr("Тест-чат", "Test chat"), self._build_test_chat)
+        self.history_page = self._add_page(tr("История", "History"), self._build_history)
+        self.library_page = self._add_page(tr("Библиотека", "Library"), self._build_library)
+        self.catalog_page = self._add_page(tr("Каталог", "Catalog"), self._build_catalog)
         layout.addWidget(self.tabs, 1)
         self._setup_status_bar()
 
@@ -237,6 +240,18 @@ class MainWindow(QMainWindow):
         self._share_space()
         return session
 
+    def _build_test_chat(self) -> PhrasePage:
+        from lindoma.ui.phrase_page import PhrasePage
+
+        self._phrase_page = PhrasePage(self._session())
+        self._phrase_page.voice_button.clicked.connect(self._open_simple_mode)
+        return self._phrase_page
+
+    def _build_history(self) -> HistoryPage:
+        from lindoma.ui.history_page import HistoryPage
+
+        return HistoryPage(self._session().controller)
+
     def _build_library(self) -> VoicePicker:
         from lindoma.ui.voice_picker import VoicePicker
 
@@ -349,11 +364,14 @@ class MainWindow(QMainWindow):
 
     def _unfinished_work(self) -> str:
         """Ask the running work to stop and name the first one that has not yet."""
+        if self._simple_window is not None and self._simple_window.twitch.asking:
+            # Twitch may have replaced the token already; the new one still has to be saved.
+            return tr("Завершение проверки Twitch…", "Finishing the Twitch check…")
         if self._simple_window is not None and not self._simple_window.close():
             return tr("Завершение сессии…", "Finishing the session…")
         preview = preview_controller()
         preview.cancel()
-        if preview.playing:
+        if preview.playing or (self._phrase_page is not None and self._phrase_page.busy):
             return tr("Остановка звука…", "Stopping the sound…")
         if self._catalog_window is not None:
             from lindoma.ui.voice_catalog import request_catalog_shutdown

@@ -444,10 +444,10 @@ def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
         panel.set_controller(win.controller)
         w = _widgets(win)
         w["platform"].setCurrentIndex(1)
-        w["video_id"].setText("test-video")
+        win._video_id_edit.setText("test_video1")
         w["start_stop"].click()
         assert _wait_for(connected.is_set, app)
-        assert selected == ["youtube", "test-video"]
+        assert selected == ["youtube", "test_video1"]
         listener.events.on_message(SimpleNamespace(user="viewer", message="hello"))
         assert _wait_for(entered.is_set, app)
         panel._sync_from_controller()

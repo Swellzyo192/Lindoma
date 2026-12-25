@@ -183,6 +183,10 @@ class VoiceSection(Card):
         item = self.list.currentItem()
         return str(item.data(_ID)) if item is not None else DEFAULT_VOICE
 
+    def selected_name(self) -> str:
+        item = self.list.currentItem()
+        return item.text() if item is not None else self.selected_id()
+
     def saved_choice(self) -> str:
         """Return the voice to save, or nothing while a stand-in is selected."""
         return "" if self.missing or self.list.currentItem() is None else self.selected_id()

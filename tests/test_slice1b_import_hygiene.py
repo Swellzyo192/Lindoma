@@ -6,7 +6,10 @@ Red on the parent (pre-slice).
 from __future__ import annotations
 
 import importlib
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,6 +50,21 @@ def test_import_creates_no_engine_instances(monkeypatch):
 
     monkeypatch.setattr(edge.EdgeTTSEngine, "__init__", counting)
     assert calls["n"] == 0
+
+
+def test_session_starts_without_the_network_libraries() -> None:
+    code = (
+        "import sys, lindoma.core.runtime; print([m for m in ('aiohttp', 'edge_tts') "
+        "if m in sys.modules])"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "[]"
 
 
 def test_cli_applies_paths_before_server(monkeypatch):

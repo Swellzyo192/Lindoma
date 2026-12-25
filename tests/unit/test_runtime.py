@@ -1562,7 +1562,8 @@ class TestSynthesisDeadline:
         assert wait_for(lambda: not is_busy(slow))
         listener.push("u", "короткое")
         assert wait_for(lambda: len(played) >= 1)
-        assert controller._consecutive_failures == 0
+        # The player gets the clip before the controller counts it.
+        assert wait_for(lambda: controller._consecutive_failures == 0)
         assert slow.speak_calls == [
             ("длинное", FALLBACK_VOICE),  # просроченный первый вызов
             ("короткое", FALLBACK_VOICE),  # следующее сообщение прошло
@@ -1737,7 +1738,7 @@ def test_offline_voice_dropdown_only_offers_installed_kokoro_voices():
 
 def test_stop_owns_legacy_playback_until_it_returns_and_clears_session():
     controller, player, statuses = make_blocking_controller()
-    controller.start("video", DEFAULT_VOICE, platform="youtube")
+    controller.start("offlinedemo", DEFAULT_VOICE, platform="youtube")
     listener = wait_listener(controller)
     try:
         listener.push("first", "playing now")
@@ -1759,7 +1760,7 @@ def test_stop_owns_legacy_playback_until_it_returns_and_clears_session():
     assert controller.active_message_id is None
     # An obsolete transport callback cannot repopulate a closed queue, even
     # after another session clears its stop flag and takes ownership.
-    controller.start("other")
+    controller.start("otherstream")
     try:
         listener.push("late", "obsolete")
         assert controller.pending_messages == []

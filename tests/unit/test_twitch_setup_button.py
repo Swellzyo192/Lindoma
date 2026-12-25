@@ -9,16 +9,24 @@ Covers the four criteria from the step:
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
 import pytest
 
 try:
+    from PyQt6.QtCore import QProcess, QUrl
+    from PyQt6.QtGui import QDesktopServices
     from PyQt6.QtWidgets import QApplication, QLabel, QPushButton
 except ImportError as exc:  # pragma: no cover - CI without Qt libs
     pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
 
+from stream_session import wait_for
+
+from lindoma.core import twitch_auth
+from lindoma.core.twitch_auth import SignInFailure
+from lindoma.core.twitch_pkce import AUTHORIZE_URL
 from lindoma.ui import twitch_setup
 from lindoma.ui.simple_mode import SimpleModeWindow, TwitchSetupDialog
 
@@ -48,10 +56,12 @@ class FakeProcess:
     """Stand-in for QProcess recording args and replaying canned IO."""
 
     instances: list[FakeProcess] = []
+    ProcessState = QProcess.ProcessState
 
     def __init__(self, parent=None):
         self.args: list[str] = []
         self.program = None
+        self.terminated = False
         self.stdout = b""
         self.stderr = b""
         self.readyReadStandardOutput = _Signal()
@@ -72,6 +82,12 @@ class FakeProcess:
     def read(self, _limit: int) -> bytes:
         data, self.stdout = self.stdout, b""
         return data
+
+    def state(self) -> object:
+        return QProcess.ProcessState.Running
+
+    def terminate(self) -> None:
+        self.terminated = True
 
     def kill(self) -> None:
         self.stdout = b""
@@ -199,10 +215,10 @@ def test_error_line_shown_in_dialog(
 ) -> None:
     window._twitch_button.click()
     proc = fake_qprocess.instances[-1]
-    proc.stdout = b'{"type": "error", "message": "Timeout"}\n'
+    proc.stdout = b'{"type": "error", "code": "expired"}\n'
     window.twitch.read_output()
     status = _dialog(window)._status_label
-    assert "Timeout" in status.text()
+    assert "Время на вход истекло" in status.text()
 
 
 def test_crash_does_not_show_raw_stderr(
@@ -232,21 +248,118 @@ def test_json_line_split_inside_utf8(
     assert _dialog(window)._status_label.text() == "Ожидание авторизации…"
 
 
-def test_first_run_prompts_for_client_id(
+def _emit(window: SimpleModeWindow, process: FakeProcess, **event: str) -> None:
+    process.stdout = json.dumps(event).encode() + b"\n"
+    window.twitch.read_output()
+
+
+def test_first_sign_in_uses_the_browser_and_asks_for_no_client_id(
     window: SimpleModeWindow, fake_qprocess: type[FakeProcess], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from lindoma.core import env
+    opened: list[QUrl] = []
 
+    def open_url(url: QUrl) -> bool:
+        opened.append(url)
+        return True
+
+    monkeypatch.setattr(QDesktopServices, "openUrl", open_url)
     monkeypatch.delenv("LINDOMA_TWITCH_CLIENT_ID")
-    monkeypatch.setattr(
-        env, "resolve_twitch_env", lambda: env.ResolveResult("missing", None, None, None, (), {})
-    )
-    monkeypatch.setattr(
-        twitch_setup.QInputDialog, "getText", MagicMock(return_value=("entered-id", True))
-    )
     window._twitch_button.click()
-    proc = fake_qprocess.instances[-1]
-    assert proc.args[-2:] == ["--client-id", "entered-id"]
+    process = fake_qprocess.instances[-1]
+    assert process.args[3:5] == ["--flow", "browser"]
+    assert "--client-id" not in process.args
+    _emit(window, process, type="browser", url=f"{AUTHORIZE_URL}?state=1")
+    assert opened == [QUrl(f"{AUTHORIZE_URL}?state=1")]
+    assert "Подтвердите вход" in _dialog(window)._status_label.text()
+
+
+def test_foreign_sign_in_page_is_not_opened(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[object] = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", opened.append)
+    window._twitch_button.click()
+    _emit(window, fake_qprocess.instances[-1], type="browser", url=f"{AUTHORIZE_URL}.evil.example")
+    assert not opened
+    assert "Неподдерживаемый адрес" in _dialog(window)._status_label.text()
+
+
+def test_code_replaces_the_browser_after_its_process_has_ended(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess]
+) -> None:
+    window._twitch_button.click()
+    browser = fake_qprocess.instances[-1]
+    _dialog(window)._code_button.click()
+    assert browser.terminated
+    assert fake_qprocess.instances == [browser]
+    window.twitch.finish(1)
+    device = fake_qprocess.instances[-1]
+    assert device.args[3:5] == ["--flow", "device"]
+    _emit(window, device, type="device_code", code="AB12", url="https://www.twitch.tv/activate")
+    assert "AB12" in _dialog(window)._code_label.text()
+
+
+def test_code_is_offered_when_the_return_address_is_taken(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess]
+) -> None:
+    window._twitch_button.click()
+    _emit(window, fake_qprocess.instances[-1], type="error", code="callback_unavailable")
+    window.twitch.finish(1)
+    assert "Войдите по коду" in _dialog(window)._status_label.text()
+    _dialog(window)._code_button.click()
+    assert fake_qprocess.instances[-1].args[3:5] == ["--flow", "device"]
+
+
+def test_every_failure_of_the_sign_in_has_a_text() -> None:
+    assert set(twitch_setup._FAILURES) == set(SignInFailure)
+
+
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        ("ok", "подтвердил"),
+        ("missing", "не выполнен"),
+        ("reauth_required", "Войдите снова"),
+        ("temporary", "позже"),
+        ("config_error", "недоступно"),
+    ],
+)
+def test_check_reports_the_answer_of_twitch(
+    window: SimpleModeWindow, monkeypatch: pytest.MonkeyPatch, status: str, text: str
+) -> None:
+    result = twitch_auth.AuthResult(ok=status == "ok", status=status)
+    monkeypatch.setattr(twitch_auth, "verify_sign_in", lambda: result)
+    window.twitch.check()
+    assert window.twitch.asking
+    _wait_for_answer(window)
+    assert text in window._status_label.text()
+
+
+@pytest.mark.parametrize(("left", "text"), [("missing", "Вы вышли"), ("environment", "Остался")])
+def test_sign_out_tells_about_other_credentials(
+    window: SimpleModeWindow, monkeypatch: pytest.MonkeyPatch, left: str, text: str
+) -> None:
+    monkeypatch.setattr(twitch_auth, "sign_out", lambda: left)
+    window.twitch.sign_out()
+    _wait_for_answer(window)
+    assert text in window._status_label.text()
+
+
+def test_unreadable_storage_ends_the_sign_out(
+    window: SimpleModeWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(twitch_auth, "sign_out", MagicMock(side_effect=OSError))
+    window.twitch.sign_out()
+    _wait_for_answer(window)
+    assert "недоступно" in window._status_label.text()
+
+
+def _wait_for_answer(window: SimpleModeWindow) -> None:
+    def answered() -> bool:
+        QApplication.processEvents()
+        return not window.twitch.busy
+
+    assert wait_for(answered)
 
 
 def test_dialog_never_opens_unapproved_activation_url(app, monkeypatch):

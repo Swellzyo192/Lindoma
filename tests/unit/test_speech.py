@@ -11,11 +11,14 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
+from aiohttp import ClientError
+from edge_tts.exceptions import NoAudioReceived
 
 from lindoma.chat.listeners import ChatEventListener, ChatMessage
 from lindoma.core.message_filters import FilterSettings
 from lindoma.core.runtime import SimpleModeController
 from lindoma.core.speech import Speaker
+from lindoma.tts.edge_engine import EdgeTTSEngine
 from lindoma.voices.engines import ENGINES
 
 if TYPE_CHECKING:
@@ -118,3 +121,15 @@ def test_session_plays_on_the_sound_device_with_the_master_volume(
     assert controller.error is None
     assert controller.played == 1
     assert heard[:10] == [0.5] * 10
+
+
+@pytest.mark.parametrize("error", [ClientError("offline"), NoAudioReceived("empty")])
+def test_failure_of_the_edge_service_is_a_connection_error(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    async def fail(_text: str, _voice_id: str, _rate: str) -> bytes:
+        raise error
+
+    monkeypatch.setattr(EdgeTTSEngine, "_stream_mp3", staticmethod(fail))
+    with pytest.raises(ConnectionError, match=str(error)):
+        EdgeTTSEngine().speak("text", "en-US-AriaNeural")
