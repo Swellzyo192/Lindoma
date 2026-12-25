@@ -1562,7 +1562,8 @@ class TestSynthesisDeadline:
         assert wait_for(lambda: not is_busy(slow))
         listener.push("u", "короткое")
         assert wait_for(lambda: len(played) >= 1)
-        assert controller._consecutive_failures == 0
+        # The player gets the clip before the controller counts it.
+        assert wait_for(lambda: controller._consecutive_failures == 0)
         assert slow.speak_calls == [
             ("длинное", FALLBACK_VOICE),  # просроченный первый вызов
             ("короткое", FALLBACK_VOICE),  # следующее сообщение прошло
