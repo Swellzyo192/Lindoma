@@ -10,10 +10,12 @@ import re
 import subprocess
 import sys
 
+# Only bare env-style assignments count (TOKEN=..., CLIENT_ID=...). Local
+# variables like `client_id = ...` / `token = self._reload_...` are code, not
+# secrets — lowercase names and parenthesised RHS are excluded.
 SECRET_RE = re.compile(
     r"^\s*(LINDOMA_TWITCH_(?:TOKEN|REFRESH_TOKEN)|TOKEN|OBS_PASSWORD|"
-    r"CLIENT_SECRET|API_KEY|CLIENT_ID)\s*=\s*[\"']?[A-Za-z0-9+/_\-]{20,}[\"']?\s*$",
-    re.IGNORECASE,
+    r"CLIENT_SECRET|API_KEY|CLIENT_ID)\s*=\s*\S+",
 )
 ALLOWED = {".env.example"}
 

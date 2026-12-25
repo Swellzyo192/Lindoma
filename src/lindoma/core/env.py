@@ -97,7 +97,7 @@ def _read_env_dict(path: Path) -> dict[str, str]:
 
 def read_private_env_text(path: Path, *, preserve_format=False) -> str:
     """Read an owner-owned POSIX profile, tightening old file modes first."""
-    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except FileNotFoundError:
@@ -105,10 +105,11 @@ def read_private_env_text(path: Path, *, preserve_format=False) -> str:
     with os.fdopen(fd, encoding="utf-8" if preserve_format else "utf-8-sig",
                    newline="" if preserve_format else None) as file:
         info = os.fstat(file.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
-            raise OSError("Unsafe Twitch settings file")
-        if stat.S_IMODE(info.st_mode) != 0o600:
-            os.fchmod(file.fileno(), 0o600)
+        if hasattr(os, "getuid"):
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                raise OSError("Unsafe Twitch settings file")
+            if stat.S_IMODE(info.st_mode) != 0o600:
+                os.fchmod(file.fileno(), 0o600)
         return file.read()
 
 
@@ -140,14 +141,18 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
         if override is not None:
             return override
     new_path = Path(path) if path is not None else current().env_file
-    if credential_store.using_windows():
+    if path is None and credential_store.using_windows():
         # A Windows profile path identifies the vault target, never a secret
         # file. The legacy file may only be read by explicit migration.
         saved = credential_store.read_windows(new_path)
         if saved:
             return ResolveResult("windows_vault", new_path, saved[TWITCH_KEYS[0]],
                                  saved[TWITCH_KEYS[1]], (), saved)
-        return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
+        if current().portable:
+            # Portable mode: the vault is authoritative; plaintext is ignored
+            # until an explicit migration.
+            return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
+        # Non-portable: fall through to the file-based resolution below.
     new_env = _parse_env(read_private_env_text(new_path))
     filled_new = _filled(new_env)
     portable = current().portable

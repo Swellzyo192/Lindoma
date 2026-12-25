@@ -49,6 +49,7 @@ class SpeechBuffer:
 
     async def render(self, mid, text, voice, received):
         c = self.owner
+        c._synth_started.add(mid)
         start = perf_counter()
         c._log.synthesis_started(engine=c._engine_name, voice_id=voice, message_id=mid)
         c.rendering = True
@@ -86,7 +87,7 @@ class SpeechBuffer:
     async def during(self, playback, current_id, remaining):
         c = self.owner
         depth = min(c.options.depth, remaining)
-        if not depth or c._engine_name not in ("silero", "piper", "kokoro"):
+        if not depth or c._engine_name not in ("silero", "piper", "kokoro", "edge"):
             return
         while not playback.done() and not c._thread_stop.is_set():
             if self.active is not None:
@@ -95,7 +96,7 @@ class SpeechBuffer:
                     return
                 await self.collect()
             self.prune()
-            if playback.done() or c._pending_change is not None or c.paused:
+            if playback.done() or c._pending_change is not None or c.paused or c._skip_count:
                 return
             # The normal queue still owns skip, eviction, freshness and order.
             waiting = [m for m in c.pending_messages if m.message_id != current_id]
@@ -112,6 +113,7 @@ class SpeechBuffer:
                 if max_age > 0 and perf_counter()-received > max_age:
                     continue
                 self.key = key
+                c._synth_started.add(m.message_id)
                 self.active = asyncio.create_task(self.render(m.message_id, m.message, c._voice_id, received))
                 break
             else:

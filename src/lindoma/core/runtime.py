@@ -240,13 +240,14 @@ def _write_to_device(
     system default so a vanished device never silences the stream silently.
     """
     first_written = False
+    import numpy as np
 
     def write(device):
         nonlocal first_written
         if cancel is not None and cancel.is_set():
             raise _StageStopped("playback stopped")
         opened = time.perf_counter()
-        with sd.OutputStream(samplerate=sample_rate, channels=1, device=device) as stream:
+        with sd.OutputStream(samplerate=sample_rate, channels=1, device=device, latency=PLAYBACK_LATENCY_S) as stream:
             if on_open:
                 try:
                     on_open(monotonic_ms(opened))
@@ -260,6 +261,12 @@ def _write_to_device(
                     stream.abort()
                     raise _StageStopped("playback stopped")
                 block = data[start : start + chunk]
+                if start + chunk >= len(data):
+                    # Ride the push-out silence on the final block: one fewer
+                    # native write, same acoustic result.
+                    block = np.concatenate(
+                        (block, np.zeros(int(sample_rate * _TAIL_SILENCE_S), dtype="float32"))
+                    )
                 gain = live_volume() if live_volume is not None else 1.0
                 stream.write(block if gain == 1.0 else block * gain)
                 if not first_written:
@@ -274,7 +281,6 @@ def _write_to_device(
             if cancel is not None and cancel.is_set():
                 stream.abort()
                 raise _StageStopped("playback stopped")
-
     try:
         write(target)
     except _StageStopped:
@@ -447,6 +453,44 @@ def synthesize_with_fallback(
             ) from exc
 
 
+# user, text, message id, receive time; None ends the worker
+_QueueItem = tuple[str, str, str, float] | None
+
+
+class _Speech(NamedTuple):
+    wav: bytes
+    fell_back: bool
+    synth_ms: float
+
+
+class _SpeechAhead:
+    """One synthesis at a time: an engine must not be called while it is busy."""
+
+    def __init__(self, synthesize: Callable[[str], "_Speech"]) -> None:
+        self._synthesize = synthesize
+        self._message_id = ""
+        self._task: asyncio.Task | None = None
+
+    def prepare(self, message_id: str, text: str) -> "asyncio.Task[_Speech]":
+        if self._task is None:
+            self._message_id = message_id
+            self._task = asyncio.create_task(asyncio.to_thread(self._synthesize, text))
+        return self._task
+
+    async def take(self, message_id: str, text: str) -> "_Speech":
+        if self._message_id != message_id:
+            await self.discard()
+        try:
+            return await self.prepare(message_id, text)
+        finally:
+            self._task = None
+
+    async def discard(self) -> None:
+        if self._task is not None:
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+
+
 @dataclass
 class PendingMessage:
     """One queued chat message as the worker and the queue panel see it.
@@ -586,7 +630,14 @@ class SimpleModeController:
         # Pause holds BETWEEN messages. Skip interrupts ONLY the keyed current
         # playback; its event must never be reused for a different utterance.
         self._paused = threading.Event()
+        # Time spent paused does not count towards a message's age.
+        self._pause_lock = threading.Lock()
+        self._pause_started: float | None = None
+        self._paused_total = 0.0
         self._clip_cancel: threading.Event | None = None
+        self._skip_lock = threading.Lock()
+        self._skip_count = 0
+        self._synth_started: set[str] = set()
         self._pending: dict[str, PendingMessage] = {}
         self._pending_lock = threading.Lock()
         self._played_history: deque[PlayedMessage] = deque(maxlen=100)
@@ -731,7 +782,7 @@ class SimpleModeController:
         except (ImportError, OSError):
             return options
         for voice_id, meta in sorted(meta_by_id.items()):
-            if voice_id in seen or voice_id in RU_NAMES or getattr(meta, "engine", "") != "kokoro":
+            if voice_id in seen or getattr(meta, "engine", "") != "kokoro":
                 continue
             seen.add(voice_id)
             language = getattr(meta, "language", "")
@@ -900,17 +951,30 @@ class SimpleModeController:
         else:
             self._device = device.strip() or None
 
+    def _active_time(self) -> float:
+        """Monotonic clock that stands still while the queue is paused."""
+        with self._pause_lock:
+            now = time.perf_counter() if self._pause_started is None else self._pause_started
+            return now - self._paused_total
+
     def pause(self) -> None:
         """Hold the worker between messages: the next one is not started.
 
         The current message finishes first; everything behind it
         waits until :meth:`resume` is called.
         """
+        with self._pause_lock:
+            if self._pause_started is None:
+                self._pause_started = time.perf_counter()
         self._paused.set()
         self._emit(self.translate_status('Пауза: следующее сообщение не будет запущено', 'Paused: the next message will wait'), "paused")
 
     def resume(self) -> None:
         """Release the worker held by :meth:`pause`."""
+        with self._pause_lock:
+            if self._pause_started is not None:
+                self._paused_total += time.perf_counter() - self._pause_started
+                self._pause_started = None
         self._paused.clear()
         self._emit(self.translate_status('Возобновлено', 'Resumed'), "playing" if self.active_message_id else "idle")
 
@@ -925,9 +989,32 @@ class SimpleModeController:
             return True
 
     def skip(self) -> bool:
-        """Compatibility entry point; never spend an idle click on a future arrival."""
-        mid = self.active_message_id
-        return bool(mid and self.skip_current(mid))
+        """Interrupt the spoken message and discard the prepared successor.
+
+        A successor whose synthesis has already started is dropped so the
+        click is heard at once; with an empty queue the skip is held for the
+        first message that arrives, which is then never synthesized.
+        """
+        active = self.active_message_id
+        with self._pending_lock:
+            waiting = [m for m in self._pending.values() if m.message_id != active]
+        if not active and not waiting:
+            return False
+        if active and not waiting:
+            # The queue is empty: hold the skip for the next arrival.
+            with self._skip_lock:
+                self._skip_count += 1
+        elif not self.paused and any(m.message_id in self._synth_started for m in waiting):
+            self.skip_waiting(waiting[0].message_id)
+        return bool(active and self.skip_current(active))
+
+    def _take_skip(self) -> bool:
+        """Consume one pending skip request (True when the next message drops)."""
+        with self._skip_lock:
+            if self._skip_count > 0:
+                self._skip_count -= 1
+                return True
+            return False
 
     def clear(self) -> None:
         """Drop awaiting work; do not interrupt synthesis or playback already started."""
@@ -988,12 +1075,18 @@ class SimpleModeController:
         self.options = StreamOptions.load()
         self._previous_end = self.last_synth_ms = self.last_latency_ms = None
         self.ready_count = 0
+        with self._skip_lock:
+            self._skip_count = 0
+        self._synth_started.clear()
         self._thread_stop.clear()
         self._error = None
         # G4: the consecutive-failure counter lives within one active session.
         self._consecutive_failures = 0
         self._played = 0
         self._dropped = 0
+        with self._pause_lock:
+            self._pause_started = None
+            self._paused_total = 0.0
         self._paused.clear()
         self._session_id = uuid.uuid4().hex[:8]
         self._msg_seq = 0
@@ -1001,6 +1094,9 @@ class SimpleModeController:
             self._dropped_by_reason.clear()
         self._last_message_at = None
         self._idle_emitted = False
+        with self._skip_lock:
+            self._skip_count = 0
+        self._synth_started.clear()
         with self._pending_lock:
             self._pending.clear()
             self._received.clear()
@@ -1591,7 +1687,7 @@ class SimpleModeController:
         def handler(msg) -> None:
             if session_queue and (self._queue is not queue or self._thread_stop.is_set()):
                 return
-            received_at = time.perf_counter()
+            received_at = self._active_time()
             raw = msg.message
             raw_length = len(raw)
             text = clamp_text(raw, MAX_RAW_CHAT) if raw_length <= MAX_RAW_CHAT else ""
@@ -1669,6 +1765,9 @@ class SimpleModeController:
         played = 0
         if self._engine_name == "silero" and self._shared:
             self.warm_voice(voice_id)
+        await asyncio.to_thread(
+            _wait_until_idle, engine, self._synthesis_timeout_s, self._thread_stop
+        )
         if hasattr(engine, "ensure_voice"):
             self._emit(self.translate_status('Загрузка голоса {v0}…', 'Loading voice {v0}…').format(v0=voice_id), "info")
             t0 = time.perf_counter()
@@ -1725,6 +1824,9 @@ class SimpleModeController:
             if max_age > 0 and age_s > max_age:
                 self._discard(msg_id, "stale")
                 self._emit(self.translate_status('⏱ устарело ({v0:.1f}s > {v1:.0f}s): {v2}', '⏱ Expired ({v0:.1f}s > {v1:.0f}s): {v2}').format(v0=age_s, v1=max_age, v2=user), "info")
+                continue
+            if self._take_skip():
+                self._discard(msg_id, "skipped")
                 continue
             if not self._claim_pending(msg_id):
                 continue
@@ -1829,13 +1931,13 @@ class SimpleModeController:
                 if stop.is_set() or self._thread_stop.is_set():
                     self._discard(msg_id, "stopped")
                     break
-                if processed and max_age > 0 and time.perf_counter() - received_at > max_age:
+                if processed and max_age > 0 and self._active_time() - received_at > max_age:
                     self._discard(msg_id, "stale")
                     self._emit(self.translate_status("Фраза устарела при обработке.", "Phrase expired during processing."), "info")
                     continue
                 if bypassed:
                     self._emit(self.translate_status("RVC недоступен. Использую исходный голос.", "RVC unavailable. Using original voice."), "info")
-            if max_age > 0 and time.perf_counter()-received_at > max_age:
+            if max_age > 0 and self._active_time()-received_at > max_age:
                 self._discard(msg_id, "stale")
                 continue
             sequence += 1
@@ -1845,7 +1947,7 @@ class SimpleModeController:
             self._arrival = received_at
             self._play_start = t_play = time.perf_counter()
             self._log.playback_started(
-                device=self._device, fallback=speech.fell_back, message_id=msg_id
+                device=self._device, fallback=fell_back, message_id=msg_id
             )
             clip_cancel = threading.Event()
             try:
@@ -1889,7 +1991,7 @@ class SimpleModeController:
                 self._log.playback_failed(
                     error_type=type(exc).__name__,
                     device=self._device,
-                    fallback=speech.fell_back,
+                    fallback=fell_back,
                     message_id=msg_id,
                 )
                 self._emit(self.translate_status('Воспроизведение не удалось: {v0}', 'Audio playback failed: {v0}').format(v0=type(exc).__name__), "error")
@@ -1902,7 +2004,7 @@ class SimpleModeController:
             self._log.playback_completed(
                 duration_ms=monotonic_ms(t_play),
                 device=self._device,
-                fallback=speech.fell_back,
+                fallback=fell_back,
                 message_id=msg_id,
             )
             with self._pending_lock:

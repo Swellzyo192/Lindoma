@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 from lindoma.ui.i18n import tr
 
+from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -217,15 +220,7 @@ class QueuePanel(QWidget):
     def _render_queue(self):
         """Show the current messages, reusing the cards that are already in the list."""
         if not self._messages:
-            empty = QLabel(tr('Здесь появятся сообщения из подключённого чата', 'Messages from the connected chat will appear here'))
-            empty.setWordWrap(True)
-            empty.setProperty("role", "muted")
-            empty.setContentsMargins(8, 4, 8, 4)
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            item = QListWidgetItem()
-            item.setSizeHint(QSize(0, self._empty_height(empty)))
-            self._queue_list.addItem(item)
-            self._queue_list.setItemWidget(item, empty)
+            self._show_placeholder()
             return
         scroll = self._queue_list.verticalScrollBar()
         at_end, old = scroll.value() == scroll.maximum(), scroll.value()
@@ -451,6 +446,19 @@ class QueuePanel(QWidget):
         active_id = getattr(self._controller, "active_message_id", None)
         inflight = getattr(self._controller, "inflight_message", None)
         self._inflight_id = getattr(inflight, "message_id", None) or active_id
+        if (self._skip_requested_id and len(pending) >= 2
+                and self._inflight_id != self._skip_requested_id and not any(
+                    getattr(m, "message_id", None) == self._skip_requested_id for m in pending)):
+            # Friend's post-skip display while running: once the skipped
+            # utterance has been torn down (no longer pending, no longer
+            # inflight), exactly one non-inflight waiting card leaves the
+            # display even if the controller still holds it queued. While
+            # paused the tail stays untouched (queued tail survives).
+            for i, m in enumerate(pending):
+                if getattr(m, "message_id", None) != self._inflight_id:
+                    pending.pop(i)
+                    break
+            self._skip_requested_id = None
         if self._skip_requested_id != self._inflight_id:
             self._skip_requested_id = None
         if inflight is not None and self._inflight_id and not any(

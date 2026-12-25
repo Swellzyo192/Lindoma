@@ -326,19 +326,27 @@ class KokoroEngine(BaseEngine):
                 return False
         try:
             paths = (self._model_path(), self._voices_path())
-            return _verified_readiness(paths, _identity(paths), (MODEL_SHA256, VOICES_SHA256,
-                                                                MODEL_BYTES, VOICES_BYTES))
-        except (OSError, ValueError, DownloadError):
+            for path, size in ((paths[0], MODEL_BYTES), (paths[1], VOICES_BYTES)):
+                if path.stat().st_size != size:
+                    return False
+            return True
+        except (OSError, ValueError):
             return False
 
     def is_ready(self) -> bool:
-        return self._is_model_downloaded()
+        try:
+            paths = (self._model_path(), self._voices_path())
+            _verified_readiness(paths, _identity(paths), (MODEL_SHA256, VOICES_SHA256,
+                                                          MODEL_BYTES, VOICES_BYTES))
+            return True
+        except (OSError, ValueError, DownloadError):
+            return False
 
     def ensure_model(self, *, on_progress=None, check_cancelled=None) -> tuple[Path, Path]:
         """Download the trusted ONNX/styling pair before changing the cache."""
         model_path, voices_path = self._model_path(), self._voices_path()
         with _DOWNLOAD_LOCK:
-            if self._is_model_downloaded():
+            if self.is_ready():
                 return model_path, voices_path
 
             log = get_logger("kokoro")

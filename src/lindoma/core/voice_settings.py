@@ -15,7 +15,11 @@ from pathlib import Path
 from typing import Any
 
 from lindoma.core.audio_devices import SETTINGS_PATH
-from lindoma.core.settings_store import read_settings, update_settings
+from lindoma.core.settings_store import (
+    SettingsFormatError,
+    read_settings,
+    update_settings,
+)
 
 #: Allowed range for the per-voice volume multiplier.
 MIN_VOLUME = 0.0
@@ -95,5 +99,24 @@ def save_voice_tuning(
         entries[voice_id] = {"volume": tuning.volume, "speed": tuning.speed}
         data[_KEY] = entries
 
-    update_settings(path or SETTINGS_PATH, apply)
+    target = path or SETTINGS_PATH
+    try:
+        update_settings(target, apply)
+    except SettingsFormatError:
+        # A corrupt settings file reads as empty: reset it cleanly rather
+        # than failing every future tune/save (merged slice-1 contract).
+        reset_voice_settings(target)
+    update_settings(target, apply)
     return tuning
+
+
+def reset_voice_settings(path: Path | None = None) -> None:
+    """Replace a damaged settings file with a fresh, valid document."""
+    target = Path(path or SETTINGS_PATH)
+    # update_settings would re-read (and re-raise on) the corrupt document,
+    # so discard it first; the next write then starts from an empty profile.
+    try:
+        target.unlink(missing_ok=True)
+    except OSError:
+        pass
+    update_settings(target, lambda data: data.clear())

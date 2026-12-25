@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic packing of the portable bundle into a zip.
 
-Fixed mtime, sorted entries, fixed compression; BUILD_INFO.json with the commit.
-"""
-
+Fixed mtime, sorted entries, fixed compression; BUILD_INFO.json with the commit."""
 from __future__ import annotations
 
 import csv
@@ -44,19 +42,69 @@ def _skip(p: pathlib.Path) -> bool:
 
 def _clean_record(data: bytes) -> bytes:
     """RECORD keeps hashes of shipped files; lines about console scripts
-    (site-packages/bin/*) are removed because those exes are not shipped.
-    """
-    keep = [
-        l
-        for l in data.decode("utf-8", "replace").splitlines()
-        if not re.match(r"\.\./\.\./bin/[^,]+\.exe,", l.strip())
-    ]
-    return ("\n".join(keep) + "\n").encode("utf-8")
+(site-packages/bin/*) are removed because those exes are not shipped."""
+    out = io.StringIO(newline="")
+    writer = csv.writer(out, lineterminator="\n")
+    for row in csv.reader(io.StringIO(data.decode("utf-8"), newline="")):
+        if row and re.fullmatch(r"(?:\.\./)+(?:bin|Scripts)/[^/]+", row[0].replace("\\", "/"), re.I):
+            continue
+        writer.writerow(row)
+    return out.getvalue().encode("utf-8")
+
+
+MANIFEST = "BUNDLE-MANIFEST.json"
+
+
+def _entries(root, *, staging):
+    for p in sorted(root.rglob("*"), key=lambda p: p.relative_to(root).as_posix()):
+        rel = p.relative_to(root)
+        if staging and _skip(rel):
+            continue
+        if p.is_symlink() or getattr(p, "is_junction", lambda: False)():
+            raise ValueError(f"Non-regular portable entry: {rel}")
+        if p.is_file() and rel.as_posix() != MANIFEST:
+            yield rel.as_posix(), p
+
+
+def _fingerprints(root, *, staging):
+    hashes = {}
+    for rel, p in _entries(root, staging=staging):
+        with p.open("rb") as stream:
+            hashes[rel] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {"schema": 1, "algorithm": "sha256", "files": hashes}
+
+
+def prepare_bundle_manifest(root: pathlib.Path):
+    """Finalize staging RECORDs, then bind exact bytes of all packable files."""
+    root = pathlib.Path(root)
+    target = root / MANIFEST
+    if target.is_symlink():
+        raise ValueError("Invalid manifest entry")
+    for rel, p in _entries(root, staging=True):
+        if p.name == "RECORD" and p.parent.name.endswith("dist-info"):
+            raw = p.read_bytes()
+            clean = _clean_record(raw)
+            if raw != clean:
+                p.write_bytes(clean)
+    target.write_bytes((json.dumps(_fingerprints(root, staging=True), ensure_ascii=True,
+                                  separators=(",", ":"), sort_keys=True) + "\n").encode("ascii"))
+    return target
+
+
+def verify_bundle_manifest(root: pathlib.Path):
+    """Check a pristine extracted distribution, including unexpected files."""
+    root = pathlib.Path(root)
+    target = root / MANIFEST
+    if target.is_symlink() or not target.is_file():
+        raise ValueError("Missing or invalid portable manifest")
+    if json.loads(target.read_bytes()) != _fingerprints(root, staging=False):
+        raise ValueError("Portable manifest does not match the extracted files")
+
 
 def pack(root: pathlib.Path, out: pathlib.Path, *, prefix: str = "") -> None:
     prepare_bundle_manifest(root)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in sorted(root.rglob("*")):
+        for p in sorted(root.rglob("*"), key=lambda q: q.relative_to(root).as_posix()):
             if p.is_file() and not _skip(p.relative_to(root)):
                 rel = p.relative_to(root).as_posix()
                 data = p.read_bytes()
@@ -84,11 +132,8 @@ def write_build_info(root: pathlib.Path, *, source_root: pathlib.Path | None = N
     if (source_root / ".git").exists():
         try:
             result = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=source_root,
-                capture_output=True,
-                text=True,
-                timeout=10,
+                ["git", "rev-parse", "HEAD"], cwd=source_root,
+                capture_output=True, text=True, timeout=10,
             )
         except (OSError, subprocess.TimeoutExpired):
             pass
@@ -101,16 +146,12 @@ def write_build_info(root: pathlib.Path, *, source_root: pathlib.Path | None = N
     if m is None:
         raise ValueError("Missing version in pyproject.toml")
     (root / "BUILD_INFO.json").write_text(
-        json.dumps(
-            {
-                "commit": commit,
-                "version": m.group(1),
-                "source_sha256": source_digest(root / "src" / "lindoma"),
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
+        json.dumps({
+            "commit": commit,
+            "version": m.group(1),
+            "source_sha256": source_digest(root / "src" / "lindoma"),
+        }) + "\n",
+        encoding="utf-8")
 
 
 def main() -> int:

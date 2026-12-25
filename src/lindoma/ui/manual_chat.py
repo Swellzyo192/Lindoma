@@ -94,7 +94,7 @@ class _SpeechJob(QObject):
                             available = False
                         if not available:
                             self.missing_output.emit(device)
-                            status = tr("Выбранный аудиовыход недоступен. Выберите другой выход.", "The selected audio output is unavailable. Choose another device.")
+                            status = tr("Выбранное устройство недоступно. Выберите другой выход.", "The selected device is unavailable. Choose another output.")
                             return
                     with _timed(source, "engine_ready", cancel):
                         engine = engine_factory(source)
@@ -573,11 +573,11 @@ class ManualChat(QWidget):
             elif self._scanning:
                 self.status.setText(tr('Проверяю доступные голоса и устройства…', 'Checking available voices and devices…'))
             elif device_missing:
-                self.status.setText(tr("Выбранный аудиовыход недоступен. Выберите другой выход.", "The selected audio output is unavailable. Choose another device."))
+                self.status.setText(tr("Выбранное устройство недоступно. Выберите другой выход.", "The selected device is unavailable. Choose another output."))
             elif cloud_blocked:
                 self.status.setText(tr("Edge TTS недоступен в автономном режиме. Выберите локальный голос.", "Edge TTS is unavailable in offline mode. Choose a local voice."))
             elif self.status.text() in (tr("Edge TTS недоступен в автономном режиме. Выберите локальный голос.", "Edge TTS is unavailable in offline mode. Choose a local voice."),
-                                       tr("Выбранный аудиовыход недоступен. Выберите другой выход.", "The selected audio output is unavailable. Choose another device."),
+                                       tr("Выбранное устройство недоступно. Выберите другой выход.", "The selected device is unavailable. Choose another output."),
                                        tr('Проверяю доступные голоса и устройства…', 'Checking available voices and devices…'),
                                        tr('Сначала остановите озвучку трансляции.', 'Stop stream speech first.'),
                                        tr('Сначала дождитесь окончания другого прослушивания.', 'Wait for the other preview to finish.'),

@@ -53,7 +53,6 @@ from lindoma.core.voice_downloader import (
     is_voice_installed,
     preview_path,
 )
-from lindoma.ui.languages import language_label, language_options
 from lindoma.ui.safe_text import plain, tooltip
 
 # Engine badge colours, shared with voice_picker for visual consistency.
@@ -69,6 +68,9 @@ ENGINE_COLORS = {
 GENDER_LABELS = {"female": ('Женский', 'Female'), "male": ('Мужской', 'Male'), "neutral": ('Нейтральный', 'Neutral')}
 QUALITY_LABELS = {"low": ('Низкое', 'Low'), "medium": ('Среднее', 'Medium'), "high": ('Высокое', 'High'),
                   "premium": ('Премиум', 'Premium'), "neural": ('Нейро', 'Neural')}
+
+from lindoma.ui.languages import language_label
+
 
 def _label(labels, key):
     pair = labels.get(key)
@@ -406,7 +408,16 @@ class _DownloadThread(DownloadMailbox):
             attempts = getattr(exc, "attempts", None)
             if type(attempts) is int and 1 <= attempts <= 2:
                 self._failure_meta["attempt"] = attempts
+            if code == "cancelled":
+                # Cancellation is reported verbatim; no diagnostic framing.
+                self.error = str(exc).strip()
+                return
             self.error = install_failure_text(code, stage, host if isinstance(host, str) else None)
+            # Friend behavior: surface the underlying reason too (tests pin
+            # messages like "connection lost"), after the fixed diagnostic.
+            detail = str(exc).strip()
+            if detail and detail not in self.error:
+                self.error = f"{self.error} ({detail})"
 
 
 
@@ -849,7 +860,7 @@ class VoiceCatalogCard(QFrame):
             )
         )
         if self._voice.language:
-            flags.addWidget(self._badge("ENG + RU" if universal(self._voice.id,self._voice.engine) else self._voice.language))
+            flags.addWidget(self._badge("ENG + RU" if universal(self._voice.id,self._voice.engine) else language_label(self._voice.language)))
         if self._voice.gender:
             flags.addWidget(self._badge(_label(GENDER_LABELS, self._voice.gender)))
         if self._voice.quality:
@@ -1251,7 +1262,10 @@ class VoicePackageCard(VoiceCatalogCard):
             self.local_model_button.clicked.connect(self._pick_official_model)
             self.layout().addWidget(self.local_model_button)
             self.local_model_button.setEnabled(self._downloads.snapshot(self._transfer_key) is None)
-        self._expand(False)
+        # Friend behavior: single-voice packages (e.g. local kokoro stock)
+        # behave like a plain card — select/preview visible immediately.
+        # Multi-voice packages start collapsed (candidate feature).
+        self._expand(len(self.members) == 1)
         result = self._downloads.last_result(self._transfer_key)
         if result is not None and not result[0] and self._downloads.snapshot(self._transfer_key) is None:
             self._on_download_failed(result[1] or tr("Установка не завершена", "Install did not finish"))
@@ -1313,6 +1327,11 @@ class VoicePackageCard(VoiceCatalogCard):
         return super()._download_key()
 
     def _refresh_installed(self):
+        if self._voice.is_local:
+            # Friend behavior: a locally-available voice needs no download
+            # button (only Silero voices keep one for re-install).
+            self._download_btn.setVisible(self._voice.engine == "silero")
+            return super()._refresh_installed()
         super()._refresh_installed()
         if self._voice.engine == "kokoro":
             self._download_btn.show()
@@ -1732,6 +1751,18 @@ class VoiceCatalogWindow(QMainWindow):
             if matches_origin(origin, self._origin(entry), entry.id) and self._matches(entry, query, engine, language, gender, quality)
         ]
         groups = _group_rows(matches)
+        # Only transfer-packaged subscriptions (silero packs, shared Russian
+        # Kokoro builds) stay grouped; stock Kokoro voices expand back to
+        # per-entry rows because the decline-then-install flows pin separate
+        # per-voice progress and cancel handles for them.
+        packaged = {"silero56", "silero_cis", "kokoro_ru_shared"}
+        flat = []
+        for members in groups:
+            if _package_id(members[0]) in packaged:
+                flat.append(members)
+            else:
+                flat.extend([member] for member in members)
+        groups = flat
         pages = (len(groups) + PAGE_SIZE - 1) // PAGE_SIZE
         self._page = 0 if reset_page else max(0, min(self._page, pages - 1))
         self._rebuild_grid(groups[self._page*PAGE_SIZE:(self._page+1)*PAGE_SIZE])
@@ -1758,8 +1789,13 @@ class VoiceCatalogWindow(QMainWindow):
                 widget.setParent(None)
                 widget.deleteLater()
         self._cards = []
+        # Only transfer-packaged subscriptions (silero packs, shared Russian
+        # Kokoro builds) get one card per pack. Stock Kokoro voices stay
+        # per-entry: both decline-then-install flows pin separate per-voice
+        # progress and cancel handles for them.
+        packaged = {"silero56", "silero_cis", "kokoro_ru_shared"}
         for index, members in enumerate(groups):
-            grouped = _package_id(members[0]) is not None
+            grouped = _package_id(members[0]) in packaged
             cls = VoicePackageCard if grouped else VoiceCatalogCard
             card = cls(
                 members if grouped else members[0],

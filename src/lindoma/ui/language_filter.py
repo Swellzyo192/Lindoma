@@ -3,6 +3,7 @@ from PyQt6.QtCore import Qt, QPoint, pyqtSignal
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLineEdit,
     QMenu, QPushButton, QScrollArea, QVBoxLayout, QWidget, QWidgetAction)
 from lindoma.ui.i18n import tr
+from lindoma.ui.languages import language_label
 
 # Microsoft Speech, "Adjust speaking languages". Only exact Edge IDs with
 # advertised Russian and English auto-detection, not every 'Multilingual' ID.
@@ -56,7 +57,7 @@ class LanguageFilter(QComboBox):
         self.clear()
         self.addItem(self.all_label, None)
         for k in ordered:
-            self.addItem(label(k), k)
+            self.addItem(language_label(k), k)
         self._set(self.selected.intersection(keys))
         self.blockSignals(old)
 

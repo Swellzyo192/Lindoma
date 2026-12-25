@@ -7,8 +7,9 @@ from lindoma.hardware.performance import PerformanceUnavailable
 from threading import Thread
 from typing import TYPE_CHECKING
 
+from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
 from lindoma.ui.i18n import tr
-
+from lindoma.ui.languages import language_label
 from lindoma.ui.language_filter import LanguageFilter, accepts, universal
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QSizePolicy, QListWidget, QListWidgetItem,
@@ -56,7 +57,7 @@ class VoiceCard(QtWidget):
         self._voice = voice
         self._selected = False
         self._hovered = False
-        self.setMinimumHeight(56)
+        self.setFixedHeight(56)
         self._setup_ui()
 
     def _language_text(self) -> str:
@@ -105,7 +106,7 @@ class VoiceCard(QtWidget):
         meta_layout.setSpacing(6)
 
         # Language badge
-        lang_badge = plain(QLabel("ENG + RU" if universal(self._voice.id,self._voice.source) else self._voice.language_name))
+        lang_badge = plain(QLabel(self._language_text()))
         lang_badge.setObjectName("lang-badge")
         lang_badge.setProperty("role", "voiceChip")
         meta_layout.addWidget(lang_badge)
@@ -287,7 +288,9 @@ class VoicePicker(QWidget):
         self.source_combo = QComboBox()
         self.source_combo.setObjectName("filter-combo")
         self.source_combo.addItems([tr('Все', 'All')])
-        for src in (() if type(self._registry) is VoiceRegistry else self._registry.available_sources):
+        # Friend contract: real registries expose their sources up front so a
+        # filter can be preselected before the first background refresh.
+        for src in getattr(self._registry, "available_sources", ()):
             self.source_combo.addItem(src.value)
         self.source_combo.currentTextChanged.connect(self._filter_voices)
 
@@ -295,7 +298,7 @@ class VoicePicker(QWidget):
         sort_label.setProperty("role", "muted")
         self.sort_combo = QComboBox()
         self.sort_combo.setObjectName("filter-combo")
-        self.sort_combo.addItems([tr('Популярность', 'Popularity'), tr('Имя', 'Name')])
+        self.sort_combo.addItems([tr('Рекомендуемые', 'Recommended'), tr('Имя', 'Name')])
         self.sort_combo.currentTextChanged.connect(self._filter_voices)
 
         for row, (label, combo) in enumerate(
@@ -425,6 +428,18 @@ class VoicePicker(QWidget):
         if self._scan_busy:
             self._scan_dirty = True
             return
+        if getattr(self, "_snapshot", None) == []:
+            # Integration contract: the FIRST fill is synchronous so the caption
+            # and cards are correct immediately (no "Checking voices…" window).
+            self._scan_busy = True
+            result = None
+            try:
+                from lindoma.voices.model import VoiceFilter
+                result = self._registry.filter_voices(VoiceFilter(sort="popularity"))
+            except Exception:
+                result = None
+            self._finish_scan(result)
+            return
         self._scan_busy = True
         if getattr(self, "_snapshot", None) == [] and hasattr(self, "_page_caption"):
             self._page_caption.setText(tr("Проверяем голоса…", "Checking voices…"))
@@ -448,7 +463,12 @@ class VoicePicker(QWidget):
             return
         if result is not None:
             self._snapshot = list(result)
-            self.lang_combo.set_options((v.language for v in result), any(universal(v.id,v.source) for v in result))
+            # A slot exception escapes into C++ and hard-crashes the process
+            # (Qt 6.12 does not swallow Python exceptions from signals).
+            try:
+                self.lang_combo.set_options((v.language for v in result), any(universal(v.id,v.source) for v in result))
+            except AttributeError:
+                pass  # plain QComboBox without the popup filter (tests / minimal widgets)
             for combo, values in (
                 (self.source_combo, sorted({str(getattr(v.source, "value", v.source)) for v in result})),
             ):
@@ -486,7 +506,7 @@ class VoicePicker(QWidget):
     def _filter_voices(self, *_changed, reset_page=True):
         """Apply current filters and update card list."""
         from lindoma.voices.model import VoiceFilter
-        
+
         lang = self.lang_combo.selected
         source = self.source_combo.currentText()
         sort = self.sort_combo.currentText()
@@ -497,9 +517,9 @@ class VoicePicker(QWidget):
             source=source if source != tr('Все', 'All') else None,
             query=None,
             sort={
-                tr('Популярность', 'Popularity'): "popularity",
+                tr('Рекомендуемые', 'Recommended'): "recommended",
                 tr('Имя', 'Name'): "name",
-            }.get(sort, "popularity"),
+            }.get(sort, "recommended"),
         )
 
         if self._snapshot is None:
@@ -515,7 +535,7 @@ class VoicePicker(QWidget):
         if lang:
             voices = [v for v in voices if accepts(lang,v.language,v.id,v.source)]
         if search:
-            voices = [v for v in voices if search in " ".join((v.id, v.name, v.language_name, *v.tags)).casefold()]
+            voices = [v for v in voices if search in _search_text(v)]
         if self._favorites_only.isChecked():
             voices = [v for v in voices if self._registry.is_favorite(v.id)]
         page_size = 24
@@ -535,7 +555,7 @@ class VoicePicker(QWidget):
             card = VoiceCard(voice)
             item = QListWidgetItem(self._list_widget)
             item.setData(Qt.ItemDataRole.UserRole, voice.id)
-            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{voice.name}, {voice.language_name}, {voice.source.value}, {_availability(voice)[1]}")
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, _accessible_text(voice))
             item.setSizeHint(QSize(0, max(56, card.sizeHint().height())))
             self._list_widget.setItemWidget(item, card)
             if voice.id == self._current_voice_id:

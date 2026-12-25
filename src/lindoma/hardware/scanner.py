@@ -255,7 +255,10 @@ class HardwareScanner:
         try:
             import urllib.request
 
-            urllib.request.urlopen("https://www.google.com", timeout=5)
+            url = "https://www.google.com"
+            if not url.startswith("https://"):  # B310: https only
+                return False
+            urllib.request.urlopen(url, timeout=5)  # nosec B310 — https-only literal, guarded above
             return True
         except Exception:
             return False

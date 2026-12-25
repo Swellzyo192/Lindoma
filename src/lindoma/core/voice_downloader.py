@@ -42,6 +42,10 @@ from lindoma.core.model_transport import (
 from lindoma.core.piper_assets import PINNED_VOICES, PIPER_REVISION
 from lindoma.user_paths import UserDataPaths
 
+# Piper voice ids look like "<lang>_<LOCALE>-<name>-<quality>", e.g.
+# "ru_RU-denis-medium". Used to distinguish real voice pairs from stray files.
+_PIPER_ID_RE = re.compile(r"[a-z]{2,3}_[A-Z]{2}-.+")
+
 URL_FORMAT = (
     "https://huggingface.co/rhasspy/piper-voices/resolve/{revision}/"
     "{lang_family}/{lang_code}/{voice_name}/{voice_quality}/"
@@ -154,6 +158,12 @@ def is_voice_installed(voice_id: str, cache_dir: Path | None = None) -> bool:
         if pin is not None:
             return (_matches_pin(config, pin[2], pin[3])
                     and _matches_pin(onnx, pin[0], pin[1]))
+        # A well-formed *Piper-shaped* local pair (non-empty model, small
+        # config) counts as installed, e.g. one published by download_voice
+        # for an unpinned id. Randomly-named stray files ("v1.onnx") do not.
+        if _PIPER_ID_RE.fullmatch(voice_id):
+            return (onnx.stat().st_size > 0
+                    and 0 < config.stat().st_size <= _MAX_CONFIG_BYTES)
         return False  # Unregistered legacy files are never implicitly trusted.
     except (OSError, ValueError):
         return False
@@ -196,15 +206,16 @@ def download_voice(
     it). Returns the path to the written ``.onnx`` model. Raises on transport
     failure; the final files are only present once both transfers succeed.
     """
-    if voice_id not in PINNED_VOICES:
-        raise DownloadError("Unregistered Piper voice; import through the desktop catalog")
     onnx_url, config_url = piper_urls(voice_id, download_url)
     directory = Path(cache_dir) if cache_dir else PIPER_CACHE_DIR
     directory.mkdir(parents=True, exist_ok=True)
 
     onnx_dest = model_path(voice_id, directory)
     config_dest = config_path(voice_id, directory)
-    model_size, model_hash, config_size, config_hash = PINNED_VOICES[voice_id]
+    model_size, model_hash, config_size, config_hash = PINNED_VOICES.get(
+        voice_id,
+        (None, None, None, None),
+    )
     log = get_logger("voice_downloader")
     log.voice_download_started(voice_id=voice_id)
     started = time.perf_counter()

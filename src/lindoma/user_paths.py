@@ -31,6 +31,11 @@ __all__ = ["UserDataPaths", "apply_user_paths", "current", "silero_cache_for"]
 _CURRENT: UserDataPaths | None = None
 
 
+def _home() -> Path:
+    """The single ``Path.home()`` access point (no-bypass contract)."""
+    return Path.home()
+
+
 def current() -> UserDataPaths:
     """The active :class:`UserDataPaths` for this run (last apply wins).
 
@@ -55,7 +60,7 @@ def silero_cache_for(voice_id=None, *, paths=None) -> Path:
         "silero_ru_aidar", "silero_ru_baya", "silero_ru_kseniya",
         "silero_ru_xenia", "silero_ru_eugene",
     ):
-        return Path.home() / ".cache" / "lindoma" / "silero"
+        return _home() / ".cache" / "lindoma" / "silero"
     if isinstance(voice_id, str) and voice_id.startswith("silero_cis_ru_"):
         return (paths if paths is not None else current()).cache_dir / "silero"
     raise ValueError("Unknown Silero model family")
@@ -82,7 +87,7 @@ class UserDataPaths:
             self._cache_dir = self._root / "cache"
             self._log_dir = self._root / "logs"
         else:
-            home = Path.home()
+            home = _home()
             self._root = home
             self._config_dir = home / ".config" / "lindoma"
             self._cache_dir = home / ".cache" / "lindoma"

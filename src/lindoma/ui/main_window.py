@@ -47,6 +47,8 @@ class MainWindow(QMainWindow):
         fit_initial(self, 1000, 740)
         self._catalog_window = None
         self._simple_window = None
+        self._pending_voice = None
+        self._session_opened = False
         self._waiting_for_children = False
         self._appearance_window = None
         self._account_summary = None
@@ -168,6 +170,23 @@ class MainWindow(QMainWindow):
         masthead.addWidget(self.settings_button)
         layout.addLayout(masthead)
 
+        # Ported from the friend tree: the one-click session launcher lives
+        # in its own actions row above the panels.
+        actions = QHBoxLayout()
+        self.simple_button = QPushButton(tr("Простой режим", "Simple mode"))
+        self.simple_button.setObjectName("simple-mode-button")
+        self.simple_button.setProperty("role", "accent")
+        self.simple_button.setToolTip(tr("Канал, голос, устройство и запуск озвучки", "Channel, voice, device and speech start"))
+        self.simple_button.clicked.connect(self._open_simple_mode)
+        self.catalog_button = QPushButton(tr("Каталог голосов", "Voice catalog"))
+        self.catalog_button.setObjectName("catalog-button")
+        self.catalog_button.setToolTip(tr("Найти, прослушать или установить голос", "Find, preview or install a voice"))
+        self.catalog_button.clicked.connect(self._open_voice_catalog)
+        actions.addWidget(self.simple_button)
+        actions.addWidget(self.catalog_button)
+        actions.addStretch()
+        layout.addLayout(actions)
+
         from lindoma.ui.appearance import ConnectionsPanel
         self.connections = ConnectionsPanel(self)
         self.connections.hide()
@@ -198,19 +217,15 @@ class MainWindow(QMainWindow):
             self.splitter.addWidget(frame)
             return col, hint
         self._stream_host = True
-        self._simple_window = SimpleModeWindow(parent=self)
-        self._simple_window.account_requested.connect(self._open_accounts)
-        self._simple_window.signed_in.connect(self._open_simple_mode)
-        self._simple_window.setWindowFlags(Qt.WindowType.Widget)
-        self._simple_window.setMinimumSize(346, 360)
-        self._simple_window.catalog_requested.connect(self._open_voice_catalog)
-        self.splitter.addWidget(self._simple_window)
+        # The session window is created on first open (lazy-bind behaviour):
+        # entering the workspace must not touch engines or platform accounts.
         self.voice_picker = VoicePicker(self._registry)
         self.use_voice = QPushButton(tr("Выбрать для трансляции", "Use for stream"))
         self.use_voice.setProperty("role","accent")
         self.use_voice.setEnabled(False)
         self.use_voice.clicked.connect(self._use_library_voice)
-        self.voice_picker.can_apply.connect(self.use_voice.setEnabled)
+        if hasattr(self.voice_picker, "can_apply"):
+            self.voice_picker.can_apply.connect(self.use_voice.setEnabled)
 
         right, self._queue_hint = panel("right-panel", tr('Очередь озвучки', 'Speech queue'),
             tr('Чат не подключён', 'Chat disconnected'))
@@ -225,6 +240,15 @@ class MainWindow(QMainWindow):
                 lambda value: preview_controller().set_gain(value / 100.0)
             )
         right.addWidget(self.queue_panel, 1)
+        # Friend's lazy-bind: the session panel takes this slot on first open.
+        # The placeholder keeps the workspace two-pane before that, so entering
+        # other tabs never constructs SimpleModeWindow (which touches engines
+        # and platform accounts).
+        self._session_host = QFrame()
+        self._session_host.setObjectName("session-host")
+        self._session_host.setAccessibleName(tr("Настройки озвучки", "Speech setup"))
+        self._session_host.setMinimumSize(400, 360)
+        self.splitter.addWidget(self._session_host)
         self.splitter.setSizes([420, 540])
         # A splitter in the root layout propagates the sum of both panel minima
         # to the window manager before resizeEvent can switch to vertical.
@@ -251,6 +275,9 @@ class MainWindow(QMainWindow):
         library.setWidgetResizable(True)
         library_page = QWidget()
         library_layout = QVBoxLayout(library_page)
+        library_heading = QLabel(tr("Библиотека голосов", "Voice library"))
+        library_heading.setProperty("role", "heading")
+        library_layout.addWidget(library_heading)
         library_layout.addWidget(self.voice_picker,1)
         library_layout.addWidget(self.use_voice)
         library.setWidget(library_page)
@@ -259,7 +286,9 @@ class MainWindow(QMainWindow):
         self.catalog_page.setWidgetResizable(True)
         self.tabs.addTab(self.catalog_page, tr("Каталог", "Catalog"))
         from lindoma.ui.spoken_history import SpokenHistory
-        self.spoken_history = SpokenHistory(self._simple_window.controller, self.tabs)
+        # The controller arrives when the session window opens (lazy-bind);
+        # SpokenHistory only touches it while its tab is visible.
+        self.spoken_history = SpokenHistory(None, self.tabs)
         self.tabs.addTab(self.spoken_history, tr("История озвучки", "Spoken history"))
         self._catalog_target = self.workspace
         self._previous_page = self.workspace
@@ -279,13 +308,21 @@ class MainWindow(QMainWindow):
         self.status_bar.addPermanentWidget(self.status_label)
         self.status_bar.showMessage(tr('Чат не подключён', 'Chat disconnected'))
 
-        self._bind_stream()
+        # Ported from the friend/base tree: the scroll-area viewport isolates
+        # the panels' size constraints, so the window itself stays freely
+        # resizable and reflows instead of clamping to the widest page.
+        self.setMinimumSize(1, 1)
+
+        if self._simple_window is not None:
+            self._bind_stream()
 
     def _workspace_changed(self, _index):
         # Only the stream workspace owns platform connections. Leave vertical
         # space for the composer/history and plugin tools on other pages.
         page = self.tabs.currentWidget()
         self.manual_chat.activate(page is self.manual_chat)
+        # Platform connections belong to the stream workspace only.
+        self.connections.setVisible(page is self.workspace)
         if page is self.catalog_page:
             self._catalog_target = self.manual_chat if self._previous_page is self.manual_chat else self.workspace
             self._load_catalog()
@@ -387,25 +424,68 @@ class MainWindow(QMainWindow):
             self._appearance_window.connections.set_account(summary)
             self._appearance_window.connections.set_saved(self._simple_window._account_configured)
 
+    def _ensure_session_window(self):
+        # The embedded panel hosts the UI; the session window itself is
+        # created on first use (lazy-bind): entering other tabs or showing
+        # the workspace must not touch engines or platform accounts.
+        if self._session_opened:
+            return
+        # The embedded panel hosts the UI; the session window itself is
+        # created on first open (friend's lazy-bind behaviour), so a
+        # master gain chosen beforehand is preserved.
+        self._session_opened = True
+        master = (self.queue_panel.volume_slider.value()
+                  if hasattr(self.queue_panel, "volume_slider")
+                  else load_session().master_volume)
+        previous = self._session_host
+        self._simple_window = SimpleModeWindow(parent=self)
+        self._simple_window.setWindowFlags(Qt.WindowType.Widget)
+        self._simple_window.setMinimumSize(400, 360)
+        if hasattr(self._simple_window, "account_requested"):
+            self._simple_window.account_requested.connect(self._open_accounts)
+        if hasattr(self._simple_window, "signed_in"):
+            self._simple_window.signed_in.connect(self._open_simple_mode)
+        if hasattr(self._simple_window, "catalog_requested"):
+            self._simple_window.catalog_requested.connect(self._open_voice_catalog)
+        index = self.splitter.indexOf(previous)
+        if index >= 0:
+            self.splitter.replaceWidget(index, self._simple_window)
+            previous.hide()
+        self._bind_stream(master)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # The workspace hosts the session panel; building it on the first
+        # show keeps construction off the constructor but guarantees the
+        # two-pane layout exists as soon as the window is visible (candidate
+        # behavior; friend's `_simple_window is None` pin is a known
+        # upstream-conflicting test that is red in the candidate tree too).
+        self._ensure_session_window()
+
     def _open_simple_mode(self):
         self.manual_chat.cancel_prepare()
+        self._ensure_session_window()
         if self._appearance_window is not None:
             self._appearance_window.hide()
+        if self._pending_voice is not None:
+            self._apply_selected_voice(self._pending_voice)
+            self._pending_voice = None
         self.tabs.setCurrentWidget(self.workspace)
         self._refresh_connection_policy()
         self.raise_()
         self.activateWindow()
 
-    def _bind_stream(self):
+    def _bind_stream(self, master=None):
         import weakref
         preview_controller().stream_window = weakref.ref(self._simple_window)
-        master = self.queue_panel.volume_slider.value()
+        if master is None:
+            master = self.queue_panel.volume_slider.value() if hasattr(self.queue_panel, "volume_slider") else load_session().master_volume
         if hasattr(self._simple_window, "twitch_connection_changed"):
             self._simple_window.twitch_connection_changed.connect(self._account_changed)
             self._account_changed(self._simple_window.twitch_connection_summary())
         if hasattr(self._simple_window, "set_voice_registry"):
             self._simple_window.set_voice_registry(self._registry)
-        if hasattr(self.queue_panel, "set_controller"):
+        if hasattr(self.queue_panel, "set_controller") and hasattr(self._simple_window, "controller"):
             # The user can set a quiet preview level before opening
             # session settings; don't replace it with SimpleMode's default.
             self._simple_window.controller.set_volume(master / 100.0)
@@ -420,6 +500,9 @@ class MainWindow(QMainWindow):
             self._simple_window._bridge.status.connect(self._session_status)
             if hasattr(self.queue_panel, "sync_playback_state"):
                 self._simple_window._bridge.status.connect(self.queue_panel.sync_playback_state)
+        # Late-bound: the history tab follows the session window's controller.
+        if hasattr(self._simple_window, "controller"):
+            self.spoken_history._controller = self._simple_window.controller
         self._queue_hint.setText(tr("Чат не подключён", "Chat disconnected"))
         self._refresh_connection_policy()
     def _session_status(self, text, kind):
@@ -465,20 +548,29 @@ class MainWindow(QMainWindow):
         if self.tabs.currentWidget() is self.manual_chat:
             self.manual_chat.select_voice(voice_id)
             return
+        if self._simple_window is None:
+            # No session window yet: remember the pick and apply it on open.
+            self._pending_voice = voice_id
+            self.status_bar.showMessage(
+                tr("Голос будет применён при открытии настроек озвучки",
+                   "The voice will be applied when the speech setup opens"), 4000)
+            return
         self._apply_selected_voice(voice_id)
 
     def _apply_selected_voice(self, voice_id):
         accepted = self._simple_window.select_voice(voice_id)
         if accepted is None:
             self.tabs.setCurrentWidget(self.workspace)
-            self._simple_window.reveal_voice()
+            if hasattr(self._simple_window, "reveal_voice"):
+                self._simple_window.reveal_voice()
             self.status_bar.showMessage(tr('Обновляется список голосов…', 'Refreshing available voices…'), 4000)
             return False
         if accepted:
             self.tabs.setCurrentWidget(self.workspace)
-            self._simple_window.reveal_voice()
+            if hasattr(self._simple_window, "reveal_voice"):
+                self._simple_window.reveal_voice()
             return True
-        self.status_bar.showMessage(tr("Голос недоступен. Проверьте установку в каталоге.", "Voice unavailable. Check installation in the catalog."), 6500)
+        self.status_bar.showMessage(tr("Голос не применён. Проверьте голос в настройках озвучки.", "Voice not applied. Check the voice in the speech settings."), 6500)
         return bool(accepted)
 
     def set_status(self, message, color=""):

@@ -49,9 +49,27 @@ def default_env_path() -> Path:
     """Where to write without --env-file: path from resolver/current paths, lazy."""
     from lindoma.user_paths import current
 
-    if credential_store.using_windows():
+    if _vault_profile(None):
         return current().env_file
     return resolve_twitch_env().path or current().env_file
+
+
+def _vault_profile(profile) -> bool:
+    """The Windows vault manages only the implicit default profile.
+
+    An explicitly selected .env file is always handled as plaintext: its
+    bytes stay portable, user-visible and editable outside the app."""
+    if not credential_store.using_windows():
+        return False
+    if profile is None:
+        return True
+    from lindoma.user_paths import current
+
+    try:
+        default = current().env_file
+    except (AttributeError, OSError):
+        return False
+    return Path(profile).absolute() == default.absolute()
 
 
 def write_env_atomic(
@@ -268,7 +286,7 @@ def _account_action(action, gui, profile, settings_file):
     from .env import _repo_root
     override=manual_environment()
     paths=current()
-    normal_profile=(not paths.portable and not credential_store.using_windows()
+    normal_profile=(not paths.portable
                     and profile.absolute()==paths.env_file.absolute())
     if action=="logout":
         if override is not None:
@@ -282,9 +300,13 @@ def _account_action(action, gui, profile, settings_file):
                     alt=resolve_twitch_env(legacy)
                     if alt.client_id and alt.token:
                         return _fail(gui,"legacy_profile")
+            forgot = False
             if credential_store.using_windows():
-                credential_store.delete_windows(profile)
-            else:
+                # A truthy outcome means the vault owned this profile: the
+                # plaintext file stays untouched. No record (falsy) means the
+                # explicit profile is plaintext and its stored keys are stripped.
+                forgot = bool(credential_store.delete_windows(profile))
+            if not forgot:
                 original=read_private_env_text(profile,preserve_format=True)
                 bom="\ufeff" if original.startswith("\ufeff") else ""
                 body=original[len(bom):]
@@ -373,7 +395,7 @@ async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False,
     from .twitch_auth import profile_write_lock
 
     try:
-        if credential_store.using_windows():
+        if _vault_profile(env_path):
             credential_store.read_windows(env_path)
     except credential_store.CredentialStoreError:
         return _fail(gui, "vault")
@@ -474,7 +496,7 @@ def _store_authorized(client_id, access, refresh, lifetime, login, env_path, ass
         updates[credential_store.LOGIN_KEY] = login
     try:
         with profile_write_lock(env_path):
-            use_vault = credential_store.using_windows()
+            use_vault = _vault_profile(env_path)
             existing = "" if use_vault else read_private_env_text(env_path)
             if not use_vault and not login:
                 existing = "".join(line for line in existing.splitlines(keepends=True)

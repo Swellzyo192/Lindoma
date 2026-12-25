@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import (QDialog,QFileDialog,QHBoxLayout,QLabel,QLineEdit,QListWidget,
-                             QMessageBox,QPushButton,QVBoxLayout,QInputDialog,QProgressBar,QScrollArea,QWidget)
+                             QMessageBox,QPushButton,QVBoxLayout,QProgressBar,QScrollArea,QWidget)
 
 from lindoma.ui.catalog_errors import catalog_error
 from lindoma.ui.window_geometry import fit_initial

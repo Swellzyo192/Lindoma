@@ -3,6 +3,9 @@ one attempt per call.
 """
 
 import logging
+import os
+
+import pytest
 
 from lindoma.core.twitch_auth import get_valid_token
 

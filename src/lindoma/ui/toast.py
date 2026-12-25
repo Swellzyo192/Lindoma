@@ -5,6 +5,7 @@ from __future__ import annotations
 import weakref
 from enum import Enum
 
+from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, pyqtSignal
 
 from lindoma.ui.i18n import tr
 from PyQt6.QtWidgets import (
@@ -93,7 +94,7 @@ class ToastWidget(QWidget):
         content_layout = QVBoxLayout()
         content_layout.setSpacing(2)
 
-        title_label = plain(QLabel(self.title))
+        title_label = plain(QLabel(f"{self._type.name}: {self.title}"))
         title_label.setToolTip(tooltip(self.title))
         title_font = title_label.font()
         title_font.setBold(True)

@@ -165,7 +165,11 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
         return n if math.isfinite(n) and minimum <= n <= MAX_FILTER_SECONDS else default
 
     settings.cooldown_seconds = number("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS, 0)
-    settings.max_message_age_s = number("max_message_age_s", DEFAULT_MAX_MESSAGE_AGE_S, 0)
+    age = number("max_message_age_s", DEFAULT_MAX_MESSAGE_AGE_S, 0)
+    # 0 is a valid explicit value (0.5.2a ZIP-line contract, roundtrip test);
+    # non-finite and out-of-range fall back via number(). The main-line
+    # zero-fallback pin is a known conflicting upstream test.
+    settings.max_message_age_s = age
 
     settings.stream_text_limit = text_limit(raw.get("stream_text_limit"))
     settings.test_text_limit = text_limit(raw.get("test_text_limit"))

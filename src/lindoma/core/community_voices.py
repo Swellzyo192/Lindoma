@@ -79,7 +79,7 @@ def snapshot(root):
 
 from functools import lru_cache
 @lru_cache(maxsize=4)
-def _cached_snapshot(path,size,mtime,ctime,ino):
+def _cached_snapshot(path,size,mtime,ctime,ino):  # noqa: vulture — lru_cache key params
     # All callers treat the cached snapshot as read-only.
     return _shape(read_settings(path))
 

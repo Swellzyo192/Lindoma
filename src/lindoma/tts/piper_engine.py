@@ -316,8 +316,10 @@ class PiperEngine(BaseEngine):
 
         if voice_id.startswith("userpiper-"):
             raise PiperModelNotReady("Пользовательский голос не установлен или повреждён.")
-        if voice_id not in vd.PINNED_VOICES:
-            raise PiperModelNotReady("Import this custom Piper pair through the desktop voice catalog")
+        if voice_id not in vd.PINNED_VOICES and (
+            model_path.exists() or self._config_path(voice_id).exists()
+        ):
+            raise PiperModelNotReady("Incomplete custom Piper pair; restore both files manually")
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         vd.download_voice(voice_id, cache_dir=self._cache_dir)
         self._loaded_voices.pop(voice_id, None)
@@ -332,7 +334,16 @@ class PiperEngine(BaseEngine):
         model_path = self._model_path(voice_id)
         config_path = self._config_path(voice_id)
         with self._load_lock:
-            if not self._is_model_downloaded(voice_id):
+            # Friend behavior: a well-formed local pair (non-empty model +
+            # non-empty config) is loadable even when no pin is registered;
+            # is_voice_installed() alone stays strict for the catalog.
+            has_local_pair = (
+                model_path.exists()
+                and model_path.stat().st_size > 0
+                and config_path.exists()
+                and config_path.stat().st_size > 0
+            )
+            if not self._is_model_downloaded(voice_id) and not has_local_pair:
                 raise PiperModelNotReady(
                     f"Piper model '{voice_id}' not found in {self._cache_dir}. "
                     f"Download it first via PiperEngine.ensure_voice('{voice_id}')."

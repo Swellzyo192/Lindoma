@@ -32,7 +32,10 @@ def _scale_wav_volume(wav: bytes, volume: float) -> bytes:
 
 def _http_code(url: str) -> int:
     try:
-        with urllib.request.urlopen(url, timeout=10) as r:
+        allowed = ("https://",)
+        if not url.startswith(allowed):  # B310: only https, no file://
+            return 0
+        with urllib.request.urlopen(url, timeout=10) as r:  # nosec B310 — https-only literal, guarded above
             return r.status
     except Exception:
         return 0

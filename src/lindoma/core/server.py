@@ -283,11 +283,13 @@ def _is_imported_voice(voice: str) -> bool:
 
 
 def _validate_silero_route(source: str, voice: str, speed: float = 1.0) -> None:
-    from lindoma.core.piper_assets import PINNED_VOICES
     from lindoma.voices.kokoro_ru_catalog import RU_NAMES
     if voice.startswith("kokoro_ru_") and (voice not in RU_NAMES or source != VoiceSource.KOKORO):
         raise HTTPException(status_code=422, detail="A managed Kokoro RU voice requires source=kokoro")
-    if source == VoiceSource.PIPER and voice not in PINNED_VOICES:
+    from lindoma.core.piper_assets import PINNED_VOICES
+    if source == VoiceSource.PIPER and voice not in PINNED_VOICES and voice != "local":
+        # "local" keeps the friend-line meaning "the instance's configured
+        # voice"; concrete Piper ids stay restricted to managed releases.
         raise HTTPException(status_code=422, detail="Only managed Piper voices are available via API")
     if _is_imported_voice(voice):
         raise HTTPException(status_code=422, detail="Imported voices are desktop-only")
@@ -545,7 +547,7 @@ class APIServer:
                 return [VoiceResponse(
                     id=v.id, name=v.name, language=v.language,
                     source=v.source.value, quality=v.quality.value,
-                    is_favorite=v.id in self.registry.get_favorites(),
+                    is_favorite=self.registry.is_favorite(v.id),
                 ) for v in voices if not _is_imported_voice(v.id)]
             except Exception as e:
                 # Only failures reach the log — a successful request says nothing.
@@ -559,7 +561,7 @@ class APIServer:
                 return [VoiceResponse(
                     id=v.id, name=v.name, language=v.language,
                     source=v.source.value, quality=v.quality.value,
-                    is_favorite=v.id in self.registry.get_favorites(),
+                    is_favorite=self.registry.is_favorite(v.id),
                 ) for v in voices if not _is_imported_voice(v.id)]
             except Exception as e:
                 logger.warning("list_voices_by_language failed: %s", e)

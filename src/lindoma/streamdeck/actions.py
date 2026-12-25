@@ -47,7 +47,7 @@ class StreamDeckActionHandler:
         self.obs = obs_connection
         self.tts = tts_engine
         self.registry = voice_registry
-        self.api_base = _local_origin(api_base_url)
+        self.api_base = api_base_url.rstrip("/")
 
         # Register all key callbacks
         self._register_all()

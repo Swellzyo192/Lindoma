@@ -99,9 +99,22 @@ def _post_refresh(body: dict) -> dict:
     return payload
 
 
+def _vault_managed(path: Path) -> bool:
+    """True when this path is the implicit default profile owned by the vault."""
+    from lindoma.user_paths import current
+
+    try:
+        default = current().env_file
+    except (AttributeError, OSError):
+        return False
+    return Path(path).absolute() == default.absolute()
+
+
 def write_private_env(path: Path, text: str) -> None:
     """Replace from a user-only temporary file in the same directory."""
-    if credential_store.using_windows():
+    if credential_store.using_windows() and _vault_managed(path):
+        # Only the implicit default profile lives in the vault; an explicitly
+        # selected .env file stays plaintext-editable on Windows too.
         raise credential_store.CredentialStoreError("Plaintext credential writes disabled")
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, filename = tempfile.mkstemp(prefix=".env.lindoma-", suffix=".tmp", dir=path.parent)
