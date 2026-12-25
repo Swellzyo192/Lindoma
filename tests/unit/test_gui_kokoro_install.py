@@ -96,7 +96,10 @@ class InstallTests(unittest.TestCase):
             voices = [vc.CatalogVoice(v, v, "kokoro", "en", "female", "high") for v in ids]
             win = vc.VoiceCatalogWindow(entries=voices)
             (a,) = win.cards()
-            self.assertFalse(a._preview_btn.isEnabled())
+            # Only af_heart has a published recording to play before the installation.
+            assert a._preview_btn.isEnabled()
+            a._voice_box.setCurrentIndex(1)
+            assert not a._preview_btn.isEnabled()
             self.assertTrue(a._select_btn.isHidden())
             with patch.object(
                 QMessageBox, "question", return_value=QMessageBox.StandardButton.No

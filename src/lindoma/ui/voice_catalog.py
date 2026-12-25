@@ -52,6 +52,7 @@ from lindoma.core.voice_downloader import (
     is_voice_installed,
     preview_path,
 )
+from lindoma.core.voice_samples import has_sample, sample_wav
 from lindoma.ui.community_dialog import CommunityDialog
 from lindoma.ui.i18n import tr
 from lindoma.ui.languages import language_label, language_options
@@ -123,6 +124,11 @@ class CatalogVoice:
     def is_available(self) -> bool:
         """True for a cloud voice and for an installed local one."""
         return self.is_local or ENGINES[self.engine].cloud
+
+    @property
+    def can_listen(self) -> bool:
+        """True also for a voice that is not installed but has a published recording."""
+        return self.is_available or has_sample(self.id)
 
 
 def _parse_voice_id(voice_id: str) -> tuple[str, str, str, str] | None:
@@ -419,6 +425,19 @@ def _install_first() -> str:
     return tr("Сначала установите голос в каталоге.", "Install the voice in the catalog first.")
 
 
+def _sample_audio(
+    voice: CatalogVoice, previews_dir: Path | None, cancel_event: Event | None
+) -> bytes:
+    if not has_sample(voice.id):
+        raise RuntimeError(_install_first())
+
+    def check_cancelled() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError(tr("остановлено", "stopped"))
+
+    return sample_wav(voice.id, previews_dir or voice_downloader.PREVIEWS_DIR, check_cancelled)
+
+
 def _preview_audio(
     voice: CatalogVoice,
     previews_dir: Path | None,
@@ -426,7 +445,7 @@ def _preview_audio(
     cancel_event: Event | None = None,
 ) -> bytes:
     if not voice.is_available:
-        raise RuntimeError(_install_first())
+        return _sample_audio(voice, previews_dir, cancel_event)
     cache = preview_path(voice.id, previews_dir)
     if cache.is_file() and cache.stat().st_size <= _MAX_PREVIEW_BYTES:
         with cache.open("rb") as handle:
@@ -643,6 +662,8 @@ class VoiceCatalogCard(QFrame):
         self._name_label = plain(QLabel(title))
         self._name_label.setObjectName("voice_card_name")
         self._name_label.setProperty("role", "heading")
+        # A long name from a foreign repository is cut instead of widening the page.
+        self._name_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         header.addWidget(self._name_label, 1)
         self._installed_label = QLabel("")
         self._installed_label.setObjectName("voice_card_installed")
@@ -705,6 +726,8 @@ class VoiceCatalogCard(QFrame):
         self._status_label = plain(QLabel(""))
         self._status_label.setObjectName("voice_card_status")
         self._status_label.setProperty("role", "muted")
+        self._status_label.setWordWrap(True)
+        self._status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self._status_label)
 
     def _build_actions(self) -> QHBoxLayout:
@@ -748,10 +771,21 @@ class VoiceCatalogCard(QFrame):
             self._status_label.setText(pack.notice)
         elif self._voice.origin:
             self._status_label.setText(self._voice.origin)
-        if not self._voice.is_available:
-            self._preview_btn.setEnabled(False)
-            self._preview_btn.setToolTip(_install_first())
+        self._show_listening()
         self._select_btn.setVisible(self._voice.is_available)
+
+    def _show_listening(self) -> None:
+        self._preview_btn.setEnabled(self._voice.can_listen)
+        if self._voice.is_available:
+            text = tr("Прослушать голос", "Listen to the voice")
+        elif self._voice.can_listen:
+            text = tr(
+                "Скачать и послушать опубликованную запись голоса",
+                "Download and play a published recording of the voice",
+            )
+        else:
+            text = _install_first()
+        self._preview_btn.setToolTip(text)
 
     def _install_text(self, pack: VoicePack) -> str:
         if self._voice.is_local and pack.repair_button is not None:
@@ -784,6 +818,7 @@ class VoiceCatalogCard(QFrame):
 
     def _on_voice_changed(self, index: int) -> None:
         self._voice = self._package[index]
+        self._show_listening()
 
     # -- preview -----------------------------------------------------------
 
@@ -807,7 +842,7 @@ class VoiceCatalogCard(QFrame):
         return preview_path(self._voice.id, self._previews_dir).resolve()
 
     def _on_preview(self) -> None:
-        if not self._voice.is_available:
+        if not self._voice.can_listen:
             self._status_label.setText(_install_first())
             return
         if not self._previews.start(
@@ -927,8 +962,7 @@ class VoiceCatalogCard(QFrame):
             self._download_btn.setText(self._install_text(self._pack))
         self._progress.hide()
         self._select_btn.show()
-        self._preview_btn.setEnabled(True)
-        self._preview_btn.setToolTip(tr("Прослушать голос", "Listen to the voice"))
+        self._show_listening()
         self._status_label.setText(tr("установлен", "installed"))
         if notify:
             self.voice_installed.emit(self._voice.id)
