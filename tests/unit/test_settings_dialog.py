@@ -93,6 +93,52 @@ def test_filters_are_saved() -> None:
     assert "Сохранено" in section.status.text()
 
 
+def test_zero_age_means_no_limit() -> None:
+    save_filter_settings(FilterSettings(max_message_age_s=0))
+    section = FiltersSection()
+    assert section.age.text() == "без ограничения"
+    section.save_button.click()
+    assert load_filter_settings().max_message_age_s == 0
+
+
+def test_presets_phrase_and_lengths_are_saved() -> None:
+    save_filter_settings(FilterSettings(preset_ids=["twitch_insults"]))
+    section = FiltersSection()
+    assert not section.phrase.isEnabled()
+    section.presets["twitch_insults"].click()
+    section.presets["youtube_profanity"].click()
+    section.word_action.setCurrentIndex(section.word_action.findData("replace"))
+    section.phrase.setText("слово скрыто")
+    section.stream_length.setValue(120)
+    section.test_length.setValue(300)
+    section.save_button.click()
+    saved = load_filter_settings()
+    assert saved.preset_ids == ["youtube_profanity"]
+    assert (saved.swear_mode, saved.swear_replacement) == ("replace", "слово скрыто")
+    assert (saved.stream_text_limit, saved.test_text_limit) == (120, 300)
+
+
+def test_unusable_phrase_is_refused_only_when_it_is_used() -> None:
+    section = FiltersSection()
+    section.words.setPlainText("скрыто")
+    section.phrase.setText("")
+    section.save_button.click()
+    assert "Сохранено" in section.status.text()
+    section.word_action.setCurrentIndex(section.word_action.findData("replace"))
+    for phrase in ("", "слово скрыто"):
+        section.phrase.setText(phrase)
+        section.save_button.click()
+        assert "фраза замены" in section.status.text()
+    assert load_filter_settings().swear_mode == "skip"
+
+
+def test_too_long_word_is_refused() -> None:
+    section = FiltersSection()
+    section.words.setPlainText("я" * 101)
+    section.save_button.click()
+    assert "до 100 символов" in section.status.text()
+
+
 def test_damaged_settings_file_is_kept() -> None:
     section = FiltersSection()
     path = current().settings_file
