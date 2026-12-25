@@ -34,13 +34,17 @@ def _one_qapplication():
 
 
 @pytest.fixture(autouse=True)
-def _no_browser(monkeypatch):
+def _no_browser(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test may open a real browser window (twitch.tv/activate et al.)."""
     try:
         from PyQt6.QtGui import QDesktopServices
     except ImportError:
         return
-    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: True)
+
+    def opened(_url: object) -> bool:
+        return True
+
+    monkeypatch.setattr(QDesktopServices, "openUrl", opened)
 
 
 @pytest.fixture(autouse=True)
