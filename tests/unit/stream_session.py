@@ -52,6 +52,9 @@ class Engine:
     def ensure_voice(self, _voice_id: str) -> None:
         return
 
+    def warm_up(self, _voice_id: str, _cancel: threading.Event) -> None:
+        return
+
     def speak(self, text: str, _voice_id: str, **_options: object) -> bytes:
         self.spoken.append(text)
         self.free.wait(5)

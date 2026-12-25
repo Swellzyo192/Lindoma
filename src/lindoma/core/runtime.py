@@ -62,6 +62,7 @@ from lindoma.core.voice_settings import (
     get_voice_tuning,
     save_voice_tuning,
 )
+from lindoma.tts.silero_errors import SileroError
 from lindoma.tts.silero_text import SileroInputError
 from lindoma.voices.engines import ENGINES, EngineSpec
 from lindoma.voices.model import VoiceSource
@@ -148,6 +149,10 @@ class SimpleModeController:
     where kind is one of ``info`` / ``error`` / ``playing`` / ``stopped``.
     """
 
+    # Set by the GUI: no other output than the selected one, errors in its language.
+    strict_device = False
+    describe_error: Callable[[BaseException], str] = str
+
     def __init__(
         self,
         *,
@@ -172,7 +177,6 @@ class SimpleModeController:
         self._engines = dict(engines) if engines else {}
         self._fallback_engine: Any = fallback_engine
         self._listener_factory = listener_factory
-        self.strict_device = False  # GUI opts in for an explicitly selected route.
         self._player = player
         self.on_status = on_status
         self._max_messages = max_messages
@@ -584,7 +588,7 @@ class SimpleModeController:
                 self._queue = self._asyncio_stop = None
                 self._emit("Остановлено", "stopped")
                 if self._error is not None:
-                    self._emit(f"Ошибка: {self._error}", "error")
+                    self._emit(f"Ошибка: {self.describe_error(self._error)}", "error")
 
     async def _run(self, channel: str, voice_id: str) -> None:
         if self._thread_stop.is_set():
@@ -842,6 +846,9 @@ class SimpleModeController:
             await asyncio.to_thread(speaker.load)
         except StageStoppedError:
             return False
+        except Exception as exc:
+            self._log.synthesis_failed(error_type=_error_type(exc), engine=self._engine_name)
+            raise
         self._emit(f"Голос готов: {voice_id} ({time.perf_counter() - started:.1f}s)", "info")
         return True
 
@@ -888,14 +895,14 @@ class SimpleModeController:
             return False
         except Exception as exc:
             self._log.synthesis_failed(
-                error_type=type(exc).__name__,
+                error_type=_error_type(exc),
                 fallback_to=getattr(self._fallback_engine, "name", None)
                 if self._engine_spec.cloud
                 else None,
                 engine=self._engine_name,
                 message_id=item.message_id,
             )
-            self._emit(f"Синтез не удался: {exc}", "error")
+            self._emit(f"Синтез не удался: {self.describe_error(exc)}", "error")
             self._record_failure(exc, "синтез")
             return False
         self._report_synthesis(voice_id, item.message_id, speech)
@@ -1044,6 +1051,10 @@ class SimpleModeController:
                 backoff_s=delay,
             )
             await asyncio.sleep(delay)
+
+
+def _error_type(exc: Exception) -> str:
+    return exc.code if isinstance(exc, SileroError) else type(exc).__name__
 
 
 def _default_engine(name: str) -> Any:

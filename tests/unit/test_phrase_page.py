@@ -9,18 +9,21 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
 from PyQt6.QtWidgets import QApplication
+from silero_process import FakeSilero
 from stream_session import SILERO_VOICE, VOICE, Engine, Speakers, wait_for
 
 from lindoma.core import audio_devices
 from lindoma.core.message_filters import FilterSettings, save_filter_settings
 from lindoma.core.runtime import SimpleModeController
 from lindoma.core.voice_options import VoiceOption
+from lindoma.tts.silero_errors import FAILURES
 from lindoma.ui.phrase_page import PhrasePage
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.simple_mode import SimpleModeWindow
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 OPTIONS = [
     VoiceOption(VOICE, "Ирина (Piper, RU, локально)", "piper"),
@@ -142,3 +145,31 @@ def test_error_is_shown_and_the_page_stays_usable(page: PhrasePage, engine: Engi
     _say(page, "два")
     assert _settled(page)
     assert page.status.text() == "Готово."
+
+
+def test_opening_the_page_loads_the_process_of_the_voice(
+    page: PhrasePage, speakers: Speakers, tmp_path: Path
+) -> None:
+    silero = FakeSilero(tmp_path)
+    page._session.controller._engines["silero"] = silero
+    page._session.select_voice(SILERO_VOICE)
+    page.hide()
+    page.show()
+    assert page.status.text() == "Загружаю голос…"
+    assert _settled(page)
+    assert page.status.text() == "Голос готов."
+    assert silero.has_warm_worker
+    assert not speakers.started
+    page.hide()
+    assert not silero.has_warm_worker
+
+
+def test_failed_self_check_is_explained(page: PhrasePage, tmp_path: Path) -> None:
+    silero = FakeSilero(tmp_path)
+    silero.first_reply = "exit"
+    page._session.controller._engines["silero"] = silero
+    page._session.select_voice(SILERO_VOICE)
+    page.hide()
+    page.show()
+    assert _settled(page)
+    assert FAILURES["process_failed"][0] in page.status.text()

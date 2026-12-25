@@ -6,13 +6,14 @@ import math
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 
 from lindoma.core.bounded import (
     FALLBACK_LOADING,
     FALLBACK_SYNTHESIS,
     LOADING,
     SYNTHESIS,
+    Stage,
     StageStoppedError,
     run_bounded,
     wait_until_idle,
@@ -22,14 +23,16 @@ from lindoma.core.voice_options import DEFAULT_VOICE
 from lindoma.core.voice_settings import DEFAULT_SPEED, get_voice_tuning
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from lindoma.voices.engines import EngineSpec
+
+T = TypeVar("T")
 
 FALLBACK_VOICE = DEFAULT_VOICE
 DEFAULT_SYNTHESIS_TIMEOUT_S = 10.0
 # A cold ONNX model can need a real download, unlike steady-state synthesis.
 DEFAULT_MODEL_PREP_TIMEOUT_S = 120.0
-# The start of an engine process includes model verification and loading.
-_COLD_PROCESS_TIMEOUT_S = 45.0
 
 
 class Speech(NamedTuple):
@@ -64,7 +67,14 @@ class Speaker:
         wait_until_idle(self.engine, self.synthesis_timeout_s, self.cancel)
 
     def load(self) -> None:
-        """Load the voice."""
+        """Load the voice; an engine process starts here, before the first message."""
+        if self.spec.own_process:
+            self._run_in_process(
+                lambda: self.engine.warm_up(self.voice_id, self.cancel),
+                LOADING,
+                self.loading_timeout_s,
+            )
+            return
         run_bounded(
             lambda: self.engine.ensure_voice(self.voice_id),
             LOADING,
@@ -102,19 +112,21 @@ class Speaker:
         )
 
     def _speak_in_process(self, text: str, options: dict[str, float]) -> bytes:
-        timeout_s = self.synthesis_timeout_s
-        if timeout_s > 0 and not self.engine.has_warm_worker:
-            timeout_s = max(_COLD_PROCESS_TIMEOUT_S, timeout_s)
+        if not self.engine.has_warm_worker:  # it crashed or was stopped after a time limit
+            self.load()
+        return self._run_in_process(
+            lambda: self.engine.speak(text, self.voice_id, cancel_event=self.cancel, **options),
+            SYNTHESIS,
+            self.synthesis_timeout_s,
+        )
+
+    def _run_in_process(self, call: Callable[[], T], stage: Stage, timeout_s: float) -> T:
         try:
-            return run_bounded(
-                lambda: self.engine.speak(text, self.voice_id, cancel_event=self.cancel, **options),
-                SYNTHESIS,
-                timeout_s,
-                self.engine,
-                self.cancel,
-            )
+            return run_bounded(call, stage, timeout_s, self.engine, self.cancel)
         except (TimeoutError, StageStoppedError):
             self.engine.cancel()
+            # The stopped call needs a moment to return; the next one would find it busy.
+            self.wait_until_idle()
             raise
 
     def _speak_on_fallback(self, text: str, options: dict[str, float]) -> bytes:

@@ -27,6 +27,7 @@ from lindoma.core.session_settings import load_session, save_session
 from lindoma.ui.audio_section import AudioSection
 from lindoma.ui.calibration import CalibrationPanel
 from lindoma.ui.cards import Card, caption, label, name_widget
+from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.safe_text import plain, tooltip
@@ -94,6 +95,7 @@ class SimpleModeWindow(QMainWindow):
         self._bridge.status.connect(self.status_changed)
         self._controller = controller or SimpleModeController(on_status=self._bridge.status.emit)
         self._controller.strict_device = True
+        self._controller.describe_error = error_text
         if registry is not None:
             cast("_TakesRegistry", self._controller).set_voice_registry(registry)
         self.voice = VoiceSection(self._controller)
@@ -398,7 +400,8 @@ class SimpleModeWindow(QMainWindow):
         except Exception as exc:
             preview_controller().set_streaming(active=False)
             self._on_status(
-                tr("Не удалось запустить: {0}", "Could not start: {0}").format(exc), "error"
+                tr("Не удалось запустить: {0}", "Could not start: {0}").format(error_text(exc)),
+                "error",
             )
             return False
         self._set_running(running=True)

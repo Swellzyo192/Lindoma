@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtWidgets import QWidget as QtWidget
 
+from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.language_filter import LanguageFilter, accepts
 from lindoma.ui.languages import language_label
@@ -712,7 +713,7 @@ class VoicePicker(QWidget):
                     if not cancel.is_set():
                         output.play(audio, cancel)
             except Exception as exc:
-                error = str(exc)
+                error = error_text(exc)
             finally:
                 try:
                     if silero:

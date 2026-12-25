@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from lindoma.ui.i18n import tr
+from lindoma.tts.silero_errors import DAMAGED, SileroError
+from lindoma.ui.error_text import error_text
 from lindoma.user_paths import current
 from lindoma.voices.engines import ENGINES
 
@@ -80,13 +81,13 @@ def _install_silero(
 ) -> None:
     from lindoma.tts.silero_assets import install_with_consent
 
-    install_with_consent(directory, on_progress, check_cancelled)
+    try:
+        install_with_consent(directory, on_progress, check_cancelled)
+    except SileroError as exc:
+        # The card shows the text of the error.
+        raise RuntimeError(error_text(exc)) from exc
     if not _silero_installed(directory):
-        message = tr(
-            "пакет Silero не готов после установки",
-            "the Silero package is not ready after the installation",
-        )
-        raise OSError(message)
+        raise RuntimeError(error_text(SileroError(DAMAGED)))
 
 
 KOKORO_PACK = VoicePack(
