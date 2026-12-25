@@ -34,6 +34,16 @@ def _one_qapplication():
 
 
 @pytest.fixture(autouse=True)
+def _no_browser(monkeypatch):
+    """No test may open a real browser window (twitch.tv/activate et al.)."""
+    try:
+        from PyQt6.QtGui import QDesktopServices
+    except ImportError:
+        return
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: True)
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_env(tmp_path_factory, monkeypatch, request):
     """Isolate every test from the real .env and shell credentials.
 
