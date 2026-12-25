@@ -465,21 +465,26 @@ class VoicePicker(QWidget):
             self._snapshot = list(result)
             # A slot exception escapes into C++ and hard-crashes the process
             # (Qt 6.12 does not swallow Python exceptions from signals).
+            # set_options AttributeError is expected on plain QComboBox (tests);
+            # the remaining UI-refresh body is guarded against any other escape.
             try:
                 self.lang_combo.set_options((v.language for v in result), any(universal(v.id,v.source) for v in result))
             except AttributeError:
                 pass  # plain QComboBox without the popup filter (tests / minimal widgets)
-            for combo, values in (
-                (self.source_combo, sorted({str(getattr(v.source, "value", v.source)) for v in result})),
-            ):
-                old = combo.currentText()
-                blocked = combo.blockSignals(True)
-                combo.clear()
-                combo.addItems([tr("Все", "All"), *values])
-                if combo.findText(old) >= 0:
-                    combo.setCurrentText(old)
-                combo.blockSignals(blocked)
-            self._filter_voices(reset_page=False)
+            try:
+                for combo, values in (
+                    (self.source_combo, sorted({str(getattr(v.source, "value", v.source)) for v in result})),
+                ):
+                    old = combo.currentText()
+                    blocked = combo.blockSignals(True)
+                    combo.clear()
+                    combo.addItems([tr("Все", "All"), *values])
+                    if combo.findText(old) >= 0:
+                        combo.setCurrentText(old)
+                    combo.blockSignals(blocked)
+                self._filter_voices(reset_page=False)
+            except Exception:
+                pass
 
     def _lookup(self, voice_id):
         if self._snapshot is None:
