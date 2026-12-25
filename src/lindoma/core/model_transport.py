@@ -5,17 +5,31 @@ from __future__ import annotations
 import hashlib
 import re
 import shutil
+import socket
+import ssl
 import stat
 import threading
 import time
+from functools import partial
+from http.client import HTTPException, HTTPResponse
 from pathlib import Path
-from urllib.error import HTTPError
+from typing import TYPE_CHECKING, NamedTuple, cast
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+MIB = 1024 * 1024
 MAX_MODEL_BYTES = 500 * 1024 * 1024
 READ_TIMEOUT = 15
+# A transfer may take FILE_DEADLINE seconds plus its size at the lowest accepted speed.
 FILE_DEADLINE = 180
+MIN_BYTES_PER_SECOND = 128 * 1024
+RETRY_DELAYS = (1.0, 3.0)
+_BUSY_STATUSES = {408, 429, 500, 502, 503, 504}
+_WRONG_SIZE = "размер файла не совпал с ожидаемым."
 CHUNK_SIZE = 64 * 1024
 _PUBLISH_LOCK = threading.RLock()
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -46,6 +60,10 @@ KOKORO_ORIGINS = frozenset(
 
 class DownloadError(RuntimeError):
     """The upstream transfer or artifact did not pass validation."""
+
+
+class TransientDownloadError(DownloadError):
+    """The connection failed; the same request can succeed later."""
 
 
 def checked_cache_path(cache_dir: Path, filename: str) -> Path:
@@ -117,7 +135,8 @@ def ensure_https_origin(url: str, origins: frozenset[str]) -> None:
         valid = False
     if not valid:
         # Do not log full redirect URLs; signed CDNs may embed credentials.
-        raise DownloadError("Unexpected model download origin")
+        message = "сервер отправил на неизвестный адрес."
+        raise DownloadError(message)
 
 
 class TrustedModelRedirect(HTTPRedirectHandler):
@@ -134,15 +153,122 @@ class TrustedModelRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def open_trusted(url: str, origins: frozenset[str]):
+def _connection_error(exc: Exception, host: str) -> DownloadError:
+    """Name the reason without the URL: a redirected one can carry a signature."""
+    reason = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return DownloadError(
+            f"сертификат сервера {host} не прошёл проверку. "
+            "Проверьте дату на компьютере и антивирус."
+        )
+    if isinstance(reason, socket.gaierror):
+        return TransientDownloadError(f"адрес {host} не найден. Проверьте интернет и DNS.")
+    if isinstance(reason, TimeoutError):
+        return TransientDownloadError(f"сервер {host} не ответил вовремя.")
+    if isinstance(reason, (ConnectionError, HTTPException)):
+        return TransientDownloadError(f"соединение с {host} прервано.")
+    return DownloadError(f"нет соединения с {host}. Проверьте интернет и прокси.")
+
+
+def _status_error(status: int, host: str) -> DownloadError:
+    message = f"сервер {host} ответил ошибкой {status}."
+    return TransientDownloadError(message) if status in _BUSY_STATUSES else DownloadError(message)
+
+
+def open_trusted(url: str, origins: frozenset[str]) -> HTTPResponse:
     """Open HTTPS with timeout, trusted redirects, and default cert verification."""
+    host = urlsplit(url).hostname or ""
     try:
         return build_opener(TrustedModelRedirect(origins)).open(url, timeout=READ_TIMEOUT)
     except HTTPError as exc:
-        # HTTPError includes the URL, potentially a signed CDN link.
-        raise DownloadError(f"Model host returned HTTP {exc.code}") from None
-    except OSError:
-        raise DownloadError("Could not connect to the model host") from None
+        raise _status_error(exc.code, host) from None
+    except (OSError, HTTPException) as exc:
+        raise _connection_error(exc, host) from None
+
+
+class _Artifact(NamedTuple):
+    host: str
+    max_bytes: int
+    size: int | None
+    sha256: str | None
+
+
+def _total_size(response: HTTPResponse, artifact: _Artifact) -> int | None:
+    """Compare the announced length with the expected one."""
+    declared = getattr(response, "headers", {}).get("Content-Length")
+    if declared is None:
+        return artifact.size
+    if (
+        not str(declared).isdecimal()
+        or not 0 < int(declared) <= artifact.max_bytes
+        or artifact.size not in (None, int(declared))
+    ):
+        raise DownloadError(_WRONG_SIZE)
+    return int(declared)
+
+
+def _chunks(
+    response: HTTPResponse, host: str, deadline: float, check_cancelled: Callable[[], None]
+) -> Iterator[bytes]:
+    # HTTPResponse.read1 returns after an underlying read instead of
+    # waiting indefinitely for a whole chunk from a slow trickle.
+    read = getattr(response, "read1", None) or response.read
+    while True:
+        check_cancelled()
+        try:
+            chunk = read(CHUNK_SIZE)
+        except (OSError, HTTPException) as exc:
+            raise _connection_error(exc, host) from None
+        check_cancelled()
+        if time.monotonic() >= deadline:
+            message = "загрузка идёт слишком медленно."
+            raise DownloadError(message)
+        if not chunk:
+            return
+        yield chunk
+
+
+def _receive(
+    response: HTTPResponse,
+    destination: Path,
+    artifact: _Artifact,
+    on_progress: Callable[[float, float, float], None] | None,
+    check_cancelled: Callable[[], None],
+) -> int:
+    total = _total_size(response, artifact)
+    limit = total or artifact.max_bytes
+    deadline = time.monotonic() + FILE_DEADLINE + limit / MIN_BYTES_PER_SECOND
+    digest = hashlib.sha256()
+    written = 0
+    with destination.open("xb") as handle:
+        for chunk in _chunks(response, artifact.host, deadline, check_cancelled):
+            written += len(chunk)
+            if written > limit:
+                raise DownloadError(_WRONG_SIZE)
+            digest.update(chunk)
+            handle.write(chunk)
+            if on_progress is not None:
+                on_progress(
+                    100 * written / total if total else 0, written / MIB, (total or 0) / MIB
+                )
+    if not written or (total and written != total):
+        message = "файл получен не полностью."
+        raise TransientDownloadError(message)
+    if artifact.sha256 not in (None, digest.hexdigest()):
+        message = "контрольная сумма файла не совпала с ожидаемой."
+        raise DownloadError(message)
+    return written
+
+
+def _never_cancelled() -> None:
+    pass
+
+
+def _pause(seconds: float, check_cancelled: Callable[[], None]) -> None:
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        check_cancelled()
+        time.sleep(0.05)
 
 
 def stream_artifact(
@@ -159,59 +285,26 @@ def stream_artifact(
 ) -> int:
     """Check length/deadline/digest before a private staged file may be published."""
     ensure_https_origin(url, origins)
-    deadline = time.monotonic() + FILE_DEADLINE
-    digest = hashlib.sha256() if expected_sha256 is not None else None
-    if check_cancelled is not None:
-        check_cancelled()
-    opened = url_opener(url) if url_opener is not None else open_trusted(url, origins)
-    written = 0
-    with opened as response:
-        headers = getattr(response, "headers", {})
-        declared = headers.get("Content-Length")
-        if declared is not None:
-            try:
-                declared = int(declared)
-            except (TypeError, ValueError):
-                raise DownloadError("Invalid model download length") from None
-            if not 0 < declared <= max_bytes or (
-                expected_size is not None and declared != expected_size
-            ):
-                raise DownloadError("Unexpected model download length")
-        total = expected_size or declared
-        # HTTPResponse.read1 returns after an underlying read instead of
-        # waiting indefinitely for a whole chunk from a slow trickle.
-        read = getattr(response, "read1", None) or response.read
-        with destination.open("xb") as handle:
-            while True:
-                if time.monotonic() >= deadline:
-                    raise DownloadError("Model download deadline exceeded")
-                if check_cancelled is not None:
-                    check_cancelled()
-                chunk = read(CHUNK_SIZE)
-                if check_cancelled is not None:
-                    check_cancelled()
-                if time.monotonic() >= deadline:
-                    raise DownloadError("Model download deadline exceeded")
-                if not chunk:
-                    break
-                written += len(chunk)
-                if written > max_bytes or (total and written > total):
-                    raise DownloadError("Model download exceeds its expected length")
-                if digest is not None:
-                    digest.update(chunk)
-                handle.write(chunk)
-                if on_progress is not None:
-                    mb = 1024 * 1024
-                    on_progress(
-                        100 * written / total if total else 0,
-                        written / mb,
-                        total / mb if total else 0,
-                    )
-    if not written or (total and written != total):
-        raise DownloadError("Incomplete model download")
-    if digest is not None and digest.hexdigest() != expected_sha256:
-        raise DownloadError("Model checksum does not match the pinned upstream asset")
-    return written
+    artifact = _Artifact(urlsplit(url).hostname or "", max_bytes, expected_size, expected_sha256)
+
+    progress = cast("Callable[[float, float, float], None] | None", on_progress)
+    check = cast("Callable[[], None]", check_cancelled or _never_cancelled)
+    connect = cast(
+        "Callable[[str], HTTPResponse]", url_opener or partial(open_trusted, origins=origins)
+    )
+
+    def attempt() -> int:
+        check()
+        with connect(url) as response:
+            return _receive(response, destination, artifact, progress, check)
+
+    for delay in RETRY_DELAYS:
+        try:
+            return attempt()
+        except TransientDownloadError:
+            destination.unlink(missing_ok=True)
+            _pause(delay, check)
+    return attempt()
 
 
 def publish_pair(first: Path, second: Path, first_dest: Path, second_dest: Path) -> None:

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from lindoma.core import model_transport
 from lindoma.core import voice_downloader as vd
 
 # ============================================
@@ -40,9 +41,10 @@ _TEST_CONFIG = b'{"audio": {"sample_rate": 22050}}'
 
 
 @pytest.fixture(autouse=True)
-def _fixture_assets_are_not_upstream_models(monkeypatch):
+def _fixture_assets_are_not_upstream_models(monkeypatch: pytest.MonkeyPatch) -> None:
     # These synthetic byte fixtures aren't the real pinned artifacts.
     monkeypatch.setattr(vd, "PINNED_VOICES", {})
+    monkeypatch.setattr(model_transport, "RETRY_DELAYS", ())
 
 
 def _fake_opener(onnx_bytes: bytes = b"MODEL", config_bytes: bytes = _TEST_CONFIG):
