@@ -102,10 +102,10 @@ def test_recommended_voices_start_with_russian_then_english(
         assert found == wanted
 
 
-def test_zero_message_age_falls_back_to_the_default(tmp_path: Path) -> None:
+def test_zero_message_age_means_no_limit(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     path.write_text('{"filters": {"max_message_age_s": 0}}', encoding="utf-8")
-    assert load_filter_settings(path).max_message_age_s == FilterSettings().max_message_age_s
+    assert load_filter_settings(path).max_message_age_s == 0
 
 
 def test_youtube_forgets_seen_messages_only_for_another_stream(

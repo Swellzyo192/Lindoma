@@ -788,9 +788,7 @@
 "ANN204:29b36ada7e74": 1,
 "TC003:6d69f2ac0901": 1,
 "TC003:912d2f5acee4": 1,
-"reportArgumentType:6f08c7625c6a": 2,
-"reportUnknownArgumentType:c18cc31de24f": 2,
-"reportUnknownVariableType:c18cc31de24f": 1
+"reportArgumentType:6f08c7625c6a": 2
 },
 "src/lindoma/core/model_transport.py": {
 "ANN001:10f78e216c62": 1,

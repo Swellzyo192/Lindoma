@@ -8,8 +8,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from lindoma.core.message_filters import (
+    MAX_FILTER_SECONDS,
+    MAX_SWEAR_WORDS,
     FilterSettings,
     FilterSettingsError,
+    MessageFilter,
     load_filter_settings,
     save_filter_settings,
 )
@@ -48,6 +51,70 @@ def test_invalid_limit_is_not_saved(tmp_path: Path, field: str, value: int) -> N
     path = tmp_path / "settings.json"
     settings = FilterSettings()
     setattr(settings, field, value)
+    with pytest.raises(FilterSettingsError) as error:
+        save_filter_settings(settings, path)
+    assert error.value.field == field
+    assert not path.exists()
+
+
+def test_old_file_keeps_its_values(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    old = {"cooldown_seconds": 7200, "swear_words": ["крол", 228], "swear_mode": "replace"}
+    path.write_text(json.dumps({"filters": old}), encoding="utf-8")
+    settings = load_filter_settings(path)
+    assert settings.cooldown_seconds == MAX_FILTER_SECONDS
+    assert settings.swear_words == ["крол", "228"]
+    assert MessageFilter(settings).check("viewer", "крол").text == "***"
+    save_filter_settings(settings, path)
+    assert load_filter_settings(path) == settings
+
+
+@pytest.mark.parametrize("value", ["Infinity", "NaN", -1, None, [], "нет"])
+def test_unusable_seconds_become_the_default(tmp_path: Path, value: object) -> None:
+    path = tmp_path / "settings.json"
+    saved = {"cooldown_seconds": value, "max_message_age_s": value}
+    path.write_text(json.dumps({"filters": saved}), encoding="utf-8")
+    settings = load_filter_settings(path)
+    assert (settings.cooldown_seconds, settings.max_message_age_s) == (5.0, 20.0)
+
+
+def test_unknown_presets_and_broken_phrase_do_not_enable_speech(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    saved: dict[str, object] = {
+        "preset_ids": ["youtube_insults", "unknown", {}, 1],
+        "swear_words": ["крол"],
+        "swear_mode": "replace",
+        "swear_replacement": True,
+    }
+    path.write_text(json.dumps({"filters": saved}), encoding="utf-8")
+    settings = load_filter_settings(path)
+    assert settings.preset_ids == ["youtube_insults"]
+    assert MessageFilter(settings).check("viewer", "крол").reason_code == "replacement_invalid"
+
+
+@pytest.mark.parametrize(
+    ("field", "settings"),
+    [
+        ("cooldown_seconds", FilterSettings(cooldown_seconds=float("nan"))),
+        ("max_message_age_s", FilterSettings(max_message_age_s=3601)),
+        ("swear_words", FilterSettings(swear_words=["а"] * (MAX_SWEAR_WORDS + 1))),
+        ("swear_words", FilterSettings(swear_words=["а" * 101])),
+        ("swear_words", FilterSettings(swear_words=[" "])),
+        ("preset_ids", FilterSettings(preset_ids=["unknown"])),
+        ("swear_replacement", FilterSettings(swear_replacement="а" * 81)),
+        ("swear_replacement", FilterSettings(swear_replacement="а\nб")),
+        (
+            "swear_replacement",
+            FilterSettings(
+                preset_ids=["youtube_profanity"], swear_mode="replace", swear_replacement="Fuck"
+            ),
+        ),
+    ],
+)
+def test_out_of_range_value_names_its_field(
+    tmp_path: Path, field: str, settings: FilterSettings
+) -> None:
+    path = tmp_path / "settings.json"
     with pytest.raises(FilterSettingsError) as error:
         save_filter_settings(settings, path)
     assert error.value.field == field

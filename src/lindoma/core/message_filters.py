@@ -12,8 +12,8 @@ Filters, applied in order:
 3. **per-user cooldown** - skip repeat messages from the same user that arrive
    within the cooldown window (default 5 s). The window is measured from the
    last *accepted* message, so ignored repeats do not push it forward.
-4. **swear** - configurable word list (default empty = nothing blocked);
-   skip or replace each hit with ``***``.
+4. **swear** - the user's word list and the enabled presets of the chat platform
+   (both empty by default); skip or replace each hit with the user's phrase.
 
 Everything is headless and injectable: :class:`MessageFilter` takes a ``clock``
 callable (default ``time.monotonic``) so tests drive the cooldown with a fake
@@ -22,15 +22,24 @@ clock, and settings can be loaded from / saved to an explicit path.
 
 from __future__ import annotations
 
+import math
 import re
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
+from lindoma.core.filter_presets import PRESET_IDS, preset_pattern
 from lindoma.core.settings_store import read_settings, update_settings
-from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, is_text_limit, text_limit
+from lindoma.core.text_limits import (
+    DEFAULT_TEXT_LIMIT,
+    MAX_TEXT_LIMIT,
+    is_text_limit,
+    text_limit,
+)
 from lindoma.user_paths import UserDataPaths
 
 # Profile-mode default via the user-data paths object; portable mode overrides
@@ -45,6 +54,10 @@ LINK_REPLACEMENT = "ссылка"
 SWEAR_MODE_SKIP = "skip"
 SWEAR_MODE_REPLACE = "replace"
 SWEAR_REPLACEMENT = "***"
+MAX_FILTER_SECONDS = 3600.0
+MAX_SWEAR_WORDS = 1000
+MAX_SWEAR_WORD_LENGTH = 100
+MAX_REPLACEMENT_LENGTH = 80
 
 # Endings that are recognised without a path.
 _BARE_TLDS = (
@@ -76,10 +89,13 @@ class FilterSettings:
     cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
     # Stale-skip policy: a message older than this on dequeue is dropped
     # (reason=stale) instead of synthesized, so the streamer hears FRESH chat.
+    # 0 keeps messages of any age.
     max_message_age_s: float = DEFAULT_MAX_MESSAGE_AGE_S
     link_mode: str = LINK_MODE_SKIP  # "skip" | "replace"
     swear_words: list[str] = field(default_factory=list)  # default empty
     swear_mode: str = SWEAR_MODE_SKIP  # "skip" | "replace"
+    swear_replacement: str = SWEAR_REPLACEMENT
+    preset_ids: list[str] = field(default_factory=list)
     stream_text_limit: int = DEFAULT_TEXT_LIMIT
     test_text_limit: int = DEFAULT_TEXT_LIMIT
 
@@ -98,7 +114,8 @@ SKIP_REASONS = {
     "link": "ссылка",
     "cooldown": "кулдаун",
     "blocked_word": "мат",
-    "replacement_invalid": "мат",
+    "blocked_preset": "словарь платформы",
+    "replacement_invalid": "недопустимая замена",
     # SileroInputError
     "no_speech": "нечего произнести",
     "input_length": "слишком длинное сообщение",
@@ -120,7 +137,66 @@ class FilterDecision:
         return cls("skip", "", SKIP_REASONS[code], code)
 
 
+# -- word matching ------------------------------------------------------------
+
+
+def _without_disguise(text: str) -> str:
+    """Compose letters and drop stress marks and invisible characters."""
+    composed = unicodedata.normalize("NFC", text).replace("\u0301", "")
+    return "".join(char for char in composed if unicodedata.category(char) != "Cf")
+
+
+@lru_cache(maxsize=8)
+def _words_pattern(words: tuple[str, ...]) -> re.Pattern[str] | None:
+    """Match any of the user's words anywhere in the text, the longest first."""
+    plain = [_without_disguise(word) for word in words]
+    longest_first = sorted((word for word in plain if word), key=len, reverse=True)
+    if not longest_first:
+        return None
+    return re.compile("|".join(re.escape(word) for word in longest_first), re.IGNORECASE)
+
+
+def _word_patterns(settings: FilterSettings, platform: str | None) -> dict[str, re.Pattern[str]]:
+    """Return the active word patterns by the reason code of a hit."""
+    patterns = {
+        "blocked_word": _words_pattern(tuple(settings.swear_words)),
+        "blocked_preset": preset_pattern(tuple(settings.preset_ids), platform),
+    }
+    return {code: pattern for code, pattern in patterns.items() if pattern}
+
+
+def _first_hit(text: str, patterns: dict[str, re.Pattern[str]]) -> str | None:
+    return next((code for code, pattern in patterns.items() if pattern.search(text)), None)
+
+
 # -- settings storage (merge; other keys preserved) -------------------------
+
+
+def _seconds(value: object, default: float) -> float:
+    if not isinstance(value, (int, float, str)):
+        return default
+    try:
+        seconds = float(value)
+    except (ValueError, OverflowError):
+        return default
+    if not math.isfinite(seconds) or seconds < 0:
+        return default
+    return min(seconds, MAX_FILTER_SECONDS)
+
+
+def _is_word(word: str) -> bool:
+    return bool(word.strip()) and len(word) <= MAX_SWEAR_WORD_LENGTH
+
+
+def _usable_words(saved: list[object]) -> list[str]:
+    words = [str(word) for word in saved]
+    return [word for word in words if _is_word(word)][:MAX_SWEAR_WORDS]
+
+
+def _is_phrase(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    return len(value) <= MAX_REPLACEMENT_LENGTH and value.isprintable()
 
 
 def load_filter_settings(path: Path | None = None) -> FilterSettings:
@@ -133,25 +209,22 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
     raw = cast("dict[str, Any]", saved) if isinstance(saved, dict) else {}
     settings = FilterSettings()
 
-    try:
-        cd = float(raw.get("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS))
-        settings.cooldown_seconds = cd if cd >= 0 else DEFAULT_COOLDOWN_SECONDS
-    except (TypeError, ValueError):
-        pass
-
-    try:
-        age = float(raw.get("max_message_age_s", DEFAULT_MAX_MESSAGE_AGE_S))
-        settings.max_message_age_s = age if age > 0 else DEFAULT_MAX_MESSAGE_AGE_S
-    except (TypeError, ValueError):
-        pass
+    settings.cooldown_seconds = _seconds(raw.get("cooldown_seconds"), DEFAULT_COOLDOWN_SECONDS)
+    settings.max_message_age_s = _seconds(raw.get("max_message_age_s"), DEFAULT_MAX_MESSAGE_AGE_S)
 
     lm = str(raw.get("link_mode", LINK_MODE_SKIP)).strip().lower()
     if lm in (LINK_MODE_SKIP, LINK_MODE_REPLACE):
         settings.link_mode = lm
 
-    sw = raw.get("swear_words", [])
-    if isinstance(sw, list):
-        settings.swear_words = [str(w) for w in sw if str(w).strip()]
+    words = raw.get("swear_words")
+    if isinstance(words, list):
+        settings.swear_words = _usable_words(cast("list[object]", words))
+    preset_ids = raw.get("preset_ids")
+    if isinstance(preset_ids, list):
+        settings.preset_ids = [known for known in PRESET_IDS if known in preset_ids]
+    # An unusable phrase becomes empty, and an empty phrase hides the whole message.
+    phrase = raw.get("swear_replacement", SWEAR_REPLACEMENT)
+    settings.swear_replacement = phrase if _is_phrase(phrase) else ""
 
     sm = str(raw.get("swear_mode", SWEAR_MODE_SKIP)).strip().lower()
     if sm in (SWEAR_MODE_SKIP, SWEAR_MODE_REPLACE):
@@ -162,21 +235,44 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
     return settings
 
 
+def _phrase_is_filtered(settings: FilterSettings) -> bool:
+    phrase = _without_disguise(settings.swear_replacement)
+    platforms = ("twitch", "youtube")
+    return any(_first_hit(phrase, _word_patterns(settings, platform)) for platform in platforms)
+
+
+def _invalid_field(settings: FilterSettings) -> str | None:
+    words = settings.swear_words
+    replacing = settings.swear_mode == SWEAR_MODE_REPLACE
+    valid = {
+        "cooldown_seconds": 0 <= settings.cooldown_seconds <= MAX_FILTER_SECONDS,
+        "max_message_age_s": 0 <= settings.max_message_age_s <= MAX_FILTER_SECONDS,
+        "swear_words": len(words) <= MAX_SWEAR_WORDS and all(map(_is_word, words)),
+        "preset_ids": set(settings.preset_ids) <= set(PRESET_IDS),
+        "swear_replacement": _is_phrase(settings.swear_replacement)
+        and not (replacing and _phrase_is_filtered(settings)),
+        "stream_text_limit": is_text_limit(settings.stream_text_limit),
+        "test_text_limit": is_text_limit(settings.test_text_limit),
+    }
+    return next((name for name, ok in valid.items() if not ok), None)
+
+
 def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> None:
     """Persist filter settings under ``filters`` (merged; other keys preserved).
 
     FilterSettingsError, with the file untouched, when a value is out of range.
     """
-    if not is_text_limit(settings.stream_text_limit):
-        raise FilterSettingsError(field="stream_text_limit")
-    if not is_text_limit(settings.test_text_limit):
-        raise FilterSettingsError(field="test_text_limit")
+    invalid = _invalid_field(settings)
+    if invalid:
+        raise FilterSettingsError(invalid)
     filters = {
         "cooldown_seconds": settings.cooldown_seconds,
         "max_message_age_s": settings.max_message_age_s,
         "link_mode": settings.link_mode,
         "swear_words": list(settings.swear_words),
         "swear_mode": settings.swear_mode,
+        "swear_replacement": settings.swear_replacement,
+        "preset_ids": list(settings.preset_ids),
         "stream_text_limit": settings.stream_text_limit,
         "test_text_limit": settings.test_text_limit,
     }
@@ -201,6 +297,7 @@ class MessageFilter:
         ``path`` (or the default settings.json).
     :param clock: monotonic-style clock callable; defaults to ``time.monotonic``.
         Tests inject a fake clock to drive the cooldown deterministically.
+    :param platform: "twitch" or "youtube"; selects the presets that apply.
     """
 
     def __init__(
@@ -208,9 +305,11 @@ class MessageFilter:
         settings: FilterSettings | None = None,
         clock: Callable[[], float] | None = None,
         path: Path | None = None,
+        platform: str | None = None,
     ):
         self._settings = settings if settings is not None else load_filter_settings(path)
         self._clock = clock if clock is not None else time.monotonic
+        self._platform = platform
         self._last_seen: dict[str, float] = {}
 
     @property
@@ -253,15 +352,21 @@ class MessageFilter:
         return FilterDecision("keep", text, "")
 
     def _check_words(self, text: str) -> FilterDecision:
-        for word in self._settings.swear_words:
-            if not word:
-                continue
-            pattern = re.compile(re.escape(word), re.IGNORECASE)
-            if pattern.search(text):
-                if self._settings.swear_mode != SWEAR_MODE_REPLACE:
-                    return FilterDecision.skip("blocked_word")
-                text = pattern.sub(SWEAR_REPLACEMENT, text)
-        return FilterDecision("keep", text, "")
+        patterns = _word_patterns(self._settings, self._platform)
+        plain = _without_disguise(text)
+        code = _first_hit(plain, patterns)
+        if code is None:
+            return FilterDecision("keep", text, "")
+        if self._settings.swear_mode != SWEAR_MODE_REPLACE:
+            return FilterDecision.skip(code)
+        phrase = self._settings.swear_replacement
+        for pattern in patterns.values():
+            plain = pattern.sub(lambda _: phrase, plain)
+        plain = plain[:MAX_TEXT_LIMIT]
+        # The phrase, its neighbours or the cut can form a blocked word again.
+        if not phrase or _first_hit(plain, patterns):
+            return FilterDecision.skip("replacement_invalid")
+        return FilterDecision("keep", plain, "")
 
     def mark_seen(self, user: str) -> None:
         """Record that ``user``'s message was accepted now (starts the cooldown)."""

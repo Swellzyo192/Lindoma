@@ -1,0 +1,132 @@
+"""Optional Russian and English word sets for the speech filter.
+
+Our own lists, not the ban lists of Twitch or YouTube. Only whole words match, so
+every form is listed.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from functools import lru_cache
+
+_PROFANITY = (
+    "блядь",
+    "бляди",
+    "блядство",
+    "блять",
+    "ёбаный",
+    "ёбаная",
+    "ёбаное",
+    "ёбаные",
+    "ебать",
+    "ебануться",
+    "ебанулся",
+    "ебанулись",
+    "ебучий",
+    "ебучая",
+    "заебал",
+    "заебала",
+    "заебали",
+    "заебись",
+    "наебать",
+    "наебал",
+    "наебали",
+    "нахуя",
+    "нахуй",
+    "пизда",
+    "пиздец",
+    "пиздеть",
+    "пиздёж",
+    "пиздят",
+    "хуй",
+    "хуйня",
+    "хуйню",
+    "хуёвый",
+    "хуёвая",
+    "fuck",
+    "fucks",
+    "fucked",
+    "fucker",
+    "fuckers",
+    "fucking",
+    "motherfucker",
+    "motherfuckers",
+    "motherfucking",
+    "bullshit",
+    "shit",
+    "shits",
+    "shitty",
+    "horseshit",
+    "holy shit",
+    "what the fuck",
+)
+_INSULTS = (
+    "мудак",
+    "мудаки",
+    "мудаком",
+    "мудила",
+    "мразь",
+    "мразина",
+    "ублюдок",
+    "ублюдки",
+    "ублюдком",
+    "уёбок",
+    "уёбки",
+    "долбоёб",
+    "долбоёбы",
+    "ты ничтожество",
+    "ты позорище",
+    "тупая мразь",
+    "тупой мудак",
+    "asshole",
+    "assholes",
+    "dickhead",
+    "dickheads",
+    "shithead",
+    "shitheads",
+    "dumbass",
+    "dumbasses",
+    "piece of shit",
+    "you are worthless",
+    "go fuck yourself",
+)
+
+
+@dataclass(frozen=True)
+class FilterPreset:
+    id: str
+    platform: str
+    label_ru: str
+    label_en: str
+    terms: tuple[str, ...]
+
+
+PRESETS = (
+    FilterPreset("twitch_profanity", "twitch", "Мат", "Profanity", _PROFANITY),
+    FilterPreset("twitch_insults", "twitch", "Грубые оскорбления", "Abusive insults", _INSULTS),
+    FilterPreset("youtube_profanity", "youtube", "Мат", "Profanity", _PROFANITY),
+    FilterPreset("youtube_insults", "youtube", "Грубые оскорбления", "Abusive insults", _INSULTS),
+)
+PRESET_IDS = tuple(preset.id for preset in PRESETS)
+
+
+def _term_pattern(term: str) -> str:
+    any_yo = re.sub("[её]", "[её]", term)
+    return any_yo.replace(" ", r"\s+")
+
+
+@lru_cache(maxsize=32)
+def preset_pattern(preset_ids: tuple[str, ...], platform: str | None) -> re.Pattern[str] | None:
+    """Match the words of the chosen presets of ``platform``; None when there are none."""
+    terms = [
+        term
+        for preset in PRESETS
+        if preset.id in preset_ids and preset.platform == platform
+        for term in preset.terms
+    ]
+    if not terms:
+        return None
+    longest_first = sorted(terms, key=len, reverse=True)
+    words = "|".join(_term_pattern(term) for term in longest_first)
+    return re.compile(rf"(?<!\w)(?:{words})(?!\w)", re.IGNORECASE)
