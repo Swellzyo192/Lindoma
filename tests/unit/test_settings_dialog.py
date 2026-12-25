@@ -17,10 +17,12 @@ from lindoma.core.message_filters import (
     load_filter_settings,
     save_filter_settings,
 )
+from lindoma.core.queue_settings import QueueSettings, load_queue_settings
 from lindoma.ui.connections_section import ConnectionsSection
 from lindoma.ui.diagnostics_section import DiagnosticsSection
 from lindoma.ui.filters_section import FiltersSection
 from lindoma.ui.lazy_page import LazyPage
+from lindoma.ui.performance_section import PerformanceSection
 from lindoma.ui.settings_dialog import SECTIONS, SettingsDialog
 from lindoma.ui.simple_mode import SimpleModeWindow
 from lindoma.user_paths import current
@@ -162,3 +164,17 @@ def test_report_never_replaces_a_file(tmp_path: Path) -> None:
     assert "Отчёт сохранён" in section.status.text()
     section.export(target)
     assert "Файл уже есть" in section.status.text()
+
+
+def test_performance_section_saves_the_queue_options() -> None:
+    section = PerformanceSection()
+    assert (section.pause.value(), section.size_limit.value()) == (0, 100)
+    assert section.prepare_ahead.isChecked()
+    section.pause.setValue(1.5)
+    section.size_limit.setValue(20)
+    section.prepare_ahead.setChecked(False)
+    section.save_button.click()
+    assert load_queue_settings() == QueueSettings(pause_s=1.5, prepare_ahead=False, size=20)
+    assert "Сохранено" in section.status.text()
+    assert PerformanceSection().size_limit.value() == 20
+    assert "Производительность" in [title for title, _en, _build in SECTIONS]

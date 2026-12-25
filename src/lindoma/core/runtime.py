@@ -11,6 +11,7 @@ marshal it onto the Qt thread.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import itertools
 import threading
@@ -41,6 +42,7 @@ from lindoma.core.message_queue import (
     drain,
 )
 from lindoma.core.playback import Output, play
+from lindoma.core.queue_settings import QueueSettings, load_queue_settings
 from lindoma.core.speech import (
     DEFAULT_MODEL_PREP_TIMEOUT_S,
     DEFAULT_SYNTHESIS_TIMEOUT_S,
@@ -82,8 +84,6 @@ __all__ = [
     "resolve_engine_name",
     "synthesize_with_fallback",
 ]
-
-QUEUE_SIZE = 100
 
 # G4: a single synthesis/playback failure only skips that message; the stream
 # stops after this many failures IN A ROW. Named constant, not a magic number.
@@ -163,7 +163,6 @@ class SimpleModeController:
         on_status: Callable[[str, str], None] | None = None,
         max_messages: int = 0,
         max_text: int | None = None,
-        queue_size: int = QUEUE_SIZE,
         max_consecutive_failures: int = MAX_CONSECUTIVE_FAILURES,
         join_timeout: float = 15.0,
         reconnect_delay: float = 2.0,
@@ -181,7 +180,7 @@ class SimpleModeController:
         self.on_status = on_status
         self._max_messages = max_messages
         self._max_text = max_text
-        self._queue_size = queue_size
+        self._queue_settings = QueueSettings()
         self._max_consecutive_failures = max_consecutive_failures
         # G4: consecutive synthesis/playback failures within one active run.
         self._consecutive_failures = 0
@@ -394,6 +393,7 @@ class SimpleModeController:
         self._played = 0
         self._dropped = 0
         self._pause_clock = PauseClock()
+        self._queue_settings = load_queue_settings()
         self._messages.reset()
         self._voice_id = voice_id
         self._engine_name = self._resolve_engine(voice_id)
@@ -600,7 +600,7 @@ class SimpleModeController:
         )
         stop = asyncio.Event()
         self._asyncio_stop = stop
-        queue: asyncio.Queue[QueueItem | None] = asyncio.Queue(maxsize=self._queue_size)
+        queue: asyncio.Queue[QueueItem | None] = asyncio.Queue(maxsize=self._queue_settings.size)
         self._queue = queue
         # Fresh filter per run so the per-user cooldown starts empty.
         self._filter = self._create_filter()
@@ -785,6 +785,8 @@ class SimpleModeController:
         return bool(self._max_messages) and self._played >= self._max_messages
 
     def _prepare_next(self) -> None:
+        if not self._queue_settings.prepare_ahead:
+            return
         # Without an active playback the worker may be loading the voice on this engine.
         last = self._max_messages and self._played + 1 >= self._max_messages
         if last or self.paused or self.active_message_id is None:
@@ -821,17 +823,23 @@ class SimpleModeController:
                 spoken = await self._speak(item, voice_id, cancel)
                 skipped = not spoken and cancel.is_set() and not self._thread_stop.is_set()
             self._messages.discard(item.message_id)
-            if skipped:
-                self._note_drop("skipped", item.user, item.text, message_id=item.message_id)
-                self._emit(f"⏭ пропущено: {item.user}", "info")
             if spoken or skipped:
-                self._emit(
-                    "Пауза" if self.paused else "Ожидаю сообщение",
-                    "paused" if self.paused else "idle",
-                )
+                self._finish_turn(item, skipped=skipped)
+            if spoken:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), self._queue_settings.pause_s)
         if self._limit_reached:
             self._emit(f"Готово: озвучено {self._played} сообщений", "info")
             self._request_stop()
+
+    def _finish_turn(self, item: QueueItem, *, skipped: bool) -> None:
+        if skipped:
+            self._note_drop("skipped", item.user, item.text, message_id=item.message_id)
+            self._emit(f"⏭ пропущено: {item.user}", "info")
+        self._emit(
+            "Пауза" if self.paused else "Ожидаю сообщение",
+            "paused" if self.paused else "idle",
+        )
 
     async def _load_voice(self, voice_id: str) -> bool:
         """Load the voice; False when the session was stopped meanwhile."""

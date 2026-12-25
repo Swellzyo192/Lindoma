@@ -23,6 +23,7 @@ from lindoma.ui.diagnostics_section import DiagnosticsSection
 from lindoma.ui.filters_section import FiltersSection
 from lindoma.ui.i18n import tr
 from lindoma.ui.lazy_page import LazyPage
+from lindoma.ui.performance_section import PerformanceSection
 from lindoma.ui.window_geometry import fit_initial
 
 if TYPE_CHECKING:
@@ -77,7 +78,7 @@ class SettingsDialog(QDialog):
         fit_initial(self, 720, 520)
         self.section_list = QListWidget()
         self.section_list.setAccessibleName(tr("Раздел настроек", "Settings section"))
-        self.section_list.setFixedWidth(130)
+        self.section_list.setFixedWidth(156)
         self.pages = QStackedWidget()
         for ru, en, build in SECTIONS:
             self.section_list.addItem(tr(ru, en))
@@ -109,6 +110,7 @@ SECTIONS: tuple[tuple[str, str, Callable[[SettingsDialog], QWidget]], ...] = (
     ("Подключения", "Connections", _connections),
     ("Фильтры чата", "Chat filters", lambda _dialog: FiltersSection()),
     ("Звук", "Audio", _audio),
+    ("Производительность", "Performance", lambda _dialog: PerformanceSection()),
     ("Диагностика", "Diagnostics", lambda _dialog: DiagnosticsSection()),
     ("О программе", "About", _about),
 )
