@@ -87,6 +87,7 @@ def test_fractions_and_percents(text: str, expected: str) -> None:
         ("в 2024 году", "в две тысячи двадцать четвёртом году"),
         ("к 1990 году", "к тысяча девятьсот девяностому году"),
         ("2000 год", "двухтысячный год"),
+        ("перед 2023 годом", "перед две тысячи двадцать третьим годом"),
         ("2024 рубля", "две тысячи двадцать четыре рубля"),
     ],
 )
@@ -140,6 +141,47 @@ def test_codes_and_ranges(text: str, expected: str) -> None:
     assert spoken(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("500$", "пятьсот долларов"),
+        ("$21", "двадцать один доллар"),
+        ("2,5$", "две целых пять десятых доллара"),
+        ("100 €", "сто евро"),
+        ("1₽", "один рубль"),
+        ("500 руб за 2 руб.", "пятьсот рублей за два рубля."),
+        ("закинул 1 500р!", "закинул тысяча пятьсот рублей!"),
+        ("5 раз", "пять раз"),
+        ("10к зрителей", "десять тысяч зрителей"),
+        ("2кк", "два миллиона"),
+        ("1.5к руб", "тысяча пятьсот рублей"),
+        ("5-10К", "пять - десять тысяч"),
+        ("3k mmr", "три тысячи mmr"),
+        ("5км", "пять км"),
+    ],
+)
+def test_money_and_thousands(text: str, expected: str) -> None:
+    assert spoken(text) == expected
+    assert spoken(expected) == expected
+
+
+PHONE = "девятьсот девяносто девять, сто двадцать три, сорок пять, ноль семь"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("+79991234507", f"плюс семь, {PHONE}"),
+        ("+7 (999) 123-45-07", f"плюс семь, {PHONE}"),
+        ("звони 8 999 123 45 07!", f"звони восемь, {PHONE}!"),
+        ("+380501234567", "плюс три восемь ноль пять ноль один два три четыре пять шесть семь"),
+        ("8 999 рублей", "восемь тысяч девятьсот девяносто девять рублей"),
+    ],
+)
+def test_phone_numbers(text: str, expected: str) -> None:
+    assert spoken(text) == expected
+
+
 def test_length_bound_is_exact_and_never_truncates() -> None:
     assert expand_ru_numbers("42", max_length=9) == "сорок два"
     with pytest.raises(ExpandedLengthError):
@@ -148,7 +190,10 @@ def test_length_bound_is_exact_and_never_truncates() -> None:
         expand_ru_numbers("42 ab", max_length=11)
 
 
-@pytest.mark.parametrize("unit", ["7", "1 ", "1 000", "1 111 1", "1-", "a1", "12.12.2024 ", "№"])
+@pytest.mark.parametrize(
+    "unit",
+    ["7", "1 ", "1 000", "1 111 1", "1-", "a1", "12.12.2024 ", "№", "8 999 123 45 67 ", "9к", "$"],
+)
 def test_long_input_stays_linear(unit: str) -> None:
     text = (unit * 4096)[:4096]
     started = time.process_time()

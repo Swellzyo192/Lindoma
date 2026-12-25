@@ -58,6 +58,7 @@ _SCALES = (
     ("миллиард", "миллиарда", "миллиардов"),
 )
 _MAX_CARDINAL_DIGITS = 12
+_MIN_PHONE_DIGITS = 10
 _THOUSAND = 1000
 
 _ORDINAL_STEMS = {
@@ -91,6 +92,7 @@ _THIRD_ENDINGS = {
     "ая": "ья",
     "ую": "ью",
     "ое": "ье",
+    "ым": "ьим",
     "ые": "ьи",
     "ых": "ьих",
     "ого": "ьего",
@@ -113,28 +115,29 @@ _GENITIVES = {
 # "5-й", "3-я", "90-х": the written tail names the ending of the ordinal.
 _ORDINAL_SUFFIXES = {
     "й": "ый",
-    "ый": "ый",
     "ий": "ый",
     "ой": "ый",
     "я": "ая",
-    "ая": "ая",
     "ю": "ую",
-    "ую": "ую",
     "е": "ое",
-    "ое": "ое",
-    "ые": "ые",
     "х": "ых",
-    "ых": "ых",
     "го": "ого",
-    "ого": "ого",
     "му": "ому",
-    "ому": "ому",
     "м": "ом",
-    "ом": "ом",
 }
 _GENITIVE_SUFFIXES = ("ти", "ми")
 # Without a hyphen "5м" and "2х" are metres and a factor, so short tails need one.
 _GLUED_SUFFIXES = ("й", "ый", "ий", "ой", "ая", "ую", "ое", "ые", "ых", "го", "ого", "му", "ому")
+
+_ROUBLES = ("рубль", "рубля", "рублей")
+_UNITS = {
+    "%": ("процент", "процента", "процентов"),
+    "$": ("доллар", "доллара", "долларов"),
+    "€": ("евро", "евро", "евро"),
+    "₽": _ROUBLES,
+    "руб": _ROUBLES,
+    "р": _ROUBLES,
+}
 
 _MONTHS = (
     "января",
@@ -189,15 +192,20 @@ _FEMININE_ONE = {"а": "одна", "я": "одна", "ь": "одна", "у": "о
 _NEUTER = frozenset({"очко", "место", "слово", "сообщение", "видео", "задание", "число"})
 
 _GROUPED = r"[1-9]\d{0,2}(?: \d{3}(?!\d))+"
-_SUFFIX = "|".join([*(f"-{tail}" for tail in _ORDINAL_SUFFIXES), *_GLUED_SUFFIXES, "-?ти", "-?ми"])
+_SUFFIX = "|".join(["-[йяюехм]", "-ом", *(f"-?{tail}" for tail in (*_GLUED_SUFFIXES, "ти", "ми"))])
 # One token takes the whole dotted, slashed or timed run, so a version or an
 # address is never read as a decimal fraction plus a remainder.
 _TOKEN = re.compile(
-    r"(?P<label>№\s*)?(?P<sign>(?<![\w+\-−])[-+−])?"
+    r"(?P<label>№\s*)?(?P<currency>[$€₽]\s?)?(?P<sign>(?<![\w+\-−])[-+−])?"
     rf"(?P<number>(?:{_GROUPED}|\d+)(?:[-–]{_GROUPED}|[.,:/\-–−]\d+)*)"
-    rf"(?:(?P<percent>\s*%)|(?P<suffix>(?i:{_SUFFIX}))(?!\w))?"
+    rf"(?:\s*(?P<unit>[%$€₽]|(?i:руб|р)\b)|(?P<suffix>(?i:{_SUFFIX}))(?!\w))?"
     r"(?P<plus>\+)?"
 )
+# "+7 999 123-45-67" and "89991234567".
+_PHONE = re.compile(
+    r"(?<![\w+.,:/-])(\+7|8)[ -]?\(?(\d{3})\)?[ -]?(\d{3})[ -]?(\d{2})[ -]?(\d{2})(?![\w-])"
+)
+_THOUSANDS = re.compile(r"(?<![\w.,:/])(\d+)(?:[.,](\d{1,3}))?([кk]{1,2})(?!\w)", re.IGNORECASE)
 _SEPARATOR = re.compile(r"([.,:/−])")
 _SPOKEN_SEPARATORS = {
     ".": " точка ",
@@ -287,7 +295,7 @@ def _suffixed(number: int, suffix: str, following: str) -> str | None:
         return _genitive(number) if number in range(1, 100) else None
     if suffix == "е" and number and number % 10 == 0 and following not in _NEUTER_AFTER_ORDINAL:
         return _ordinal(number, "ые")  # "90-е", "2000-е"
-    return _ordinal(number, _ORDINAL_SUFFIXES[suffix])
+    return _ordinal(number, _ORDINAL_SUFFIXES.get(suffix, suffix))
 
 
 def _day(day: int, previous: str) -> str | None:
@@ -378,11 +386,24 @@ def _number(number: str, previous: str, following: str) -> str:
     return _literal(number)
 
 
-def _percent(number: str) -> str:
+def _with_unit(number: str, unit: str) -> str:
+    one, few, many = _UNITS[unit]
     if _is_decimal(number):
-        return _number(number, "", "") + " процента"
+        return f"{_decimal(number)} {few}"
     last_digits = int(number[-2:]) if number[-2:].isdecimal() else int(number[-1])
-    return _number(number, "", "") + " " + _plural(last_digits, "процент", "процента", "процентов")
+    return f"{_number(number, '', '')} {_plural(last_digits, one, few, many)}"
+
+
+def _write_thousands(match: re.Match[str]) -> str:
+    """Turn "10к" into "10000" and "2.5кк" into "2500000"."""
+    whole, fraction, letters = match.groups(default="")
+    return str(int(whole + fraction.ljust(3 * len(letters), "0")))
+
+
+def _speak_phone(match: re.Match[str]) -> str:
+    country, *groups = match.groups()
+    code = "плюс семь" if country == "+7" else "восемь"
+    return ", ".join([code, *map(_cardinal, groups)])
 
 
 def _previous_word(text: str, start: int) -> str:
@@ -404,11 +425,14 @@ def _speak(match: re.Match[str], text: str) -> str:
     )
     previous, following = _previous_word(text, match.start()), _next_word(text, match.end())
     suffix = match["suffix"] or ""
-    if match["percent"]:
-        spoken = _percent(number)
+    unit = match["unit"] or (match["currency"] or "").strip()
+    if unit:
+        spoken = _with_unit(number, unit.lower())
     elif suffix and number.isdecimal():
         tail = suffix.lower().removeprefix("-")
         spoken = _suffixed(int(number), tail, following) or _cardinal(number) + suffix
+    elif match["sign"] == "+" and number.isdecimal() and len(number) >= _MIN_PHONE_DIGITS:
+        spoken = _spell_digits(number)
     elif text[: match.start()][-1:].isalpha() and not number.isdecimal():
         spoken = _literal(number) + suffix  # "v2.0" is a version, "2.0" is a fraction
     else:
@@ -435,6 +459,7 @@ def expand_ru_numbers(text: str, *, max_length: int) -> str:
     """Return ``text`` with numbers as words; ExpandedLengthError past ``max_length``."""
     result: list[str] = []
     total = 0
+    text = _THOUSANDS.sub(_write_thousands, _PHONE.sub(_speak_phone, text))
     for piece in _pieces(text):
         total += len(piece)
         if total > max_length:
