@@ -1,9 +1,14 @@
-# Changes that can loosen the quality gates need a human review.
+# Changes that can loosen the quality gates need an approval of the owner. GitHub reads
+# this file from the target branch, so a pull request cannot lift its own restrictions.
 /.githooks/ @Swellzyo192
 /.github/ @Swellzyo192
 /.secrets.baseline @Swellzyo192
-/pyproject.toml @Swellzyo192
 /quality-baseline.json @Swellzyo192
 /requirements/ @Swellzyo192
 /scripts/quality.py @Swellzyo192
-/scripts/quality_guard.py @Swellzyo192
+# In any folder: these files override the settings of the root pyproject.toml.
+.bandit @Swellzyo192
+.ruff.toml @Swellzyo192
+pyproject.toml @Swellzyo192
+pyrightconfig.json @Swellzyo192
+ruff.toml @Swellzyo192

@@ -217,6 +217,8 @@ class TestHookRegistry:
 
         hooks._hook_registry.clear()
 
+    teardown_method = setup_method  # later tests must not call these hooks
+
     def test_register_and_call(self):
         results = []
 

@@ -22,8 +22,8 @@ When a check fails, fix the code. Do not:
 - commit with `--no-verify`;
 - delete or weaken a test to make it pass.
 
-If you believe a rule is wrong for a case, stop and ask a maintainer. CI rejects
-these changes until a human adds the label `quality-gate-approved`.
+If you believe a rule is wrong for a case, stop and ask a maintainer. Changes to
+the files in `.github/CODEOWNERS` need an approval of the owner.
 
 `quality-baseline.json` lists old problems. They are tied to the text of the source
 line, so a line you change has to become clean. After a merge conflict in that file,
