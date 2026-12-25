@@ -15,9 +15,9 @@ jobs:
       # Headless Qt: the offscreen QPA plugin needs no X server / display.
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -81,7 +81,7 @@ jobs:
             tests/unit/test_mobile_panel_policy.py
 
       - name: Set up Node for mobile GUI regressions
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Mobile panel command and recovery tests (mock DOM/API)
@@ -128,8 +128,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14.11"
           architecture: x64
@@ -146,7 +146,7 @@ jobs:
           python scripts/release_gate.py --only C --version $version --zip $zip --sha256 $hash
       - name: Hand the verified ZIP over to the release job
         if: startsWith(github.ref, 'refs/tags/')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: portable-zip
           path: dist/Lindoma-Portable-v*.zip
@@ -159,7 +159,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build, start and check health
         run: |
           docker compose up --wait --wait-timeout 60 --build
@@ -179,8 +179,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: portable-zip
       - name: Create the prerelease
