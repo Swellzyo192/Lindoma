@@ -140,7 +140,9 @@ async def test_setup_only_reports_success_after_validated_commit(tmp_path, monke
             assert path.read_bytes() == original
             if outcome == "validation_error":
                 raise ValueError("unavailable")
-            return SimpleNamespace(user_id="stub", client_id=CID, scopes=["user:read:chat"])
+            return SimpleNamespace(
+                user_id="stub", login="reader", client_id=CID, scopes=["user:read:chat"]
+            )
 
         async def close(self):
             pass

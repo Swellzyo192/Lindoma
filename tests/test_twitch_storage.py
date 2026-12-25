@@ -95,9 +95,8 @@ async def test_windows_setup_success_stores_secret_without_plaintext(windows, mo
             return {"access_token": "new", "refresh_token": "another", "expires_in": 600}
 
         async def validate_token(self, _):
-            return SimpleNamespace(
-                user_id="test", scopes=["user:read:chat"], client_id="test-client"
-            )
+            account = {"user_id": "test", "login": "reader", "client_id": "test-client"}
+            return SimpleNamespace(**account, scopes=["user:read:chat"])
 
         async def close(self):
             pass
@@ -105,6 +104,7 @@ async def test_windows_setup_success_stores_secret_without_plaintext(windows, mo
     monkeypatch.setattr("twitchio.authentication.oauth.OAuth", OAuth)
     assert await setup_twitch.run_setup("test-client", env_path=target, gui=True) == 0
     assert records[target][store.ACCESS_KEY] == "new"
+    assert records[target][store.LOGIN_KEY] == "reader"
     assert not target.exists()
 
 

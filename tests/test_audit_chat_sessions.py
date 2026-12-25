@@ -4,6 +4,7 @@ import asyncio
 import multiprocessing
 import os
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -54,7 +55,9 @@ class Rejected(Exception):
 
 
 @pytest.mark.asyncio
-async def test_twitch_rotates_after_hourly_rejection_and_resubscribes(monkeypatch, tmp_path):
+async def test_twitch_rotates_after_hourly_rejection_and_resubscribes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     profile = user_paths.UserDataPaths(tmp_path, portable=True)
     monkeypatch.setattr(user_paths, "_CURRENT", profile)
     if os.name == "nt":
@@ -74,11 +77,11 @@ async def test_twitch_rotates_after_hourly_rejection_and_resubscribes(monkeypatc
     check = _validation(monkeypatch, [_payload(), Rejected(), _payload()])
     calls = []
 
-    def post(body):
+    def post(body: dict[str, str]) -> dict[str, object]:
         calls.append(body["grant_type"])
         return dict(access_token="renewed", refresh_token="replacement", expires_in=3600)
 
-    monkeypatch.setattr(twitch_auth, "_post_refresh", post)
+    monkeypatch.setattr(twitch_auth, "request_token", post)
     listener = TwitchListener()
     listener.VALIDATE_INTERVAL = 0.01
     await listener.connect("channel")
