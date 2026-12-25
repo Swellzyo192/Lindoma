@@ -467,9 +467,9 @@ class TestKokoroEngineHeadless:
         from lindoma.core.voice_pins import PinnedFile
         from lindoma.tts import kokoro_engine as kokoro_mod
 
-        fixture = PinnedFile("", 1, hashlib.sha256(b"x").hexdigest())
-        monkeypatch.setattr(kokoro_mod, "KOKORO_MODEL", fixture)
-        monkeypatch.setattr(kokoro_mod, "KOKORO_STYLES", fixture)
+        digest = hashlib.sha256(b"x").hexdigest()
+        monkeypatch.setattr(kokoro_mod, "KOKORO_MODEL", PinnedFile("host/model", 1, digest))
+        monkeypatch.setattr(kokoro_mod, "KOKORO_STYLES", PinnedFile("host/styles", 1, digest))
         engine._model_path().write_bytes(b"x")
         engine._voices_path().write_bytes(b"x")
         return engine

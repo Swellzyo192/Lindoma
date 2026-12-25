@@ -14,11 +14,9 @@ import wave
 from pathlib import Path
 
 from lindoma.tts._base_types import BaseEngine
-from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
     Voice,
     VoiceGender,
-    VoicePreview,
     VoiceQuality,
     VoiceSource,
 )
@@ -388,29 +386,3 @@ class PiperEngine(BaseEngine):
     def speak(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
         """Generate speech and return WAV bytes (16-bit PCM)."""
         return self._synthesize_wav(text, voice_id, speed)
-
-    def generate_file(
-        self,
-        text: str,
-        voice_id: str,
-        output_path: Path | str,
-        speed: float = 1.0,
-    ) -> Path:
-        """Generate speech to a WAV file."""
-        audio = self._synthesize_wav(text, voice_id, speed)
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(audio)
-        return output_path
-
-    def preview(self, voice_id: str, sample_text: str) -> VoicePreview:
-        """Generate a short preview."""
-        audio = self.speak(sample_text[:30], voice_id)
-        with wave.open(io.BytesIO(audio)) as wav:
-            duration_ms = int(wav.getnframes() * 1000 / wav.getframerate())
-        return VoicePreview(
-            voice_id=voice_id,
-            audio_data=audio,
-            duration_ms=duration_ms,
-            engine="piper",
-        )

@@ -35,7 +35,7 @@ class InstallTests(unittest.TestCase):
     def test_explicit_download_progress_cancellation_and_no_hidden_fetch(self):
         with tempfile.TemporaryDirectory() as root:
             engine = k.KokoroEngine(root)
-            with patch.object(k, "stream_artifact", side_effect=AssertionError):
+            with patch.object(model_transport, "open_trusted", side_effect=AssertionError):
                 with self.assertRaises(k.KokoroModelNotReady):
                     engine.ensure_voice("af_heart")
                 with self.assertRaises(k.KokoroModelNotReady):

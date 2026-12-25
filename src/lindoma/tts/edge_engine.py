@@ -260,13 +260,6 @@ class EdgeTTSEngine(BaseEngine):
         _sf().write(buf, data, sample_rate, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
-    def generate_file(self, text: str, voice_id: str, output_path: Path) -> Path:
-        """Generate speech to a WAV file (decoded MP3, same bytes as speak())."""
-        wav_bytes = self.speak(text, voice_id)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(wav_bytes)
-        return output_path
-
     def preview(self, voice_id: str, sample_text: str) -> VoicePreview:
         """Generate a preview clip; duration comes from the decoded WAV header."""
         audio = self.speak(sample_text[:50], voice_id, speed=1.0)

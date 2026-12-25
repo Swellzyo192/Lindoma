@@ -13,7 +13,7 @@ import time
 from functools import partial
 from http.client import HTTPException, HTTPResponse
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
@@ -279,24 +279,20 @@ def stream_artifact(
     max_bytes: int = MAX_MODEL_BYTES,
     expected_size: int | None = None,
     expected_sha256: str | None = None,
-    on_progress=None,
-    url_opener=None,
-    check_cancelled=None,
+    on_progress: Callable[[float, float, float], None] | None = None,
+    url_opener: Callable[[str], HTTPResponse] | None = None,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> int:
     """Check length/deadline/digest before a private staged file may be published."""
     ensure_https_origin(url, origins)
     artifact = _Artifact(urlsplit(url).hostname or "", max_bytes, expected_size, expected_sha256)
-
-    progress = cast("Callable[[float, float, float], None] | None", on_progress)
-    check = cast("Callable[[], None]", check_cancelled or _never_cancelled)
-    connect = cast(
-        "Callable[[str], HTTPResponse]", url_opener or partial(open_trusted, origins=origins)
-    )
+    check = check_cancelled or _never_cancelled
+    connect = url_opener or partial(open_trusted, origins=origins)
 
     def attempt() -> int:
         check()
         with connect(url) as response:
-            return _receive(response, destination, artifact, progress, check)
+            return _receive(response, destination, artifact, on_progress, check)
 
     for delay in RETRY_DELAYS:
         try:
