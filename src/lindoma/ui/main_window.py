@@ -364,6 +364,9 @@ class MainWindow(QMainWindow):
 
     def _unfinished_work(self) -> str:
         """Ask the running work to stop and name the first one that has not yet."""
+        if self._simple_window is not None and self._simple_window.twitch.asking:
+            # Twitch may have replaced the token already; the new one still has to be saved.
+            return tr("Завершение проверки Twitch…", "Finishing the Twitch check…")
         if self._simple_window is not None and not self._simple_window.close():
             return tr("Завершение сессии…", "Finishing the session…")
         preview = preview_controller()

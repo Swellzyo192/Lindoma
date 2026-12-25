@@ -305,7 +305,7 @@ class ChatControlsTests(unittest.TestCase):
 
         self.addCleanup(finish)
         w._platform_combo.setCurrentIndex(1)
-        w._video_id_edit.setText("offline-demo")
+        w._video_id_edit.setText("offlinedemo")
         with patch("lindoma.core.runtime._default_engine", return_value=engine):
             w._start_button.click()
         self._wait_until(opened.is_set)

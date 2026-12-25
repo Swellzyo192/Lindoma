@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from stream_session import SILERO_VOICE, VOICE, Session, wait_for
 
+from lindoma.chat.twitch_session import TwitchSessionError
 from lindoma.core.message_filters import FilterSettings
 
 
@@ -59,3 +60,28 @@ def test_zero_age_limit_keeps_old_messages(monkeypatch: pytest.MonkeyPatch) -> N
         assert wait_for(lambda: session.speakers.started == ["one"])
         session.speakers.free.set()
         assert wait_for(lambda: session.controller.played == 2)
+
+
+@pytest.mark.parametrize(
+    ("platform", "link", "target"),
+    [
+        ("twitch", "https://www.twitch.tv/Some_Channel", "some_channel"),
+        ("youtube", "https://youtu.be/abcdefghi_1", "abcdefghi_1"),
+    ],
+)
+def test_pasted_link_becomes_the_channel(
+    monkeypatch: pytest.MonkeyPatch, platform: str, link: str, target: str
+) -> None:
+    session = Session(monkeypatch, platform=platform)
+    session.controller.start(link, session.voice, platform=platform)
+    try:
+        assert wait_for(lambda: (f"Подключено: #{target}", "connected") in session.statuses)
+    finally:
+        session.controller.stop()
+
+
+def test_wrong_link_does_not_start_a_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = Session(monkeypatch)
+    with pytest.raises(TwitchSessionError):
+        session.controller.start("https://example.com/channel", session.voice)
+    assert not session.controller.running

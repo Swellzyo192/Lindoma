@@ -163,7 +163,7 @@ class Session:
         )
 
     def __enter__(self) -> Self:
-        self.controller.start("channel", self.voice, platform=self.platform)
+        self.controller.start("channel_one", self.voice, platform=self.platform)
         assert self.chat.connected.wait(5)
         return self
 

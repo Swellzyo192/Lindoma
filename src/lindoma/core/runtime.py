@@ -19,6 +19,8 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
+from lindoma.chat.twitch_session import normalize_twitch_channel
+from lindoma.chat.youtube_target import youtube_video_id
 from lindoma.core import audio_devices
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.logger import get_logger, monotonic_ms
@@ -381,6 +383,7 @@ class SimpleModeController:
 
         if platform is not None:
             self._platform = platform.lower()
+        channel = _chat_target(channel, self._platform)
         self._stop_requested = False
         self._thread_stop.clear()
         self._error = None
@@ -1047,6 +1050,11 @@ class SimpleModeController:
 
 def _default_engine(name: str) -> Any:
     return ENGINES[name].create(None)
+
+
+def _chat_target(text: str, platform: str) -> str:
+    """Return the channel or the video id from a name or a pasted link."""
+    return youtube_video_id(text) if platform == "youtube" else normalize_twitch_channel(text)
 
 
 def build_listener(platform: str) -> Any:
