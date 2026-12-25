@@ -12,6 +12,7 @@ import asyncio
 import sys
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import Mock
@@ -687,7 +688,7 @@ class _HandlerClock:
 def _handler_for(controller, **filter_kwargs):
     """A controller + a fresh queue + its handler, with injected filter settings."""
     controller, _, statuses = make_controller(
-        filter_settings=FilterSettings(**filter_kwargs),
+        filter_settings=replace(FilterSettings(), **filter_kwargs),
         clock=_HandlerClock(),
     )
     queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=QUEUE_SIZE)
