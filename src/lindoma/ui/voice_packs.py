@@ -55,6 +55,20 @@ def _kokoro_installed(directory: Path) -> bool:
     return KokoroEngine(directory).is_ready()
 
 
+def _install_kokoro_ru(
+    directory: Path, on_progress: ProgressCallback, check_cancelled: Callable[[], None]
+) -> None:
+    from lindoma.tts.kokoro_ru import KokoroRuEngine
+
+    KokoroRuEngine(directory).ensure_model(on_progress=on_progress, check_cancelled=check_cancelled)
+
+
+def _kokoro_ru_installed(directory: Path) -> bool:
+    from lindoma.tts.kokoro_ru import KokoroRuEngine
+
+    return KokoroRuEngine(directory).is_ready()
+
+
 def _silero_installed(directory: Path) -> bool:
     from lindoma.tts.silero_engine import SileroEngine
 
@@ -98,6 +112,32 @@ KOKORO_PACK = VoicePack(
         ),
     ),
 )
+KOKORO_RU_PACK = VoicePack(
+    key="@kokoro-ru-v2",
+    engine="kokoro_ru",
+    sample_voice="kokoro_ru_sveta",
+    install=_install_kokoro_ru,
+    is_installed=_kokoro_ru_installed,
+    button=("Установить Kokoro RU", "Install Kokoro RU"),
+    tooltip=(
+        "Русские голоса Света, Маша и Дима: 265,3 МиБ",
+        "The Russian voices Sveta, Masha and Dima: 265.3 MiB",
+    ),
+    question_title=("Установка Kokoro RU", "Kokoro RU installation"),
+    question=(
+        (
+            "Скачать три русских голоса (265,3 МиБ)? После установки они работают офлайн. "
+            "Автор распространяет их по лицензии OpenRAIL: её ограничения на использование "
+            "действуют и для вас. Описание: huggingface.co/zaakirio/kokoro-ru"
+        ),
+        (
+            "Download three Russian voices (265.3 MiB)? After the installation they work "
+            "offline. The author distributes them under OpenRAIL: its use restrictions apply "
+            "to you as well. Description: huggingface.co/zaakirio/kokoro-ru"
+        ),
+    ),
+    notice="zaakirio/kokoro-ru · OpenRAIL",
+)
 SILERO_PACK = VoicePack(
     key="@silero-v5.6-ru",
     engine="silero",
@@ -128,7 +168,7 @@ SILERO_PACK = VoicePack(
     notice="Silero v5.6 RU · CC BY-NC-SA 4.0",
     repair_button=("Восстановить", "Repair"),
 )
-PACKS = {pack.key: pack for pack in (KOKORO_PACK, SILERO_PACK)}
+PACKS = {pack.key: pack for pack in (KOKORO_PACK, KOKORO_RU_PACK, SILERO_PACK)}
 
 
 def pack_for(engine: str) -> VoicePack | None:

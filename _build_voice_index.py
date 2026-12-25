@@ -130,7 +130,7 @@ async def edge_entries() -> list[dict]:
 async def main() -> None:
     piper = piper_entries()
     edge = await edge_entries()
-    from lindoma.core.voice_pins import KOKORO_STYLES
+    from lindoma.core.voice_pins import KOKORO_RU_STYLES, KOKORO_STYLES
     from lindoma.tts.kokoro_engine import KOKORO_VOICES
     from lindoma.tts.silero_worker import SPEAKERS
 
@@ -151,6 +151,23 @@ async def main() -> None:
         )
         for v in KOKORO_VOICES
     ]
+    local.extend(
+        {
+            "voice_id": voice_id,
+            "engine": "kokoro_ru",
+            "language": "ru",
+            "gender": "male" if voice_id == "kokoro_ru_dima" else "female",
+            "quality": "high",
+            "sample_rate": 24000,
+            "license": "OpenRAIL",
+            "preview_url": None,
+            "download_url": None,
+            "download_size_mb": 0.0,
+            "tags": ["kokoro", "local", "ru", "optional", "shared-model"],
+            "created_at": CREATED_AT,
+        }
+        for voice_id in KOKORO_RU_STYLES
+    )
     local.extend(
         dict(
             voice_id=f"silero_ru_{s}",

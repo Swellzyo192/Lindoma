@@ -31,6 +31,12 @@ def _create_kokoro(cache_dir: Path | None) -> BaseEngine:
     return KokoroEngine(cache_dir)
 
 
+def _create_kokoro_ru(cache_dir: Path | None) -> BaseEngine:
+    from lindoma.tts.kokoro_ru import KokoroRuEngine
+
+    return KokoroRuEngine(cache_dir)
+
+
 def _create_silero(cache_dir: Path | None) -> BaseEngine:
     from lindoma.tts.silero_engine import SileroEngine
 
@@ -41,6 +47,12 @@ def _kokoro_voices() -> Collection[str]:
     from lindoma.tts.kokoro_engine import KOKORO_VOICE_IDS
 
     return KOKORO_VOICE_IDS
+
+
+def _kokoro_ru_voices() -> Collection[str]:
+    from lindoma.core.voice_pins import KOKORO_RU_STYLES
+
+    return KOKORO_RU_STYLES
 
 
 def _silero_voices() -> Collection[str]:
@@ -96,6 +108,16 @@ ENGINES: dict[str, EngineSpec] = {
             cache_dir=lambda paths: paths.kokoro_cache_dir,
             packaged=True,
             voice_ids=_kokoro_voices,
+        ),
+        EngineSpec(
+            name="kokoro_ru",
+            title="Kokoro RU",
+            color="#e67e22",
+            create=_create_kokoro_ru,
+            cache_dir=lambda paths: paths.cache_dir / "kokoro_ru",
+            packaged=True,
+            id_prefix="kokoro_ru_",
+            voice_ids=_kokoro_ru_voices,
         ),
         EngineSpec(
             name="silero",

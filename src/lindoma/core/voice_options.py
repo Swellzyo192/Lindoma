@@ -112,6 +112,7 @@ def list_voice_options(
         ("edge", sorted(_index_ids("edge") | live_edge.keys())),
         ("piper", installed_piper_voices()),
         ("silero", ENGINES["silero"].voice_ids() if is_ready("silero") else ()),
+        ("kokoro_ru", ENGINES["kokoro_ru"].voice_ids() if is_ready("kokoro_ru") else ()),
         ("kokoro", sorted(_index_ids("kokoro")) if is_ready("kokoro") else ()),
     ]
     options: dict[str, VoiceOption] = {}

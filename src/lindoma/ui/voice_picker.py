@@ -30,6 +30,7 @@ from lindoma.ui.language_filter import LanguageFilter, accepts
 from lindoma.ui.languages import language_label
 from lindoma.ui.safe_text import plain
 from lindoma.ui.speed_control import speed_row
+from lindoma.voices.engines import ENGINES
 
 if TYPE_CHECKING:
     from lindoma.tts.silero_engine import SileroEngine
@@ -41,8 +42,13 @@ if TYPE_CHECKING:
 # ============================================
 
 
+def _is_local_engine(voice: Voice) -> bool:
+    spec = ENGINES.get(voice.source.value)
+    return spec is not None and not spec.cloud
+
+
 def _availability(voice: Voice) -> tuple[str, str]:
-    if voice.source.value in ("piper", "kokoro", "silero"):
+    if _is_local_engine(voice):
         return (
             ("✓", tr("Установлен", "Installed"))
             if voice.is_local
@@ -572,9 +578,7 @@ class VoicePicker(QWidget):
     def _update_actions(self):
         voice_id = self._current_voice_id
         voice = self._registry.get_voice_by_id(voice_id) if voice_id else None
-        usable = voice is not None and (
-            voice.source.value not in ("piper", "silero", "kokoro") or voice.is_local
-        )
+        usable = voice is not None and (not _is_local_engine(voice) or voice.is_local)
         self.preview_btn.setEnabled(bool(usable) and not self._preview_busy)
         self.use_button.setEnabled(usable)
         self._favorite.setEnabled(bool(voice_id))
@@ -641,7 +645,7 @@ class VoicePicker(QWidget):
         voice = self._registry.get_voice_by_id(self._current_voice_id)
         if not voice:
             return
-        if voice.source.value in ("piper", "silero", "kokoro") and not voice.is_local:
+        if _is_local_engine(voice) and not voice.is_local:
             self._preview_status.setText(
                 tr(
                     "Сначала установите голос в каталоге.",

@@ -179,15 +179,19 @@ def _build_kokoro_voice(voice_id: str, is_local: bool) -> Voice:
 KOKORO_VOICES: list[Voice] = [_build_kokoro_voice(vid, False) for vid in KOKORO_VOICE_IDS]
 
 
-def float_wav(audio: NDArray[np.float32], sample_rate: int) -> bytes:
-    """Wrap mono samples in [-1, 1] into a 16-bit PCM WAV."""
-    pcm = (np.minimum(np.maximum(audio, -1.0), 1.0) * 32767.0).astype(np.int16)
+def to_pcm(audio: NDArray[np.float32]) -> bytes:
+    """Convert samples in [-1, 1] to 16-bit PCM."""
+    return (np.minimum(np.maximum(audio, -1.0), 1.0) * 32767.0).astype(np.int16).tobytes()
+
+
+def pcm_wav(pcm: bytes, sample_rate: int) -> bytes:
+    """Wrap mono 16-bit PCM into a WAV container."""
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(sample_rate)
-        wav.writeframes(pcm.tobytes())
+        wav.writeframes(pcm)
     return buf.getvalue()
 
 
@@ -315,7 +319,7 @@ class KokoroEngine(BaseEngine):
             raise ValueError(f"Kokoro voice '{voice_id}' not found. Available: {available}")
 
         audio, sr = engine.create(text, voice=voice_id, speed=speed, lang=kokoro_lang(voice_id))
-        return float_wav(audio, sr)
+        return pcm_wav(to_pcm(audio), sr)
 
     def speak(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
         """Generate speech and return WAV bytes (16-bit PCM, 24 kHz mono)."""
