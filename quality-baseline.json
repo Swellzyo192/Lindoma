@@ -10479,7 +10479,6 @@
 "EM101:1f844a7a0ddb": 1,
 "EM101:99c80244f5ee": 1,
 "EM101:9c78dea02238": 1,
-"F401:6d69f2ac0901": 1,
 "FBT002:c2414d19448e": 1,
 "PLR0913:5028601bba0b": 9,
 "PLR0915:57e2ea5e4502": 50,
@@ -10784,8 +10783,7 @@
 "reportUnknownVariableType:e583f150e92c": 1,
 "reportUnknownVariableType:e60bc896a66f": 2,
 "reportUnknownVariableType:f2555536b392": 1,
-"reportUnknownVariableType:ffb9cb275ce7": 2,
-"reportUnusedImport:6d69f2ac0901": 1
+"reportUnknownVariableType:ffb9cb275ce7": 2
 },
 "tests/unit/test_voice_downloader.py": {
 "ANN001:015411e20b94": 1,

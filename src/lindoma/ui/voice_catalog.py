@@ -15,6 +15,7 @@ signal lets any open simple-mode window refresh its voice dropdown automatically
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event, Thread
@@ -64,6 +65,8 @@ QUALITY_LABELS = {
 }
 
 PAGE_SIZE = 18
+# A model arrives in thousands of chunks and one redraw of a page takes 12-29 ms.
+PROGRESS_INTERVAL = 0.2
 
 
 # ============================================
@@ -211,6 +214,13 @@ class _DownloadThread(QThread):
         self.key: tuple[Path, str] = key
         self.download_url = download_url
         self.error: str | None = None
+        self._next_report = 0.0
+
+    def _report(self, percent: float, downloaded: float, total: float) -> None:
+        now = time.monotonic()
+        if now >= self._next_report:
+            self._next_report = now + PROGRESS_INTERVAL
+            self.progress.emit(self.key, percent, downloaded, total)
 
     def _check_interrupted(self) -> None:
         if self.isInterruptionRequested():
@@ -221,17 +231,13 @@ class _DownloadThread(QThread):
         try:
             pack = PACKS.get(voice_id)
             if pack is not None:
-                pack.install(
-                    directory,
-                    lambda p, d, t: self.progress.emit(self.key, p, d, t),
-                    self._check_interrupted,
-                )
+                pack.install(directory, self._report, self._check_interrupted)
                 return
             voice_downloader.download_voice(
                 voice_id,
                 directory,
                 self.download_url,
-                on_progress=lambda p, d, t: self.progress.emit(self.key, p, d, t),
+                on_progress=self._report,
                 check_cancelled=self._check_interrupted,
             )
             if not is_voice_installed(voice_id, directory):

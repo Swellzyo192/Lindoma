@@ -9,7 +9,6 @@ card, and the index copy seed is neutralised for hermeticity.
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
@@ -29,6 +28,9 @@ from lindoma.ui.voice_catalog import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
     from lindoma.ui.main_window import MainWindow
 
 
@@ -930,3 +932,30 @@ def test_catalog_close_stops_its_preview_but_unrelated_close_does_not(
     finally:
         release.set()
         _wait_for(qapp, lambda: not vc._catalog_previews().output.busy)
+
+
+def test_progress_of_a_download_is_reported_a_few_times_per_second(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    chunks = 2000
+
+    def download(
+        *_: object, on_progress: Callable[[float, float, float], None], **__: object
+    ) -> None:
+        for number in range(chunks):
+            on_progress(100 * number / chunks, number, chunks)
+        message = "stopped"
+        raise OSError(message)
+
+    monkeypatch.setattr(vc.voice_downloader, "download_voice", download)
+    thread = vc._DownloadThread((tmp_path, "en_US-fixture-medium"), None, qapp)
+    reports: list[float] = []
+
+    def collect(_key: object, percent: float, _downloaded: float, _total: float) -> None:
+        reports.append(percent)
+
+    thread.progress.connect(collect)
+    thread.run()
+    assert reports[0] == 0
+    assert len(reports) < 5
+    assert thread.error == "stopped"
