@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The next message is synthesized while the current one plays, so the
+  pause between queued messages is shorter.
 - The portable ZIP is about half the size: unused parts of Qt and Piper are
   gone. Custom Arabic and Hebrew Piper voices do not work in it.
 
