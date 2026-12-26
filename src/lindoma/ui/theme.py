@@ -1,4 +1,9 @@
 """Fluent-inspired dark design tokens. This is Qt Widgets, not native WinUI."""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import QCoreApplication
+
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -35,7 +40,7 @@ class WinUIPalette:
     LIST_ACTIVE = LIST_SELECTED
 
     @classmethod
-    def apply_to_palette(cls, palette):
+    def apply_to_palette(cls, palette: QPalette) -> QPalette:
         roles = {
             "Window": cls.BG_PRIMARY, "WindowText": cls.FG_PRIMARY,
             "Base": cls.LIST_BG, "AlternateBase": cls.BG_SECONDARY,
@@ -172,18 +177,18 @@ _ACCENT_VALUES = {"mint": ("#00694a", "#82e3bd"), "blue": ("#005da5", "#83caff")
                   "rose": ("#9f3658", "#ffaac6")}
 
 
-def normalize(mode=None, accent=None):
+def normalize(mode: object=None, accent: object=None) -> Appearance:
     return Appearance(mode if isinstance(mode, str) and mode in MODES else "dark",
                       accent if isinstance(accent, str) and accent in ACCENTS else "mint")
 
 
-def _blend(a, b, weight):
+def _blend(a: str, b: str, weight: float) -> str:
     rgb = lambda color: tuple(int(color[i:i+2], 16) for i in (1, 3, 5))
     return "#" + "".join(f"{round(x*(1-weight)+y*weight):02x}" for x,y in zip(rgb(a),rgb(b)))
 
 
 @lru_cache(maxsize=10)
-def palette_for(appearance):
+def palette_for(appearance: Appearance) -> type[WinUIPalette]:
     day = appearance.mode == "light"
     accent = _ACCENT_VALUES[appearance.accent][0 if day else 1]
     values = {}
@@ -208,7 +213,7 @@ def palette_for(appearance):
     return type("FluentPalette", (WinUIPalette,), values)
 
 
-def stylesheet_for(tokens):
+def stylesheet_for(tokens: type[WinUIPalette]) -> str:
     import re
     return re.sub(r"@(\w+)@", lambda match: getattr(tokens, match[1]), _QSS)
 
@@ -219,18 +224,18 @@ WINUI_STYLESHEET = stylesheet_for(WinUIPalette)
 class ThemeManager(QObject):
     changed = pyqtSignal()
 
-    def __init__(self, app):
+    def __init__(self, app: QCoreApplication | None) -> None:
         super().__init__(app)
         self.active = Appearance()
         self.path = None
 
-    def load(self, path):
+    def load(self, path: Path | None) -> None:
         self.path = path
         value = read_settings(path).get("appearance") if path is not None else {}
         value = value if isinstance(value, dict) else {}
         self.apply(normalize(value.get("mode"), value.get("accent")))
 
-    def apply(self, choice):
+    def apply(self, choice: Appearance) -> None:
         self.active = normalize(choice.mode, choice.accent)
         tokens = palette_for(self.active)
         app = QApplication.instance()
@@ -238,10 +243,10 @@ class ThemeManager(QObject):
         app.setStyleSheet(stylesheet_for(tokens))
         self.changed.emit()
 
-    def save(self, choice):
+    def save(self, choice: Appearance) -> None:
         choice = normalize(choice.mode, choice.accent)
         if self.path is not None:
-            def write(data):
+            def write(data: dict[str, object]) -> None:
                 appearance = data.get("appearance")
                 if not isinstance(appearance, dict):
                     appearance = data["appearance"] = {}
@@ -250,14 +255,14 @@ class ThemeManager(QObject):
         self.apply(choice)
 
 
-def theme_manager():
+def theme_manager() -> ThemeManager:
     app = QApplication.instance()
     if not hasattr(app, "_lindoma_theme"):
         app._lindoma_theme = ThemeManager(app)
     return app._lindoma_theme
 
 
-def current_palette():
+def current_palette() -> type[WinUIPalette]:
     app = QApplication.instance()
     if app is None or not hasattr(app, "_lindoma_theme"):
         return WinUIPalette

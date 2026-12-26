@@ -1,4 +1,10 @@
 """Session chat hygiene controls. No chat, credentials or network access."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TypeVar
+
 from PyQt6.QtCore import pyqtSignal
 from lindoma.core.text_limits import MAX_TEXT_LIMIT
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QGroupBox, QScrollArea, QDoubleSpinBox, QFormLayout, QLabel, QLineEdit,
@@ -12,17 +18,20 @@ from lindoma.ui.i18n import tr
 from lindoma.ui.number_stepper import add_number_row
 
 
+_W = TypeVar("_W", bound=QWidget)
+
+
 class ChatFilterSettingsPanel(QWidget):
     test_limit_saved = pyqtSignal(int)
 
-    def __init__(self, parent=None, *, settings_path=None):
+    def __init__(self, parent: QWidget | None=None, *, settings_path: Path | None=None) -> None:
         super().__init__(parent)
         self._path = settings_path
         self.setProperty("role", "surface")
         self._outer = QVBoxLayout(self)
         self._build()
 
-    def _build(self):
+    def _build(self) -> None:
         outer = self._outer
         try:
             current = load_filter_settings(self._path, strict=True)
@@ -45,7 +54,7 @@ class ChatFilterSettingsPanel(QWidget):
         self.scroll.setWidget(body)
         layout = QVBoxLayout(body)
 
-        def note(text):
+        def note(text: str) -> QLabel:
             label = QLabel(text)
             label.setWordWrap(True)
             layout.addWidget(label)
@@ -55,7 +64,7 @@ class ChatFilterSettingsPanel(QWidget):
         limits = QFormLayout()
         limits.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         layout.addLayout(limits)
-        def chars(name, label, value):
+        def chars(name: str, label: str, value: int) -> QSpinBox:
             box = QSpinBox()
             box.setObjectName(name)
             box.setAccessibleName(label)
@@ -106,7 +115,7 @@ class ChatFilterSettingsPanel(QWidget):
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         layout.addLayout(form)
 
-        def field(name, label, widget):
+        def field(name: str, label: str, widget: _W) -> _W:
             widget.setObjectName(name)
             widget.setAccessibleName(label)
             caption = QLabel(label)
@@ -115,7 +124,7 @@ class ChatFilterSettingsPanel(QWidget):
             form.addRow(caption, widget)
             return widget
 
-        def seconds(name, label, minimum, value):
+        def seconds(name: str, label: str, minimum: float, value: float) -> QDoubleSpinBox:
             box = QDoubleSpinBox()
             box.setDecimals(2)
             box.setRange(minimum, MAX_FILTER_SECONDS)
@@ -137,7 +146,7 @@ class ChatFilterSettingsPanel(QWidget):
                 "In busy chat, age and per-viewer cooldown can skip messages. Set either to 0 to disable that limit. "
                 "When the bounded queue fills up, older messages are still removed."))
 
-        def mode(name, label, replacement, selected):
+        def mode(name: str, label: str, replacement: str, selected: str) -> QComboBox:
             combo = QComboBox()
             combo.addItem(tr("Пропустить сообщение", "Skip message"), "skip")
             combo.addItem(replacement, "replace")
@@ -179,7 +188,7 @@ class ChatFilterSettingsPanel(QWidget):
         self.save.clicked.connect(self._save)
         outer.addWidget(self.save)
 
-    def _retry(self):
+    def _retry(self) -> None:
         while self._outer.count():
             widget = self._outer.takeAt(0).widget()
             if widget is not None:
@@ -187,13 +196,13 @@ class ChatFilterSettingsPanel(QWidget):
                 widget.deleteLater()
         self._build()
 
-    def _toggle_platform(self, platform):
+    def _toggle_platform(self, platform: str) -> None:
         members = self._platform_ids[platform]
         target = not all(self.preset_checks[key].isChecked() for key in members)
         for key in members:
             self.preset_checks[key].setChecked(target)
 
-    def _sync_presets(self, *_):
+    def _sync_presets(self, *_: object) -> None:
         for platform, button in self.platform_buttons.items():
             keys = self._platform_ids[platform]
             selected = sum(self.preset_checks[k].isChecked() for k in keys)
@@ -203,11 +212,11 @@ class ChatFilterSettingsPanel(QWidget):
             button.setText(label.format(title))
             button.setToolTip(tr("Выбрано категорий: {0}/{1}", "Categories selected: {0}/{1}").format(selected, len(keys)))
 
-    def _manual_count(self):
+    def _manual_count(self) -> None:
         count = sum(bool(line.strip()) for line in self.words.toPlainText().splitlines())
         self.personal_count.setText(tr("Личных записей: {0}/{1}", "Personal entries: {0}/{1}").format(count, MAX_FILTER_WORDS))
 
-    def _save(self):
+    def _save(self) -> None:
         terms = [word.strip() for word in self.words.toPlainText().splitlines() if word.strip()]
         if len(terms) > MAX_FILTER_WORDS or any(len(w) > MAX_FILTER_WORD_LENGTH or not w.isprintable() for w in terms):
             self.status.setText(tr("Не сохранено: до {0} строк, до {1} печатных символов в каждой.", "Not saved: use at most {0} entries of up to {1} printable characters each.").format(MAX_FILTER_WORDS, MAX_FILTER_WORD_LENGTH))

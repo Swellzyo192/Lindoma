@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from PyQt6.QtCore import QEvent
+from PyQt6.QtGui import QCloseEvent, QEnterEvent
+
 import weakref
 from enum import Enum
 
@@ -44,8 +47,8 @@ class ToastWidget(QWidget):
         message: str,
         toast_type: ToastType = ToastType.INFO,
         duration: int = 4000,
-        parent=None,
-    ):
+        parent: QWidget | None=None,
+    ) -> None:
         super().__init__(parent)
         self._type = toast_type
         self._duration = duration
@@ -65,7 +68,7 @@ class ToastWidget(QWidget):
         self._setup_ui()
         self._schedule_animation()
 
-    def _setup_ui(self):
+    def _setup_ui(self) -> None:
         # Main container
         container = QFrame(self)
         shell = QVBoxLayout(self)
@@ -124,17 +127,17 @@ class ToastWidget(QWidget):
         self.ensurePolished()
         self.setFixedHeight(max(72, shell.totalHeightForWidth(self.width())))
 
-    def enterEvent(self, event):
+    def enterEvent(self, event: QEnterEvent | None) -> None:
         # Give readers time to inspect wrapped text and its full tooltip.
         self._timer.stop()
         super().enterEvent(event)
 
-    def leaveEvent(self, event):
+    def leaveEvent(self, event: QEvent | None) -> None:
         if not hasattr(self, "_anim_out"):
             self._timer.start(self._duration)
         super().leaveEvent(event)
 
-    def _schedule_animation(self):
+    def _schedule_animation(self) -> None:
         # Fade in
         self._anim_in = QPropertyAnimation(self, b"windowOpacity")
         self._anim_in.setDuration(300)
@@ -149,10 +152,10 @@ class ToastWidget(QWidget):
         self._timer.timeout.connect(self._on_dismiss_timeout)
         self._timer.start(self._duration)
 
-    def _on_dismiss_timeout(self):
+    def _on_dismiss_timeout(self) -> None:
         self._fade_out()
 
-    def _fade_out(self):
+    def _fade_out(self) -> None:
         self._anim_out = QPropertyAnimation(self, b"windowOpacity")
         self._anim_out.setDuration(250)
         self._anim_out.setStartValue(1.0)
@@ -161,12 +164,12 @@ class ToastWidget(QWidget):
         self._anim_out.finished.connect(self.close)
         self._anim_out.start()
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent | None) -> None:
         self._timer.stop()
         self.dismissed.emit(self)
         super().closeEvent(event)
 
-    def dismiss(self):
+    def dismiss(self) -> None:
         self._timer.stop()
         if not hasattr(self, "_anim_out"):
             self._fade_out()
@@ -176,7 +179,7 @@ class ToastWidget(QWidget):
         return getattr(self, "_title", "")
 
     @title.setter
-    def title(self, value: str):
+    def title(self, value: str) -> None:
         self._title = value
 
 
@@ -187,7 +190,7 @@ class ToastWidget(QWidget):
 class ToastManager:
     """Manages a stack of toast notifications."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._toasts: list[ToastWidget] = []
         self._y_offset = 0
         self._start_y = 20
@@ -198,7 +201,7 @@ class ToastManager:
         message: str,
         toast_type: ToastType = ToastType.INFO,
         duration: int = 4000,
-        parent=None,
+        parent: QWidget | None=None,
     ) -> ToastWidget:
         toast = ToastWidget(title, message, toast_type, duration, parent)
         self._toasts.append(toast)
@@ -221,12 +224,12 @@ class ToastManager:
         toast.show()
         return toast
 
-    def on_toast_closed(self, toast: ToastWidget):
+    def on_toast_closed(self, toast: ToastWidget) -> None:
         if toast in self._toasts:
             self._toasts.remove(toast)
             self._restack()
 
-    def _restack(self):
+    def _restack(self) -> None:
         self._y_offset = 0
         for toast in self._toasts:
             screen_obj = toast.screen()
@@ -256,22 +259,22 @@ def show_toast(
     message: str,
     toast_type: ToastType = ToastType.INFO,
     duration: int = 4000,
-    parent=None,
+    parent: QWidget | None=None,
 ) -> ToastWidget:
     return _manager.show(title, message, toast_type, duration, parent)
 
 
-def show_success(title: str, message: str, duration: int = 4000, parent=None):
+def show_success(title: str, message: str, duration: int = 4000, parent: QWidget | None=None) -> ToastWidget:
     return show_toast(title, message, ToastType.SUCCESS, duration, parent)
 
 
-def show_info(title: str, message: str, duration: int = 4000, parent=None):
+def show_info(title: str, message: str, duration: int = 4000, parent: QWidget | None=None) -> ToastWidget:
     return show_toast(title, message, ToastType.INFO, duration, parent)
 
 
-def show_warning(title: str, message: str, duration: int = 4000, parent=None):
+def show_warning(title: str, message: str, duration: int = 4000, parent: QWidget | None=None) -> ToastWidget:
     return show_toast(title, message, ToastType.WARNING, duration, parent)
 
 
-def show_error(title: str, message: str, duration: int = 4000, parent=None):
+def show_error(title: str, message: str, duration: int = 4000, parent: QWidget | None=None) -> ToastWidget:
     return show_toast(title, message, ToastType.ERROR, duration, parent)

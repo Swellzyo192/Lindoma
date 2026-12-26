@@ -1,4 +1,10 @@
 """Per-engine hardware choices. Detection is local, off the UI thread, and never installs software."""
+
+from __future__ import annotations
+
+from typing import TypeVar
+from PyQt6.QtGui import QShowEvent
+
 from threading import Event, Thread
 import platform
 import sys
@@ -20,7 +26,7 @@ _NAMES = (("silero", "Silero v5.6 RU"), ("silero_cis", "Silero CIS Base"),
 _ONNX = {"piper", "kokoro"}
 
 
-def _local_check():
+def _local_check() -> tuple[performance.Hardware | None, dict[str, tuple[str, ...]]]:
     hardware = None
     try:
         hardware = performance.detect_hardware()
@@ -42,19 +48,22 @@ def _local_check():
     return hardware, runtimes
 
 
+_W = TypeVar("_W", bound=QWidget)
+
+
 class PerformanceSettingsPanel(QScrollArea):
     checked = pyqtSignal(object, object)
     install_progress = pyqtSignal(int, str)
     install_done = pyqtSignal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None=None) -> None:
         super().__init__(parent)
         self.setWidgetResizable(True)
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
 
-        def label(text=""):
+        def label(text: str="") -> QLabel:
             result = plain(QLabel(text))
             result.setWordWrap(True)
             layout.addWidget(result)
@@ -76,7 +85,7 @@ class PerformanceSettingsPanel(QScrollArea):
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         layout.addLayout(form)
 
-        def field(name, text, widget):
+        def field(name: str, text: str, widget: _W) -> _W:
             widget.setObjectName(name)
             widget.setAccessibleName(text)
             form.addRow(text, widget)
@@ -156,18 +165,18 @@ class PerformanceSettingsPanel(QScrollArea):
         self.save.clicked.connect(self._save)
         self._engine_changed()
 
-    def showEvent(self, event):
+    def showEvent(self, event: QShowEvent | None) -> None:
         super().showEvent(event)
         if not self._busy and not self._complete:
             self.check()
 
-    def check(self):
+    def check(self) -> None:
         if self._busy or self._install_event is not None:
             return
         self._busy = True
         self.probe.setEnabled(False)
         self.hardware.setText(tr("Проверяем оборудование на этом компьютере…", "Checking this computer’s hardware…"))
-        def run():
+        def run() -> None:
             hw, modes = _local_check()
             try:
                 self.checked.emit(hw, modes)
@@ -175,7 +184,7 @@ class PerformanceSettingsPanel(QScrollArea):
                 pass  # The settings window was destroyed.
         Thread(target=run, daemon=True).start()
 
-    def _receive(self, hw, devices):
+    def _receive(self, hw: performance.Hardware | None, devices: dict[str, tuple[str, ...]]) -> None:
         self._busy, self._complete = False, True
         self._hardware = hw
         self._devices = tuple(devices["onnx"])
@@ -185,7 +194,7 @@ class PerformanceSettingsPanel(QScrollArea):
             self.hardware.setText(tr("Не удалось определить оборудование.", "Hardware information unavailable."))
         else:
             unknown = tr("не определено", "unknown")
-            def gib(value):
+            def gib(value: float | None) -> str:
                 return unknown if value is None else f"{value:.1f} GiB"
             self.hardware.setText(
                 f"CPU: {getattr(hw, 'cpu_label', None) or unknown} · " +
@@ -199,7 +208,7 @@ class PerformanceSettingsPanel(QScrollArea):
                 self.hardware.setText(self.hardware.text() + "\n" + tr("Драйвер NVIDIA: ", "NVIDIA driver: ") + str(driver))
         self._engine_changed()
 
-    def _engine_changed(self, *_):
+    def _engine_changed(self, *_: object) -> None:
         engine = self.engine.currentData()
         external = engine in ("edge", "rvc")
         with QSignalBlocker(self.mode), QSignalBlocker(self.threads):
@@ -225,19 +234,19 @@ class PerformanceSettingsPanel(QScrollArea):
         self.mode.setEnabled(not external)
         self._update()
 
-    def _available(self, engine, mode):
+    def _available(self, engine: str, mode: str) -> bool:
         if mode in ("auto", "cpu"):
             return True
         available = self._devices if engine in _ONNX else self._silero.get(engine, ("cpu",))
         return mode in performance.modes_for(engine) and mode in available
 
-    def _edited(self, *_):
+    def _edited(self, *_: object) -> None:
         engine = self.engine.currentData()
         if engine not in ("edge", "rvc"):
             self._drafts[engine] = self.mode.currentData(), self.threads.value()
         self._update()
 
-    def _update(self):
+    def _update(self) -> None:
         engine, mode = self.engine.currentData(), self.mode.currentData()
         external = engine in ("edge", "rvc")
         is_silero = engine in ("silero", "silero_cis")
@@ -287,7 +296,7 @@ class PerformanceSettingsPanel(QScrollArea):
             except (ValueError, RuntimeError):
                 self.recommendation.setText(tr("Рекомендация недоступна.", "Recommendation unavailable."))
 
-    def _install_cuda(self):
+    def _install_cuda(self) -> None:
         engine = self.engine.currentData()
         if self._install_event is not None or not self.accelerator_install.isEnabled() or engine not in ("silero", "silero_cis"):
             return
@@ -312,20 +321,20 @@ class PerformanceSettingsPanel(QScrollArea):
         self.status.setText(tr("Подготовка CUDA…", "Preparing CUDA…"))
         self._update()
 
-        def run():
+        def run() -> None:
             last = 0.0
             phase = ""
-            def check_cancelled():
+            def check_cancelled() -> None:
                 if stop.is_set():
                     raise InterruptedError()
-            def progress(percent, *_):
+            def progress(percent: float, *_: object) -> None:
                 nonlocal last
                 check_cancelled()
                 now = monotonic()
                 if now - last >= .25:
                     self.install_progress.emit(max(0, min(100, int(percent))), phase)
                     last = now
-            def stage(code, *_):
+            def stage(code: str, *_: object) -> None:
                 nonlocal phase
                 phase = code if code in ("verify", "model", "runtime", "unpack", "install", "wheel", "probe", "publish") else ""
             result = "error"
@@ -347,7 +356,7 @@ class PerformanceSettingsPanel(QScrollArea):
                 pass
         Thread(target=run, daemon=True).start()
 
-    def _progress(self, percent, stage):
+    def _progress(self, percent: int, stage: str) -> None:
         if self._install_event is None or self._install_event.is_set():
             return
         stages = {"verify": ("проверка", "verifying"), "model": ("модель", "model"),
@@ -356,13 +365,13 @@ class PerformanceSettingsPanel(QScrollArea):
                   "publish": ("сохранение", "saving"), "install": ("установка", "installing")}
         self.status.setText(f"CUDA: {percent}%" + (" · " + tr(*stages[stage]) if stage in stages else ""))
 
-    def _cancel_cuda(self):
+    def _cancel_cuda(self) -> None:
         if self._install_event is not None:
             self._install_event.set()
             self.accelerator_cancel.setEnabled(False)
             self.status.setText(tr("Отменяем установку CUDA…", "Cancelling CUDA installation…"))
 
-    def _finish_cuda(self, result):
+    def _finish_cuda(self, result: str) -> None:
         self._install_event = None
         self.engine.setEnabled(True)
         self.probe.setEnabled(True)
@@ -372,7 +381,7 @@ class PerformanceSettingsPanel(QScrollArea):
         self._update()
         self.check()
 
-    def _save_stream(self):
+    def _save_stream(self) -> None:
         from lindoma.core.stream_buffer import StreamOptions
         from lindoma.ui.preview_controller import preview_controller
         options = StreamOptions(self.depth.value(), self.gap.value(),
@@ -389,7 +398,7 @@ class PerformanceSettingsPanel(QScrollArea):
             window.controller._model_revision += 1
         self.stream_status.setText(tr("Настройки озвучки сохранены.", "Speech settings saved."))
 
-    def _maintain(self, unload):
+    def _maintain(self, unload: bool) -> None:
         from lindoma.ui.preview_controller import preview_controller
         preview = preview_controller()
         window = preview.workspace()
@@ -406,7 +415,7 @@ class PerformanceSettingsPanel(QScrollArea):
         self.stream_status.setText(tr("Команда принята. Подключение чата сохранится.", "Command accepted. Chat stays connected.")
             if accepted else tr("Выберите голос Silero и дождитесь окончания прогрева.", "Select Silero and wait for warm-up to finish."))
 
-    def _save(self):
+    def _save(self) -> None:
         engine, mode = self.engine.currentData(), self.mode.currentData()
         if self._install_event is not None or engine in ("edge", "rvc") or not self._available(engine, mode):
             return

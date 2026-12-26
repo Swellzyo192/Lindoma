@@ -1,29 +1,33 @@
 """Explicit, keyboard-accessible speed controls for the desktop UI."""
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import cast
+from PyQt6.QtWidgets import QSlider
+
 from lindoma.ui.i18n import tr
 
 from PyQt6.QtCore import QEvent, QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QAbstractSpinBox, QDoubleSpinBox, QHBoxLayout, QToolButton, QWidget
 
-def _speed_hint():
+def _speed_hint() -> str:
     return tr('Темп: от 0,50× до 2,00×; 1,00× — обычная скорость. Silero использует ближайший поддерживаемый темп.', 'Rate: 0.50× to 2.00×; 1.00× is normal. Silero uses the nearest supported rate.')
 
 
 class _RateStateWatcher(QObject):
     """External buttons must not bypass a disabled/read-only rate editor."""
 
-    def __init__(self, editor, update):
+    def __init__(self, editor: QDoubleSpinBox | QSlider, update: Callable[[float], None]) -> None:
         super().__init__(editor)
         self._update = update
 
-    def eventFilter(self, obj, event):
+    def eventFilter(self, obj: QObject | None, event: QEvent | None) -> bool:
         if event.type() in (QEvent.Type.EnabledChange, QEvent.Type.ReadOnlyChange):
-            self._update(obj.value())
+            self._update(cast(QDoubleSpinBox | QSlider, obj).value())
         return False
 
 
-def speed_row(editor, *, percent_slider=False, accessible_name=None, parent=None):
+def speed_row(editor: QDoubleSpinBox | QSlider, *, percent_slider: bool=False, accessible_name: str | None=None, parent: QWidget | None=None) -> QWidget:
     """Frame an existing percent slider or rate editor with labelled step actions.
 
     Only the editor owns the rate; button clicks take the same change/persistence
@@ -46,8 +50,13 @@ def speed_row(editor, *, percent_slider=False, accessible_name=None, parent=None
         help_text = tr('{v0} на 0,10× (10 процентных пунктов).', '{v0} by 0.10× (10 percentage points).').format(v0=verb)
         button.setToolTip(help_text)
         button.setAccessibleDescription(help_text)
-        button.clicked.connect(lambda _checked=False, direction=sign:
-                               editor.setValue(editor.value() + direction * delta))
+        def step(_checked: bool = False, direction: int = sign) -> None:
+            # A percent slider has integer steps; the multiplier editor accepts floats.
+            if percent_slider:
+                cast(QSlider, editor).setValue(cast(int, editor.value() + direction * delta))
+            else:
+                cast(QDoubleSpinBox, editor).setValue(editor.value() + direction * delta)
+        button.clicked.connect(step)
     editor.setAccessibleName(accessible_name)
     editor.setAccessibleDescription(_speed_hint())
     editor.setToolTip(_speed_hint())
@@ -56,7 +65,7 @@ def speed_row(editor, *, percent_slider=False, accessible_name=None, parent=None
     layout.addWidget(plus)
     row.setFocusProxy(editor)
 
-    def sync(value):
+    def sync(value: float) -> None:
         editable = editor.isEnabled() and not (
             isinstance(editor, QAbstractSpinBox) and editor.isReadOnly()
         )
@@ -73,7 +82,7 @@ class SpeedControl(QWidget):
     """Editable multiplier with explicit −/+ actions, for preview and test chat."""
     valueChanged = pyqtSignal(float)
 
-    def __init__(self, parent=None, *, accessible_name=None):
+    def __init__(self, parent: QWidget | None=None, *, accessible_name: str | None=None) -> None:
         super().__init__(parent)
         self.editor = QDoubleSpinBox()
         self.editor.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)

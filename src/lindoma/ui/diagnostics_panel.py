@@ -1,4 +1,14 @@
 """Explicit, local creation of a shareable diagnostic file."""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import pyqtBoundSignal
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from lindoma.user_paths import UserDataPaths
+    from lindoma.tts.silero_selfcheck import Result
+
 from pathlib import Path
 from threading import Thread
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -12,7 +22,7 @@ class DiagnosticsPanel(QWidget):
     _check_done = pyqtSignal(object)
     _check_progress = pyqtSignal(int, int)
 
-    def __init__(self, parent=None, *, paths=None):
+    def __init__(self, parent: QWidget | None=None, *, paths: UserDataPaths | None=None) -> None:
         super().__init__(parent)
         self._paths = paths
         self._busy = False
@@ -53,7 +63,7 @@ class DiagnosticsPanel(QWidget):
         layout.addStretch()
         self._finished.connect(self._done, Qt.ConnectionType.QueuedConnection)
 
-    def _sync_check(self):
+    def _sync_check(self) -> None:
         busy = self._channel.streaming or self._channel.busy
         self.check_button.setEnabled(not busy and self._check_cancel is None)
         self.check_button.setToolTip(tr("Доступно вне трансляции и предпрослушивания.",
@@ -61,7 +71,7 @@ class DiagnosticsPanel(QWidget):
         self.cancel_check.setVisible(self._check_cancel is not None)
         self.cancel_check.setEnabled(self._check_cancel is not None and not self._check_cancel.is_set())
 
-    def _start_check(self):
+    def _start_check(self) -> None:
         from lindoma.tts.silero_selfcheck import Result, run_check
         if self._check_cancel is not None:
             return
@@ -76,14 +86,14 @@ class DiagnosticsPanel(QWidget):
         # Releasing the application-wide lease must not depend on widget lifetime.
         self._destroy_check = lambda _obj=None: cancel.set()
         self.destroyed.connect(self._destroy_check)
-        def emit(sig, *args):
+        def emit(sig: pyqtBoundSignal, *args: object) -> None:
             try:
                 sig.emit(*args)
             except RuntimeError:
                 pass
         progress, done, released = self._check_progress, self._check_done, channel.released
         paths = self._paths
-        def worker():
+        def worker() -> None:
             try:
                 result = run_check(cancel, paths=paths, progress=lambda *args: emit(progress, *args))
             except Exception:
@@ -97,18 +107,18 @@ class DiagnosticsPanel(QWidget):
             channel.finish(owner)
             self._show_result(Result(0, 0, "protocol"))
 
-    def _cancel_check(self):
+    def _cancel_check(self) -> None:
         if self._check_cancel is not None:
             self._check_cancel.set()
             self.cancel_check.setEnabled(False)
             self.check_status.setText(tr("Отмена проверки…", "Cancelling check…"))
 
-    def _show_progress(self, passed, index):
+    def _show_progress(self, passed: int, index: int) -> None:
         if self._check_cancel is not None and not self._check_cancel.is_set():
             self.check_status.setText(tr("Проверка… {0}/4, успешно: {1}.",
                                          "Checking… {0}/4, passed: {1}.").format(index, passed))
 
-    def _show_result(self, result):
+    def _show_result(self, result: Result) -> None:
         if hasattr(self, "_destroy_check"):
             self.destroyed.disconnect(self._destroy_check)
             del self._destroy_check
@@ -127,7 +137,7 @@ class DiagnosticsPanel(QWidget):
                       "FAIL: passed {0}/4; attempted {1}/4. Stage: {2}.")
         self.check_status.setText(text.format(result.passed, result.attempted, result.stage))
 
-    def _choose(self):
+    def _choose(self) -> None:
         if self._busy:
             return
         json_filter = "JSON Lines (*.jsonl)"
@@ -144,7 +154,7 @@ class DiagnosticsPanel(QWidget):
         self._busy = True
         self.export.setEnabled(False)
         self.status.setText(tr("Собираю отчёт…", "Collecting the report…"))
-        def run():
+        def run() -> None:
             count = 0
             try:
                 from lindoma.core.diagnostics import export_support_log
@@ -160,7 +170,7 @@ class DiagnosticsPanel(QWidget):
                 pass
         Thread(target=run, daemon=True, name="lindoma-diagnostic-export").start()
 
-    def _done(self, status, count):
+    def _done(self, status: str, count: int) -> None:
         self._busy = False
         self.export.setEnabled(True)
         text = {

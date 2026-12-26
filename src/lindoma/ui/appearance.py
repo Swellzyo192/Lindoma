@@ -1,4 +1,18 @@
 """Non-modal appearance settings; commands save and update the live application."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING
+from PyQt6.QtGui import QResizeEvent
+
+if TYPE_CHECKING:
+    from lindoma.ui.chat_filter_settings import ChatFilterSettingsPanel
+    from lindoma.ui.performance_settings import PerformanceSettingsPanel
+    from lindoma.ui.plugin_settings import PluginSettingsPanel
+    from lindoma.ui.accent_settings import AccentSettings
+    from lindoma.ui.diagnostics_panel import DiagnosticsPanel
+
 from lindoma.ui.window_geometry import fit_initial
 from lindoma.ui.i18n import preference, save_preference, tr
 
@@ -18,7 +32,7 @@ class ConnectionsPanel(QGroupBox):
     code_requested = pyqtSignal()
     youtube_requested = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None=None) -> None:
         super().__init__(tr("Подключения", "Connections"), parent)
         from lindoma.ui.safe_text import plain
         outer = QVBoxLayout(self)
@@ -65,7 +79,7 @@ class ConnectionsPanel(QGroupBox):
         rows.addWidget(self.network_hint, 4, 0, 1, 2)
         self.refresh_policy()
 
-    def refresh_policy(self):
+    def refresh_policy(self) -> None:
         from lindoma.core.privacy import offline_enabled
         blocked = offline_enabled()
         self.network_hint.setVisible(blocked)
@@ -73,13 +87,13 @@ class ConnectionsPanel(QGroupBox):
             button.setEnabled(not blocked)
             button.setToolTip(self.network_hint.text() if blocked else "")
 
-    def set_saved(self, saved):
+    def set_saved(self, saved: bool) -> None:
         if getattr(self,"bound",False):
             return
         self.login.setVisible(not saved)
         self.code.setVisible(not saved)
 
-    def set_account(self, text):
+    def set_account(self, text: str) -> None:
         self.account.setText(tr("Авторизация Twitch: ", "Twitch authorization: ") + text)
 
 
@@ -91,7 +105,7 @@ class AppearanceDialog(QDialog):
     catalog_requested = pyqtSignal()
     plugin_changed = pyqtSignal()
 
-    def __init__(self, parent=None, *, settings_path=None):
+    def __init__(self, parent: QWidget | None=None, *, settings_path: Path | None=None) -> None:
         super().__init__(parent)
         self._settings_path = settings_path
         self.manager = theme_manager()
@@ -246,57 +260,57 @@ class AppearanceDialog(QDialog):
         self.mode.currentIndexChanged.connect(self._edited)
         self.accent.currentIndexChanged.connect(self._edited)
 
-    def _build_filters(self):
+    def _build_filters(self) -> ChatFilterSettingsPanel:
         from lindoma.ui.chat_filter_settings import ChatFilterSettingsPanel
         pane = ChatFilterSettingsPanel(settings_path=self._settings_path)
         pane.test_limit_saved.connect(self.test_limit_saved)
         return pane
 
-    def _build_performance(self):
+    def _build_performance(self) -> PerformanceSettingsPanel:
         from lindoma.ui.performance_settings import PerformanceSettingsPanel
         return PerformanceSettingsPanel()
 
-    def _build_plugins(self):
+    def _build_plugins(self) -> PluginSettingsPanel:
         from lindoma.ui.plugin_settings import PluginSettingsPanel
         pane = PluginSettingsPanel()
         pane.settings_changed.connect(self.plugin_changed)
         return pane
 
-    def _build_accents(self):
+    def _build_accents(self) -> AccentSettings:
         from lindoma.ui.accent_settings import AccentSettings
         pane = AccentSettings()
         pane.catalog_requested.connect(self.catalog_requested)
         return pane
 
-    def _build_diagnostics(self):
+    def _build_diagnostics(self) -> DiagnosticsPanel:
         from lindoma.ui.diagnostics_panel import DiagnosticsPanel
         return DiagnosticsPanel()
 
     @property
-    def filters(self):
+    def filters(self) -> ChatFilterSettingsPanel:
         return self._filters_page.ensure_built()
 
     @property
-    def performance(self):
+    def performance(self) -> PerformanceSettingsPanel:
         return self._performance_page.ensure_built()
 
     @property
-    def plugins(self):
+    def plugins(self) -> PluginSettingsPanel:
         return self._plugins_page.ensure_built()
 
     @property
-    def accents(self):
+    def accents(self) -> AccentSettings:
         return self._accents_page.ensure_built()
 
     @property
-    def diagnostics(self):
+    def diagnostics(self) -> DiagnosticsPanel:
         return self._diagnostics_page.ensure_built()
 
-    def reload_plugins_if_built(self):
+    def reload_plugins_if_built(self) -> None:
         if self._plugins_page.content is not None:
             self._plugins_page.content.reload()
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: QResizeEvent | None) -> None:
         super().resizeEvent(event)
         small = self.width() < 560 or self.height() < 480
         self.section_picker.setVisible(small)
@@ -304,7 +318,7 @@ class AppearanceDialog(QDialog):
         for button in self.nav_buttons:
             button.setVisible(not small)
 
-    def _save_privacy(self, key, box, checked):
+    def _save_privacy(self, key: str, box: QCheckBox, checked: bool) -> None:
         from lindoma.core.privacy import save_option
         try:
             save_option(key, checked)
@@ -317,7 +331,7 @@ class AppearanceDialog(QDialog):
             self.error.hide()
             self.connection_policy_changed.emit()
 
-    def _save_language(self):
+    def _save_language(self) -> None:
         try:
             save_preference(self.language_combo.currentData())
         except OSError:
@@ -329,7 +343,7 @@ class AppearanceDialog(QDialog):
         else:
             self.error.hide()
 
-    def sync(self):
+    def sync(self) -> None:
         choice = self.manager.active
         with QSignalBlocker(self.mode), QSignalBlocker(self.accent):
             self.mode.setCurrentIndex(self.mode.findData(choice.mode))
@@ -340,10 +354,10 @@ class AppearanceDialog(QDialog):
                 self.accent.setItemIcon(i, QIcon(swatch))
         self.reset.setEnabled(choice != Appearance())
 
-    def _edited(self):
+    def _edited(self) -> None:
         self._save(Appearance(self.mode.currentData(), self.accent.currentData()))
 
-    def _save(self, choice):
+    def _save(self, choice: Appearance) -> None:
         try:
             self.manager.save(choice)
         except SettingsFormatError:

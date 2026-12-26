@@ -24,7 +24,7 @@ _MESSAGES = {
 }
 
 
-def silero_failure_message(exc):
+def silero_failure_message(exc: BaseException) -> str:
     """Never interpolate a subprocess/SDK exception into the UI."""
     from lindoma.tts.silero_engine import SileroExpandedLengthError
     if isinstance(exc, SileroExpandedLengthError):
@@ -37,7 +37,7 @@ def silero_failure_message(exc):
                                      "Silero could not create audio. Check the model and settings.")))
 
 
-def log_silero_failure(exc, scope):
+def log_silero_failure(exc: BaseException, scope: str) -> None:
     """Manual/preview diagnostics use the same fixed stage vocabulary as stream."""
     if scope not in ("test", "preview"):
         return

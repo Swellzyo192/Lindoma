@@ -1,4 +1,11 @@
 """Visible +/- actions around a native numeric editor with one source of truth."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from PyQt6.QtCore import QObject
+from PyQt6.QtWidgets import QSpinBox, QDoubleSpinBox, QFormLayout
+
 from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtWidgets import QAbstractSpinBox, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QWidget
 
@@ -7,7 +14,7 @@ from lindoma.ui.i18n import tr
 
 class NumberStepper(QWidget):
     """Keep the spinbox's validator, keyboard, locale, step and value signals."""
-    def __init__(self, editor, label):
+    def __init__(self, editor: QSpinBox | QDoubleSpinBox, label: str) -> None:
         super().__init__()
         self.editor = editor
         editor.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
@@ -28,7 +35,7 @@ class NumberStepper(QWidget):
         editor.installEventFilter(self)
         self.sync()
 
-    def _button(self, symbol, verb, label, action):
+    def _button(self, symbol: str, verb: str, label: str, action: Callable[[], None]) -> QToolButton:
         button = QToolButton(self)
         button.setProperty("role", "numberStep")
         button.setText(symbol)
@@ -41,13 +48,13 @@ class NumberStepper(QWidget):
         button.clicked.connect(action)
         return button
 
-    def sync(self, *_):
+    def sync(self, *_: object) -> None:
         editable = self.editor.isEnabled() and not self.editor.isReadOnly()
         value = self.editor.value()
         self.minus.setEnabled(editable and value > self.editor.minimum())
         self.plus.setEnabled(editable and value < self.editor.maximum())
 
-    def eventFilter(self, obj, event):
+    def eventFilter(self, obj: QObject | None, event: QEvent | None) -> bool:
         if obj is self.editor and event.type() in (
             QEvent.Type.EnabledChange, QEvent.Type.ReadOnlyChange, QEvent.Type.Show,
         ):
@@ -55,7 +62,7 @@ class NumberStepper(QWidget):
         return super().eventFilter(obj, event)
 
 
-def add_number_row(form, label, editor):
+def add_number_row(form: QFormLayout, label: str, editor: QSpinBox | QDoubleSpinBox) -> NumberStepper:
     """Keep label buddies attached to the actual editor, not the action row."""
     caption = QLabel(label)
     caption.setWordWrap(True)
