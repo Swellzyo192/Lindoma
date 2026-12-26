@@ -62,3 +62,24 @@ def test_gate_file_is_stable_json(quality: dict[str, Any], tmp_path: Path) -> No
     quality["save"]({"b.py": {"E2:y": 1}, "a.py": {"E1:x": 1}})
     text = (tmp_path / BASELINE).read_text(encoding="utf-8")
     assert list(json.loads(text)) == ["a.py", "b.py"]
+
+
+def test_correctness_checks_all_python_files_without_a_baseline(quality, monkeypatch):
+    command = quality["command_correctness"]
+    calls = []
+    monkeypatch.setitem(command.__globals__, "tracked", lambda pattern: ["a.py", "with spaces.py"])
+    monkeypatch.setitem(command.__globals__, "run", lambda *args: calls.append(args))
+    assert command() == 0
+    assert len(calls) == 1
+    arguments = calls[0]
+    assert arguments[:2] == ("ruff", "check")
+    assert "--isolated" in arguments and "--ignore-noqa" in arguments
+    assert arguments[arguments.index("--select") + 1] == "E9,F63,F7,F82"
+    assert arguments[arguments.index("--") + 1 :] == ("a.py", "with spaces.py")
+
+
+def test_correctness_does_not_pass_an_empty_checkout(quality, monkeypatch):
+    command = quality["command_correctness"]
+    monkeypatch.setitem(command.__globals__, "tracked", lambda pattern: [])
+    with pytest.raises(quality["ToolError"], match="No Python files"):
+        command()

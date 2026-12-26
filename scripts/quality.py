@@ -2,6 +2,7 @@
 """Single entry point for every quality gate: people, any AI agent, git hooks and CI.
 
 python scripts/quality.py                 check everything (default)
+python scripts/quality.py correctness     run zero-baseline Python correctness checks
 python scripts/quality.py fix             format, apply safe fixes, drop fixed debt
 python scripts/quality.py audit           look for known vulnerabilities (needs network)
 python scripts/quality.py install-hooks   enable the git hooks of this clone
@@ -279,6 +280,21 @@ def report(new: list[Finding]) -> None:
     print(f"\nFAILED: {len(new)} new problem(s). Fix the code; do not silence the checker.")
 
 
+def command_correctness() -> int:
+    """Check every Python source without needing optional engines or a debt baseline."""
+    files = tracked("*.py")
+    if not files:
+        raise ToolError("No Python files to check")
+    # Isolate this small gate from style preferences, baselines and noqa comments.
+    # E9: syntax; F63/F7: invalid expressions or control flow; F82: undefined names.
+    run(
+        "ruff", "check", "--isolated", "--target-version", "py311", "--select", "E9,F63,F7,F82",
+        "--ignore-noqa", "--no-cache", "--", *files,
+    )
+    print(f"OK: Python correctness checks passed for {len(files)} files")
+    return 0
+
+
 def command_check() -> int:
     """Fail on new problems and on debt that was fixed but is still listed."""
     new, remaining = compare(collect())
@@ -345,6 +361,7 @@ def command_install_hooks() -> int:
 
 COMMANDS: dict[str, Callable[[], int]] = {
     "check": command_check,
+    "correctness": command_correctness,
     "fix": command_fix,
     "audit": command_audit,
     "accept": command_accept,
