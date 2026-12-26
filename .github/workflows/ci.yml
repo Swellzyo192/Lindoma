@@ -42,7 +42,8 @@ jobs:
             libglib2.0-0 \
             libx11-6 libxcb1 libxext6 libxrender1 \
             libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
-            libxcb-randr0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+            libxcb-randr0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            pulseaudio
 
       - name: Install package
         run: |
@@ -113,6 +114,9 @@ jobs:
           cd "$smoke"
           export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/home/config"
           export XDG_DATA_HOME="$smoke/home/data" XDG_CACHE_HOME="$smoke/home/cache"
+          # PortAudio (sounddevice) needs a sound server; provide a dummy
+          # PulseAudio so the check tests the wheel, not the host audio stack.
+          pulseaudio --start --exit-idle-time=-1 --disallow-exit
           package="$("$smoke/venv/bin/python" -I -c 'from pathlib import Path; import lindoma; print(Path(lindoma.__file__).parent)')"
           chmod -R a-w "$package"
           test ! -w "$package"
