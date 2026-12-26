@@ -1068,6 +1068,7 @@ class SimpleModeController:
                 "not_configured": ("Проверьте вход в Twitch и разрешение на чтение чата.", "Check Twitch sign-in and permission to read chat."),
                 "auth": ("Проверьте вход в Twitch и разрешение на чтение чата.", "Check Twitch sign-in and permission to read chat."),
                 "forbidden": ("Twitch отказал в доступе к этому чату (403). Проверьте ограничения канала и права аккаунта.", "Twitch denied access to this chat (403). Check channel restrictions and your account permissions."),
+                "revoked": ("Подписка на чат отозвана. Проверьте авторизацию Twitch.", "Chat subscription revoked. Check your Twitch sign-in."),
                 "conflict": ("Подписка занята. Закройте другое подключение Lindoma к этому чату и повторите.", "The chat subscription is already in use. Close the other Lindoma session and retry."),
                 "api": ("Twitch отклонил запрос подключения. Проверьте имя канала и диагностику.", "Twitch rejected the connection request. Check the channel name and diagnostics."),
                 "network": ("Не удалось связаться с Twitch. Проверьте соединение и повторите.", "Could not reach Twitch. Check the connection and retry."),

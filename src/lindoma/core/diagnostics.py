@@ -140,7 +140,7 @@ def _safe_event(source: object) -> dict | None:
                 exported[key] = value
     if kind in {"twitch_session_stage", "session_failure"}:
         fields = ({"stage": {"channel_input", "credentials", "client_login", "token_validate", "channel_lookup", "eventsub_subscribe"},
-                   "outcome": {"ok", "error"}, "error_code": {"invalid_channel", "not_configured", "channel_not_found", "auth", "forbidden", "conflict", "api", "network", "unexpected"}}
+                   "outcome": {"ok", "error"}, "error_code": {"invalid_channel", "not_configured", "channel_not_found", "auth", "forbidden", "revoked", "conflict", "api", "network", "unexpected"}}
                   if kind == "twitch_session_stage" else {"stage": {"chat_connect", "voice_worker", "voice_prepare", "prefetch"}})
         for key, allowed in fields.items():
             value = source.get(key)

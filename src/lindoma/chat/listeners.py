@@ -284,6 +284,12 @@ class TwitchListener(BaseChatListener):
                 await self._close_client()
                 raise
             except Exception as exc:
+                # The websocket may revoke our subscription before the REST
+                # confirmation arrives (or while the HTTP call is failing).
+                # Preserve the terminal revocation instead of retrying it as
+                # an ordinary handshake transport error.
+                if self._session_stage == "eventsub_subscribe" and self._fatal_disconnect_reason:
+                    exc = TwitchSessionError("revoked", self._fatal_disconnect_reason)
                 self._record_stage("error", self._failure_code(exc))
                 await self._close_client()
                 if _twitch_http_status(exc) == 401 and attempt == 0:
