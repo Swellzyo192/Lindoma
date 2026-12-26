@@ -4,7 +4,7 @@
 регрессионные тесты подготовлены с Astra 6.2. Это исходники, не готовый Windows
 Portable и не новый опубликованный релиз. Версия приложения не повышалась.
 
-[Отчёт повторного аудита](https://chatgpt.com/space/page_199c495cd8308191837e9e8c690bd433)
+Current release checks: [Security hardening and release checklist](docs/security-hardening.md#before-publishing).
 
 ## Что изменено
 

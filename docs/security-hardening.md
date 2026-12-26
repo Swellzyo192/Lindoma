@@ -1,7 +1,7 @@
 # Security hardening and release checklist
 
-This candidate applies the defensive changes below to the previously reviewed
-Lindoma source. It is not a new tagged release. The Desktop is the normal mode.
+The desktop application is the default mode. Use the checklist below to record
+what was actually verified for a particular release candidate.
 
 ## 1. Restrict attack surface first (S1, S2, S3, S6, S9)
 
@@ -55,14 +55,36 @@ Lindoma source. It is not a new tagged release. The Desktop is the normal mode.
 
 ## Before publishing
 
-- Run the full tests and secret scan and review the published security
-  advisories for the exact shipped dependency inventory.
-- Run the actual Windows portable ZIP with both launchers from a relocated
-  directory. Check native Credential Manager, Twitch login and token
-  renewal with a test account, and a fresh Piper/Kokoro model download
-  from an allowed origin.
-- Verify the isolated Docker build and check that no port is published.
-  Test the integrations on real hardware before describing them as
-  supported. Do not assume Linux/offscreen tests cover any of these.
-- Keep LAN support out of scope until authentication, permissions, a
-  protected transport and independent verification are in place.
+Identify the **exact candidate**: record the commit, build ID, ZIP variant and
+SHA-256. A successful PR run does not verify a later hand-packed archive.
+Record which checks passed, failed, were blocked or were waived, and why.
+
+### Automated evidence
+
+- Check the [CI workflow](../.github/workflows/ci.yml) and
+  [secret scan](../.github/workflows/secrets.yml) results for the candidate:
+  tests, installed wheel, pinned dependency audit, container health, and
+  native Windows launcher checks for the Full and Compact CI builds.
+- For each ZIP being published, verify its digest and run the applicable
+  release gate against that ZIP. See the [portable build instructions](../PORTABLE.md).
+  Record separately whether the optional Silero Offline bundle was exercised.
+
+### Manual acceptance
+
+| Area | Check on the identified candidate |
+| --- | --- |
+| Local speech | Use Test Chat and a real audio output. Try short Russian text and numbers. For the Silero Offline ZIP, activate its bundled pack without network access and try all five voices. For Piper and Kokoro, verify a supported model can be installed from its approved source and can speak. A filled buffer or generated WAV does not prove audible output. |
+| Twitch and YouTube | Use a test account or controlled channel. Check Twitch browser sign-in, account status, native credential storage and renewal; verify incoming messages on each claimed platform. Keep tokens, account details and chat text out of the report. |
+| Speech filtering | In Test Chat, add a harmless marker to the personal list. Verify both skip and custom replacement; no original marker may enter spoken history. Do not send prohibited terms into a live chat for testing. |
+| Concurrent settings | With a disposable profile, save different settings from two running copies. Reopen both and verify both changes were preserved and the file is readable. |
+| Accessibility | Exercise the main actions with keyboard and Windows Narrator. At 125%, 150% and 200% Windows display scaling, check control labels, focus, clipping and access to Save/Close. |
+| Optional integrations | Verify only the OBS and Stream Deck functions claimed for the release, with the actual software or hardware available. Do not weaken OBS authentication to make a test pass. |
+
+For the 0.5.3rc1 acceptance record, **W02** (clean Windows image / standard
+user) was waived, **not passed**. Manual **Stop** was accepted for that
+candidate; this is not a measured stop time on every device or later build.
+Do not repeat either check as a release blocker solely because this checklist
+exists. Distinguish previous evidence from a new test after relevant changes.
+
+Keep LAN support out of scope until authentication, permissions, a protected
+transport and independent verification are in place.
