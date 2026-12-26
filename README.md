@@ -6,9 +6,7 @@ Reads Twitch or YouTube live chat and speaks the messages — locally with
 Piper or Kokoro (fully offline) or in the cloud with Edge TTS (315 voices,
 automatic Piper fallback when the network drops).
 
-This source candidate also adds an optional local Russian Silero v5.6 engine.
-It is not the previously published v0.5.0 portable archive; the 0.5.1 rc
-pre-releases and the 0.5.3rc1 UX-fixed candidate are private builds. See
+This source also adds an optional local Russian Silero v5.6 engine. See
 [Silero installation, licensing and validation](docs/silero.md).
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
@@ -24,12 +22,18 @@ reauth_required on failure, three keys in .env via atomic merge. Archive SHA256:
 `42b4280bf144923045fab8376dc254fc8f475cb8994f4c9e1741de26a002832d`, size
 198,333,041 bytes.
 
-Private pre-releases after v0.5.0: **v0.5.1-rc1 … v0.5.1-rc4** (2026-12-22 …
-2026-12-25, queued synthesis, Silero v5.6 engine, halved portable ZIP, session
-restore, link-filter hardening, 200 ms playback buffer). The current private
-candidate is **0.5.3rc1 UX-fixed** — build ID `56cc09f396c7` — which keeps
-every rc4 feature and adds the GUI/UX fixes listed below. None of these
-pre-releases is published on GitHub.
+Public pre-releases after v0.5.0: **v0.5.1-rc1 … v0.5.1-rc4** (2026-12-22 …
+2026-12-25: queued synthesis, Silero v5.6 engine, session restore, link-filter
+hardening, 200 ms playback buffer) and the current **0.5.3rc1 UX-fixed**
+prerelease — build ID `56cc09f396c7` — which keeps every rc4 feature and adds
+the GUI/UX fixes listed below. Downloads:
+[v0.5.3rc1 release assets](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.3rc1).
+
+Known limitations of 0.5.3rc1: the Russian Silero v5.6 model cannot synthesize
+Latin-script text (mixed-script chat lines are dropped by model_input with a
+diagnostic counter — reproducible, model property rather than a code defect);
+machine-state-dependent tests require a clean runner; the CI wheel-smoke
+expects the exact bundled voice catalog (5 v5.6 RU + 29 CIS RU voices).
 
 **v0.4.1** — withdrawn, never published; see v0.4.2.
 
@@ -56,9 +60,12 @@ pre-releases is published on GitHub.
 
 Portable build (bundled Python, no install):
 [Lindoma-Portable-v0.5.0.zip — release v0.5.0](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.0).
-Published release: **0.5.0**. The latest private candidate: **0.5.3rc1
-UX-fixed** (build ID `56cc09f396c7`). System requirements: Windows 10/11 x64,
-internet for the Edge engine; Piper/Kokoro work offline.
+Latest prerelease: **0.5.3rc1 UX-fixed** (build ID `56cc09f396c7`,
+[download](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.3rc1)).
+Published stable release: **0.5.0**. System requirements: Windows 10/11 x64,
+internet for the Edge engine; Piper/Kokoro work offline. The UI runtime is
+Python 3.14.11 (embedded in the portable ZIP); the separate Silero offline
+runtime uses Python 3.12.16.
 
 ## About the name
 
