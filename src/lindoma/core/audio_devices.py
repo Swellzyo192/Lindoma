@@ -12,8 +12,10 @@ a ``query`` callable (defaults to ``sounddevice.query_devices``) and a
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal, Protocol, SupportsIndex, SupportsInt, cast
 
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
@@ -46,7 +48,25 @@ class OutputDevice:
     hostapi: str = ""
 
 
-def _import_sounddevice():
+class _AudioDefaults(Protocol):
+    @property
+    def device(self) -> Sequence[int | str | None]: ...
+
+
+class _HostApi(Protocol):
+    def __getitem__(self, key: Literal["name"]) -> str: ...
+
+
+class _SoundDevice(Protocol):
+    @property
+    def default(self) -> _AudioDefaults: ...
+
+    def query_devices(self) -> Iterable[object]: ...
+
+    def query_hostapis(self) -> Iterable[_HostApi]: ...
+
+
+def _import_sounddevice() -> _SoundDevice | None:
     """Import sounddevice, returning ``None`` if the backend is unusable.
 
     On headless hosts (e.g. CI without a PulseAudio server) merely importing
@@ -58,7 +78,8 @@ def _import_sounddevice():
         import sounddevice as sd
     except Exception:  # ImportError, or PortAudioError on backend-less hosts
         return None
-    return sd
+    # sounddevice is imported lazily and supplies this untyped PortAudio API.
+    return cast(_SoundDevice, sd)
 
 
 #: Name fragments that mark a Windows pseudo-device rather than real hardware.
@@ -136,8 +157,8 @@ def _dedup_by_name(devices: list[OutputDevice]) -> list[OutputDevice]:
 
 
 def list_output_devices(
-    query=None,
-    default_output=None,
+    query: Callable[[], Iterable[object]] | None = None,
+    default_output: int | str | None = None,
     hostapi_names: dict[int, str] | None = None,
 ) -> list[OutputDevice]:
     """Return output-capable devices; ``is_default`` marks the OS default.
@@ -192,20 +213,24 @@ def list_output_devices(
     for pos, entry in enumerate(raw):
         if not isinstance(entry, dict):
             continue
+        fields = cast(Mapping[str, object], entry)
         try:
-            max_out = int(entry.get("max_output_channels", 0) or 0)
+            # int() validates the backend value; rejected input uses the
+            # existing conservative fallback rather than trusting a type hint.
+            max_out = int(cast(str | bytes | bytearray | SupportsInt | SupportsIndex,
+                               fields.get("max_output_channels", 0) or 0))
         except (TypeError, ValueError):
             max_out = 0
         if max_out <= 0:
             continue  # input-only device
         try:
-            index = int(entry.get("index", pos))
+            index = int(cast(str | bytes | bytearray | SupportsInt | SupportsIndex, fields.get("index", pos)))
         except (TypeError, ValueError):
             index = pos
-        name = str(entry.get("name", "") or f"Device {index}")
+        name = str(fields.get("name", "") or f"Device {index}")
         if _is_pseudo_device(name):
             continue  # Sound Mapper / remap pseudo-device, not real hardware
-        hostapi_index = entry.get("hostapi")
+        hostapi_index = fields.get("hostapi")
         hostapi = ""
         if isinstance(hostapi_index, int):
             hostapi = hostapi_names.get(hostapi_index, "")

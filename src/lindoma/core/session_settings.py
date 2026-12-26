@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import current
 
@@ -16,11 +18,11 @@ class SessionSettings:
     output_device: str = ""
 
 
-def _text(value, maximum):
+def _text(value: object, maximum: int) -> str:
     return value if isinstance(value, str) and len(value) <= maximum and value.isprintable() else ""
 
 
-def _target(value, platform):
+def _target(value: object, platform: str) -> str:
     if not isinstance(value, str) or not value.strip():
         return ""
     if platform == "twitch":
@@ -36,14 +38,14 @@ def _target(value, platform):
         return ""
 
 
-def load_session(path=None):
+def load_session(path: Path | None = None) -> SessionSettings:
     data = read_settings(path or current().settings_file)
     raw = data.get("session")
-    raw = raw if isinstance(raw, dict) else {}
+    raw = cast(dict[str, object], raw) if isinstance(raw, dict) else {}
     volume = raw.get("master_volume")
     platform = raw.get("platform")
     return SessionSettings(
-        platform=platform if platform in ("twitch", "youtube") else "twitch",
+        platform=platform if isinstance(platform, str) and platform in ("twitch", "youtube") else "twitch",
         channel=_target(raw.get("channel"), "twitch"),
         video_id=_target(raw.get("video_id"), "youtube"),
         voice_id=_text(raw.get("voice_id"), 256),
@@ -52,7 +54,7 @@ def load_session(path=None):
     )
 
 
-def save_session(path=None, **changes):
+def save_session(path: Path | None = None, **changes: object) -> None:
     """One transaction; omitted fields stay unchanged (including temporary device)."""
     if changes.keys() - SessionSettings.__dataclass_fields__.keys():
         raise ValueError("Unknown desktop setting")
@@ -70,12 +72,13 @@ def save_session(path=None, **changes):
             raise ValueError("Invalid desktop setting")
     if "platform" in new and new["platform"] not in ("twitch", "youtube"):
         raise ValueError("Invalid platform")
-    if "master_volume" in new and (type(new["master_volume"]) is not int
-                                   or not 0 <= new["master_volume"] <= 100):
-        raise ValueError("Invalid volume")
-    def merge(data):
+    if "master_volume" in new:
+        volume = new["master_volume"]
+        if type(volume) is not int or not 0 <= volume <= 100:
+            raise ValueError("Invalid volume")
+    def merge(data: dict[str, object]) -> None:
         previous = data.get("session")
-        session = dict(previous) if isinstance(previous, dict) else {}
+        session = dict(cast(dict[str, object], previous)) if isinstance(previous, dict) else {}
         for key, value in new.items():
             if key == "output_device":
                 data[key] = value
