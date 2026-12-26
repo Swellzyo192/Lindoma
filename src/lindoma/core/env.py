@@ -59,7 +59,6 @@ def get_secret(name: str) -> str:
     return value
 
 
-# -- срез 1C: центральный резолвер Twitch .env -------------------------------
 
 TWITCH_KEYS = (credential_store.CLIENT_KEY, credential_store.ACCESS_KEY)
 

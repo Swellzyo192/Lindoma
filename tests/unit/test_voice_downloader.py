@@ -60,9 +60,6 @@ def _fake_opener(onnx_bytes: bytes = b"MODEL", config_bytes: bytes = _TEST_CONFI
     return opener
 
 
-# ============================================
-# _parse_voice_id
-# ============================================
 
 class TestParseVoiceId:
     def test_valid_ru_id(self):
@@ -84,9 +81,6 @@ class TestParseVoiceId:
         assert vd._parse_voice_id("ru_RU-irina-") is None
 
 
-# ============================================
-# piper_urls / _config_url_from
-# ============================================
 
 class TestPiperUrls:
     def test_urls_from_voice_id(self):
@@ -108,9 +102,6 @@ class TestPiperUrls:
             vd.piper_urls("badid")
 
 
-# ============================================
-# Path helpers
-# ============================================
 
 class TestPathHelpers:
     def test_model_path_default(self):
@@ -134,9 +125,6 @@ class TestPathHelpers:
         assert p == tmp_path / "v1.wav"
 
 
-# ============================================
-# is_voice_installed
-# ============================================
 
 class TestIsVoiceInstalled:
     def test_not_installed_when_missing(self, tmp_path):
@@ -157,9 +145,6 @@ class TestIsVoiceInstalled:
         assert vd.is_voice_installed("v1", cache_dir=tmp_path) is False
 
 
-# ============================================
-# installed_piper_voices
-# ============================================
 
 class TestInstalledPiperVoices:
     def test_empty_dir(self, tmp_path):
@@ -188,9 +173,6 @@ class TestInstalledPiperVoices:
         assert vd.installed_piper_voices(cache_dir=tmp_path) == []
 
 
-# ============================================
-# download_voice
-# ============================================
 
 class TestDownloadVoice:
     def test_writes_both_files(self, tmp_path):
@@ -229,9 +211,6 @@ class TestDownloadVoice:
             vd.download_voice("ru_RU-irina-medium", cache_dir=tmp_path, url_opener=boom)
 
 
-# ============================================
-# ensure_voice_index_copy
-# ============================================
 
 class TestEnsureVoiceIndexCopy:
     def test_copies_bundled_index(self, tmp_path, monkeypatch):
@@ -254,9 +233,6 @@ class TestEnsureVoiceIndexCopy:
         assert vd.ensure_voice_index_copy() is None
 
 
-# ============================================
-# G3-lite regression: hardened download and validation
-# ============================================
 
 class _TruncatingResponse:
     """A response that delivers FEWER bytes than Content-Length declares.
@@ -308,9 +284,7 @@ class TestG3HardenedDownload:
 
         # The final .onnx is NOT published (a truncated file must never become a model).
         assert not vd.model_path(voice_id, tmp_path).exists()
-        # .part removed on error.
         assert not (tmp_path / f"{voice_id}.onnx.part").exists()
-        # is_voice_installed()==False.
         assert vd.is_voice_installed(voice_id, tmp_path) is False
 
     def test_download_without_content_length_uses_reasonable_max(self, tmp_path, monkeypatch):

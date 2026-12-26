@@ -8,7 +8,6 @@ from lindoma.obs import (
 )
 
 
-# ─── Browser Source HTML ───────────────────────────────────────
 
 
 class TestBrowserSourceHTML:
@@ -44,7 +43,6 @@ class TestBrowserSourceHTML:
         assert "voice-count" in BROWSER_SOURCE_HTML
 
 
-# ─── Constants ─────────────────────────────────────────────────
 
 
 class TestConstants:

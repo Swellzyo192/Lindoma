@@ -20,9 +20,6 @@ from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, pyqtSigna
 from lindoma.ui.safe_text import plain, tooltip
 
 
-# ============================================
-# Toast Types
-# ============================================
 
 class ToastType(Enum):
     SUCCESS = ("success", "success", "✓")
@@ -32,9 +29,6 @@ class ToastType(Enum):
     SYSTEM = ("system", "accent", "◆")
 
 
-# ============================================
-# Toast Widget
-# ============================================
 
 class ToastWidget(QWidget):
     """A single toast notification that slides in and fades out."""
@@ -69,7 +63,6 @@ class ToastWidget(QWidget):
         self._schedule_animation()
 
     def _setup_ui(self) -> None:
-        # Main container
         container = QFrame(self)
         shell = QVBoxLayout(self)
         shell.setContentsMargins(0, 0, 0, 0)
@@ -81,7 +74,6 @@ class ToastWidget(QWidget):
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(12)
 
-        # Icon
         icon_label = QLabel(self._type.value[2])
         icon_label.setObjectName("toastIcon")
         icon_label.setProperty("role", self._type.value[1])
@@ -91,7 +83,6 @@ class ToastWidget(QWidget):
         icon_label.setFont(icon_font)
         layout.addWidget(icon_label)
 
-        # Content
         content_layout = QVBoxLayout()
         content_layout.setSpacing(2)
 
@@ -114,7 +105,6 @@ class ToastWidget(QWidget):
             label.setMaximumHeight(lines * label.fontMetrics().lineSpacing() + 2)
         layout.addLayout(content_layout, 1)
 
-        # Close button
         close_btn = QPushButton("✕")
         close_btn.setFixedSize(32, 32)
         # Global button padding otherwise leaves 2px for the dismiss glyph.
@@ -138,7 +128,6 @@ class ToastWidget(QWidget):
         super().leaveEvent(event)
 
     def _schedule_animation(self) -> None:
-        # Fade in
         self._anim_in = QPropertyAnimation(self, b"windowOpacity")
         self._anim_in.setDuration(300)
         self._anim_in.setStartValue(0.0)
@@ -146,7 +135,6 @@ class ToastWidget(QWidget):
         self._anim_in.setEasingCurve(QEasingCurve.Type.InOutQuad)
         self._anim_in.start()
 
-        # Auto-dismiss
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._on_dismiss_timeout)
@@ -183,9 +171,6 @@ class ToastWidget(QWidget):
         self._title = value
 
 
-# ============================================
-# Toast Manager
-# ============================================
 
 class ToastManager:
     """Manages a stack of toast notifications."""
@@ -210,7 +195,6 @@ class ToastManager:
         toast.destroyed.connect(lambda _obj=None: self.on_toast_closed(ref()))
         toast.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
-        # Position toast
         screen_obj = parent.screen() if parent is not None else QApplication.primaryScreen()
         screen = screen_obj.availableGeometry() if screen_obj else None
         if screen:
@@ -247,9 +231,6 @@ class ToastManager:
         return len([t for t in self._toasts if t.isVisible()])
 
 
-# ============================================
-# Convenience Functions
-# ============================================
 
 _manager = ToastManager()
 

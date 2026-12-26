@@ -10,7 +10,6 @@ sys.path.insert(0, str(__package__.replace(".", "/") if __package__ else "."))
 
 
 def main():
-    # High DPI
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
@@ -86,7 +85,6 @@ def main():
 
     registry = TestRegistry()
 
-    # Main window
     from lindoma.ui.main_window import MainWindow
     window = MainWindow(registry)
     window.show()

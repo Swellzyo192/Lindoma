@@ -24,9 +24,6 @@ from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.style_state import set_style_state
 
 
-# ============================================
-# Queue Item Card
-# ============================================
 
 def _card_key(message: object) -> tuple[str, ...]:
     """Match only identical displayed data and identity, never just row index."""
@@ -91,9 +88,6 @@ class QueueCard(QtWidget):
             self._apply_style()
 
 
-# ============================================
-# QueuePanel Widget
-# ============================================
 
 class QueuePanel(QWidget):
     """Message queue display with playback controls."""
@@ -126,7 +120,6 @@ class QueuePanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        # Header
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
@@ -148,7 +141,6 @@ class QueuePanel(QWidget):
         self.drops.hide()
         layout.addWidget(self.drops)
 
-        # Queue list
         self._queue_list = QListWidget(self)
         self._queue_list.setObjectName("queue-list")
         self._queue_list.setAccessibleName(tr('Сообщения в очереди', 'Queued messages'))
@@ -169,7 +161,6 @@ class QueuePanel(QWidget):
         self._queue_stack.addWidget(self._queue_list)
         layout.addLayout(self._queue_stack, 1)
 
-        # Controls row
         controls = QHBoxLayout()
         controls.setSpacing(8)
         controls.setContentsMargins(0, 8, 0, 0)
@@ -195,7 +186,6 @@ class QueuePanel(QWidget):
         controls.addWidget(self.clear_btn)
         layout.addLayout(controls)
 
-        # Volume slider
         vol_layout = QHBoxLayout()
         vol_layout.setSpacing(10)
         vol_layout.setContentsMargins(0, 12, 0, 0)
@@ -307,7 +297,6 @@ class QueuePanel(QWidget):
         # An unchanged height does not make Qt resize the embedded widget.
         self._queue_list.scheduleDelayedItemsLayout()
 
-    # -- Controller binding (slice 1) ----------------------------------------
 
     def set_controls_enabled(self, enabled: bool) -> None:
         self._controls_allowed = bool(enabled)

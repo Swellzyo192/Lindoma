@@ -23,7 +23,6 @@ import zipfile
 from pathlib import Path
 
 
-# ─── Configuration ─────────────────────────────────────────────
 
 ROOT = Path(__file__).resolve().parent
 BUILD_DIR = ROOT / "dist" / "Lindoma-Portable"
@@ -47,7 +46,6 @@ EMBEDDED_PYTHON_URL = (
 )
 
 
-# ─── Utility ───────────────────────────────────────────────────
 
 
 def run(cmd, cwd=None, check=True):
@@ -108,7 +106,6 @@ def cleanup():
         shutil.rmtree(BUILD_DIR)
 
 
-# ─── Build steps ───────────────────────────────────────────────
 
 
 def create_directory_structure():
@@ -187,7 +184,6 @@ def bundle_source_code():
     if src.exists():
         shutil.rmtree(dst, ignore_errors=True)
         shutil.copytree(src, dst)
-        # Also ship the project's redistribution notice.
         shutil.copy2(ROOT / "LICENSE", BUILD_DIR / "LICENSE")
         shutil.copy2(src / "assets" / "lindoma.ico", BUILD_DIR / "Lindoma.ico")
         shutil.copy2(ROOT / "PORTABLE.md", BUILD_DIR / "PORTABLE.md")
@@ -337,7 +333,7 @@ def bundle_embedded_python():
         print("No ._pth file found in embedded Python!", file=sys.stderr)
         sys.exit(1)
     pth_file = pth_files[0]
-    stdlib_zip = pth_file.name[: -len("._pth")] + ".zip"  # python314.zip
+    stdlib_zip = pth_file.name[: -len("._pth")] + ".zip"
     pth_file.write_text(
         f"{stdlib_zip}\n"
         ".\n"
@@ -546,7 +542,6 @@ def print_summary():
     print("=" * 60)
 
 
-# ─── Main ──────────────────────────────────────────────────────
 
 
 def supports_build_host() -> bool:
@@ -620,11 +615,9 @@ def main():
     bundle_python_packages(PORTABLE_LOCK)
     bundle_source_code()
 
-    # Settings + manifest
     create_settings()
     create_manifest()
 
-    # Launcher (chat-reader GUI) + Twitch setup (script + batch)
     create_launcher()
     bundle_setup_twitch()
     create_setup_twitch_launcher()
@@ -633,12 +626,10 @@ def main():
     bundle_embedded_python()
     create_exe(args.launcher_exe, args.launcher_sha256)
 
-    # Strip build detritus before zipping.
     clean_build_junk()
     if args.variant == "compact":
         prune_qt(VENDOR_DIR / "site-packages")
 
-    # Zip the distribution for release.
     create_zip(variant=args.variant)
 
     print_summary()

@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch, PropertyMock
 Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
 
-# --- Fixtures / helpers ---
 
 @pytest.fixture
 def mock_app():
@@ -39,9 +38,6 @@ def main_window(mock_app, mock_registry):
     window.close()
 
 
-# ============================================
-# Main workspace
-# ============================================
 
 class TestMainWindowInit:
 
@@ -82,9 +78,6 @@ class TestMainWindowInit:
         assert hasattr(main_window, "_status_dot")
 
 
-# ============================================
-# Style and UI setup
-# ============================================
 
 class TestStyleAndUI:
 
@@ -109,9 +102,6 @@ class TestStyleAndUI:
         assert main_window.status_bar.currentMessage() == ""
 
 
-# ============================================
-# Status management
-# ============================================
 
 class TestStatusManagement:
 
@@ -142,9 +132,6 @@ class TestStatusManagement:
         assert main_window.status_label.styleSheet() == ""
 
 
-# ============================================
-# Chat message handling
-# ============================================
 
 class TestChatMessageHandling:
 
@@ -163,9 +150,6 @@ class TestChatMessageHandling:
         assert "alice" in main_window.status_label.text()
 
 
-# ============================================
-# MainWindow structural tests
-# ============================================
 
 class TestMainWindowStructure:
 

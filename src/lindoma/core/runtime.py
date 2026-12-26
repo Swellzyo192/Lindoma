@@ -182,7 +182,7 @@ class VoiceOption:
 
     id: str
     label: str
-    engine: str  # "piper" | "edge"
+    engine: str
     is_default: bool = False
     language: str = ""
 
@@ -688,7 +688,6 @@ class SimpleModeController:
         self._active_message_id: str | None = None
         self._inflight_message: PendingMessage | None = None
 
-    # -- public API ---------------------------------------------------------
 
     @property
     def running(self) -> bool:
@@ -1158,7 +1157,6 @@ class SimpleModeController:
             thread.join(timeout=timeout)
         return self._error
 
-    # -- internals ----------------------------------------------------------
 
     @staticmethod
     def translate_status(ru: str, en: str) -> str:

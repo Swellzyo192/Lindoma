@@ -3,7 +3,6 @@
 import sys
 from pathlib import Path
 
-# Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 
@@ -26,7 +25,7 @@ def test_voice_model():
     
     assert voice.id == "test-voice"
     assert voice.is_cloud == True
-    assert voice.popularity >= 0  # Should be >= 0
+    assert voice.popularity >= 0
 
 
 def test_voice_filter():
@@ -58,13 +57,11 @@ def test_piper_engine():
     
     engine = PiperEngine()
     
-    # Check engine properties
     assert engine.id == "piper"
     assert engine.name == "Piper (local)"
     assert engine.is_cloud == False
     assert engine.cpu_impact == "low"
     
-    # Check voice list structure
     voices = engine.list_voices()
     assert len(voices) > 0
     assert voices[0].source.value == "piper"
@@ -105,13 +102,10 @@ def test_voice_registry():
     voices = registry.get_all_voices()
     assert len(voices) > 0
     
-    # Filter by language
     ru_voices = registry.get_voices_by_language("ru")
     assert all(v.language == "ru" for v in ru_voices)
     
-    # Filter by source
     edge_voices = registry.get_voices_by_source(registry.available_sources[0] if registry.available_sources else None)
-    # Should have edge voices
 
 
 def test_mobile_panel():
@@ -119,26 +113,21 @@ def test_mobile_panel():
     from pathlib import Path
     panel_path = Path(__file__).parent.parent / "src" / "lindoma" / "ui" / "static" / "mobile-panel.html"
     
-    # File must exist
     assert panel_path.exists(), f"Mobile panel not found at {panel_path}"
     
     content = panel_path.read_text()
     
-    # Must be valid HTML
     assert '<!DOCTYPE html>' in content
     assert '<html' in content
     assert '</html>' in content
     
-    # Must have mobile viewport
     assert 'viewport' in content
     assert 'user-scalable=no' not in content  # preserve browser zoom for accessibility
     
-    # Must have all API endpoints
     assert '/api/voices' in content
     assert '/api/speak' in content
     assert '/api/queue' in content
     
-    # Must have dark theme
     assert ':root' in content
     assert '--bg:' in content or '--surface:' in content
     
@@ -150,7 +139,6 @@ def test_server_mobile_route():
     import inspect
     from lindoma.core.server import APIServer
     
-    # Check that _setup_routes exists
     assert hasattr(APIServer, '_setup_routes')
     
     # Check that mobile_panel is defined in APIServer (not a nested function)

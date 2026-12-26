@@ -68,7 +68,6 @@ def build_events() -> list[dict]:
     # one synthesis failure WITH fallback, one playback failure
     events.append(_event(event="synthesis_failed", error_type="ValueError", fallback_to="piper"))
     events.append(_event(event="playback_failed", error_type="OSError"))
-    # reconnects
     events.append(
         _event(
             event="reconnect_attempt",
@@ -192,7 +191,6 @@ def test_empty_log(tmp_path: Path):
     assert report["memory"]["leak_suspected"] is False
 
 
-# --- part 3: D1 drop line and accounting ------------------------------------
 
 
 def test_drops_and_accounting_in_report(tmp_path: Path):

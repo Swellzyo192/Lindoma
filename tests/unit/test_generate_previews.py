@@ -70,7 +70,6 @@ def _wav_format(data: bytes) -> tuple[int, int, int]:
         return w.getframerate(), w.getnchannels(), w.getsampwidth()
 
 
-# --- 1. main() reads the index through load_voice_index() -------------------
 
 def test_main_reads_index_via_load_voice_index(mod, monkeypatch):
     calls: list[int] = []
@@ -80,7 +79,6 @@ def test_main_reads_index_via_load_voice_index(mod, monkeypatch):
     assert rc == 0
 
 
-# --- 2. Piper voice triggers download_voice() + synthesize() ----------------
 
 def test_piper_voice_calls_download_and_synthesize(mod, monkeypatch, tmp_path):
     dl: list[str] = []
@@ -95,7 +93,6 @@ def test_piper_voice_calls_download_and_synthesize(mod, monkeypatch, tmp_path):
     assert counts["written"] == 1
 
 
-# --- 3. Edge voice triggers edge_tts.Communicate() --------------------------
 
 def test_edge_voice_calls_communicate(mod, monkeypatch, tmp_path):
     calls: list[tuple[str, str]] = []
@@ -117,7 +114,6 @@ def test_edge_voice_calls_communicate(mod, monkeypatch, tmp_path):
     assert (tmp_path / "previews" / "en-US-AvaNeural.wav").exists()
 
 
-# --- 4. Output WAV is 16 kHz / 16-bit / mono --------------------------------
 
 def test_convert_to_target_is_16k_mono_16bit(mod):
     src = _make_wav(rate=22050, channels=2, seconds=1.0)
@@ -143,7 +139,6 @@ def test_generated_preview_file_is_16k_mono_16bit(mod, monkeypatch, tmp_path):
     assert width == 2
 
 
-# --- 5. Existing previews are skipped unless --force ------------------------
 
 def test_existing_preview_skipped_unless_force(mod, monkeypatch, tmp_path):
     wav = _make_wav(rate=22050, channels=1)
@@ -165,7 +160,6 @@ def test_existing_preview_skipped_unless_force(mod, monkeypatch, tmp_path):
     assert out.read_bytes() != b"PREVIOUS"
 
 
-# --- 6. A failing voice is logged but does not abort the run ----------------
 
 def test_one_voice_error_does_not_abort_run(mod, monkeypatch, tmp_path):
     wav = _make_wav(rate=22050, channels=1)
@@ -187,7 +181,6 @@ def test_one_voice_error_does_not_abort_run(mod, monkeypatch, tmp_path):
     assert not (previews / "bad-voice.wav").exists()
 
 
-# --- 7. Unsupported engine is treated as a failure, not a crash -------------
 
 def test_unsupported_engine_is_logged_as_failed(mod, tmp_path):
     voice = _voice("kokoro-voice", engine="kokoro")

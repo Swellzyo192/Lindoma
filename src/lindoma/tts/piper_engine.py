@@ -32,36 +32,28 @@ from lindoma.voices.model import (
 # measured 2026-12-06; MB = bytes / 1e6, one decimal place).
 # Format: (voice_id, name, language, language_name, quality, gender, accent, download_size_mb)
 PIPER_VOICES = [
-    # Russian
     ("ru_RU-irina-medium", "Irina (female)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
     ("ru_RU-denis-medium", "Denis (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.2),
     ("ru_RU-dmitri-medium", "Dmitri (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.2),
 
-    # English
     ("en_US-lessac-medium", "Lessac (male)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.MALE, "us", 63.2),
     ("en_US-kathleen-medium", "Kathleen (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "us", 63.2),
     ("en_GB-alba-medium", "Alba (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "gb", 63.2),
 
-    # German
     ("de_DE-thorsten-high", "Thorsten (male)", "de", "Deutsch", VoiceQuality.HIGH, VoiceGender.MALE, None, 113.9),
     ("de_DE-kerstin-medium", "Kerstin (female)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
     ("de_DE-thorsten_emotional-medium", "Thorsten emotional (male)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 76.7),
 
-    # French
     ("fr_FR-siwis-medium", "Siwis (female)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
     ("fr_FR-tom-medium", "Tom (male)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.5),
 
-    # Spanish
     ("es_MX-claude-high", "Claude (male)", "es", "Español", VoiceQuality.HIGH, VoiceGender.MALE, "mx", 63.1),
 
-    # Italian
     ("it_IT-serena-medium", "Serena (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.5),
     ("it_IT-paola-medium", "Paola (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
 
-    # Dutch
     ("nl_BE-nathalie-medium", "Nathalie (female)", "nl", "Nederlands", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
 
-    # Portuguese (Brazil)
     ("pt_BR-cadu-medium", "Cadu (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
     ("pt_BR-faber-medium", "Faber (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
 ]
@@ -77,7 +69,7 @@ class PiperEngine(BaseEngine):
     def __init__(self, cache_dir: Path | str | None = None) -> None:
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
         self._device_keys: dict[str, tuple[str, int, str]] = {}
-        self._loaded_voices: dict[str, PiperVoice] = {}  # voice_id -> PiperVoice
+        self._loaded_voices: dict[str, PiperVoice] = {}
         self._load_lock = threading.Lock()
 
     @property
@@ -111,7 +103,6 @@ class PiperEngine(BaseEngine):
         """List all known Piper voices."""
         voices: list[Voice] = []
         for (vid, name, lang, lang_name, quality, gender, accent, size) in PIPER_VOICES:
-            # Check if model is downloaded
             is_local = self._is_model_downloaded(vid)
             voices.append(Voice(
                 id=vid,
@@ -134,9 +125,6 @@ class PiperEngine(BaseEngine):
                                     quality=VoiceQuality.STANDARD, is_local=True, tags=("Пользовательский",)))
         return voices
 
-    # ------------------------------------------------------------------
-    # Model cache / download
-    # ------------------------------------------------------------------
 
     def _model_path(self, voice_id: str) -> Path:
         from lindoma.core.voice_downloader import model_path
@@ -211,9 +199,6 @@ class PiperEngine(BaseEngine):
             self._loaded_voices[voice_id] = voice
             return voice
 
-    # ------------------------------------------------------------------
-    # Synthesis
-    # ------------------------------------------------------------------
 
     def _synthesize_wav(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
         """Run local inference and wrap the PCM output in a WAV container."""

@@ -55,7 +55,6 @@ def test_register_all_maps_all_observations():
 
     handler = StreamDeckActionHandler(deck=deck, obs_connection=MockObs())
 
-    # Verify callbacks were set for every key with an action
     mapped = sum(1 for k in deck.key_states if k.action and k.on_press is not None)
     assert mapped == 15, f"Expected 15 mapped actions, got {mapped}"
     print("✓ test_register_all_maps_all_observations")

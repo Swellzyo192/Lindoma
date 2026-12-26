@@ -9,7 +9,6 @@ from lindoma.voices.model import (
 )
 
 
-# ─── VoiceSource ───────────────────────────────────────────────
 
 
 class TestVoiceSource:
@@ -39,7 +38,6 @@ class TestVoiceSource:
             VoiceSource.from_string("unknown")
 
 
-# ─── VoiceQuality ──────────────────────────────────────────────
 
 
 class TestVoiceQuality:
@@ -63,7 +61,6 @@ class TestVoiceQuality:
             VoiceQuality.from_string("unknown")
 
 
-# ─── VoiceGender ───────────────────────────────────────────────
 
 
 class TestVoiceGender:
@@ -84,7 +81,6 @@ class TestVoiceGender:
             VoiceGender.from_string("unknown")
 
 
-# ─── Voice dataclass ──────────────────────────────────────────
 
 
 class TestVoice:
@@ -226,7 +222,6 @@ class TestVoice:
         assert cloud_voice.is_local is False
 
 
-# ─── VoiceFilter dataclass ─────────────────────────────────────
 
 
 class TestVoiceFilter:

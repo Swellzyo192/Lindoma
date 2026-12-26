@@ -32,7 +32,6 @@ import aiohttp
 
 logger = logging.getLogger(__name__)
 
-# ─── Stream Deck constants ─────────────────────────────────────
 
 STREAM_DECK_TCP_PORT = 5250
 STREAM_DECK_PROTOCOL_VERSION = 5
@@ -40,9 +39,8 @@ STREAM_DECK_PROTOCOL_VERSION = 5
 # Key grid: 5 columns × 3 rows for standard Stream Deck (XL has 5×4)
 DEFAULT_ROWS = 3
 DEFAULT_COLS = 5
-TOTAL_KEYS = DEFAULT_ROWS * DEFAULT_COLS  # 15
+TOTAL_KEYS = DEFAULT_ROWS * DEFAULT_COLS
 
-# ─── Key image dimensions ──────────────────────────────────────
 
 KEY_IMAGE_WIDTH = 280
 KEY_IMAGE_HEIGHT = 280
@@ -107,7 +105,6 @@ def _read_key_image(root: Path, filename: str) -> tuple[bytes, int, int]:
     return encoded, width, height
 
 
-# ─── Preset key layouts ────────────────────────────────────────
 
 class DeckLayout(Enum):
     """Predefined key mappings for common use cases."""
@@ -178,11 +175,9 @@ LAYOUTS: dict[DeckLayout, list[dict]] = {
 }
 
 
-# ─── Action enum ───────────────────────────────────────────────
 
 class DeckAction(Enum):
     """Stream Deck button actions mapped to Lindoma operations."""
-    # OBS actions
     SWITCH_SCENE = "switch_scene"
     TOGGLE_STREAM = "toggle_stream"
     TOGGLE_RECORDING = "toggle_recording"
@@ -193,7 +188,6 @@ class DeckAction(Enum):
     PAUSE_MEDIA = "pause_media"
     STOP_MEDIA = "stop_media"
 
-    # TTS/Queue actions
     SPEAK_SELECTED = "speak_selected"
     SPEAK_PROMPT = "speak_prompt"
     QUEUE_PLAY = "queue_play"
@@ -206,13 +200,11 @@ class DeckAction(Enum):
     SPEED_DOWN = "speed_down"
     SELECT_VOICE = "select_voice"
 
-    # UI actions
     OPEN_QUEUE_PANEL = "open_queue_panel"
     OPEN_SETTINGS = "open_settings"
     RELOAD_CONFIG = "reload_config"
 
 
-# ─── Key state & callbacks ─────────────────────────────────────
 
 @dataclass
 class DeckKeyState:
@@ -240,7 +232,6 @@ class DeckConnectionState:
     firmware_version: str = ""
 
 
-# ─── Deck manager ──────────────────────────────────────────────
 
 class StreamDeckManager:
     """Manage a physical Stream Deck device.
@@ -282,7 +273,6 @@ class StreamDeckManager:
         self._listener_task: Optional[asyncio.Task] = None
         self._lock = asyncio.Lock()
 
-    # ─── Lifecycle ────────────────────────────────────────────
 
     async def connect(self) -> bool:
         """Connect to the Stream Deck device.
@@ -297,14 +287,12 @@ class StreamDeckManager:
             self._session = aiohttp.ClientSession()
             self._ws = await self._session.ws_connect(self._ws_url, timeout=aiohttp.ClientTimeout(total=10))
 
-            # Send init message
             init = {
                 "event": "com.elgato.streamDeck.bringsToForeground",
                 "payload": {"application": {"name": "Lindoma", "platform": "windows"}},
             }
             await self._send(init)
 
-            # Subscribe to key events
             subscribe = {
                 "event": "com.elgato.streamDeck.receiveKey",
                 "target": {"uuid": ""},  # empty = all devices
@@ -360,7 +348,6 @@ class StreamDeckManager:
     def key_states(self) -> list[DeckKeyState]:
         return self._key_states
 
-    # ─── Layout & key setup ───────────────────────────────────
 
     def apply_layout(self, layout: DeckLayout) -> None:
         """Apply a preset key layout."""
@@ -376,7 +363,6 @@ class StreamDeckManager:
             )
             self._key_states.append(key)
 
-        # Fill remaining keys with empty state
         while len(self._key_states) < TOTAL_KEYS:
             self._key_states.append(DeckKeyState(key_index=len(self._key_states)))
 
@@ -445,7 +431,6 @@ class StreamDeckManager:
         asyncio.ensure_future(_flash())
         return True
 
-    # ─── Status sync ──────────────────────────────────────────
 
     def update_scene_label(self, current_scene: str) -> None:
         """Update scene key labels to show the active scene."""
@@ -463,7 +448,6 @@ class StreamDeckManager:
         if play_key:
             play_key.label = f"▶ {'Playing' if is_playing else 'Paused'}"
 
-    # ─── Internal ─────────────────────────────────────────────
 
     async def _send(self, message: dict) -> None:
         """Send a JSON message to the Stream Deck WebSocket."""
@@ -497,7 +481,6 @@ class StreamDeckManager:
         event = data.get("event", "")
 
         if event == "com.elgato.streamDeck.didAppear":
-            # Device connected
             payload = data.get("payload", {})
             self._device_state = DeckConnectionState(
                 device_type=payload.get("deviceTypeString", "Stream Deck"),
@@ -553,6 +536,5 @@ class StreamDeckManager:
             logger.error("Failed to set key image for key %d: %s", key_index, e)
 
 
-# ─── Re-exports for convenience ────────────────────────────────
 
 from lindoma.streamdeck.actions import StreamDeckActionHandler  # noqa: F401

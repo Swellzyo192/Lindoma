@@ -32,9 +32,6 @@ def qapp():
     yield app
 
 
-# ============================================
-# Helpers / fakes
-# ============================================
 
 def _cv(voice_id, engine="piper", language="ru", gender="female",
         quality="medium", size_mb=60.0, is_local=False, download_url=None, name=None):
@@ -79,9 +76,6 @@ def fake_index_copy(monkeypatch):
     monkeypatch.setattr(vc.voice_downloader, "ensure_voice_index_copy", lambda: None)
 
 
-# ============================================
-# preview_text / display_name
-# ============================================
 
 class TestPreviewText:
     def test_russian(self):
@@ -108,9 +102,6 @@ class TestDisplayName:
         assert display_name("en-US-JennyMultilingualNeural", "edge") == "Jenny"
 
 
-# ============================================
-# catalog_voice_from_metadata
-# ============================================
 
 class TestCatalogVoiceFromMetadata:
     def test_maps_fields(self):
@@ -131,9 +122,6 @@ class TestCatalogVoiceFromMetadata:
         assert entry.name == "Irina"
 
 
-# ============================================
-# VoiceCatalogCard
-# ============================================
 
 class TestVoiceCatalogCard:
     def test_edge_card_hides_download_shows_cloud(self, qapp):
@@ -261,9 +249,6 @@ class TestVoiceCatalogCard:
         assert not card._select_btn.isHidden()
 
 
-# ============================================
-# VoiceCatalogWindow — filtering
-# ============================================
 
 @pytest.fixture
 def window(qapp, fake_index_copy, tmp_path):
@@ -343,9 +328,6 @@ class TestVoiceCatalogWindow:
         assert window.card_count() == 4
 
 
-# ============================================
-# VoiceCatalogWindow — installed signal
-# ============================================
 
 class TestInstalledSignal:
     def test_on_voice_installed_emits_and_marks_local(self, window):
@@ -382,9 +364,6 @@ class TestSelectedSignal:
         assert received == [card.voice.id]
 
 
-# ============================================
-# MainWindow integration — button wiring
-# ============================================
 
 class TestMainWindowButton:
     def test_main_window_has_catalog_tab_and_handler(self, main_window):
@@ -394,9 +373,6 @@ class TestMainWindowButton:
         assert callable(main_window._open_voice_catalog)
 
 
-# ============================================
-# Integration — catalog install → simple-mode dropdown
-# ============================================
 
 def _dropdown_ids(list_widget):
     """Voice ids currently shown in a simple-mode dropdown (UserRole payload)."""
@@ -495,7 +471,6 @@ class TestCatalogSimpleModeIntegration:
         simple = SimpleModeWindow(controller=controller)
         main_window._simple_window = simple
 
-        # Initially only the Edge voice is present in the dropdown.
         assert _dropdown_ids(simple._voice_list) == ["ru-RU-SvetlanaNeural"]
 
         # Open the catalog — this wires its voice_installed signal to MainWindow.
@@ -507,7 +482,6 @@ class TestCatalogSimpleModeIntegration:
         controller.list_voices.return_value = [edge, piper]
         catalog._on_voice_installed("ru_RU-irina-medium")
 
-        # The simple-mode dropdown now shows the newly installed voice.
         _wait_for(qapp, lambda: "ru_RU-irina-medium" in _dropdown_ids(simple._voice_list))
         simple.close()
 

@@ -41,9 +41,6 @@ class ErrorCallback(Protocol):
     def __call__(self, text: str, error: Exception = ..., /) -> Awaitable[None]: ...
 
 
-# ============================================
-# Instance config
-# ============================================
 
 @dataclass
 class InstanceConfig:
@@ -58,9 +55,6 @@ class InstanceConfig:
     enabled: bool = True
 
 
-# ============================================
-# TTS Instance
-# ============================================
 
 class TTSInstance:
     """A single voice-speaking instance that wraps a TTS engine."""
@@ -201,9 +195,6 @@ class TTSInstance:
         }
 
 
-# ============================================
-# Instance Manager
-# ============================================
 
 class InstanceManager:
     """Manages multiple TTS instances with lifecycle and routing."""
@@ -296,7 +287,6 @@ class InstanceManager:
 
     def get_or_create_instance(self, name: str, voice_id: str, source: VoiceSource) -> TTSInstance:
         """Get existing instance or create new one."""
-        # Try to find matching instance
         for inst in self._instances.values():
             if (inst.config.name == name and inst.config.source == source
                     and inst.config.voice_id == voice_id):

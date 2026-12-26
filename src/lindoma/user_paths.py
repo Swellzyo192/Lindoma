@@ -87,7 +87,6 @@ class UserDataPaths:
             self._cache_dir = home / ".cache" / "lindoma"
             self._log_dir = self._config_dir / "logs"
 
-    # -- mode / root -------------------------------------------------------
 
     @property
     def portable(self) -> bool:
@@ -99,7 +98,6 @@ class UserDataPaths:
         """Portable root, or the user home in profile mode."""
         return self._root
 
-    # -- top-level directories --------------------------------------------
 
     @property
     def config_dir(self) -> Path:
@@ -116,7 +114,6 @@ class UserDataPaths:
         """Rotating log files."""
         return self._log_dir
 
-    # -- concrete config files --------------------------------------------
 
     @property
     def settings_file(self) -> Path:
@@ -140,7 +137,6 @@ class UserDataPaths:
         """The ``.env`` secret file (portable: under root)."""
         return self._root / ".env"
 
-    # -- engine / cache sub-directories -----------------------------------
 
     @property
     def piper_cache_dir(self) -> Path:
@@ -162,7 +158,6 @@ class UserDataPaths:
         """Edge-TTS cache (voice list + synthesized chunks)."""
         return self._cache_dir
 
-    # -- helpers -----------------------------------------------------------
 
     def ensure_dirs(self) -> None:
         """Create the three top-level directories if missing."""

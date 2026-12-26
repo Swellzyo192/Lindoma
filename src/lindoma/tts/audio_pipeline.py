@@ -79,9 +79,6 @@ class AudioPipeline:
         if self._on_event:
             self._on_event(PipelineEvent(type=event_type, data=data or {}))
 
-    # =========================================================
-    # Main speak entry point
-    # =========================================================
 
     async def speak(
         self,

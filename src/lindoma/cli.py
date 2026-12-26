@@ -38,7 +38,6 @@ def main(argv: list[str] | None = None, *, default_gui: bool = True) -> int | No
         print(f"Lindoma {__version__}")
         return 0
 
-    # Detect portable mode
     app_root = None
     if args.portable == "auto":
         # Auto-detect: check if vendor/ exists next to us

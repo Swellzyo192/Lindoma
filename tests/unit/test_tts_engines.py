@@ -13,7 +13,6 @@ from lindoma.voices.model import (
 )
 
 
-# ─── TTSEngine Protocol ───────────────────────────────────────────
 class TestTTSEngineProtocol:
     """TTSEngine protocol should match all three engines."""
 
@@ -33,7 +32,6 @@ class TestTTSEngineProtocol:
         assert isinstance(engine, TTSEngine)
 
 
-# ─── BaseEngine defaults ──────────────────────────────────────────
 class TestBaseEngineDefaults:
     def test_cloud_engine_default_cpu_impact(self):
         """Cloud engines default to 'none' CPU impact."""
@@ -62,7 +60,6 @@ class TestBaseEngineDefaults:
         assert KokoroEngine().ram_impact_mb == 800
 
 
-# ─── EdgeTTSEngine ────────────────────────────────────────────────
 class TestEdgeTTSEngine:
     """Tests for Microsoft Edge TTS engine adapter."""
 
@@ -272,7 +269,6 @@ class TestEdgeTTSEngine:
         assert EdgeTTSEngine._guess_tags(voice_id, lang) == expected_tags
 
 
-# ─── KokoroEngine ─────────────────────────────────────────────────
 class TestKokoroEngine:
     """Tests for Kokoro-82M TTS engine adapter."""
 
@@ -353,7 +349,6 @@ class TestKokoroEngine:
         assert engine._is_model_downloaded("af") is False
 
 
-# ─── KokoroEngine (headless, fake kokoro_onnx) ────────────────────
 class TestKokoroEngineHeadless:
     """Headless tests using a fake ``kokoro_onnx`` — no network, no real model.
 
@@ -451,7 +446,6 @@ class TestKokoroEngineHeadless:
         assert any(v.id == "af_heart" for v in kokoro)
 
 
-# ─── PiperEngine ──────────────────────────────────────────────────
 class TestPiperEngine:
     """Tests for Piper TTS engine adapter."""
 
@@ -516,7 +510,6 @@ class TestPiperEngine:
         assert engine._cache_dir == cache
 
 
-# ─── VoicePreview ─────────────────────────────────────────────────
 class TestVoicePreview:
     def test_preview_creation(self):
         preview = VoicePreview(

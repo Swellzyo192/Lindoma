@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 # engine is experimental or not fully implemented. They stay in ``engines``
 # (used for hardware recommendations) but are filtered out of the voice
 # listings so the catalog only ever shows proven engines.
-# Kokoro was experimental (a stub CLI) until step B4 made it a real engine via
-# kokoro-onnx; it now ships real voices and is back in the catalog.
 _EXPERIMENTAL_SOURCES: set[str] = set()
 
 
@@ -55,7 +53,7 @@ class VoiceRegistry:
         self._refresh_changed = False
 
         # User preferences (persisted)
-        self._favorites: list[str] = []  # voice_ids
+        self._favorites: list[str] = []
         self._ratings: dict[str, float] = {}  # voice_id -> 1-5
         self._banned_words: list[str] = []
         self._profanity_filter: bool = True
@@ -212,7 +210,6 @@ class VoiceRegistry:
         voices = self.get_all_voices()
 
         if filter_:
-            # Apply filters
             if filter_.language:
                 lang = filter_.language.lower()
                 voices = [v for v in voices if v.language == lang]
@@ -233,7 +230,6 @@ class VoiceRegistry:
             if filter_.show_local_only:
                 voices = [v for v in voices if v.is_local]
 
-        # Apply sorting
         sort_key = {
             "popularity": lambda v: v.popularity + (self._ratings.get(v.id, 0) / 5 * 0.2),
             "rating": lambda v: self._ratings.get(v.id, 0) / 5,
@@ -245,7 +241,6 @@ class VoiceRegistry:
             reverse = filter_.sort in ("popularity", "rating", "downloads")
             voices.sort(key=key_fn, reverse=reverse)
         else:
-            # Default sort by popularity
             key_fn = sort_key["popularity"]
             voices.sort(key=key_fn, reverse=True)
 

@@ -88,7 +88,6 @@ def main() -> int:
     print("LIVE SLICE — ШАГ A1 output-device routing")
     print("=" * 70)
 
-    # 1. Real device list.
     devices = audio_devices.list_output_devices()
     print(f"\n[devices] {len(devices)} output devices:")
     for d in devices:

@@ -30,9 +30,6 @@ from lindoma.ui.speed_control import SpeedControl
 from lindoma.voices.registry import VoiceRegistry
 
 
-# ============================================
-# Voice Card Widget
-# ============================================
 
 def _availability(voice: Voice) -> tuple[str, str]:
     if voice.source.value in ("piper", "kokoro", "silero"):
@@ -58,13 +55,11 @@ class VoiceCard(QtWidget):
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(10)
 
-        # Voice icon / avatar
         self._icon_label = QLabel()
         self._icon_label.setFixedSize(36, 36)
         self._icon_label.setText(self._voice.name[:1].upper())
         self._icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
-        # Icon color based on engine
         icon_colors = {
             "edge": "#0078d4",
             "piper": "#2ecc71",
@@ -78,7 +73,6 @@ class VoiceCard(QtWidget):
         self._update_icon_style()
         layout.addWidget(self._icon_label)
 
-        # Voice info
         info_layout = QVBoxLayout()
         info_layout.setSpacing(2)
 
@@ -90,11 +84,9 @@ class VoiceCard(QtWidget):
         name_label.setStyleSheet("font-size:14px; font-weight:600;")
         info_layout.addWidget(name_label)
 
-        # Metadata row (language + engine badges)
         meta_layout = QHBoxLayout()
         meta_layout.setSpacing(6)
 
-        # Language badge
         bilingual = universal(self._voice.id, self._voice.source)
         lang = code(self._voice.language)
         lang_badge = plain(QLabel("ENG + RU" if bilingual else lang.upper()))
@@ -104,7 +96,6 @@ class VoiceCard(QtWidget):
         lang_badge.setProperty("role", "voiceChip")
         meta_layout.addWidget(lang_badge)
 
-        # Engine badge
         source_badge = plain(QLabel(self._voice.source.value.upper()))
         source_badge.setObjectName("engine-badge")
         source_colors = {
@@ -121,14 +112,12 @@ class VoiceCard(QtWidget):
         source_badge.setStyleSheet(f"border-left:3px solid {badge_color};")
         meta_layout.addWidget(source_badge)
 
-        # Quality badge
         quality = {"low": tr('Низкое', 'Low'), "medium": tr('Среднее', 'Medium'), "high": tr('Высокое', 'High'), "premium": tr('Премиум', 'Premium'), "neural": tr('Нейро', 'Neural')}
         quality_badge = plain(QLabel(quality.get(self._voice.quality.value, self._voice.quality.value)))
         quality_badge.setObjectName("quality-badge")
         quality_badge.setProperty("role", "voiceChip")
         meta_layout.addWidget(quality_badge)
 
-        # Local/Cloud indicator
         symbol, availability = _availability(self._voice)
         indicator = QLabel(symbol)
         indicator.setAccessibleName(availability)
@@ -141,7 +130,6 @@ class VoiceCard(QtWidget):
 
         layout.addLayout(info_layout, 1)
 
-        # Selection indicator
         select_icon = QLabel("◇")
         select_icon.setObjectName("select-icon")
         select_icon.setProperty("role", "muted")
@@ -179,9 +167,6 @@ class VoiceCard(QtWidget):
         super().leaveEvent(event)
 
 
-# ============================================
-# VoicePicker Widget
-# ============================================
 
 class _CancellablePreviewEngine(Protocol):
     def cancel(self) -> None: ...
@@ -266,7 +251,6 @@ class VoicePicker(QWidget):
         self._search_edit.textChanged.connect(self._filter_voices)
         layout.addWidget(self._search_edit)
 
-        # Filters row
         filter_layout = QGridLayout()
         filter_layout.setSpacing(8)
         filter_layout.setContentsMargins(0, 0, 0, 0)
@@ -327,7 +311,6 @@ class VoicePicker(QWidget):
             pager.addWidget(button)
         layout.addLayout(pager)
 
-        # Voice list with card widgets
         self._list_widget = QListWidget(self)
         self._list_widget.setObjectName("voice-list")
         self._list_widget.setAccessibleName(tr('Библиотека голосов', 'Voice library'))
@@ -337,7 +320,6 @@ class VoicePicker(QWidget):
         self._list_widget.currentItemChanged.connect(lambda item, _old: self._select_voice(item) if item else None)
         layout.addWidget(self._list_widget, 1)
 
-        # Preview controls
         preview_layout = QGridLayout()
         preview_layout.setSpacing(8)
         preview_layout.setContentsMargins(0, 8, 0, 0)
@@ -544,7 +526,6 @@ class VoicePicker(QWidget):
                 self._list_widget.setCurrentItem(item)
                 card.set_selected(True)
 
-        # Update empty state
         if not voices:
             if self._scan_failed and not self._snapshot:
                 hint = tr("Нажмите «Повторить», чтобы загрузить список.", "Select Retry to load the list.")
@@ -593,7 +574,6 @@ class VoicePicker(QWidget):
             return
         self._current_voice_id = voice_id
         
-        # Update selection visual
         for i in range(self._list_widget.count()):
             widget = self._list_widget.itemWidget(self._list_widget.item(i))
             if widget and hasattr(widget, 'set_selected'):

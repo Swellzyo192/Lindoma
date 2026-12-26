@@ -277,7 +277,6 @@ class EdgeTTSEngine(BaseEngine):
             return 0
         return int(frames * 1000 / rate) if rate else 0
 
-    # --- Helpers ---
 
     @staticmethod
     def _format_name(voice_id: str) -> str:
