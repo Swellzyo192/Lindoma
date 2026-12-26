@@ -69,22 +69,29 @@ class Engine:
 
 
 class Chat:
-    """A chat listener that is always connected."""
+    """A chat listener that stays connected until ``end``."""
 
     def __init__(self) -> None:
         self.connected = threading.Event()
+        self._over = asyncio.Event()
+        self.fatal_disconnect_reason: str | None = None
 
     def set_event_listener(self, events: ChatEventListener) -> None:
         self.events = events
 
     async def connect(self, _channel: str) -> None:
+        self._loop = asyncio.get_running_loop()
         self.connected.set()
 
     async def disconnect(self) -> None:
         return
 
-    async def wait_disconnected(self) -> None:
-        await asyncio.Event().wait()
+    async def wait_disconnected(self) -> bool:
+        await self._over.wait()
+        return self.fatal_disconnect_reason is None
+
+    def end(self) -> None:
+        self._loop.call_soon_threadsafe(self._over.set)
 
     def push(self, text: str) -> None:
         assert self.events.on_message is not None

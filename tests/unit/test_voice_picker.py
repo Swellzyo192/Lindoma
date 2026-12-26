@@ -473,6 +473,41 @@ def test_deleting_the_picker_stops_its_preview(mock_registry: MagicMock) -> None
     assert job.stop.is_set()
 
 
+def test_deleting_the_picker_during_a_preview_frees_the_output(mock_registry: MagicMock) -> None:
+    from threading import Event
+
+    from PyQt6.QtCore import QEvent
+
+    from lindoma.ui.preview_controller import preview_controller
+    from lindoma.ui.voice_picker import VoicePicker
+
+    entered, release = Event(), Event()
+
+    def speak(*_args: object, **_options: object) -> bytes:
+        entered.set()
+        release.wait(5)
+        return b""
+
+    engine = MagicMock()
+    engine.speak.side_effect = speak
+    voice = _voice(source=VoiceSource.SILERO, is_local=True)
+    mock_registry.filter_voices.return_value = [voice]
+    mock_registry.get_voice_by_id.return_value = voice
+    mock_registry.engines = {"silero": engine}
+    picker = VoicePicker(mock_registry)
+    picker._list_widget.setCurrentRow(0)
+    picker.preview_btn.click()
+    worker = picker._preview_worker
+    assert entered.wait(5)
+    picker.deleteLater()
+    QApplication.sendPostedEvents(picker, QEvent.Type.DeferredDelete)
+    engine.cancel.assert_called_once()
+    release.set()
+    worker.join(5)
+    QApplication.processEvents()
+    assert not preview_controller().busy
+
+
 def test_library_offers_only_a_usable_voice_for_the_stream(mock_registry: MagicMock) -> None:
     from lindoma.ui.voice_picker import VoicePicker
 

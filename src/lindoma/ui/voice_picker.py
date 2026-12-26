@@ -6,7 +6,7 @@ import os
 from threading import Event, Thread
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QSignalBlocker, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QSignalBlocker, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -218,10 +218,13 @@ class VoiceCard(QtWidget):
 # ============================================
 
 
-class _PreviewJob:
+class _PreviewJob(QObject):
     """The running preview; its thread keeps it alive when the picker is gone."""
 
+    finished = pyqtSignal(object)  # error text or None
+
     def __init__(self) -> None:
+        super().__init__()
         self.engine: SileroEngine | None = None
         self.stop = Event()
 
@@ -237,7 +240,6 @@ class VoicePicker(QWidget):
     selectionChanged = pyqtSignal(str)
     # The user asked to read the chat with this voice.
     voice_chosen = pyqtSignal(str)
-    _sileroFinished = pyqtSignal(object)
 
     def __init__(self, registry: VoiceRegistry) -> None:
         super().__init__()
@@ -253,7 +255,7 @@ class VoicePicker(QWidget):
         self._output = preview_controller()
         self._lease = object()
         self._job = _PreviewJob()
-        self._sileroFinished.connect(self._silero_preview_done)
+        self._job.finished.connect(self._silero_preview_done)
         # Not a lambda: the garbage collector may clear it before the signal arrives, and
         # an exception in a slot aborts the process.
         self.destroyed.connect(self._job.cancel)
@@ -702,7 +704,6 @@ class VoicePicker(QWidget):
         self.preview_btn.setEnabled(False)
         self._stop_preview.setEnabled(True)
         self._preview_status.setText(tr("Подготовка прослушивания…", "Preparing the preview…"))
-        finished = self._sileroFinished
 
         def run():
             error = None
@@ -722,9 +723,9 @@ class VoicePicker(QWidget):
                     error = tr("Не удалось закрыть движок.", "Could not close the engine.")
                 try:
                     output.released.emit(owner)
-                    finished.emit(tr("остановлено", "stopped") if cancel.is_set() else error)
+                    job.finished.emit(tr("остановлено", "stopped") if cancel.is_set() else error)
                 except RuntimeError:
-                    pass  # picker was destroyed
+                    pass  # the application is gone together with the output
 
         self._preview_worker = Thread(target=run, daemon=True, name="lindoma-picker-preview")
         self._preview_worker.start()

@@ -32,8 +32,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
-from lindoma.core.filter_presets import PRESET_IDS, preset_pattern
-from lindoma.core.settings_store import read_settings, update_settings
+from lindoma.core.filter_presets import PRESET_IDS, allow_stress, preset_pattern
+from lindoma.core.settings_store import (
+    SettingsFormatError,
+    load_settings,
+    read_settings,
+    update_settings,
+)
 from lindoma.core.text_limits import (
     DEFAULT_TEXT_LIMIT,
     MAX_TEXT_LIMIT,
@@ -58,6 +63,7 @@ MAX_FILTER_SECONDS = 3600.0
 MAX_SWEAR_WORDS = 1000
 MAX_SWEAR_WORD_LENGTH = 100
 MAX_REPLACEMENT_LENGTH = 80
+_BAD_FORMAT = "Неверный формат фильтров чата в файле настроек."
 
 # Endings that are recognised without a path.
 _BARE_TLDS = (
@@ -153,7 +159,8 @@ def _words_pattern(words: tuple[str, ...]) -> re.Pattern[str] | None:
     longest_first = sorted((word for word in plain if word), key=len, reverse=True)
     if not longest_first:
         return None
-    return re.compile("|".join(re.escape(word) for word in longest_first), re.IGNORECASE)
+    patterns = (allow_stress(re.escape(word)) for word in longest_first)
+    return re.compile("|".join(patterns), re.IGNORECASE)
 
 
 def _word_patterns(settings: FilterSettings, platform: str | None) -> dict[str, re.Pattern[str]]:
@@ -188,9 +195,19 @@ def _is_word(word: str) -> bool:
     return bool(word.strip()) and len(word) <= MAX_SWEAR_WORD_LENGTH
 
 
-def _usable_words(saved: list[object]) -> list[str]:
-    words = [str(word) for word in saved]
-    return [word for word in words if _is_word(word)][:MAX_SWEAR_WORDS]
+def _saved_filters(path: Path) -> dict[str, Any]:
+    filters = load_settings(path).get("filters", {})
+    if not isinstance(filters, dict):
+        raise SettingsFormatError(_BAD_FORMAT)
+    return cast("dict[str, Any]", filters)
+
+
+def _rules(filters: dict[str, Any], key: str) -> list[object]:
+    """Return the saved list. A damaged one must not turn into "nothing is blocked"."""
+    rules = filters.get(key, [])
+    if not isinstance(rules, list):
+        raise SettingsFormatError(_BAD_FORMAT)
+    return cast("list[object]", rules)
 
 
 def _is_phrase(value: object) -> bool:
@@ -200,13 +217,11 @@ def _is_phrase(value: object) -> bool:
 
 
 def load_filter_settings(path: Path | None = None) -> FilterSettings:
-    """Read filter settings from settings.json, falling back to defaults.
+    """Read filter settings from settings.json; OSError when the rules are unreadable.
 
-    Unknown / malformed values fall back to the documented defaults so a bad
-    config never crashes the controller.
+    Other unknown or malformed values fall back to the documented defaults.
     """
-    saved = read_settings(path or SETTINGS_PATH).get("filters")
-    raw = cast("dict[str, Any]", saved) if isinstance(saved, dict) else {}
+    raw = _saved_filters(path or SETTINGS_PATH)
     settings = FilterSettings()
 
     settings.cooldown_seconds = _seconds(raw.get("cooldown_seconds"), DEFAULT_COOLDOWN_SECONDS)
@@ -216,12 +231,9 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
     if lm in (LINK_MODE_SKIP, LINK_MODE_REPLACE):
         settings.link_mode = lm
 
-    words = raw.get("swear_words")
-    if isinstance(words, list):
-        settings.swear_words = _usable_words(cast("list[object]", words))
-    preset_ids = raw.get("preset_ids")
-    if isinstance(preset_ids, list):
-        settings.preset_ids = [known for known in PRESET_IDS if known in preset_ids]
+    settings.swear_words = [str(word) for word in _rules(raw, "swear_words") if str(word).strip()]
+    preset_ids = _rules(raw, "preset_ids")
+    settings.preset_ids = [known for known in PRESET_IDS if known in preset_ids]
     # An unusable phrase becomes empty, and an empty phrase hides the whole message.
     phrase = raw.get("swear_replacement", SWEAR_REPLACEMENT)
     settings.swear_replacement = phrase if _is_phrase(phrase) else ""

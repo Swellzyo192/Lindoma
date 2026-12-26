@@ -238,12 +238,14 @@ class TwitchListener(BaseChatListener):
                 raise
             except Exception as exc:
                 await self._close_client()
-                if attempt == 0 and _http_status(exc) == HTTPStatus.UNAUTHORIZED:
+                revoked = self._fatal_disconnect_reason
+                failure = TwitchSessionError(SessionFailure.REVOKED, revoked) if revoked else exc
+                if attempt == 0 and _http_status(failure) == HTTPStatus.UNAUTHORIZED:
                     client_id, access_token = await asyncio.to_thread(
                         self._resolve_credentials, access_token
                     )
                     continue
-                fatal = _twitch_connect_error(exc, self._stage)
+                fatal = _twitch_connect_error(failure, self._stage)
                 if fatal is not None:
                     raise fatal from None
                 raise ConnectionError("Соединение с Twitch временно недоступно.") from None
@@ -501,6 +503,8 @@ class YouTubeListener(BaseChatListener):
         # M2: why the chat died, surfaced as a clear status instead of an
         # endless reconnect loop into a finished stream / broken ID.
         self._fatal_reason: str | None = None
+        self._answered = False
+        self._broadcast_over = False
         self._poll_failures = 0
         self._seen_message_ids: dict[str, None] = {}
 
@@ -526,10 +530,12 @@ class YouTubeListener(BaseChatListener):
         if self._thread is not None and self._thread.is_alive():
             raise ConnectionError("Предыдущий опрос YouTube ещё завершается")
         if target != self._channel:
+            self._answered = False
             self._poll_failures = 0
             self._seen_message_ids.clear()
         self._channel = target
         self._fatal_reason = None
+        self._broadcast_over = False
         self._disconnected = asyncio.Event()
         self._loop = asyncio.get_running_loop()
         self._stop.clear()
@@ -552,32 +558,30 @@ class YouTubeListener(BaseChatListener):
     def _pump(self) -> None:
         """Poll ``pytchat`` for new messages until stopped or the chat dies."""
         import httpx
-        from pytchat.exceptions import RetryExceedMaxCount
+        from pytchat.exceptions import ChatDataFinished, NoContents, RetryExceedMaxCount
 
         while not self._stop.is_set():
             chat = self._chat
             if chat is None:
                 break
             try:
-                if not chat.is_alive():
-                    chat.raise_for_status()
-                    if not self._stop.is_set():
-                        self._fatal_reason = "YouTube-чат недоступен: стрим завершён или ID битый"
-                    break
                 chatdata = chat.get()
                 # Some pytchat processors hold a transport exception and return
                 # an empty result. Check before resetting the retry budget.
                 if not chat.is_alive():
                     chat.raise_for_status()
-                    if not self._stop.is_set():
-                        self._fatal_reason = "YouTube-чат недоступен: стрим завершён или ID битый"
+                    self._note_end()
                     break
                 items = getattr(chatdata, "items", chatdata) or []
                 for item in items:
                     if self._stop.is_set():
                         break
                     self._dispatch(item)
+                self._answered = True
                 self._poll_failures = 0
+            except (NoContents, ChatDataFinished):
+                self._note_end()
+                break
             except Exception as exc:
                 if self._stop.is_set():
                     break
@@ -597,6 +601,13 @@ class YouTubeListener(BaseChatListener):
             self._stop.wait(min(threading.TIMEOUT_MAX, max(0.5, interval)))
         self._connected = False
         self._set_disconnected()
+
+    def _note_end(self) -> None:
+        """Tell the end of a chat that was read from a chat that never answered."""
+        if self._answered:
+            self._broadcast_over = True
+        elif not self._stop.is_set():
+            self._fatal_reason = "YouTube-чат недоступен: стрим завершён или ID битый"
 
     def _dispatch(self, item) -> None:
         text = (getattr(item, "message", "") or "").strip()
@@ -633,11 +644,12 @@ class YouTubeListener(BaseChatListener):
                 pass
         ev.set()
 
-    async def wait_disconnected(self):
-        """Block until the chat poll ends (stream over or disconnect())."""
+    async def wait_disconnected(self) -> bool:
+        """Block until the chat poll ends; True when the broadcast is over."""
         if self._disconnected is None:
             self._disconnected = asyncio.Event()
         await self._disconnected.wait()
+        return self._broadcast_over
 
     async def _terminate_chat(self):
         self._stop.set()

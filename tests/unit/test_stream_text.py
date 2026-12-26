@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import time
+from threading import Event
+from unittest.mock import Mock
+
 import pytest
 from stream_session import SILERO_VOICE, VOICE, Session, wait_for
 
 from lindoma.chat.twitch_session import TwitchSessionError
 from lindoma.core.message_filters import FilterSettings
+from lindoma.core.runtime import SimpleModeController
+from lindoma.core.settings_store import SettingsFormatError
+from lindoma.user_paths import current
 
 
 @pytest.mark.parametrize(("voice", "spoken"), [(SILERO_VOICE, "сорок два"), (VOICE, "42 😀")])
@@ -17,6 +24,26 @@ def test_only_silero_gets_prepared_text(
         session.push("42 😀")
         assert wait_for(lambda: session.controller.played == 1)
     assert session.speakers.finished == [spoken]
+
+
+def test_message_that_waited_for_the_voice_to_load_is_not_stale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = Event()
+
+    def load(_voice_id: str) -> None:
+        loaded.wait(5)
+
+    settings = FilterSettings(cooldown_seconds=0.0, max_message_age_s=0.2)
+    session = Session(monkeypatch, settings=settings)
+    monkeypatch.setattr(session.engine, "ensure_voice", load)
+    with session:
+        session.push("early")
+        assert wait_for(lambda: session.controller.pending_messages)
+        time.sleep(0.3)
+        loaded.set()
+        assert wait_for(lambda: not session.controller.pending_messages)
+    assert session.speakers.finished == ["early"]
 
 
 def test_rejected_texts_are_counted_and_do_not_stop_the_stream(
@@ -85,3 +112,16 @@ def test_wrong_link_does_not_start_a_session(monkeypatch: pytest.MonkeyPatch) ->
     with pytest.raises(TwitchSessionError):
         session.controller.start("https://example.com/channel", session.voice)
     assert not session.controller.running
+
+
+def test_session_does_not_start_when_the_filters_are_unreadable() -> None:
+    path = current().settings_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"filters": {"swear_words": "слово"}}', encoding="utf-8")
+    chat, engine = Mock(), Mock()
+    controller = SimpleModeController(engines={"piper": engine}, listener_factory=chat)
+    with pytest.raises(SettingsFormatError):
+        controller.start("channel_one", VOICE)
+    assert not controller.running
+    chat.assert_not_called()
+    engine.speak.assert_not_called()

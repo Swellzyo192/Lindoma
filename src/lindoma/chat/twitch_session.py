@@ -16,6 +16,7 @@ class SessionFailure(StrEnum):
     STORAGE = "storage"
     AUTH = "auth"
     FORBIDDEN = "forbidden"
+    REVOKED = "revoked"
     CONFLICT = "conflict"
     API = "api"
 

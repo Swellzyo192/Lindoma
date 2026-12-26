@@ -23,6 +23,7 @@ from lindoma.tts.silero_errors import FAILURES
 from lindoma.ui.phrase_page import PhrasePage
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.simple_mode import SimpleModeWindow
+from lindoma.user_paths import current
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -106,6 +107,33 @@ def test_filters_and_the_length_limit_apply(page: PhrasePage, engine: Engine) ->
     _say(page, "хорошо всё")
     assert _settled(page)
     assert engine.spoken == ["хорошо"]
+
+
+def test_message_with_a_blocked_word_is_spoken_with_the_phrase(
+    page: PhrasePage, engine: Engine
+) -> None:
+    settings = FilterSettings(
+        swear_words=["плохо"], swear_mode="replace", swear_replacement="слово скрыто"
+    )
+    save_filter_settings(settings)
+    _say(page, "всё плохо")
+    assert _settled(page)
+    assert engine.spoken == ["всё слово скрыто"]
+    assert page.text.text() == "всё плохо"
+
+
+def test_nothing_is_spoken_when_the_filters_are_unreadable(
+    page: PhrasePage, engine: Engine
+) -> None:
+    path = current().settings_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"filters": {"swear_words": "плохо"}}', encoding="utf-8")
+    page.hide()
+    page.show()
+    _say(page, "плохо")
+    assert _settled(page)
+    assert "settings.json" in page.status.text()
+    assert not engine.spoken
 
 
 def test_stop_ends_a_running_synthesis(
