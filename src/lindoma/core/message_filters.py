@@ -26,11 +26,12 @@ import math
 import re
 import time
 import unicodedata
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import chain
 from pathlib import Path
-from typing import Callable
+from typing import TypeGuard
 
 from lindoma.core import filter_presets
 from lindoma.core.filter_presets import TEST_CHAT_SCOPE, match_spans
@@ -125,7 +126,12 @@ class FilterDecision:
 # -- settings storage (merge; other keys preserved) -------------------------
 
 
-def _matching_copy(text: str):
+_Span = tuple[int, int]
+_MappedText = tuple[str, list[_Span]]
+_WordHits = tuple[Iterator[_Span], Iterator[_Span]]
+
+
+def _matching_copy(text: str) -> _MappedText:
     """Match disguised spellings while keeping the original speech untouched.
 
     Canonical clusters keep original character spans. Invisible format
@@ -133,10 +139,12 @@ def _matching_copy(text: str):
     a replacement covers the entire matched source span, not an offset in the
     shorter normalized string. Keep composed letters (e.g. ё and й) intact.
     """
-    parts, spans, pending = [], [], []
+    parts: list[str] = []
+    spans: list[_Span] = []
+    pending: list[str] = []
     left = 0
 
-    def flush(right):
+    def flush(right: int) -> None:
         if pending:
             folded = unicodedata.normalize("NFC", "".join(pending))
             parts.append(folded)
@@ -157,14 +165,14 @@ def _matching_copy(text: str):
     return "".join(parts), spans
 
 
-def _source_spans(matches, spans):
+def _source_spans(matches: Iterable[_Span], spans: Sequence[_Span]) -> Iterator[_Span]:
     for left, right in matches:
         if 0 <= left < right <= len(spans):
             yield spans[left][0], spans[right - 1][1]
 
 
 @lru_cache(maxsize=4)
-def _literal_pattern(words: tuple[str, ...]):
+def _literal_pattern(words: tuple[str, ...]) -> re.Pattern[str] | None:
     # Longest first: shorter hits at the same offset cannot extend the union
     # of covered spans. A lookahead retains intersections at DIFFERENT offsets.
     # This yields at most one hit per input character, even with 1000 rules.
@@ -174,29 +182,55 @@ def _literal_pattern(words: tuple[str, ...]):
     return re.compile(r"(?=(" + alternatives + r"))", re.IGNORECASE) if alternatives else None
 
 
-def _manual_spans(text, words):
+def _manual_spans(text: str, words: Iterable[str]) -> Iterator[_Span]:
     pattern = _literal_pattern(tuple(words))
     if pattern is not None:
         yield from (match.span(1) for match in pattern.finditer(text))
 
 
-# Same single prefix-stress convention as the Russian marked phoneme adapter.
-# Full Cyrillic words only; retain literal pluses in arithmetic and identifiers.
-_MARKED_RUSSIAN_WORD = re.compile(
-    r"(?<![\w+])[А-Яа-яЁё]*\+[АЕЁИОУЫЭЮЯаеёиоуыэюя][А-Яа-яЁё]*(?![\w+])"
-)
+_RUSSIAN_VOWELS = frozenset("АЕЁИОУЫЭЮЯаеёиоуыэюя")
 
 
-def _stressless_copy(text, spans):
+def _stress_marker_positions(text: str) -> Iterator[int]:
+    """Find one valid prefix stress mark in each maximal word-or-plus run.
+
+    Python's Unicode word characters are exactly alphanumeric characters and
+    underscore. Preserve the previous boundary semantics: a run containing
+    Latin, other Cyrillic letters, digits, underscore or multiple plus signs
+    is invalid as a whole; never restart the scan inside that run. Combining
+    marks are boundaries, not word characters. A marker must precede a Russian
+    vowel immediately. Each character is inspected once.
+    """
+    mark: int | None = None
+    valid = True
+    for pos, char in enumerate(text):
+        if char == "+":
+            if mark is not None:
+                valid = False
+            else:
+                mark = pos
+        elif char.isalnum() or char == "_":
+            russian = "А" <= char <= "Я" or "а" <= char <= "я" or char in "Ёё"
+            if not russian or (mark is not None and pos == mark + 1 and char not in _RUSSIAN_VOWELS):
+                valid = False
+        else:
+            if valid and mark is not None and pos > mark + 1:
+                yield mark
+            mark, valid = None, True
+    if valid and mark is not None and len(text) > mark + 1:
+        yield mark
+
+
+def _stressless_copy(text: str, spans: Sequence[_Span]) -> _MappedText | None:
     """Matching-only alias; attach each removed prefix mark to its vowel span."""
     if "+" not in text:
         return None
-    marks = {text.index("+", match.start(), match.end())
-             for match in _MARKED_RUSSIAN_WORD.finditer(text)}
+    marks = set(_stress_marker_positions(text))
     if not marks:
         return None
-    parts, offsets = [], []
-    prefix = None
+    parts: list[str] = []
+    offsets: list[_Span] = []
+    prefix: int | None = None
     for pos, (char, (left, right)) in enumerate(zip(text, spans)):
         if pos in marks:
             prefix = left
@@ -207,10 +241,10 @@ def _stressless_copy(text, spans):
     return "".join(parts), offsets
 
 
-def _word_hits(text, settings, platform):
+def _word_hits(text: str, settings: FilterSettings, platform: str | None) -> _WordHits:
     plain, spans = _matching_copy(text)
 
-    def hits(copy, offsets):
+    def hits(copy: str, offsets: Sequence[_Span]) -> _WordHits:
         return (
             _source_spans(match_spans(copy, settings.preset_ids, platform), offsets),
             _source_spans(_manual_spans(copy, settings.swear_words), offsets),
@@ -226,13 +260,13 @@ def _word_hits(text, settings, platform):
     return chain(original[0], normalized[0]), chain(original[1], normalized[1])
 
 
-def _link_hits(text):
+def _link_hits(text: str) -> Iterator[_Span]:
     plain, spans = _matching_copy(text)
     return _source_spans((match.span() for match in _URL_RE.finditer(plain)), spans)
 
 
-def _merged_spans(hits):
-    merged = []
+def _merged_spans(hits: Iterable[_Span]) -> list[_Span]:
+    merged: list[_Span] = []
     for left, right in sorted(hits):
         if merged and left < merged[-1][1]:
             merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
@@ -241,22 +275,23 @@ def _merged_spans(hits):
     return merged
 
 
-def _replace_spans(text, hits, replacement):
+def _replace_spans(text: str, hits: Iterable[_Span], replacement: str) -> str | None:
     merged = _merged_spans(hits)
     if len(text) + sum(len(replacement) - (r - l) for l, r in merged) > _MAX_REPLACED_MESSAGE:
         return None
-    parts, start = [], 0
+    parts: list[str] = []
+    start = 0
     for left, right in merged:
         parts.extend((text[start:left], replacement))
         start = right
     return "".join(parts) + text[start:]
 
 
-def _valid_phrase(value):
+def _valid_phrase(value: object) -> TypeGuard[str]:
     return isinstance(value,str) and 0 < len(value) <= MAX_REPLACEMENT_LENGTH and value.isprintable() and bool(value.strip())
 
 
-def validate_replacement(settings):
+def validate_replacement(settings: FilterSettings) -> str:
     phrase = settings.swear_replacement
     if not _valid_phrase(phrase):
         raise ValueError("Invalid replacement phrase")
@@ -273,7 +308,7 @@ class FilterPolicyError(ValueError):
     """The configured policy cannot be honored; never include profile contents."""
 
 
-def _validate_rule_lists(words, presets):
+def _validate_rule_lists(words: object, presets: object) -> None:
     if (not isinstance(words, list) or len(words) > MAX_FILTER_WORDS
             or any(not isinstance(w, str) or not w.strip() or len(w) > MAX_FILTER_WORD_LENGTH
                    or not w.isprintable() or not w.replace("\u0301", "").strip() for w in words)):
@@ -284,7 +319,7 @@ def _validate_rule_lists(words, presets):
         raise FilterPolicyError("Invalid filter preset list")
 
 
-def _validate_policy(raw):
+def _validate_policy(raw: object) -> None:
     if not isinstance(raw, dict):
         raise FilterPolicyError("Invalid filter settings")
     _validate_rule_lists(raw.get("swear_words", []), raw.get("preset_ids", []))
@@ -309,14 +344,14 @@ def load_filter_settings(path: Path | None = None, *, strict: bool = False) -> F
     return _parse_filter_settings(raw, strict=strict)
 
 
-def _parse_filter_settings(raw, *, strict):
+def _parse_filter_settings(raw: object, *, strict: bool) -> FilterSettings:
     if strict:
         _validate_policy(raw)
     if not isinstance(raw, dict):
         raw = {}
     settings = FilterSettings()
 
-    def number(key, default, minimum):
+    def number(key: str, default: float, minimum: float) -> float:
         value = raw.get(key, default)
         if isinstance(value, bool):
             return default
@@ -376,7 +411,7 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
         "preset_ids": list(filter_presets.enabled_ids(settings.preset_ids)),
         "swear_replacement": validate_replacement(settings),
     }
-    def merge(data):
+    def merge(data: dict[str, object]) -> None:
         existing = data.get("filters")
         if "filters" in data:
             # Settings might have changed after the panel opened.
@@ -406,7 +441,7 @@ class MessageFilter:
         settings: FilterSettings | None = None,
         clock: Callable[[], float] | None = None,
         path: Path | None = None,
-    ):
+    ) -> None:
         self._policy_invalid = False
         try:
             if settings is None:
@@ -443,7 +478,7 @@ class MessageFilter:
         """Content-only recheck after text rewriting; never consumes cooldown."""
         return self._check_content(text, platform=platform, user=None)
 
-    def _check_content(self, text, *, platform, user):
+    def _check_content(self, text: str, *, platform: str | None, user: str | None) -> FilterDecision:
         if self._policy_invalid:
             return FilterDecision("skip", "", "filter settings unavailable", "invalid_policy")
         s = self._settings
@@ -454,9 +489,10 @@ class MessageFilter:
         if links:
             if s.link_mode != LINK_MODE_REPLACE:
                 return FilterDecision("skip", "", "ссылка")
-            text = _replace_spans(text, links, LINK_REPLACEMENT)
-            if text is None:
+            linked = _replace_spans(text, links, LINK_REPLACEMENT)
+            if linked is None:
                 return FilterDecision("skip", "", "ссылка", "replacement_invalid")
+            text = linked
 
         if user is not None:
             now = self._clock()
@@ -488,7 +524,7 @@ class MessageFilter:
             return FilterDecision("skip", "", reason, "replacement_invalid")
         return FilterDecision("keep", output, "")
 
-    def checked_silero_text(self, text, voice, *, platform):
+    def checked_silero_text(self, text: str, voice: str, *, platform: str | None) -> tuple[str, bool]:
         """Return the exact checked input and whether moderation replaced any text."""
         from lindoma.tts.silero_text import normalize_silero_text, prepare_silero_speech, SileroInputError
         from lindoma.tts.silero_engine import SileroTextError
@@ -515,7 +551,7 @@ class MessageFilter:
                 raise SileroExpandedLengthError() from None
             raise SileroTextError("No readable Silero input", stage_code="normalization") from None
 
-    def allows_silero_retry(self, text, voice, *, platform):
+    def allows_silero_retry(self, text: str, voice: str, *, platform: str | None) -> bool:
         from lindoma.tts.silero_text import silero_fallback_text
         # CIS may apply another accent transform after leaving this controller;
         # only authorize an alternative when we know the exact final spelling.
