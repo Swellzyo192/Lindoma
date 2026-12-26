@@ -31,7 +31,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
-from lindoma.core.filter_presets import enabled_ids, match_spans
+from lindoma.core.filter_presets import TEST_CHAT_SCOPE, enabled_ids, match_spans
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, text_limit
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
@@ -226,14 +226,16 @@ def validate_replacement(settings):
     return phrase
 
 
-def load_filter_settings(path: Path | None = None) -> FilterSettings:
+def load_filter_settings(path: Path | None = None, *, strict: bool = False) -> FilterSettings:
     """Read filter settings from settings.json, falling back to defaults.
 
     Unknown / malformed values fall back to the documented defaults so a bad
     config never crashes the controller.
     """
-    raw = read_settings(path or SETTINGS_PATH).get("filters", {})
+    raw = read_settings(path or SETTINGS_PATH, strict=strict).get("filters", {})
     if not isinstance(raw, dict):
+        if strict:
+            raise ValueError("Invalid filter settings")
         raw = {}
     settings = FilterSettings()
 
@@ -305,6 +307,10 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
 # -- the filter --------------------------------------------------------------
 
 
+class FilteredSynthesis(Exception):
+    """Normalized text no longer passes the active content policy."""
+
+
 class MessageFilter:
     """Stateful per-run message filter (owns the per-user cooldown clock).
 
@@ -343,7 +349,7 @@ class MessageFilter:
 
     def _check_content(self, text, *, platform, user):
         s = self._settings
-        if not any(ch.isalnum() for ch in text):
+        if platform != TEST_CHAT_SCOPE and not any(ch.isalnum() for ch in text):
             return FilterDecision("skip", "", "нет букв/цифр")
 
         links = list(_link_hits(text))
@@ -383,6 +389,45 @@ class MessageFilter:
             or any(next(spans, None) is not None for spans in _word_hits(output, s, platform))):
             return FilterDecision("skip", "", reason, "replacement_invalid")
         return FilterDecision("keep", output, "")
+
+    def checked_silero_text(self, text, voice, *, platform):
+        """Return the exact checked input and whether moderation replaced any text."""
+        from lindoma.tts.silero_text import normalize_silero_text, prepare_silero_speech, SileroInputError
+        from lindoma.tts.silero_engine import SileroTextError
+        try:
+            normalized = normalize_silero_text(text)
+            decision = self.check_content(normalized, platform=platform)
+            if decision.action == "skip":
+                raise FilteredSynthesis(decision.reason_code)
+            # Numeric spellings can themselves match blocked words. A replacement
+            # is also expanded and checked, with no second cooldown or recursion.
+            spoken = prepare_silero_speech(decision.text, voice)
+            expanded = self.check_content(spoken, platform=platform)
+            if expanded.action == "skip":
+                raise FilteredSynthesis(expanded.reason_code)
+            replaced = decision.text != normalized or expanded.text != spoken
+            normalized = prepare_silero_speech(expanded.text, voice)
+            final = self.check_content(normalized, platform=platform)
+            if final.action == "skip" or final.text != normalized:
+                raise FilteredSynthesis(final.reason_code if final.action == "skip" else "replacement_invalid")
+            return normalized, replaced
+        except SileroInputError as exc:
+            if exc.code == "expanded_length":
+                from lindoma.tts.silero_engine import SileroExpandedLengthError
+                raise SileroExpandedLengthError() from None
+            raise SileroTextError("No readable Silero input", stage_code="normalization") from None
+
+    def allows_silero_retry(self, text, voice, *, platform):
+        from lindoma.tts.silero_text import silero_fallback_text
+        # CIS may apply another accent transform after leaving this controller;
+        # only authorize an alternative when we know the exact final spelling.
+        if not voice.startswith("silero_ru_"):
+            return False
+        candidate = silero_fallback_text(text)
+        if candidate is None:
+            return False
+        result = self.check_content(candidate, platform=platform)
+        return result.action == "keep" and result.text == candidate
 
     def mark_seen(self, user: str) -> None:
         """Record that ``user``'s message was accepted now (starts the cooldown)."""

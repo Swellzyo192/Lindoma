@@ -35,6 +35,7 @@ from lindoma.core.logger import get_logger, monotonic_ms
 from lindoma.hardware.performance import PerformanceUnavailable
 from lindoma.core.message_filters import (
     FilterSettings,
+    FilteredSynthesis as _FilteredSynthesis,
     MessageFilter,
     load_synthesis_timeout_s,
 )
@@ -286,10 +287,6 @@ _ACTIVE_ENGINES: set[int] = set()
 
 class Timeout(TimeoutError):
     """A stage exceeded its deadline or is still busy after a previous overrun."""
-
-
-class _FilteredSynthesis(Exception):
-    """Normalized or alternate text did not pass the user's content policy."""
 
 
 class _StageStopped(RuntimeError):
@@ -825,45 +822,12 @@ class SimpleModeController:
             self._lane.release()
 
     def _silero_checked_text(self, text, voice=None):
-        from lindoma.tts.silero_text import normalize_silero_text, prepare_silero_speech, SileroInputError
-        from lindoma.tts.silero_engine import SileroTextError
-        # A fresh content-only checker: never debit or consult user cooldown
-        # a second time. Check the exact normalized replacement again.
-        checker = MessageFilter(settings=self._filter.settings)
-        try:
-            normalized = normalize_silero_text(text)
-            decision = checker.check("", normalized, platform=self._platform)
-            if decision.action == "skip":
-                raise _FilteredSynthesis(decision.reason_code)
-            # Numeric spellings can themselves match blocked words. A replacement
-            # is also expanded and checked, with no second cooldown or recursion.
-            voice = voice if voice is not None else self._voice_id
-            spoken = prepare_silero_speech(decision.text, voice)
-            expanded = checker.check("", spoken, platform=self._platform)
-            if expanded.action == "skip":
-                raise _FilteredSynthesis(expanded.reason_code)
-            normalized = prepare_silero_speech(expanded.text, voice)
-            final = checker.check("", normalized, platform=self._platform)
-            if final.action == "skip" or final.text != normalized:
-                raise _FilteredSynthesis(final.reason_code if final.action == "skip" else "replacement_invalid")
-            return normalized
-        except SileroInputError as exc:
-            if exc.code == "expanded_length":
-                from lindoma.tts.silero_engine import SileroExpandedLengthError
-                raise SileroExpandedLengthError() from None
-            raise SileroTextError("No readable Silero input", stage_code="normalization") from None
+        checked, _ = self._filter.checked_silero_text(
+            text, self._voice_id if voice is None else voice, platform=self._platform)
+        return checked
 
     def _allow_silero_typography(self, text, voice):
-        from lindoma.tts.silero_text import silero_fallback_text
-        # CIS may apply another accent transform after leaving this controller;
-        # only authorize an alternative when we know the exact final spelling.
-        if not voice.startswith("silero_ru_"):
-            return False
-        candidate = silero_fallback_text(text)
-        if candidate is None:
-            return False
-        result = MessageFilter(settings=self._filter.settings).check("", candidate, platform=self._platform)
-        return result.action == "keep" and result.text == candidate
+        return self._filter.allows_silero_retry(text, voice, platform=self._platform)
 
     def _silero_failure(self, exc, msg_id):
         """Report a fixed stage, never log exception strings or the utterance."""
