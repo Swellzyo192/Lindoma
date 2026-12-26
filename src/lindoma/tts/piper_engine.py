@@ -8,6 +8,11 @@ used by ``piper_tts.download_voices``: ``<cache_dir>/<voice_id>.onnx`` plus
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from piper_tts.voice import PiperVoice
+
 import io
 import json
 from lindoma.hardware import onnx_backend as hw
@@ -69,10 +74,10 @@ class PiperModelNotReady(FileNotFoundError):
 class PiperEngine(BaseEngine):
     """Adapter for Piper TTS (local ONNX inference)."""
 
-    def __init__(self, cache_dir: Path | str | None = None):
+    def __init__(self, cache_dir: Path | str | None = None) -> None:
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
-        self._device_keys = {}
-        self._loaded_voices: dict[str, object] = {}  # voice_id -> PiperVoice
+        self._device_keys: dict[str, tuple[str, int, str]] = {}
+        self._loaded_voices: dict[str, PiperVoice] = {}  # voice_id -> PiperVoice
         self._load_lock = threading.Lock()
 
     @property
@@ -104,7 +109,7 @@ class PiperEngine(BaseEngine):
 
     def list_voices(self) -> list[Voice]:
         """List all known Piper voices."""
-        voices = []
+        voices: list[Voice] = []
         for (vid, name, lang, lang_name, quality, gender, accent, size) in PIPER_VOICES:
             # Check if model is downloaded
             is_local = self._is_model_downloaded(vid)
@@ -173,7 +178,7 @@ class PiperEngine(BaseEngine):
         self._loaded_voices.pop(voice_id, None)
         return model_path
 
-    def _load_voice(self, voice_id: str):
+    def _load_voice(self, voice_id: str) -> PiperVoice:
         """Load (and memoize) a PiperVoice for the given voice_id.
 
         Thread-safe: the slow ONNX load runs under ``self._load_lock`` with a

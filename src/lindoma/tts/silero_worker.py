@@ -5,6 +5,63 @@ frames, never shell commands or pickle messages. Only the pinned official upstre
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Collection, Mapping
+from contextlib import AbstractContextManager
+from typing import BinaryIO, Protocol, TypeAlias, TypedDict, cast
+
+
+Accentor: TypeAlias = Callable[[str], str]
+
+
+class AudioTensor(Protocol):
+    @property
+    def ndim(self) -> int: ...
+    @property
+    def is_cuda(self) -> bool: ...
+    def numel(self) -> int: ...
+    def detach(self) -> AudioTensor: ...
+    def to(self, *args: object, **kwargs: object) -> AudioTensor: ...
+    def isfinite(self) -> AudioTensor: ...
+    def all(self) -> AudioTensor: ...
+    def item(self) -> object: ...
+    def clamp_(self, minimum: float, maximum: float) -> AudioTensor: ...
+    def mul_(self, value: float) -> AudioTensor: ...
+    def round_(self) -> AudioTensor: ...
+    def contiguous(self) -> AudioTensor: ...
+    def data_ptr(self) -> int: ...
+
+
+class _CUDA(Protocol):
+    def synchronize(self) -> None: ...
+
+
+class TorchRuntime(Protocol):
+    float32: object
+    int16: object
+    cuda: _CUDA
+    Tensor: type[AudioTensor]
+    def inference_mode(self) -> AbstractContextManager[object]: ...
+
+
+class SileroModel(Protocol):
+    speakers: Collection[str]
+    def apply_tts(self, *, speaker: str, sample_rate: int,
+                  text: str = ..., ssml_text: str = ...) -> AudioTensor: ...
+
+
+class SpeechArguments(TypedDict, total=False):
+    text: str
+    ssml_text: str
+
+
+class _DispatchSchema(Protocol):
+    name: str
+
+
+class DispatchFunction(Protocol):
+    _schema: _DispatchSchema
+    def __call__(self, *args: object, **kwargs: object) -> object: ...
+
 import hashlib
 import io
 import json
@@ -42,12 +99,12 @@ class _RecoveredAudio(bytes):
 
 
 class _Stage(ValueError):
-    def __init__(self, status):
+    def __init__(self, status: int) -> None:
         self.status = status
         super().__init__(STAGE_BY_STATUS[status])
 
 
-def _memory_failure(exc):
+def _memory_failure(exc: BaseException) -> bool:
     """Classify a local allocation failure without sending vendor error text.
 
     Some PyTorch allocators report memory exhaustion through RuntimeError,
@@ -69,7 +126,7 @@ def _memory_failure(exc):
     ))
 
 
-def _read(stream, n):
+def _read(stream: BinaryIO, n: int) -> bytes:
     data = bytearray()
     while len(data) < n:
         b = stream.read(n - len(data))
@@ -79,7 +136,7 @@ def _read(stream, n):
     return bytes(data)
 
 
-def write_all(stream, payload):
+def write_all(stream: BinaryIO, payload: bytes) -> None:
     """Raw pipes may accept a prefix, in particular on interrupted writes."""
     view = memoryview(payload)
     while view:
@@ -89,7 +146,7 @@ def write_all(stream, payload):
         view = view[count:]
 
 
-def _accent_text(text, accentor):
+def _accent_text(text: str, accentor: Accentor) -> str:
     # Preserve authored/dictionary stress. Other spans retain contextual accenting.
     import re
     parts = re.split(r"(https?://[^\s]+|www\.[^\s]+|[@#][\w.+-]+|"
@@ -101,18 +158,20 @@ def _accent_text(text, accentor):
     return result
 
 
-def _synthesize(model, torch, request, allowed_speakers=SPEAKERS, accentor=None):
+def _synthesize(model: SileroModel, torch: TorchRuntime, request: object, allowed_speakers: Collection[str]=SPEAKERS, accentor: Accentor | None=None) -> bytes:
     if not isinstance(request, dict) or not {"speaker", "text", "speed"} <= request.keys():
         raise _Stage(5)
-    speaker = request["speaker"]
-    text = request["text"]
-    rate = request["speed"]
+    data = cast(Mapping[str, object], request)
+    speaker = data["speaker"]
+    text = data["text"]
+    rate = data["speed"]
     if not (speaker in allowed_speakers and isinstance(text, str) and 0 < len(text) <= (MAX_CIS_PROCESSED if speaker in CIS_SPEAKERS else MAX_TEXT)
             and text.strip() and isinstance(rate, (int, float))
             and not isinstance(rate, bool) and math.isfinite(rate) and 0.5 <= rate <= 2):
         raise _Stage(5)
+    selected = cast(str, speaker)
     if speaker in CIS_SPEAKERS:
-        mode = request.get("accent_mode", "auto")
+        mode = data.get("accent_mode", "auto")
         if mode not in ("auto", "premarked") or speaker not in model.speakers:
             raise _Stage(5)
         if mode == "auto":
@@ -128,27 +187,27 @@ def _synthesize(model, torch, request, allowed_speakers=SPEAKERS, accentor=None)
     # Upstream documents five named rate presets, not numeric percentages.
     named = min(((0.5, "x-slow"), (0.8, "slow"), (1.0, "medium"),
                  (1.35, "fast"), (2.0, "x-fast")), key=lambda p: abs(p[0] - rate))[1]
-    markup = {"ssml_text": f'<speak><prosody rate="{named}">'
+    markup: SpeechArguments = {"ssml_text": f'<speak><prosody rate="{named}">'
               + escape(text) + "</prosody></speak>"}
     # Nearest preset determines actual speed, including 0.94 -> medium.
     # Only for medium may we exchange the plain/escaped-SSML representation
     # without changing requested prosody. Never strip words or process user XML.
-    kwargs = {"text": text} if named == "medium" else markup
+    kwargs: SpeechArguments = {"text": text} if named == "medium" else markup
     repaired = False
     with torch.inference_mode():
         try:
-            audio = model.apply_tts(**kwargs, speaker=speaker, sample_rate=SAMPLE_RATE)
+            audio = model.apply_tts(**kwargs, speaker=selected, sample_rate=SAMPLE_RATE)
         except (ValueError, IndexError, AssertionError, UnicodeError):
             retry = markup
             if named != "medium":
-                alt = request.get("alternative")
+                alt = data.get("alternative")
                 if (speaker in CIS_SPEAKERS or not isinstance(alt, str)
                         or not 0 < len(alt) <= MAX_TEXT or alt == text):
                     raise _Stage(8) from None
                 retry = {"ssml_text": f'<speak><prosody rate="{named}">'
                          + escape(alt) + "</prosody></speak>"}
             try:
-                audio = model.apply_tts(**retry, speaker=speaker, sample_rate=SAMPLE_RATE)
+                audio = model.apply_tts(**retry, speaker=selected, sample_rate=SAMPLE_RATE)
                 repaired = True
             except (ValueError, IndexError, AssertionError, UnicodeError):
                 raise _Stage(8) from None
@@ -159,7 +218,7 @@ def _synthesize(model, torch, request, allowed_speakers=SPEAKERS, accentor=None)
         raise _Stage(13 if _memory_failure(exc) else 10) from None
 
 
-def _encode_audio(audio, torch):
+def _encode_audio(audio: AudioTensor, torch: TorchRuntime) -> bytes:
     if getattr(audio, "ndim", None) != 1 or not 0 < audio.numel() <= (MAX_WAV - 44) // 2:
         raise ValueError("invalid audio length")
     # Construct explicit little-endian PCM without requiring NumPy in this
@@ -188,7 +247,7 @@ def _encode_audio(audio, torch):
 OFFICIAL_SHA256 = "04cc9b1d08ce38bcaa9d02c488d80d3e6806d17f7eaa7c95982f36a3cbf50b2e"
 
 
-def _cpu_threads():
+def _cpu_threads() -> int:
     # The host constructs this private child environment explicitly. Probe mode
     # (installer) has no host plan and uses the old conservative upper bound.
     count = (getattr(os, "process_cpu_count", os.cpu_count)() or 1)
@@ -200,7 +259,7 @@ def _cpu_threads():
     return min(int(raw),count)
 
 
-def _load(path, digest, size, max_size=500 * 1024 * 1024, *, device="cpu"):
+def _load(path: Path | str, digest: str, size: int, max_size: int=500 * 1024 * 1024, *, device: str="cpu") -> tuple[SileroModel, TorchRuntime, BinaryIO]:
     # Hash the same open file we pass to the package importer; don't re-open
     # a path supplied by a chat user, Torch Hub, the environment or cwd.
     if digest not in (OFFICIAL_SHA256, CIS_SHA256) or (digest == CIS_SHA256 and size != CIS_BYTES):
@@ -226,20 +285,20 @@ def _load(path, digest, size, max_size=500 * 1024 * 1024, *, device="cpu"):
         f.seek(0)
         model = torch.package.PackageImporter(f).load_pickle("tts_models", "model")
         model.to(torch.device(device))
-        return model, torch, f
+        return cast(SileroModel, model), cast(TorchRuntime, torch), f
     except BaseException:
         f.close()
         raise
 
 
-def _offline(event, args):
+def _offline(event: str, args: tuple[object, ...]) -> None:
     # Prevent accidental Python-level network traffic by the optional runtime.
     # This is NOT a native-code sandbox; only explicitly trusted packages may run.
     if event in ("socket.connect", "socket.bind", "socket.sendto", "socket.getaddrinfo"):
         raise PermissionError("offline synthesis")
 
 
-def _cuda_sample(model, torch, speaker, allowed, accentor):
+def _cuda_sample(model: SileroModel, torch: TorchRuntime, speaker: str, allowed: Collection[str], accentor: Accentor | None) -> None:
     """Confirm model inference uses accelerator kernels, not just a GPU allocation.
 
     This explicit synthetic probe runs before the first real chat payload.
@@ -249,7 +308,7 @@ def _cuda_sample(model, torch, speaker, allowed, accentor):
     from torch.utils._pytree import tree_leaves
     observed = False
     class DeviceCheck(TorchDispatchMode):
-        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+        def __torch_dispatch__(self, func: DispatchFunction, types: tuple[type[object], ...], args: tuple[object, ...]=(), kwargs: dict[str, object] | None=None) -> object:
             nonlocal observed
             kwargs = kwargs or {}
             name=func._schema.name
@@ -268,7 +327,7 @@ def _cuda_sample(model, torch, speaker, allowed, accentor):
             raise RuntimeError("CUDA synthesis probe did not pass")
 
 
-def main():
+def main() -> int:
     sys.addaudithook(_offline)
     cis = sys.argv[2] == CIS_SHA256
     allowed = CIS_SPEAKERS if cis else SPEAKERS
@@ -302,7 +361,8 @@ def main():
     # Keep upstream prints (including native writes to fd 1) out of framing.
     with os.fdopen(os.dup(1), "wb", buffering=0) as response:
         os.dup2(2, 1)
-        model = None
+        model: SileroModel | None = None
+        loaded_ms: int | None
         load_started = time.monotonic()
         if device == "cuda":
             speaker = sys.argv[6] if len(sys.argv)==7 else ""

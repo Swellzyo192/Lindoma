@@ -488,7 +488,7 @@ def _pieces(text: str) -> Iterator[str]:
     yield text[end:]
 
 
-def expand_ru_numbers(text: str, *, max_length: int) -> str:
+def expand_ru_numbers(text: object, *, max_length: int) -> str:
     """Return ``text`` with numbers as words; ExpandedLengthError past ``max_length``."""
     if not isinstance(text, str):
         raise ValueError("input_type")

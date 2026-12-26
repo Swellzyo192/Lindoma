@@ -4,7 +4,7 @@ import unicodedata as ud
 
 
 class SileroInputError(ValueError):
-    def __init__(self, code: str):
+    def __init__(self, code: str) -> None:
         self.code = code
         super().__init__(code)
 
@@ -15,14 +15,14 @@ _STYLE = str.maketrans({"“": '"', "”": '"', "«": '"', "»": '"',
                         "‘": "'", "’": "'", "…": "...", "‑": "-", "‐": "-"})
 
 
-def normalize_silero_text(text: str, *, max_length: int = 1000) -> str:
+def normalize_silero_text(text: object, *, max_length: int = 1000) -> str:
     """Prepare a text= argument only. Always recheck moderation after normalization."""
     if not isinstance(text, str):
         raise SileroInputError("input_type")
     if len(text) > min(4096, max_length):
         raise SileroInputError("input_length")
     text = _KEYCAP.sub(" ", _URL.sub(" ", ud.normalize("NFC", text)))
-    chars = []
+    chars: list[str] = []
     for c in text:
         category = ud.category(c)
         if (category.startswith("C") or category in {"So", "Sk"} and c not in "№°"

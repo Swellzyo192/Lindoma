@@ -1,5 +1,25 @@
 """Public TTS exports. Import optional backends only when requested."""
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from lindoma.tts._base_types import BaseEngine as BaseEngine, TTSEngine as TTSEngine
+    from lindoma.tts.audio_mixer import AudioMixer as AudioMixer, DuckMode as DuckMode, MixSlot as MixSlot
+    from lindoma.tts.audio_pipeline import (
+        AudioPipeline as AudioPipeline, PipelineState as PipelineState,
+        PipelineEvent as PipelineEvent, PipelineStatus as PipelineStatus,
+    )
+    from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
+    from lindoma.tts.edge_engine import EdgeTTSEngine as EdgeTTSEngine
+    from lindoma.tts.instance import InstanceManager as InstanceManager, TTSInstance as TTSInstance, InstanceConfig as InstanceConfig
+    from lindoma.tts.kokoro_engine import KokoroEngine as KokoroEngine
+    from lindoma.tts.piper_engine import PiperEngine as PiperEngine
+    from lindoma.tts.silero_engine import SileroEngine as SileroEngine
+    from lindoma.tts.types import (
+        InstancePriority as InstancePriority, InstanceState as InstanceState,
+        AudioRoute as AudioRoute, AudioMixResult as AudioMixResult,
+    )
+    from lindoma.voices.model import VoiceSource as VoiceSource
 
 _EXPORTS = {
     'BaseEngine': ('lindoma.tts._base_types', 'BaseEngine'),
@@ -53,15 +73,15 @@ __all__ = [
 ]
 
 
-def __getattr__(name):
+def __getattr__(name: str) -> object:
     spec = _EXPORTS.get(name)
     if spec is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     module, attribute = spec
-    value = getattr(import_module(module), attribute)
+    value: object = getattr(import_module(module), attribute)
     globals()[name] = value
     return value
 
 
-def __dir__():
+def __dir__() -> list[str]:
     return sorted(set(globals()) | set(_EXPORTS))

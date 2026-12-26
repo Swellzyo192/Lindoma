@@ -6,6 +6,33 @@ validated bytes in private staging are used for installation.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import TYPE_CHECKING, NotRequired, TypeAlias, TypedDict
+from lindoma.core.model_transport import CancelCheck
+
+if TYPE_CHECKING:
+    from lindoma.user_paths import UserDataPaths
+
+StageCallback: TypeAlias = Callable[[str, str], None]
+
+
+class RuntimeArtifact(TypedDict):
+    url: str
+    sha256: str
+    size: NotRequired[int]
+
+
+class WheelArtifact(RuntimeArtifact):
+    name: str
+    platform: str
+
+
+class RuntimeLock(TypedDict):
+    schema_version: int
+    python: RuntimeArtifact
+    wheels: list[WheelArtifact]
+    runtime_backend: NotRequired[str]
+
 import hashlib
 import os
 from pathlib import Path
@@ -20,11 +47,11 @@ class OfflineKitPlatformError(OfflineKitError):
     code = "offline_kit_platform"
 
 
-def _invalid():
+def _invalid() -> OfflineKitError:
     return OfflineKitError("Incomplete or invalid local Silero v5.6 offline kit")
 
 
-def _local_drive(path):
+def _local_drive(path: Path) -> bool:
     if str(path).startswith(("//",chr(92)*2)):
         return False
     if os.name == "nt":
@@ -34,14 +61,14 @@ def _local_drive(path):
     return True
 
 
-def _safe_info(st):
+def _safe_info(st: os.stat_result) -> bool:
     # Reject all reparse points (including junctions/cloud placeholders) and
     # offline/recall files. No retrieval of missing cloud content for this kit.
     return (not stat.S_ISLNK(st.st_mode)
             and not getattr(st,"st_file_attributes",0) & (0x400|0x1000|0x40000|0x400000))
 
 
-def bundled_v56_kit(paths=None):
+def bundled_v56_kit(paths: UserDataPaths | None=None) -> Path | None:
     if paths is None:
         from lindoma.user_paths import current
         paths = current()
@@ -69,7 +96,7 @@ def bundled_v56_kit(paths=None):
         return folder
 
 
-def _check_path(path):
+def _check_path(path: Path) -> None:
     if not _local_drive(path) or ".." in path.parts:
         raise _invalid()
     for parent in reversed(path.parents):
@@ -81,7 +108,7 @@ def _check_path(path):
         raise _invalid()
 
 
-def copy_verified(source, dest, digest, size, limit, check, report=None):
+def copy_verified(source: Path | str, dest: Path | str, digest: str, size: int | None, limit: int, check: CancelCheck, report: Callable[[int, int], None] | None=None) -> None:
     """Hash the bytes actually copied; pinned byte count where published."""
     source = Path(source).absolute()
     check()
@@ -114,13 +141,13 @@ def copy_verified(source, dest, digest, size, limit, check, report=None):
     check()
 
 
-def stage_kit(kit, tmp, model_stage, lock, *, model_name, model_digest, model_size,
-              model_limit, check, component):
+def stage_kit(kit: Path | str, tmp: Path | str, model_stage: Path, lock: RuntimeLock, *, model_name: str, model_digest: str, model_size: int | None,
+              model_limit: int, check: CancelCheck, component: StageCallback) -> dict[str, Path]:
     """Validate all 13 required components *before* extracting CPython or running pip."""
     kit=Path(kit).absolute()
     private=Path(tmp)/"offline-inputs"
     private.mkdir(mode=0o700)
-    def stage(part, src, dest, sha, size, cap):
+    def stage(part: str, src: Path, dest: Path, sha: str, size: int | None, cap: int) -> None:
         component("verify",part)
         copy_verified(src,dest,sha,size,cap,check)
     stage(model_name,kit/model_name,model_stage,model_digest,model_size,model_limit)

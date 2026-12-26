@@ -26,7 +26,7 @@ class PipelineState(Enum):
 class PipelineEvent:
     """An event emitted by the pipeline."""
     type: str  # "route_enqueued", "instance_selected", "speaking", "mixed", "error"
-    data: dict = field(default_factory=dict)
+    data: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -53,7 +53,7 @@ class AudioPipeline:
         instance_manager: InstanceManager,
         duck_mode: DuckMode = DuckMode.MIX,
         max_concurrent: int = 3,
-    ):
+    ) -> None:
         self.im = instance_manager
         self.mixer = AudioMixer(duck_mode=duck_mode)
         self.max_concurrent = max_concurrent
@@ -75,7 +75,7 @@ class AudioPipeline:
     def set_event_callback(self, callback: Callable[[PipelineEvent], None]) -> None:
         self._on_event = callback
 
-    def _emit(self, event_type: str, data: dict = None) -> None:
+    def _emit(self, event_type: str, data: dict[str, object] | None = None) -> None:
         if self._on_event:
             self._on_event(PipelineEvent(type=event_type, data=data or {}))
 
@@ -120,7 +120,7 @@ class AudioPipeline:
 
     async def process_queue(self, max_items: int = 5) -> list[AudioMixResult]:
         """Process items from the routing queue."""
-        results = []
+        results: list[AudioMixResult] = []
         for _ in range(max_items):
             route = self.im.dequeue()
             if not route:

@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import threading
-from dataclasses import dataclass, field
-from enum import Enum, auto
-from typing import Callable, Optional
+from dataclasses import dataclass
+from enum import Enum
 
 from lindoma.tts.audio_utils import mix_audio_streams
 from lindoma.tts.types import AudioMixResult
@@ -45,7 +43,7 @@ class MixRequest:
 class AudioMixer:
     """Mixes concurrent PCM audio streams with ducking."""
 
-    def __init__(self, duck_mode: DuckMode = DuckMode.MIX, duck_factor: float = 0.3):
+    def __init__(self, duck_mode: DuckMode = DuckMode.MIX, duck_factor: float = 0.3) -> None:
         self.duck_mode = duck_mode
         self.duck_factor = duck_factor
         self._slots: list[MixSlot] = []
@@ -82,7 +80,7 @@ class AudioMixer:
         # Apply ducking if needed
         has_high = any(s.priority == "high" for s in active)
 
-        audio_streams = []
+        audio_streams: list[tuple[bytes, float]] = []
         for slot in active:
             vol = slot.volume
             if has_high and slot.priority != "high" and self.duck_mode == DuckMode.DUCK:

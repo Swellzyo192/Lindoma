@@ -5,6 +5,8 @@ profiles retain their original eSpeak frontend until the user chooses Auto.
 """
 from __future__ import annotations
 
+from typing import cast
+
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -32,55 +34,55 @@ class AccentNotReadyError(RuntimeError):
     """Selected frontend is unavailable; never substitute a different one."""
 
 
-def _snapshot(settings=None):
+def _snapshot(settings: object=None) -> Mapping[str, object]:
     if settings is None:
         return read_settings(current().settings_file)
-    return settings if isinstance(settings, Mapping) else {}
+    return cast(Mapping[str, object], settings) if isinstance(settings, Mapping) else {}
 
 
-def allowed_modes(profile):
+def allowed_modes(profile: str) -> tuple[str, ...]:
     if profile not in _ALLOWED:
         raise ValueError("Unknown pronunciation profile")
     return _ALLOWED[profile]
 
 
-def get_mode(profile, settings=None):
+def get_mode(profile: str, settings: Mapping[str, object] | None=None) -> str:
     allowed = allowed_modes(profile)
     modes = _snapshot(settings).get("accent_modes")
-    value = modes.get(profile) if isinstance(modes, Mapping) else None
+    value = cast(Mapping[object, object], modes).get(profile) if isinstance(modes, Mapping) else None
     return value if isinstance(value, str) and value in allowed else _DEFAULT[profile]
 
 
-def effective_mode(profile, settings=None):
+def effective_mode(profile: str, settings: Mapping[str, object] | None=None) -> str:
     mode = get_mode(profile, settings)
     return _AUTO[profile] if mode == "auto" else mode
 
 
-def set_mode(profile, mode, settings_path=None):
+def set_mode(profile: str, mode: str, settings_path: Path | str | None=None) -> None:
     if mode not in allowed_modes(profile):
         raise ValueError("Unsupported accent mode")
-    def mutate(data):
+    def mutate(data: dict[str, object]) -> None:
         modes = data.get("accent_modes")
-        modes = dict(modes) if isinstance(modes, Mapping) else {}
+        modes = dict(cast(Mapping[object, object], modes)) if isinstance(modes, Mapping) else {}
         modes[profile] = mode
         data["accent_modes"] = modes
     update_settings(Path(settings_path) if settings_path is not None else current().settings_file, mutate)
 
 
-def normalize_marks(text):
+def normalize_marks(text: str) -> str:
     """Convert Unicode acute to the CIS prefix convention, preserve literal +."""
     return _ACUTE.sub(r"+\1", text)
 
 
-def _identity(text):
+def _identity(text: str) -> str:
     return text.casefold().replace("ё", "е").replace("+", "")
 
 
-def validate_dictionary(mapping):
-    if not isinstance(mapping, Mapping) or len(mapping) > _MAX_ENTRIES:
+def validate_dictionary(mapping: object) -> dict[str, str]:
+    if not isinstance(mapping, Mapping) or len(cast(Mapping[object, object], mapping)) > _MAX_ENTRIES:
         raise ValueError("Dictionary must contain at most 256 word entries")
-    result = {}
-    for raw, value in mapping.items():
+    result: dict[str, str] = {}
+    for raw, value in cast(Mapping[object, object], mapping).items():
         if not isinstance(raw, str) or not isinstance(value, str):
             raise ValueError("Dictionary entries must be strings")
         key, value = raw.strip(), normalize_marks(value.strip())
@@ -96,28 +98,28 @@ def validate_dictionary(mapping):
     return result
 
 
-def get_dictionary(settings=None):
+def get_dictionary(settings: Mapping[str, object] | None=None) -> dict[str, str]:
     try:
         return validate_dictionary(_snapshot(settings).get("accent_dictionary", {}))
     except ValueError:
         return {}
 
 
-def set_dictionary(mapping, settings_path=None):
+def set_dictionary(mapping: object, settings_path: Path | str | None=None) -> None:
     validated = validate_dictionary(mapping)
     update_settings(Path(settings_path) if settings_path is not None else current().settings_file,
                     lambda data: data.update(accent_dictionary=validated))
 
 
-def _case_like(marked, original):
+def _case_like(marked: str, original: str) -> str:
     chars = iter(original)
     return "".join("+" if ch == "+" else (ch.upper() if next(chars).isupper() else ch)
                    for ch in marked)
 
 
-def apply_dictionary(text, dictionary):
+def apply_dictionary(text: str, dictionary: Mapping[str, str]) -> str:
     """User-specified explicit stress always wins; no arbitrary regex or code."""
-    def substitute(match):
+    def substitute(match: re.Match[str]) -> str:
         word = match.group()
         if not _WORD.fullmatch(word):
             return word
@@ -126,7 +128,7 @@ def apply_dictionary(text, dictionary):
     return _TOKEN.sub(substitute, normalize_marks(text))
 
 
-def preserve_explicit_marks(original, processed):
+def preserve_explicit_marks(original: str, processed: str) -> str:
     """Restore marked word positions only with a one-to-one lexical match.
 
     Accentors may correct ё; do not silently accept rewording or token loss.
@@ -136,7 +138,7 @@ def preserve_explicit_marks(original, processed):
     if len(before) != len(after) or any(_identity(a.group()) != _identity(b.group())
                                        for a, b in zip(before, after)):
         raise AccentNotReadyError("Accent frontend changed the input tokens")
-    replacements = []
+    replacements: list[tuple[int, int, str]] = []
     for a, b in zip(before, after):
         if "+" in a.group() or not _WORD.fullmatch(a.group()):
             replacements.append((b.start(), b.end(), a.group()))
@@ -145,7 +147,7 @@ def preserve_explicit_marks(original, processed):
     return processed
 
 
-def _ruaccent(text):
+def _ruaccent(text: str) -> str:
     from lindoma.tts import ruaccent_local
     if not ruaccent_local.is_ready():
         raise AccentNotReadyError("RUAccent is not installed. Install it in Settings or choose another accent mode.")
@@ -155,7 +157,7 @@ def _ruaccent(text):
         raise AccentNotReadyError("RUAccent could not process the phrase. Check the installed frontend.") from None
 
 
-def prepare_cis(text, settings=None):
+def prepare_cis(text: str, settings: Mapping[str, object] | None=None) -> tuple[str, str]:
     """Return bounded text and worker frontend selector for CIS only."""
     data = _snapshot(settings)
     mode = effective_mode("silero_cis", data)
@@ -169,7 +171,7 @@ def prepare_cis(text, settings=None):
     return text, "premarked"
 
 
-def prepare_kokoro(text, settings=None):
+def prepare_kokoro(text: str, settings: Mapping[str, object] | None=None) -> tuple[str, str]:
     """Return text plus selected frontend; adapter converts marks to phonemes."""
     data = _snapshot(settings)
     mode = effective_mode("kokoro_ru", data)

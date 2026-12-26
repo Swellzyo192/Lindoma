@@ -1,6 +1,29 @@
 """Explicit, offline v5.6 synthesis probe. Never opens an audio device."""
 from __future__ import annotations
 
+from collections.abc import Callable
+from threading import Event
+from typing import TYPE_CHECKING, Protocol, cast
+
+if TYPE_CHECKING:
+    from lindoma.user_paths import UserDataPaths
+
+
+class ProbeEngine(Protocol):
+    def is_ready(self, voice_id: str) -> bool: ...
+    def speak(self, text: str, voice_id: str, speed: float, *, cancel_event: Event,
+              allow_typographic_retry: bool) -> bytes: ...
+    def close(self) -> None: ...
+
+
+class EngineFactory(Protocol):
+    def __call__(self, *, user_paths: UserDataPaths | None = None) -> ProbeEngine: ...
+
+
+class Recorder(Protocol):
+    def __call__(self, event: str, /, *, engine: str, case: int, stage: str,
+                 outcome: str, duration_ms: int) -> None: ...
+
 import io
 import time
 import wave
@@ -22,7 +45,7 @@ class Result:
     stage: str
 
 
-def _valid_pcm(audio):
+def _valid_pcm(audio: object) -> bool:
     if not isinstance(audio, bytes) or len(audio) > 16 * 1024 * 1024:
         return False
     try:
@@ -38,11 +61,11 @@ def _valid_pcm(audio):
         return False
 
 
-def run_check(cancel, *, paths=None, progress=lambda *_: None, engine_factory=None, record=None):
+def run_check(cancel: Event, *, paths: UserDataPaths | None=None, progress: Callable[[int, int], None]=lambda _passed, _attempted: None, engine_factory: EngineFactory | None=None, record: Recorder | None=None) -> Result:
     """Owns its worker; does not borrow, download, repair or play anything."""
     from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
     from lindoma.tts.silero_worker import STAGE_BY_STATUS
-    engine = None
+    engine: ProbeEngine | None = None
     passed = attempted = 0
     first_error = ""
     if record is None:
@@ -71,8 +94,8 @@ def run_check(cancel, *, paths=None, progress=lambda *_: None, engine_factory=No
             except TimeoutError:
                 stage = "timeout"
             except Exception as exc:
-                code = getattr(exc, "stage_code", None)
-                stage = code if code in (*STAGE_BY_STATUS.values(), "timeout", "cancel") else "protocol"
+                code: object = getattr(exc, "stage_code", None)
+                stage = cast(str, code) if code in (*STAGE_BY_STATUS.values(), "timeout", "cancel") else "protocol"
             if cancel.is_set() or stage == "cancel":
                 outcome, stage = "cancelled", "cancel"
             if outcome == "ok":

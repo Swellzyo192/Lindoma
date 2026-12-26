@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+
 
 def apply_volume(audio: bytes, volume: float) -> bytes:
     """Apply volume scaling to raw PCM bytes (16-bit signed LE)."""
@@ -29,7 +35,7 @@ def mix_pcm_streams(audio_streams: list[tuple[bytes, float]]) -> bytes:
         return apply_volume(audio, vol)
 
     max_len = max(len(a) for a, _ in audio_streams)
-    padded = []
+    padded: list[tuple[bytes, float]] = []
     for audio, vol in audio_streams:
         if len(audio) < max_len:
             audio = audio + b"\x00" * (max_len - len(audio))
@@ -51,7 +57,7 @@ def _is_wav(audio: bytes) -> bool:
     return len(audio) >= 12 and audio[:4] == b"RIFF" and audio[8:12] == b"WAVE"
 
 
-def _encode_wav(samples, sample_rate: int) -> bytes:
+def _encode_wav(samples: NDArray[np.float64], sample_rate: int) -> bytes:
     import io
     import wave
 
@@ -67,7 +73,7 @@ def _encode_wav(samples, sample_rate: int) -> bytes:
         return output.getvalue()
 
 
-def _decode_wav(audio: bytes):
+def _decode_wav(audio: bytes) -> tuple[NDArray[np.float64], int]:
     """Read the built-in engines' 16-bit WAV outputs as mono float samples."""
     import io
     import wave
@@ -103,7 +109,7 @@ def mix_audio_streams(audio_streams: list[tuple[bytes, float]]) -> bytes:
     if len(streams) == 1:
         return apply_audio_volume(*streams[0])
 
-    decoded = []
+    decoded: list[tuple[NDArray[np.float64], int | None, float]] = []
     for audio, gain in streams:
         if _is_wav(audio):
             samples, rate = _decode_wav(audio)
@@ -113,7 +119,7 @@ def mix_audio_streams(audio_streams: list[tuple[bytes, float]]) -> bytes:
         decoded.append((samples, rate, gain))
 
     sample_rate = max(rate for _, rate, _ in decoded if rate is not None)
-    normalized = []
+    normalized: list[NDArray[np.float64]] = []
     for samples, rate, gain in decoded:
         if rate and rate != sample_rate and len(samples):
             frames = max(1, round(len(samples) * sample_rate / rate))
