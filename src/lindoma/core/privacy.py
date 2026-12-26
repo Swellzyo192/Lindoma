@@ -1,17 +1,19 @@
 """Profile-level network policy. Never probe the network to determine availability."""
 import os
+from pathlib import Path
+from typing import cast
 
-from lindoma.core.settings_store import read_settings, update_settings
+from lindoma.core.settings_store import SettingsData, read_settings, update_settings
 from lindoma.user_paths import current
 
 
-def policy_options(settings_path=None):
+def policy_options(settings_path: Path | str | None = None) -> tuple[SettingsData, bool]:
     """Return effective options and whether the saved network policy is readable.
 
     A missing first-run profile uses the default network behavior; damaged or
     explicitly malformed settings cannot silently revoke offline protection.
     """
-    disabled = {"offline": True, "refresh_edge_on_start": False}
+    disabled: SettingsData = {"offline": True, "refresh_edge_on_start": False}
     try:
         value = read_settings(settings_path if settings_path is not None else current().settings_file,
                               strict=True).get("privacy", {})
@@ -21,18 +23,18 @@ def policy_options(settings_path=None):
             key in value and type(value[key]) is not bool
             for key in ("offline", "refresh_edge_on_start")):
         return disabled, False
-    return value, True
+    return cast(SettingsData, value), True
 
 
-def _options(settings_path=None):
+def _options(settings_path: Path | str | None = None) -> SettingsData:
     return policy_options(settings_path)[0]
 
 
-def offline_enabled(settings_path=None):
+def offline_enabled(settings_path: Path | str | None = None) -> bool:
     return _options(settings_path).get("offline") is True
 
 
-def edge_refresh_enabled():
+def edge_refresh_enabled() -> bool:
     options = _options()
     if options.get("offline") is True:
         return False
@@ -42,7 +44,7 @@ def edge_refresh_enabled():
     return options.get("refresh_edge_on_start") is True
 
 
-def require_network():
+def require_network() -> None:
     options, valid = policy_options()
     if not valid:
         raise PermissionError("Network disabled: repair or restore settings.json / Сеть отключена: исправьте или восстановите settings.json.")
@@ -50,10 +52,10 @@ def require_network():
         raise PermissionError("Offline mode / Автономный режим: сеть отключена в настройках.")
 
 
-def save_option(key, enabled):
+def save_option(key: str, enabled: bool) -> None:
     if key not in {"offline", "refresh_edge_on_start"} or type(enabled) is not bool:
         raise ValueError("Invalid privacy option")
-    def update(settings):
+    def update(settings: SettingsData) -> None:
         previous = settings.get("privacy")
         settings["privacy"] = {**(previous if isinstance(previous, dict) else {}), key: enabled}
     update_settings(current().settings_file, update)

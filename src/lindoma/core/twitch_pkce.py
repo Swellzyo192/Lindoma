@@ -10,6 +10,8 @@ import json
 import re
 import secrets
 import socket
+from collections.abc import Callable
+from typing import Literal, TypeAlias, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 # Release configuration: only the app owner's public Client ID belongs here.
@@ -29,11 +31,11 @@ class FlowError(Exception):
     """Only public reason codes travel to the user interface."""
 
 
-def _b64(data: bytes):
+def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def authorize_url(client_id, state, verifier):
+def authorize_url(client_id: object, state: str, verifier: str) -> str:
     if not isinstance(client_id,str) or not _CLIENT_ID.fullmatch(client_id):
         raise FlowError("client_invalid")
     return AUTHORIZE + "?" + urlencode({
@@ -44,7 +46,7 @@ def authorize_url(client_id, state, verifier):
     })
 
 
-def is_authorize_url(url, expected_client_id):
+def is_authorize_url(url: object, expected_client_id: object) -> bool:
     """Allow only the exact Twitch PKCE envelope before opening a helper-provided URL."""
     if not isinstance(url,str) or len(url)>2500 or not url.isascii() or any(ord(c)<33 or ord(c)>126 for c in url):
         return False
@@ -65,7 +67,10 @@ def is_authorize_url(url, expected_client_id):
         return False
 
 
-def _parse_callback(raw, state):
+_CallbackResult: TypeAlias = tuple[Literal["code", "error"], str]
+
+
+def _parse_callback(raw: bytes, state: str) -> _CallbackResult | None:
     if len(raw)>8192 or not raw.endswith(b"\r\n\r\n"):
         return None
     try:
@@ -102,16 +107,17 @@ def _parse_callback(raw, state):
     return None
 
 
-async def wait_for_code(client_id, verifier, publish):
+async def wait_for_code(client_id: str, verifier: str, publish: Callable[[str, int], None]) -> str:
     state = secrets.token_urlsafe(32)
     url = authorize_url(client_id,state,verifier)
-    result = asyncio.get_running_loop().create_future()
-    servers, clients = [], set()
+    result: asyncio.Future[_CallbackResult] = asyncio.get_running_loop().create_future()
+    servers: list[asyncio.Server] = []
+    clients: set[asyncio.Task[None]] = set()
     claimed = False
 
-    async def serve(reader,writer):
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         nonlocal claimed
-        winner=None
+        winner: _CallbackResult | None = None
         try:
             raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"),3)
             parsed = _parse_callback(raw,state)
@@ -139,8 +145,8 @@ async def wait_for_code(client_id, verifier, publish):
                 if winner is not None and not result.done():
                     result.set_result(winner)
 
-    def accept(reader,writer):
-        peer=writer.get_extra_info("peername")
+    def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        peer = cast(tuple[str, int] | tuple[str, int, int, int] | None, writer.get_extra_info("peername"))
         if result.done() or claimed or len(clients)>=8 or not peer or peer[0] not in {"127.0.0.1","::1"}:
             writer.close()
             return
@@ -183,14 +189,14 @@ async def wait_for_code(client_id, verifier, publish):
     finally:
         for server in servers:
             server.close()
-        await asyncio.gather(*(s.wait_closed() for s in servers))
+        _ = await asyncio.gather(*(s.wait_closed() for s in servers))
         pending=list(clients)
         for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending,return_exceptions=True)
+            _ = task.cancel()
+        _ = await asyncio.gather(*pending,return_exceptions=True)
 
 
-async def exchange(client_id, code, verifier):
+async def exchange(client_id: str, code: str, verifier: str) -> dict[str, object]:
     import httpx
     data={"client_id":client_id,"grant_type":"authorization_code","code":code,
           "code_verifier":verifier,"redirect_uri":REDIRECT_URI}
@@ -208,10 +214,10 @@ async def exchange(client_id, code, verifier):
                     if len(raw)+len(part)>32768:
                         raise FlowError("invalid_response")
                     raw.extend(part)
-        payload=json.loads(raw)
+        payload: object = json.loads(raw)
         if not isinstance(payload,dict) or payload.get("token_type","").lower()!="bearer":
             raise FlowError("invalid_response")
-        return payload
+        return cast(dict[str, object], payload)
     except (httpx.HTTPError,OSError):
         raise FlowError("network") from None
     except (ValueError,TypeError,AttributeError,RecursionError):

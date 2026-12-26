@@ -44,7 +44,7 @@ def current() -> "UserDataPaths":
     return _CURRENT
 
 
-def silero_cache_for(voice_id=None, *, paths=None) -> Path:
+def silero_cache_for(voice_id: object = None, *, paths: UserDataPaths | None = None) -> Path:
     """Resolve data only; never enumerate model directories or execute code.
 
     v5.6 retains the original non-portable profile location in either mode.

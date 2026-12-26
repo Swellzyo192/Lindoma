@@ -31,12 +31,12 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import chain
 from pathlib import Path
-from typing import TypeGuard
+from typing import SupportsFloat, SupportsIndex, TypeGuard, cast
 
 from lindoma.core import filter_presets
 from lindoma.core.filter_presets import TEST_CHAT_SCOPE, match_spans
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, text_limit
-from lindoma.core.settings_store import read_settings, update_settings
+from lindoma.core.settings_store import SettingsData, read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
 
 # Profile-mode default via the user-data paths object; portable mode overrides
@@ -347,16 +347,15 @@ def load_filter_settings(path: Path | None = None, *, strict: bool = False) -> F
 def _parse_filter_settings(raw: object, *, strict: bool) -> FilterSettings:
     if strict:
         _validate_policy(raw)
-    if not isinstance(raw, dict):
-        raw = {}
+    values: SettingsData = cast(SettingsData, raw) if isinstance(raw, dict) else {}
     settings = FilterSettings()
 
     def number(key: str, default: float, minimum: float) -> float:
-        value = raw.get(key, default)
+        value = values.get(key, default)
         if isinstance(value, bool):
             return default
         try:
-            n = float(value)
+            n = float(cast(str | SupportsFloat | SupportsIndex, value))
         except (ValueError, TypeError, OverflowError):
             return default
         return n if math.isfinite(n) and minimum <= n <= MAX_FILTER_SECONDS else default
@@ -364,25 +363,25 @@ def _parse_filter_settings(raw: object, *, strict: bool) -> FilterSettings:
     settings.cooldown_seconds = number("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS, 0)
     settings.max_message_age_s = number("max_message_age_s", DEFAULT_MAX_MESSAGE_AGE_S, 0)
 
-    settings.stream_text_limit = text_limit(raw.get("stream_text_limit"))
-    settings.test_text_limit = text_limit(raw.get("test_text_limit"))
+    settings.stream_text_limit = text_limit(values.get("stream_text_limit"))
+    settings.test_text_limit = text_limit(values.get("test_text_limit"))
 
-    lm = str(raw.get("link_mode", LINK_MODE_SKIP)).strip().lower()
+    lm = str(values.get("link_mode", LINK_MODE_SKIP)).strip().lower()
     if lm in (LINK_MODE_SKIP, LINK_MODE_REPLACE):
         settings.link_mode = lm
 
-    settings.preset_ids = list(filter_presets.enabled_ids(raw.get("preset_ids")))
-    sw = raw.get("swear_words", [])
+    settings.preset_ids = list(filter_presets.enabled_ids(values.get("preset_ids")))
+    sw = values.get("swear_words", [])
     if isinstance(sw, list):
         settings.swear_words = [w.strip() for w in sw[:MAX_FILTER_WORDS] if isinstance(w, str)
                                 and 0 < len(w.strip()) <= MAX_FILTER_WORD_LENGTH
                                 and w.strip().isprintable()]
 
-    sm = str(raw.get("swear_mode", SWEAR_MODE_SKIP)).strip().lower()
+    sm = str(values.get("swear_mode", SWEAR_MODE_SKIP)).strip().lower()
     if sm in (SWEAR_MODE_SKIP, SWEAR_MODE_REPLACE):
         settings.swear_mode = sm
 
-    phrase = raw.get("swear_replacement", SWEAR_REPLACEMENT)
+    phrase = values.get("swear_replacement", SWEAR_REPLACEMENT)
     # Malformed explicit values are never silently sent to speech. Empty is a
     # fail-closed marker; the user can repair the phrase in Settings.
     settings.swear_replacement = phrase.strip() if _valid_phrase(phrase) else ""
@@ -411,7 +410,7 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
         "preset_ids": list(filter_presets.enabled_ids(settings.preset_ids)),
         "swear_replacement": validate_replacement(settings),
     }
-    def merge(data: dict[str, object]) -> None:
+    def merge(data: SettingsData) -> None:
         existing = data.get("filters")
         if "filters" in data:
             # Settings might have changed after the panel opened.
@@ -572,7 +571,7 @@ def load_synthesis_timeout_s(path: Path | None = None) -> float:
     default = 10.0  # keep in sync with runtime.DEFAULT_SYNTHESIS_TIMEOUT_S
     raw = read_settings(path or SETTINGS_PATH).get("synthesis_timeout_s")
     try:
-        val = float(raw)
+        val = float(cast(str | SupportsFloat | SupportsIndex, raw))
     except (TypeError, ValueError):
         return default
     return val if val > 0 else default

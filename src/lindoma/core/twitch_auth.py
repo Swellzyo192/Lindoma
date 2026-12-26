@@ -13,7 +13,8 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from collections.abc import Callable, Generator, Mapping
+from typing import SupportsFloat, SupportsIndex, TypeGuard, cast
 
 import httpx
 
@@ -42,7 +43,7 @@ class RefreshRejected(Exception):
 
 
 @contextmanager
-def profile_write_lock(path: Path):
+def profile_write_lock(path: Path) -> Generator[None, None, None]:
     """Serialize device-flow writes across processes, without storing any secret.
 
     Keep the lock file: unlinking it would let newcomers lock a different inode.
@@ -58,14 +59,14 @@ def profile_write_lock(path: Path):
             raise OSError("Unusable Twitch profile lock")
         if os.name == "nt":
             import msvcrt
-            def acquire():
+            def acquire() -> None:
                 os.lseek(fd, 0, os.SEEK_SET)
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
             if info.st_uid != os.getuid() or info.st_nlink != 1:
                 raise OSError("Unusable Twitch profile lock")
-            def acquire():
+            def acquire() -> None:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         deadline = time.monotonic() + 15
         while True:
@@ -83,7 +84,7 @@ def profile_write_lock(path: Path):
         os.close(fd)
 
 
-async def _refresh_request(body: dict) -> dict:
+async def _refresh_request(body: dict[str, str]) -> dict[str, object]:
     async with asyncio.timeout(10.0):
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=10.0) as client:
             async with client.stream("POST", TOKEN_URL, data=body,
@@ -99,15 +100,15 @@ async def _refresh_request(body: dict) -> dict:
                         raise ValueError("Invalid OAuth response")
                     raw.extend(part)
     try:
-        payload = json.loads(raw)
+        payload: object = json.loads(raw)
     except (ValueError, RecursionError):
         raise ValueError("Invalid OAuth response") from None
     if not isinstance(payload, dict) or str(payload.get("token_type", "")).lower() != "bearer":
         raise ValueError("Invalid OAuth response")
-    return payload
+    return cast(dict[str, object], payload)
 
 
-def _post_refresh(body: dict) -> dict:
+def _post_refresh(body: dict[str, str]) -> dict[str, object]:
     from .privacy import require_network
     require_network()
     # Called by the credential worker, never block an event loop or start an
@@ -149,7 +150,7 @@ def _write_env_merge(path: Path, updates: dict[str, str]) -> None:
     lines = []
     for line in existing.splitlines():
         key = line.split("=", 1)[0].strip() if "=" in line else None
-        if key in updates:
+        if key is not None and key in updates:
             if key not in seen:
                 lines.append(f"{key}={updates[key]}")
                 seen.add(key)
@@ -159,7 +160,7 @@ def _write_env_merge(path: Path, updates: dict[str, str]) -> None:
     write_private_env(path, "\n".join(lines) + "\n")
 
 
-def _expired(env, now) -> bool:
+def _expired(env: Mapping[str, str], now: Callable[[], float]) -> bool:
     try:
         expires = float(env.get(KEY_EXPIRES) or 0)
     except (TypeError, ValueError):
@@ -171,10 +172,14 @@ def _raw_token(token: str) -> str:
     return token.strip().removeprefix("oauth:").strip()
 
 
+def _token_value(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(value) and not any(c.isspace() for c in value)
+
+
 def get_valid_token(
     env_path: Path | None = None,
     *,
-    post: Callable[[dict], dict] | None = None,
+    post: Callable[[dict[str, str]], Mapping[str, object]] | None = None,
     validate: Callable[[str], bool] | None = None,
     rejected_token: str | None = None,
     now: Callable[[], float] | None = None,
@@ -228,10 +233,9 @@ def get_valid_token(
                 })
                 access = payload["access_token"]
                 rotated = payload["refresh_token"]
-                lifetime = float(payload["expires_in"])
-                if (not all(isinstance(value, str) and value and not any(c.isspace() for c in value)
-                            for value in (access, rotated)) or
-                        not math.isfinite(lifetime) or lifetime <= 0):
+                lifetime = float(cast(str | SupportsFloat | SupportsIndex, payload["expires_in"]))
+                if (not _token_value(access) or not _token_value(rotated)
+                        or not math.isfinite(lifetime) or lifetime <= 0):
                     raise ValueError("Invalid OAuth response")
             except RefreshRejected:
                 # A non-cooperating older process or external credential manager

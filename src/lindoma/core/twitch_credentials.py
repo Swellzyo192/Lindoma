@@ -7,8 +7,10 @@ import json
 import math
 import os
 import re
+from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
+from typing import TypeAlias, cast
 from urllib.parse import parse_qsl, urlsplit
 
 CLIENT_KEY = "LINDOMA_TWITCH_CLIENT_ID"
@@ -19,7 +21,7 @@ LOGIN_KEY = "LINDOMA_TWITCH_LOGIN"
 STORED_KEYS = (CLIENT_KEY, ACCESS_KEY, REFRESH_KEY, EXPIRES_KEY, LOGIN_KEY)
 
 
-def safe_login(value) -> str:
+def safe_login(value: object) -> str:
     return value.lower() if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_]{1,25}", value) else ""
 _ERROR_NOT_FOUND = 1168
 _CRED_TYPE_GENERIC = 1
@@ -65,7 +67,7 @@ def is_twitch_user_code(code: str) -> bool:
     )
 
 
-def _check_values(values: dict) -> dict[str, str]:
+def _check_values(values: object) -> dict[str, str]:
     if not isinstance(values, dict):
         raise CredentialStoreError("Invalid Twitch credential record")
     selected = {k: values[k] for k in STORED_KEYS if k in values}
@@ -84,7 +86,8 @@ def _check_values(values: dict) -> dict[str, str]:
             raise CredentialStoreError("Invalid Twitch credential record") from None
         if not math.isfinite(expires) or expires <= 0:
             raise CredentialStoreError("Invalid Twitch credential record")
-    return selected
+    # Every selected value passed the string/nonempty checks above.
+    return cast(dict[str, str], selected)
 
 
 def _profile_target(profile: Path) -> str:
@@ -112,7 +115,14 @@ class _Credential(ctypes.Structure):
     ]
 
 
-def _native_functions():
+# Buffer parameters are opaque ctypes pointer/byref objects; callers construct
+# the exact native structure above. The native argtypes/restype stay authoritative.
+_CredRead: TypeAlias = Callable[[str, int, int, object], int]
+_CredWrite: TypeAlias = Callable[[object, int], int]
+_CredFree: TypeAlias = Callable[[object], None]
+
+
+def _native_functions() -> tuple[_CredRead, _CredWrite, _CredFree]:
     try:
         api = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
         read, write, free = api.CredReadW, api.CredWriteW, api.CredFree
@@ -127,7 +137,7 @@ def _native_functions():
         free.restype = None
     except (AttributeError, OSError):
         raise CredentialStoreError("Windows Credential Manager unavailable") from None
-    return read, write, free
+    return cast(_CredRead, read), cast(_CredWrite, write), cast(_CredFree, free)
 
 
 def read_windows(profile: Path) -> dict[str, str]:
