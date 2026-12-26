@@ -21,7 +21,15 @@ class ConnectionsPanel(QGroupBox):
     def __init__(self, parent=None):
         super().__init__(tr("Подключения", "Connections"), parent)
         from lindoma.ui.safe_text import plain
-        rows = QGridLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(2, 2, 2, 2)
+        self.scroller = QScrollArea()
+        self.scroller.setWidgetResizable(True)
+        self.scroller.setFrameShape(QScrollArea.Shape.NoFrame)
+        body = QWidget()
+        rows = self.rows = QGridLayout(body)
+        self.scroller.setWidget(body)
+        outer.addWidget(self.scroller)
         self.account = plain(QLabel(tr("Twitch: вход не проверен", "Twitch: sign-in not checked")))
         self.chat = plain(QLabel(tr("Чат: не подключён", "Chat: disconnected")))
         self.account.setWordWrap(True)
@@ -149,6 +157,9 @@ class AppearanceDialog(QDialog):
         self.nav_buttons = []
         for i in range(tabs.count()):
             button = QPushButton(tabs.tabText(i))
+            # Until the first resize selects a navigation mode, retain only the
+            # compact selector in the minimum size hint (not both navigation UIs).
+            button.hide()
             button.setCheckable(True)
             button.setAutoExclusive(True)
             button.clicked.connect(lambda _, index=i: tabs.setCurrentIndex(index))
@@ -216,13 +227,13 @@ class AppearanceDialog(QDialog):
         root.addWidget(self.error)
         root.addStretch()
         buttons = QHBoxLayout()
-        self.reset = QPushButton(tr('Вернуть по умолчанию', 'Reset appearance'))
+        self.reset = QPushButton(tr('Сбросить тему и цвет', 'Reset theme and color'))
         self.reset.setToolTip(tr('Ночная тема и мятный акцент', 'Dark theme and mint accent'))
         self.reset.clicked.connect(lambda: self._save(Appearance()))
         buttons.addWidget(self.reset)
         buttons.addStretch()
         close = QPushButton(tr('Закрыть', 'Close'))
-        close.setProperty("role", "accent")
+        close.setAutoDefault(False)
         close.clicked.connect(self.close)
         root.addLayout(buttons)
         outer.addWidget(close)
@@ -299,6 +310,7 @@ class AppearanceDialog(QDialog):
             self.error.setText(tr("Не удалось сохранить настройки сети.", "Could not save network settings."))
             self.error.show()
         else:
+            self.error.hide()
             self.connection_policy_changed.emit()
 
     def _save_language(self):

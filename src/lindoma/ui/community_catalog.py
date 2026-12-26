@@ -38,17 +38,20 @@ class CommunityDialog(QDialog):
         lay=QVBoxLayout(body)
         scroll.setWidget(body)
         outer.addWidget(scroll)
-        txt=QLabel(tr('Вставьте ссылку на публичный репозиторий Piper в Hugging Face, JSON-каталог Lindoma или сайт, который объявляет такой каталог. При подключении скачивается только список, не модели.', 'Paste a public Piper repository on Hugging Face, a Lindoma JSON catalog, or a website that advertises one. Connecting downloads the voice list, not the models.'))
+        txt=QLabel(tr('Подойдёт ссылка на каталог Lindoma (JSON), сайт с таким каталогом или открытый репозиторий Piper на Hugging Face. Загрузится только список голосов, без моделей.', 'Paste a public Piper repository on Hugging Face, a Lindoma JSON catalog, or a website that advertises one. Connecting downloads the voice list, not the models.'))
         txt.setWordWrap(True);lay.addWidget(txt)
         self.url=QLineEdit()
         self.url.setAccessibleName(tr('HTTPS-ссылка на каталог', 'HTTPS catalog URL'))
-        self.url.setPlaceholderText("https://huggingface.co/rhasspy/piper-voices")
+        self.url.setPlaceholderText(tr("HTTPS-ссылка на каталог", "HTTPS catalog URL"))
         lay.addWidget(self.url)
         self.add=QPushButton(tr('Подключить каталог', 'Connect catalog'))
         self.url.textChanged.connect(lambda _: self._controls())
         self.url.returnPressed.connect(lambda: self.add.click() if self.add.isEnabled() else None)
         self.add.clicked.connect(lambda:self._fetch(self.url.text().strip()))
         lay.addWidget(self.add)
+        self.source_summary=QLabel()
+        self.source_summary.setWordWrap(True)
+        lay.addWidget(self.source_summary)
         self.sources=QListWidget();self.sources.setAccessibleName(tr('Подключённые источники', 'Connected sources'))
         self.sources.setMaximumHeight(110);lay.addWidget(self.sources)
         row=QHBoxLayout();self.refresh=QPushButton(tr('Обновить выбранный', 'Refresh selected'))
@@ -74,7 +77,7 @@ class CommunityDialog(QDialog):
         self.progress=QProgressBar();self.progress.setRange(0,0);lay.addWidget(self.progress)
         self.message=QLabel(tr('Добавляйте только голоса источников, которым доверяете. Учитывайте лицензию каждой модели.', 'Only add voices from sources you trust. Check the license for each model.'))
         self.message.setTextFormat(Qt.TextFormat.PlainText);self.message.setWordWrap(True);lay.addWidget(self.message)
-        self.cancel=QPushButton(tr('Отменить операцию', 'Cancel operation'));self.cancel.clicked.connect(self._stop.set);lay.addWidget(self.cancel)
+        self.cancel=QPushButton(tr('Отменить операцию', 'Cancel operation'));self.cancel.clicked.connect(self._request_cancel);lay.addWidget(self.cancel)
         self.close_btn=QPushButton(tr('Закрыть', 'Close'));self.close_btn.clicked.connect(self.reject);outer.addWidget(self.close_btn)
         self.sources.itemSelectionChanged.connect(self._controls);self._reload()
 
@@ -82,6 +85,9 @@ class CommunityDialog(QDialog):
         previous=self._selected()
         rows=list(cv.snapshot(self.root).get('sources',{}))
         self.sources.clear();self.sources.addItems(rows)
+        self.source_summary.setText(tr("Подключённые каталоги", "Connected catalogs") if rows else tr("Пока нет подключённых каталогов.", "No catalogs connected yet."))
+        for widget in (self.sources,self.refresh,self.remove):
+            widget.setVisible(bool(rows))
         if rows: self.sources.setCurrentRow(rows.index(previous) if previous in rows else 0)
         self._controls()
 
@@ -96,9 +102,16 @@ class CommunityDialog(QDialog):
         self.cancel.setVisible(self._busy)
         self.progress.setVisible(self._busy)
 
-    def _run(self,fn):
+    def _request_cancel(self):
+        if self._busy:
+            self._stop.set()
+            self.cancel.setEnabled(False)
+            self.message.setText(tr('Отменяем операцию…', 'Cancelling…'))
+
+    def _run(self,fn,pending=None):
         if self._busy: return
-        self._busy=True;self._stop.clear();self._controls();self.message.setText(tr('Выполняется…', 'Working…'))
+        self._busy=True;self._stop.clear();self.cancel.setEnabled(True);self._controls()
+        self.message.setText(pending or tr('Импортируем файлы…', 'Importing files…'))
         stop=self._stop
         bridge=self.result_signal
         def check():
@@ -124,7 +137,7 @@ class CommunityDialog(QDialog):
         def run(check):
             rows=cv.fetch_source(url,check);check();cv.save_source(root,url,rows)
             return [],tr('Каталог сохранён: {0} голосов. Модели не скачивались.', 'Catalog saved: {0} voices. No models were downloaded.').format(len(rows))
-        self._run(run)
+        self._run(run, tr("Загружаем список голосов…", "Fetching the voice list…"))
 
     def _remove(self):
         url=self._selected()
@@ -195,7 +208,6 @@ class CommunityDialog(QDialog):
     def reject(self):
         if self._busy:
             self._close_after_cancel=True
-            self._stop.set()
-            self.message.setText(tr('Останавливаем операцию…', 'Stopping operation…'))
+            self._request_cancel()
             return
         super().reject()

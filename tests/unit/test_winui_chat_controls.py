@@ -94,7 +94,7 @@ class ChatControlsTests(unittest.TestCase):
         self.assertEqual(w._selected_voice_id(), chosen)
         self.ctrl.set_voice_tuning.assert_not_called()
         self.assertIn("30%", w._voice_vol_caption.text())
-        self.assertIn("150%", w._speed_caption.text())
+        self.assertEqual(w._speed_caption.text(), "Скорость речи: 1,5×")
         w._voice_speed_slider.setValue(120)
         self.ctrl.set_voice_tuning.assert_called_once_with(chosen, .3, 1.2)
 
@@ -320,7 +320,9 @@ class ChatControlsTests(unittest.TestCase):
         self.addCleanup(p.close)
         p.resize(320,360); p.show()
         self.app.processEvents()
-        empty = p._queue_list.itemWidget(p._queue_list.item(0))
+        empty = p._empty_hint
+        self.assertTrue(empty.isVisible())
+        self.assertEqual(p._queue_list.count(), 0)
         self.assertGreaterEqual(empty.height(), empty.heightForWidth(empty.width()))
 
     def test_role_badge_restored_after_active_and_long_text_accessible(self):

@@ -199,7 +199,29 @@ class TestQueuePanelMessageManagement:
         mock_queue_panel._render_queue()
         # Empty queue should show empty state label
         items = mock_queue_panel._queue_list.count()
-        assert items == 1  # Empty state item
+        assert items == 0  # Instructions must not count as a message.
+        assert mock_queue_panel._queue_stack.currentWidget() is mock_queue_panel._empty_hint
+
+    def test_empty_state_follows_connection_not_controller_running(self, mock_queue_panel):
+        from PyQt6.QtCore import Qt
+        p = mock_queue_panel
+        assert p._empty_hint.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert "Подключите чат" in p._empty_hint.text()
+        p.sync_playback_state("private chat", "connecting")
+        assert "Открываем чат" in p._empty_hint.text()
+        # A playback-idle signal must not fake a successful connection.
+        p.sync_playback_state("", "idle")
+        assert "Открываем чат" in p._empty_hint.text()
+        p.sync_playback_state("", "connected")
+        assert p._empty_hint.text() == "Пока тихо. Ждём сообщений."
+        p._toggle_pause()
+        assert "Продолжить" in p._empty_hint.text() and "Продолжить" in p.pause_btn.toolTip()
+        p.sync_playback_state("", "reconnecting")
+        assert "восстановления" in p._empty_hint.text()
+        p.add_message(FakeMessage(user="A"))
+        assert p._queue_stack.currentWidget() is p._queue_list
+        p._clear_queue()
+        assert p._queue_stack.currentWidget() is p._empty_hint
 
     def test_render_queue_with_items(self, mock_queue_panel):
         mock_queue_panel.add_message(FakeMessage(user="test", message="test"))

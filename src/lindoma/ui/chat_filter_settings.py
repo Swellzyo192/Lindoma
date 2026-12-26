@@ -9,18 +9,24 @@ from lindoma.core.message_filters import (
 )
 from lindoma.core.filter_presets import PRESETS
 from lindoma.ui.i18n import tr
+from lindoma.ui.number_stepper import add_number_row
 
 
-class ChatFilterSettingsPanel(QScrollArea):
+class ChatFilterSettingsPanel(QWidget):
     test_limit_saved = pyqtSignal(int)
 
     def __init__(self, parent=None, *, settings_path=None):
         super().__init__(parent)
         self._path = settings_path
+        self.setProperty("role", "surface")
         current = load_filter_settings(settings_path)
-        self.setWidgetResizable(True)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        outer.addWidget(self.scroll, 1)
         body = QWidget()
-        self.setWidget(body)
+        self.scroll.setWidget(body)
         layout = QVBoxLayout(body)
 
         def note(text):
@@ -39,15 +45,12 @@ class ChatFilterSettingsPanel(QScrollArea):
             box.setAccessibleName(label)
             box.setRange(1, MAX_TEXT_LIMIT)
             box.setValue(value)
-            caption = QLabel(label)
-            caption.setWordWrap(True)
-            caption.setBuddy(box)
-            limits.addRow(caption, box)
+            add_number_row(limits, label, box)
             return box
-        self.stream_limit = chars("streamTextLimit", tr("Трансляция: символов на сообщение", "Live chat: characters per message"), current.stream_text_limit)
-        self.test_limit = chars("testTextLimit", tr("Тестовый чат: символов на фразу", "Test chat: characters per phrase"), current.test_text_limit)
-        note(tr("В трансляции озвучивается начало длинной реплики после проверки фильтров. Сохраните настройки и перезапустите прослушивание. В тестовом чате лимит применяется сразу после сохранения; длинный черновик можно сократить вручную.",
-                "Live chat reads the beginning of a long message after filtering. Save and restart listening. The test chat limit changes on save; shorten an over-limit draft before sending it."))
+        self.stream_limit = chars("streamTextLimit", tr("Трансляция, символов", "Live chat, characters"), current.stream_text_limit)
+        self.test_limit = chars("testTextLimit", tr("Тестовый чат, символов", "Test chat, characters"), current.test_text_limit)
+        note(tr("В эфире длинное сообщение проходит фильтр целиком, но озвучивается только начало. В тестовом чате черновик можно сократить перед отправкой.",
+                "Live chat checks the full message, then reads up to the limit. In test chat, shorten a long draft before sending."))
         note(tr("Наборы Lindoma для озвучки чата", "Lindoma speech filters for chat")).setProperty("role", "heading")
         note(tr("Источник: встроенные русские и английские выражения, подобранные для Lindoma. "
                 "Это не официальные списки Twitch или YouTube и не защита от блокировки. "
@@ -79,8 +82,6 @@ class ChatFilterSettingsPanel(QScrollArea):
                 col.addWidget(box)
             layout.addWidget(group)
         self._sync_presets()
-        note(tr("Каждый набор работает только для выбранной платформы. Сохраните изменения перед следующим запуском чтения чата.",
-                "Each preset applies only to its platform. Save changes before the next chat listening session."))
         intro = QLabel(tr("По умолчанию после принятого сообщения следующие сообщения того же зрителя пропускаются 5 секунд. Поставьте 0, чтобы озвучивать их без паузы. Фильтры ссылок и слов работают отдельно.",
                           "By default, messages from the same viewer are skipped for 5 seconds after an accepted message. Set 0 for no cooldown. Link and word filters still apply."))
         intro.setWordWrap(True)
@@ -104,7 +105,9 @@ class ChatFilterSettingsPanel(QScrollArea):
             box.setRange(minimum, MAX_FILTER_SECONDS)
             box.setSingleStep(1)
             box.setValue(value)
-            return field(name, label, box)
+            box.setObjectName(name)
+            add_number_row(form, label, box)
+            return box
 
         self.cooldown = seconds("filterCooldown", tr("Пауза на зрителя (с)", "Per-viewer cooldown (s)"), 0, current.cooldown_seconds)
         self.cooldown.setSpecialValueText(tr("0 · выключено", "0 · off"))
@@ -130,10 +133,10 @@ class ChatFilterSettingsPanel(QScrollArea):
         self.replacement = field("filterSwearReplacement", tr("Фраза вместо совпадения", "Replacement phrase"), QLineEdit())
         self._saved_replacement = current.swear_replacement
         self.replacement.setText(current.swear_replacement)
-        self.replacement.setPlaceholderText(tr("Например: слово скрыто фильтром", "Example: word hidden by filter"))
+        self.replacement.setPlaceholderText(tr("Введите фразу для озвучки", "Enter a phrase to speak"))
         self.replacement.setToolTip(tr("До 80 символов. По умолчанию ***: движок может не озвучить эти знаки. Для слышимой замены напишите фразу.",
                                        "Up to 80 characters. The default *** may not be spoken. Enter a phrase for an audible replacement."))
-        phrase_hint = QLabel(tr("Чтобы замена прозвучала вслух, напишите, например: «слово скрыто фильтром». Прежняя замена *** может не произноситься.", "For an audible replacement, enter a phrase such as ‘word hidden by filter’. The original *** may be silent."))
+        phrase_hint = QLabel(tr("Напишите фразу, если замена должна прозвучать. Знаки *** могут не озвучиваться.", "Use words for an audible replacement. The *** symbols may be silent."))
         phrase_hint.setWordWrap(True)
         form.addRow(phrase_hint)
         self.replacement.setEnabled(self.swears.currentData() == "replace")
@@ -150,12 +153,15 @@ class ChatFilterSettingsPanel(QScrollArea):
                 "Личные записи ищутся как фрагменты текста; встроенные наборы ищут целые слова и фразы.",
                 "Your personal list is stored in the local profile and is unchanged when presets are toggled. "
                 "Personal entries match substrings; built-in presets match whole words and phrases."))
-        self.status = QLabel(tr("Изменения вступят в силу при следующем запуске прослушивания чата.", "Changes apply the next time chat listening starts."))
+        self.status = QLabel(tr("После сохранения: тестовый чат сразу, трансляция при следующем подключении.",
+                                "Changes apply to test chat on save, and to live chat on the next connection."))
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        outer.addWidget(self.status)
         self.save = QPushButton(tr("Сохранить фильтры", "Save filters"))
+        self.save.setProperty("role", "accent")
+        self.save.setAutoDefault(False)
         self.save.clicked.connect(self._save)
-        layout.addWidget(self.save)
+        outer.addWidget(self.save)
 
     def _toggle_platform(self, platform):
         members = self._platform_ids[platform]
@@ -204,4 +210,4 @@ class ChatFilterSettingsPanel(QScrollArea):
         self.test_limit_saved.emit(self.test_limit.value())
         self._saved_replacement = replacement
         self.replacement.setText(replacement)
-        self.status.setText(tr("Сохранено. Фильтры применятся при следующем запуске прослушивания чата.", "Saved. Filters apply the next time chat listening starts."))
+        self.status.setText(tr("Сохранено. Лимит тестового чата уже действует. Для трансляции переподключитесь к чату.", "Saved. The test chat limit is active. Reconnect live chat to apply its settings."))

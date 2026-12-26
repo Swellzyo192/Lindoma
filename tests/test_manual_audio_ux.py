@@ -31,6 +31,22 @@ class ManualAudioUx(unittest.TestCase):
             time.sleep(.002)
         self.assertTrue(predicate())
 
+    def test_history_action_and_length_message_follow_real_state(self):
+        chat = self.chat
+        self.assertFalse(chat.clear.isEnabled())
+        chat.history.appendPlainText("test")
+        self.assertTrue(chat.clear.isEnabled())
+        chat.clear.click()
+        self.assertFalse(chat.clear.isEnabled())
+        chat.select_voice("local")
+        chat.set_text_limit(3)
+        chat.input.setText("1234")
+        self.assertFalse(chat.send.isEnabled())
+        self.assertIn("длиннее лимита", chat.status.text())
+        chat.input.setText("123")
+        self.assertTrue(chat.send.isEnabled())
+        self.assertNotIn("длиннее лимита", chat.status.text())
+
     def test_speaker_switch_in_one_package_keeps_prepare_and_draft(self):
         entered,finish=threading.Event(),threading.Event()
         def prepare(vid, *, cancel_event):

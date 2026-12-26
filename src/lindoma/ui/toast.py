@@ -10,7 +10,7 @@ from lindoma.ui.i18n import tr
 
 from PyQt6.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QApplication,
+    QApplication, QSizePolicy,
 )
 from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, pyqtSignal
 
@@ -55,7 +55,9 @@ class ToastWidget(QWidget):
         # QWidget (self.message was never assigned).
         self.title = title
         self.message = message
-        self.setFixedSize(380, 72)
+        screen = parent.screen() if parent is not None else QApplication.primaryScreen()
+        max_width = screen.availableGeometry().width() - 40 if screen else 380
+        self.setFixedWidth(min(380, max(1, max_width)))
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
@@ -66,8 +68,9 @@ class ToastWidget(QWidget):
     def _setup_ui(self):
         # Main container
         container = QFrame(self)
-        container.setFixedWidth(380)
-        container.setFixedHeight(72)
+        shell = QVBoxLayout(self)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.addWidget(container)
         container.setProperty("role", "toast")
         container.setObjectName("toast-container")
 
@@ -101,17 +104,35 @@ class ToastWidget(QWidget):
         msg_label.setProperty("role", "muted")
         content_layout.addWidget(msg_label)
 
-        layout.addLayout(content_layout)
-        layout.addStretch()
+        for label, lines in ((title_label, 2), (msg_label, 4)):
+            label.setWordWrap(True)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            # Bound long user text; the plain/escaped full text is still available.
+            label.setMaximumHeight(lines * label.fontMetrics().lineSpacing() + 2)
+        layout.addLayout(content_layout, 1)
 
         # Close button
         close_btn = QPushButton("✕")
-        close_btn.setFixedSize(28, 28)
+        close_btn.setFixedSize(32, 32)
+        # Global button padding otherwise leaves 2px for the dismiss glyph.
+        close_btn.setStyleSheet("padding: 0px;")
         close_btn.setAccessibleName(tr('Закрыть уведомление', 'Dismiss notification'))
         close_btn.setToolTip(tr('Закрыть уведомление', 'Dismiss notification'))
         close_btn.setProperty("role", "subtle")
         close_btn.clicked.connect(self.dismiss)
         layout.addWidget(close_btn)
+        self.ensurePolished()
+        self.setFixedHeight(max(72, shell.totalHeightForWidth(self.width())))
+
+    def enterEvent(self, event):
+        # Give readers time to inspect wrapped text and its full tooltip.
+        self._timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if not hasattr(self, "_anim_out"):
+            self._timer.start(self._duration)
+        super().leaveEvent(event)
 
     def _schedule_animation(self):
         # Fade in
@@ -190,7 +211,7 @@ class ToastManager:
         screen_obj = parent.screen() if parent is not None else QApplication.primaryScreen()
         screen = screen_obj.availableGeometry() if screen_obj else None
         if screen:
-            x = screen.right() - 400
+            x = screen.right() + 1 - toast.width() - 20
             y = screen.top() + self._start_y + self._y_offset
             toast.move(x, int(y))
         else:
@@ -211,7 +232,7 @@ class ToastManager:
             screen_obj = toast.screen()
             screen = screen_obj.availableGeometry() if screen_obj else None
             if screen:
-                x = screen.right() - 400
+                x = screen.right() + 1 - toast.width() - 20
                 y = screen.top() + self._start_y + self._y_offset
                 toast.move(x, int(y))
             else:

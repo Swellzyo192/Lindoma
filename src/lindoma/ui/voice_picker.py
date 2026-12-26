@@ -195,7 +195,7 @@ class VoicePicker(QWidget):
     def __init__(self, registry):
         super().__init__()
         self._snapshot = [] if type(registry) is VoiceRegistry else None
-        self._scan_busy = self._scan_dirty = False
+        self._scan_busy = self._scan_dirty = self._scan_failed = False
         self._voiceSnapshot.connect(self._finish_scan, Qt.ConnectionType.QueuedConnection)
         self._registry = registry
         self._current_voice_id = None
@@ -241,6 +241,7 @@ class VoicePicker(QWidget):
         self._search_edit.setObjectName("search-input")
         self._search_edit.setAccessibleName(tr('Поиск голосов', 'Search voices'))
         self._search_edit.setPlaceholderText(tr('Поиск голосов...', 'Search voices…'))
+        self._search_edit.setClearButtonEnabled(True)
         self._search_edit.textChanged.connect(self._filter_voices)
         layout.addWidget(self._search_edit)
 
@@ -291,7 +292,13 @@ class VoicePicker(QWidget):
         pager = QHBoxLayout()
         self._page_caption = QLabel()
         self._page_caption.setProperty('role', 'muted')
+        self._page_caption.setWordWrap(True)
         pager.addWidget(self._page_caption, 1)
+        self._retry_scan = QPushButton(tr("Повторить", "Retry"))
+        self._retry_scan.setAccessibleName(tr("Повторить поиск установленных голосов", "Retry checking installed voices"))
+        self._retry_scan.hide()
+        self._retry_scan.clicked.connect(self.refresh_voices)
+        pager.addWidget(self._retry_scan)
         self._previous, self._next = QPushButton(tr('Назад', 'Previous')), QPushButton(tr('Далее', 'Next'))
         for button, delta in ((self._previous, -1), (self._next, 1)):
             button.setProperty('role', 'subtle')
@@ -383,8 +390,10 @@ class VoicePicker(QWidget):
             self._scan_dirty = True
             return
         self._scan_busy = True
-        if getattr(self, "_snapshot", None) == [] and hasattr(self, "_page_caption"):
-            self._page_caption.setText(tr("Проверяем голоса…", "Checking voices…"))
+        self._scan_failed = False
+        self._retry_scan.hide()
+        if self._snapshot == []:
+            self._filter_voices(reset_page=False)
         def scan():
             try:
                 from lindoma.voices.model import VoiceFilter
@@ -402,6 +411,12 @@ class VoicePicker(QWidget):
         if self._scan_dirty:
             self._scan_dirty = False
             self.refresh_voices()
+            return
+        self._scan_failed = result is None
+        self._retry_scan.setVisible(self._scan_failed)
+        if self._scan_failed:
+            # Keep a last known good snapshot available after a failed refresh.
+            self._filter_voices(reset_page=False)
             return
         if result is not None:
             self._snapshot = list(result)
@@ -484,6 +499,10 @@ class VoicePicker(QWidget):
             self._current_voice_id = None
         self._list_widget.blockSignals(True)
         self._list_widget.clear()
+        if self._scan_failed:
+            self._page_caption.setText(tr("Не удалось обновить библиотеку.", "Couldn’t refresh the library."))
+        elif self._scan_busy and self._snapshot == []:
+            self._page_caption.setText(tr("Проверяем голоса…", "Checking voices…"))
 
         for voice in voices:
             card = VoiceCard(voice)
@@ -498,12 +517,26 @@ class VoicePicker(QWidget):
 
         # Update empty state
         if not voices:
-            empty_label = QLabel(tr('Голоса не найдены', 'No voices found'))
+            if self._scan_failed and not self._snapshot:
+                hint = tr("Нажмите «Повторить», чтобы загрузить список.", "Select Retry to load the list.")
+            elif self._scan_busy and self._snapshot == []:
+                hint = ""
+            elif search or lang or filter_.source:
+                hint = tr("Попробуйте другое имя или измените фильтры.", "Try another name or change the filters.")
+            elif self._favorites_only.isChecked():
+                hint = tr("Снимите отметку «Избранное» и добавьте голос в список.",
+                          "Turn off Favorites to find a voice to add.")
+            else:
+                hint = tr("Откройте каталог и выберите голос.", "Open the catalog to choose a voice.")
+            empty_label = QLabel(hint)
+            empty_label.setWordWrap(True)
             empty_label.setProperty("role", "muted")
             empty_label.setContentsMargins(8, 4, 8, 4)
             empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             item = QListWidgetItem(self._list_widget)
-            item.setSizeHint(QSize(0, 40))
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, hint)
+            item.setSizeHint(QSize(0, max(40, empty_label.sizeHint().height())))
             self._list_widget.setItemWidget(item, empty_label)
 
         self._list_widget.blockSignals(False)
@@ -518,8 +551,10 @@ class VoicePicker(QWidget):
         self._favorite.setEnabled(bool(voice_id))
         self._favorite.setText(tr('Убрать из избранного', 'Remove from favorites') if voice_id and self._registry.is_favorite(voice_id) else tr('В избранное', 'Add to favorites'))
         if not self._preview_busy:
-            self._preview_status.setText(tr('Выберите голос для прослушивания.', 'Select a voice to preview.') if not voice_id else
-                                         (tr('Голос готов к выбору.', 'Voice ready to select.') if usable else tr('Сначала установите голос в каталоге.', 'Install the voice from the catalog first.')))
+            self._preview_status.setText(
+                tr('Для прослушивания сначала установите голос в каталоге.', 'Install this voice from the catalog to hear it.')
+                if voice_id and not usable else ''
+            )
         return usable
 
     def _select_voice(self, item):

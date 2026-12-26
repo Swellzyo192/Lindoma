@@ -85,6 +85,8 @@ QPushButton, QToolButton {
 }
 QPushButton:hover, QToolButton:hover { background: @BUTTON_HOVER@; }
 QPushButton:pressed, QToolButton:pressed { background: @BUTTON_PRESSED@; }
+QToolButton[role="numberStep"] { min-width: 24px; min-height: 24px; padding: 2px; font-size: 15px; font-weight: 600; }
+QToolButton[role="numberStep"]:focus { border: 2px solid @FG_PRIMARY@; padding: 1px; }
 QPushButton:checked, QToolButton:checked { background: @LIST_SELECTED@; border-color: @ACCENT@; }
 QPushButton[role="subtle"] { background: transparent; border-color: transparent; }
 QPushButton[role="subtle"]:hover { background: @LIST_HOVER@; }
@@ -135,6 +137,8 @@ QSlider::handle:horizontal:disabled, QSlider::sub-page:horizontal:disabled { bac
 QProgressBar { background: @BG_TERTIARY@; color: @FG_PRIMARY@; border-radius: 3px; text-align: center; }
 QProgressBar::chunk { background: @PROGRESS@; border-radius: 3px; }
 QCheckBox, QRadioButton { spacing: 6px; }
+/* Qt tab-overflow arrows are 16 px wide; ordinary button padding leaves no glyph. */
+QTabBar QToolButton, QTabBar QToolButton:focus { padding: 0px; }
 QTabBar::tab { background: @BG_SECONDARY@; color: @FG_SECONDARY@; padding: 6px 12px; }
 QTabBar::tab:selected { color: @FG_PRIMARY@; border-bottom: 2px solid @ACCENT@; }
 QStatusBar { background: @BG_PRIMARY@; color: @FG_SECONDARY@; border-top: 1px solid @BORDER@; }

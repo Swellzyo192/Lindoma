@@ -61,6 +61,7 @@ class MainWindow(QMainWindow):
         self._appearance_window = None
         self._account_summary = None
         self._status_color = ""
+        self._status_is_error = False
         theme_manager().load(settings_path)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._setup_ui()
@@ -80,9 +81,9 @@ class MainWindow(QMainWindow):
             for button in (pane.login, pane.code, pane.twitch):
                 button.hide()
             pane.bound = True
-            pane.layout().addWidget(self._simple_window.account_tools, 5, 0, 1, 2)
+            pane.rows.addWidget(self._simple_window.account_tools, 5, 0, 1, 2)
             self._simple_window.account_tools.show()
-            pane.layout().setRowStretch(6,1)
+            pane.rows.setRowStretch(6,1)
             self._appearance_window.connections.twitch_requested.connect(self._open_twitch)
             self._appearance_window.connections.login_requested.connect(lambda: self._start_twitch_login("pkce"))
             self._appearance_window.connections.code_requested.connect(lambda: self._start_twitch_login("device"))
@@ -129,7 +130,7 @@ class MainWindow(QMainWindow):
             self._appearance_window.reload_plugins_if_built()
 
     def _retint_status(self):
-        self.set_status(self.status_label.text(), self._status_color)
+        self.set_status(self.status_label.text(), self._status_color, error=self._status_is_error)
 
     def _setup_ui(self):
         from pathlib import Path
@@ -259,7 +260,7 @@ class MainWindow(QMainWindow):
         self.status_label.setMaximumWidth(300)
         self.status_bar.addPermanentWidget(self._status_dot)
         self.status_bar.addPermanentWidget(self.status_label)
-        self.status_bar.showMessage(tr('Чат не подключён', 'Chat disconnected'))
+        # The stream already shows connection state next to the queue.
 
         self._bind_stream()
         # Moving the library to a lazy page must not change explicit refresh-on-start.
@@ -487,7 +488,7 @@ class MainWindow(QMainWindow):
                 self._appearance_window.connections.chat.setText(self.connections.chat.text())
         if kind in labels:
             if kind in ("error", "terminal_error"):
-                self.set_status(labels[kind], current_palette().ERROR)
+                self.set_status(labels[kind], error=True)
             else:
                 self.set_status(labels[kind])
             self.status_bar.clearMessage()
@@ -530,8 +531,11 @@ class MainWindow(QMainWindow):
         self.status_bar.showMessage(tr("Голос недоступен. Проверьте установку в каталоге.", "Voice unavailable. Check installation in the catalog."), 6500)
         return bool(accepted)
 
-    def set_status(self, message, color=""):
+    def set_status(self, message, color="", *, error=False):
+        self._status_is_error = error
         self._status_color = color
+        if error:
+            color = current_palette().ERROR
         self.status_label.setText(message)
         self.status_label.setToolTip(tooltip(message))
         valid = QColor(color) if color else None

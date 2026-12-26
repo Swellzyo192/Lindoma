@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QLabel, QMessage
 
 from lindoma.hardware import performance
 from lindoma.ui.i18n import tr
+from lindoma.ui.number_stepper import add_number_row
 from lindoma.ui.safe_text import plain
 
 
@@ -85,9 +86,11 @@ class PerformanceSettingsPanel(QScrollArea):
         for key, name in _NAMES:
             self.engine.addItem(name, key)
         self.mode = field("performance-mode", tr("Устройство", "Device"), QComboBox())
-        self.threads = field("performance-threads", tr("Потоки CPU", "CPU threads"), QSpinBox())
+        self.threads = QSpinBox()
+        self.threads.setObjectName("performance-threads")
         self.threads.setRange(0, 16)
         self.threads.setSpecialValueText(tr("Автоматически", "Automatic"))
+        self.threads_row = add_number_row(form, tr("Потоки CPU", "CPU threads"), self.threads)
         self.recommendation = label()
         self.note = label(tr("Обнаружение адаптера не доказывает поддержку GPU моделью. Настройка не переключает уже работающую сессию. После сохранения начните новую сессию; для уже загруженного движка перезапустите Lindoma.",
                              "A detected adapter does not prove a model supports GPU execution. Saving does not change an active session. Start a new session; restart Lindoma for an already loaded engine."))
@@ -108,13 +111,13 @@ class PerformanceSettingsPanel(QScrollArea):
         self.gap.setRange(0, 10000)
         self.gap.setSingleStep(50)
         self.gap.setValue(options.gap_ms)
-        advanced.addRow(tr("Готовить фраз заранее", "Local phrases ahead"), self.depth)
-        advanced.addRow(tr("Пауза между фразами, мс", "Minimum gap, ms"), self.gap)
+        add_number_row(advanced, tr("Фраз для подготовки заранее", "Phrases to prepare ahead"), self.depth)
+        add_number_row(advanced, tr("Пауза между фразами, мс", "Minimum gap, ms"), self.gap)
         self.queue_size = QSpinBox()
         self.queue_size.setRange(1, 500)
         self.queue_size.setValue(getattr(options, "size", 100))
         self.queue_size.setObjectName("queue-size")
-        advanced.addRow(tr("Размер очереди (со следующего запуска)", "Queue capacity (next session)"), self.queue_size)
+        add_number_row(advanced, tr("Размер очереди (со следующего запуска)", "Queue capacity (next session)"), self.queue_size)
         self.flags = {}
         for key, title in (
             ("prewarm", tr("Прогревать Silero при выборе", "Warm Silero on selection")),
@@ -248,6 +251,7 @@ class PerformanceSettingsPanel(QScrollArea):
         self.accelerator_install.setToolTip(tr("Необязательная среда NVIDIA для Windows x64, отдельная от комплектного CPU.", "Optional NVIDIA runtime for Windows x64; separate from the bundled CPU runtime."))
         self.mode.setEnabled(not installing and not external)
         self.threads.setEnabled(not installing and not external and mode in ("auto", "cpu"))
+        self.threads_row.sync()  # Per-engine values may be restored with QSignalBlocker.
         self.save.setEnabled(not installing and not external and self._available(engine, mode))
         if external:
             self.runtime.setText(tr("Edge синтезирует речь в облаке Microsoft; локальный GPU и потоки CPU не выбираются.",
@@ -389,7 +393,11 @@ class PerformanceSettingsPanel(QScrollArea):
         from lindoma.ui.preview_controller import preview_controller
         preview = preview_controller()
         window = preview.workspace()
-        if not window or preview.busy:
+        if not window:
+            self.stream_status.setText(tr("Сначала откройте озвучку трансляции и выберите голос Silero.",
+                                          "Open Live speech and select a Silero voice first."))
+            return
+        if preview.busy:
             self.stream_status.setText(tr("Дождитесь окончания предпрослушивания.", "Wait for preview to finish."))
             return
         c = window.controller

@@ -15,6 +15,8 @@ signal lets any open simple-mode window refresh its voice dropdown automatically
 
 from __future__ import annotations
 
+from collections import Counter
+
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event, Thread
@@ -781,7 +783,7 @@ class VoiceCatalogCard(QFrame):
         self._previews.completed.connect(self._on_preview_completed)
         if self._previews.active == self._preview_key():
             self._preview_btn.setEnabled(False)
-            self._status_label.setText(tr('подготовка превью…', 'Preparing preview…'))
+            self._status_label.setText(tr('Готовим пример…', 'Preparing a sample…'))
         self._sync_cancel()
         if self._voice.engine in ("piper", "silero", "kokoro"):
             self._transfer_key = self._download_key()
@@ -808,6 +810,7 @@ class VoiceCatalogCard(QFrame):
         header.addWidget(self._name_label, 1)
         self._installed_label = QLabel("")
         self._installed_label.setObjectName("voice_card_installed")
+        self._installed_label.setToolTip(tr("Установлен", "Installed"))
         self._installed_label.setStyleSheet("font-size: 15px;")
         header.addWidget(self._installed_label)
         layout.addLayout(header)
@@ -872,7 +875,7 @@ class VoiceCatalogCard(QFrame):
         self._select_btn = QPushButton(tr('Выбрать', 'Select'))
         self._select_btn.setObjectName("voice_card_select")
         self._select_btn.setProperty("role", "accent")
-        self._select_btn.setToolTip(tooltip(tr('Выбрать этот голос в простом режиме', 'Select this voice in Simple mode')))
+        self._select_btn.setToolTip(tooltip(tr('Использовать выбранный голос', 'Use the selected voice')))
         self._select_btn.clicked.connect(self._on_select)
         actions.addWidget(self._select_btn)
 
@@ -1001,7 +1004,7 @@ class VoiceCatalogCard(QFrame):
             self._status_label.setText(tr('Во время сессии предпрослушивание недоступно.', 'Preview is unavailable during a session.') if self._previews.output.streaming else tr('Другое превью уже выполняется.', 'Another preview is already playing.'))
             return
         self._preview_btn.setEnabled(False)
-        self._status_label.setText(tr('подготовка превью…', 'Preparing preview…'))
+        self._status_label.setText(tr('Готовим пример…', 'Preparing a sample…'))
         self._sync_cancel()
 
     def _sync_cancel(self):
@@ -1164,13 +1167,14 @@ from lindoma.voices.catalog_groups import _group_rows, _package_id
 class VoicePackageCard(VoiceCatalogCard):
     """One transfer subscription, progress bar and action set per shared pack."""
 
-    def __init__(self, members, **kwargs):
+    def __init__(self, members, *, pack_total=None, **kwargs):
         self.members = tuple(members)
         self._offline_kit = None
         if _package_id(members[0]) == "silero56":
             from lindoma.tts.silero_assets import bundled_v56_kit
             self._offline_kit = bundled_v56_kit()
         self._is_expanded = False
+        pack_total = len(members) if pack_total is None else pack_total
         super().__init__(members[0], **kwargs)
         self.setObjectName("voice_package_card")
         titles = {"silero56": "Silero v5.6 RU", "silero_cis": "Silero CIS Base · RU",
@@ -1184,6 +1188,8 @@ class VoicePackageCard(VoiceCatalogCard):
             if chip is not None:
                 chip.hide()
         self.toggle = QPushButton(tr("Голоса ({0})", "Voices ({0})").format(len(members)))
+        if len(members) < pack_total:
+            self.toggle.setText(tr("Голоса: {0} из {1}", "Voices: {0} of {1}").format(len(members), pack_total))
         self.toggle.setCheckable(True)
         self.toggle.setToolTip(tr("Развернуть или свернуть список голосов", "Expand or collapse the voice list"))
         self.toggle.setObjectName("package-voices-toggle")
@@ -1494,6 +1500,7 @@ class VoiceCatalogWindow(QMainWindow):
         # Count + scrollable grid.
         self._count_label = QLabel("")
         self._count_label.setProperty("role", "muted")
+        self._count_label.setWordWrap(True)
         pager = QHBoxLayout()
         pager.addWidget(self._count_label, 1)
         self._page_label = QLabel()
@@ -1727,8 +1734,10 @@ class VoiceCatalogWindow(QMainWindow):
             count = tr("Голосов: {0} · общих пакетов: {1}", "Voices: {0} · shared packages: {1}").format(len(matches), pack_count)
         elif matches:
             count = tr("Найдено: {0}", "Found: {0}").format(len(matches))
+        elif query or engine or language or gender or quality or origin:
+            count = tr("Ничего не найдено. Измените запрос или сбросьте фильтры.", "No matches. Try another search or reset the filters.")
         else:
-            count = tr("Нет совпадений. Сбросьте фильтры.", "No matches. Reset the filters.")
+            count = tr("В каталоге пока нет голосов. Добавьте источник или файлы моделей.", "The catalog is empty. Add a source or import model files.")
         self._count_label.setText(count)
         if source and not source.voice_ids:
             self._count_label.setText(tr('Справочный источник: установка недоступна.', 'Reference only: installation unavailable.'))
@@ -1742,6 +1751,8 @@ class VoiceCatalogWindow(QMainWindow):
                 widget.setParent(None)
                 widget.deleteLater()
         self._cards = []
+        # Search narrows the visible speakers, not the package being installed.
+        pack_sizes = Counter(_package_id(entry) for entry in self._entries)
         for index, members in enumerate(groups):
             grouped = _package_id(members[0]) is not None
             cls = VoicePackageCard if grouped else VoiceCatalogCard
@@ -1756,6 +1767,7 @@ class VoiceCatalogWindow(QMainWindow):
                 previews_dir=self._previews_dir,
                 parent=self._grid_container,
                 notify_download=False,
+                **({"pack_total": pack_sizes[_package_id(members[0])]} if grouped else {}),
             )
             card.voice_installed.connect(self._on_voice_installed)
             card.voice_selected.connect(self._on_voice_selected)

@@ -213,6 +213,13 @@ class TestSimpleModeWindow:
         assert not w["start_stop"].isEnabled()
         assert "YouTube" in w["start_stop"].toolTip()
         assert w["start_stop"].accessibleDescription() == w["start_stop"].toolTip()
+        assert w["status"].text() == w["start_stop"].toolTip()
+        w["video_id"].setText("abcde_fg-12")
+        assert w["start_stop"].isEnabled() and w["status"].text() == "Можно начинать озвучку."
+        # Changing a prerequisite must not overwrite an ongoing error report.
+        window._on_status("Проверьте подключение", "error")
+        w["video_id"].clear()
+        assert w["status"].text() == "Проверьте подключение"
 
     def test_output_device_dropdown_defaults_to_system_default(self, window):
         combo = _widgets(window)["output_device"]
@@ -534,6 +541,24 @@ def test_failed_tuning_save_restores_persisted_value(window):
     assert "не сохранены" in window._status_label.text()
 
 
+def test_late_voice_snapshot_does_not_render_after_close_or_reopen(window, app):
+    from unittest.mock import patch
+    epoch = window._voice_scan_epoch
+    old_options = list(CURATED_VOICES)
+    with patch.object(window, "_render_voice_options") as render:
+        window._voiceSnapshot.emit(epoch, old_options)  # real queued Qt connection
+        window.close()
+        app.processEvents()
+        render.assert_not_called()
+        with patch.object(window, "refresh_voices") as rescan:
+            window.show()
+            app.processEvents()
+            rescan.assert_called_once()
+            window._voiceSnapshot.emit(epoch, old_options)
+            app.processEvents()
+            render.assert_not_called()
+
+
 def test_voice_speed_buttons_use_persisted_value_and_reflect_limits(window):
     from PyQt6.QtWidgets import QToolButton
 
@@ -545,7 +570,7 @@ def test_voice_speed_buttons_use_persisted_value_and_reflect_limits(window):
     window._load_voice_tuning(DEFAULT_VOICE)
     controller.set_voice_tuning.reset_mock()
     assert slider.value() == 137
-    assert "137%" in window._speed_caption.text() and "1× — обычная" in window._speed_caption.text()
+    assert window._speed_caption.text() == "Скорость речи: 1,37×"
     faster.click()
     controller.set_voice_tuning.assert_called_once_with(DEFAULT_VOICE, .4, 1.47)
     slower.click()
@@ -578,7 +603,7 @@ def test_english_live_and_queue_keep_model_ids_and_user_text(app, monkeypatch):
         assert ", local)" in win._voice_list.currentItem().text()
         assert "No measurements yet" in win._rec_label.text()
         assert win._voice_speed_row.findChild(QToolButton, "speed_faster").toolTip().startswith("Faster")
-        assert "1.00×" in win._speed_caption.text()
+        assert win._speed_caption.text() == "Speech rate: 1× (normal)"
         assert panel.pause_btn.text() == "Pause"
         assert panel.status_label.text() == "Queue empty"
         assert dialog.windowTitle() == "Twitch setup"

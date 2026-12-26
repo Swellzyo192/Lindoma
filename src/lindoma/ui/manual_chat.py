@@ -218,7 +218,7 @@ class ManualChat(QWidget):
         self.job.missing_output.connect(self._mark_unavailable)
         self.job.playing.connect(self._playing)
         self._wanted = None
-        self._scanning = self._rescan = False
+        self._scanning = self._rescan = self._scan_failed = False
         self._active_tab = False
         self._available_devices = set()
         self._saved_device = None
@@ -334,11 +334,18 @@ class ManualChat(QWidget):
         self.status.setWordWrap(True)
         self.status.setAccessibleName(tr('Состояние тестовой озвучки', 'Test speech status'))
         outer.addWidget(self.status)
+        self.retry_scan = QPushButton(tr("Повторить проверку голосов", "Retry voice check"))
+        self.retry_scan.setObjectName("manual-retry-scan")
+        self.retry_scan.clicked.connect(self.refresh)
+        self.retry_scan.hide()
+        outer.addWidget(self.retry_scan)
         self.send.clicked.connect(self.speak)
         self.input.returnPressed.connect(self.speak)
         self.input.textChanged.connect(self._sync)
         self.input.textEdited.connect(self._draft_edited)
         self.stop_button.clicked.connect(self.stop)
+        self.clear.setEnabled(False)
+        self.history.textChanged.connect(lambda: self.clear.setEnabled(not self.history.document().isEmpty()))
         self.clear.clicked.connect(self.history.clear)
         self.voice.currentIndexChanged.connect(self._voice_changed)
         self.voice.activated.connect(self._explicit_voice)
@@ -368,7 +375,7 @@ class ManualChat(QWidget):
             try:
                 voices = [v for v in self.registry.get_all_voices() if str(v.source) in _ENGINES]
             except Exception:
-                voices = []
+                voices = None  # An unreadable registry is not an authoritative empty list.
             try:
                 from lindoma.core.audio_devices import list_output_devices
                 names = [d.name for d in list_output_devices()]
@@ -387,8 +394,16 @@ class ManualChat(QWidget):
         Thread(target=run, daemon=True, name="lindoma-manual-catalog").start()
 
     def _receive_scan(self, voices, devices, saved=None):
-        self._saved_device = saved
         self._scanning = False
+        self._scan_failed = voices is None
+        if self._scan_failed:
+            # Keep the draft and last known choices for context, not for speech.
+            self._sync()
+            if self._rescan:
+                self._rescan = False
+                self.refresh()
+            return
+        self._saved_device = saved
         previously_selected = self.voice.currentData()
         old_voice = self._wanted or previously_selected
         old_device = self.device.currentData()
@@ -481,7 +496,7 @@ class ManualChat(QWidget):
         from lindoma.core.stream_buffer import StreamOptions
         if not StreamOptions.load().prewarm:
             return
-        if (self._warm or self._warm_suppressed or not self._active_tab or not voice
+        if (self._scan_failed or self._warm or self._warm_suppressed or not self._active_tab or not voice
                 or not voice.is_local or str(voice.source) != "silero"
                 or voice.id not in (*SILERO_VOICE_IDS, *CIS_VOICE_IDS)):
             return
@@ -555,13 +570,18 @@ class ManualChat(QWidget):
         device = self._effective_device()
         device_missing = bool(device and device not in self._available_devices)
         own = self.job.cancel_event is not None
-        self.send.setEnabled(bool(not self._warm and not self._scanning and not self.output.busy and not self.output.streaming
+        self.send.setEnabled(bool(not self._warm and not self._scanning and not self._scan_failed and not self.output.busy and not self.output.streaming
                                   and within_budget and self.input.text().strip() and ready and not device_missing))
         self.stop_button.setEnabled(bool((own and not self.job.cancel_event.is_set()) or (self._warm and not self._warm[1].is_set())))
         for widget in (self.voice, self.speed, self.volume_slider, self.volume, self.device):
             widget.setEnabled(not own)
+        self.voice.setEnabled(not own and not self._scan_failed)
+        self.retry_scan.setVisible(self._scan_failed)
+        self.retry_scan.setEnabled(self._scan_failed and not self._scanning and not own)
         self.cloud_ok.setEnabled(not own and not cloud_blocked)
         if not own:
+            too_long = tr("Фраза длиннее лимита. Сократите текст или измените лимит в настройках.",
+                          "The phrase is too long. Shorten it or change the limit in Settings.")
             if self.output.streaming:
                 self.status.setText(tr('Сначала остановите озвучку трансляции.', 'Stop stream speech first.'))
             elif self._warm and self._warm[1].is_set():
@@ -572,11 +592,16 @@ class ManualChat(QWidget):
                 self.status.setText(tr('Сначала дождитесь окончания другого прослушивания.', 'Wait for the other preview to finish.'))
             elif self._scanning:
                 self.status.setText(tr('Проверяю доступные голоса и устройства…', 'Checking available voices and devices…'))
+            elif self._scan_failed:
+                self.status.setText(tr("Не удалось проверить голоса. Повторите проверку, чтобы включить озвучку.",
+                                       "Could not check voices. Retry to enable speech."))
             elif device_missing:
                 self.status.setText(tr("Выбранный аудиовыход недоступен. Выберите другой выход.", "The selected audio output is unavailable. Choose another device."))
             elif cloud_blocked:
                 self.status.setText(tr("Edge TTS недоступен в автономном режиме. Выберите локальный голос.", "Edge TTS is unavailable in offline mode. Choose a local voice."))
-            elif self.status.text() in (tr("Edge TTS недоступен в автономном режиме. Выберите локальный голос.", "Edge TTS is unavailable in offline mode. Choose a local voice."),
+            elif not within_budget:
+                self.status.setText(too_long)
+            elif self.status.text() in (too_long, tr("Edge TTS недоступен в автономном режиме. Выберите локальный голос.", "Edge TTS is unavailable in offline mode. Choose a local voice."),
                                        tr("Выбранный аудиовыход недоступен. Выберите другой выход.", "The selected audio output is unavailable. Choose another device."),
                                        tr('Проверяю доступные голоса и устройства…', 'Checking available voices and devices…'),
                                        tr('Сначала остановите озвучку трансляции.', 'Stop stream speech first.'),

@@ -119,7 +119,7 @@ class QueueSkipUi(unittest.TestCase):
         c.drop_counts = {"stale": 3, "cooldown": 2, "queue_full": 1, "<private>": 1}
         with patch("lindoma.ui.i18n._active", "ru"):
             p._sync_from_controller()
-            self.assertIn("из полученных: 7", p.drops.text())
+            self.assertIn("после получения: 7", p.drops.text())
             self.assertIn("устарели: 3", p.drops.text())
             self.assertIn("повтор от зрителя: 2", p.drops.text())
             self.assertIn("переполнена очередь: 1", p.drops.toolTip())

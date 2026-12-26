@@ -83,10 +83,14 @@ class AccentSettings(QScrollArea):
         except (ValueError, OSError):
             self.words.setReadOnly(True)
         save = QPushButton(tr("Сохранить словарь", "Save dictionary"))
+        save.setEnabled(not self.words.isReadOnly())
         save.clicked.connect(self._save_words)
         box.addWidget(save)
         self.status = QLabel()
         self.status.setWordWrap(True)
+        if self.words.isReadOnly():
+            self.status.setText(tr("Не удалось открыть словарь. Существующие записи не будут заменены.",
+                                   "Could not open the dictionary. Existing entries will not be overwritten."))
         box.addWidget(self.status)
         self.profile.currentIndexChanged.connect(self._profile)
         self.mode.currentIndexChanged.connect(self._mode)
@@ -113,6 +117,9 @@ class AccentSettings(QScrollArea):
     def _mode(self):
         self._epoch += 1
         mode = self._effective()
+        self.install.setText(tr("Открыть каталог CIS Base", "Open CIS Base catalog") if mode == "silero_stress"
+                             else tr("Установить или восстановить RUAccent", "Install or repair RUAccent") if mode == "ruaccent"
+                             else tr("Установка не нужна", "No installation needed"))
         if not mode:
             self.state.setText(tr("Некорректная настройка", "Invalid setting"))
             self.install.setEnabled(False)

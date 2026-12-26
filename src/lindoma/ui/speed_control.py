@@ -3,11 +3,24 @@ from __future__ import annotations
 
 from lindoma.ui.i18n import tr
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QAbstractSpinBox, QDoubleSpinBox, QHBoxLayout, QToolButton, QWidget
 
 def _speed_hint():
     return tr('Темп: от 0,50× до 2,00×; 1,00× — обычная скорость. Silero использует ближайший поддерживаемый темп.', 'Rate: 0.50× to 2.00×; 1.00× is normal. Silero uses the nearest supported rate.')
+
+
+class _RateStateWatcher(QObject):
+    """External buttons must not bypass a disabled/read-only rate editor."""
+
+    def __init__(self, editor, update):
+        super().__init__(editor)
+        self._update = update
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Type.EnabledChange, QEvent.Type.ReadOnlyChange):
+            self._update(obj.value())
+        return False
 
 
 def speed_row(editor, *, percent_slider=False, accessible_name=None, parent=None):
@@ -26,6 +39,7 @@ def speed_row(editor, *, percent_slider=False, accessible_name=None, parent=None
     for button, symbol, verb, sign in ((minus, "−", tr('Медленнее', 'Slower'), -1), (plus, "+", tr('Быстрее', 'Faster'), 1)):
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         button.setText(symbol)
+        button.setProperty("role", "numberStep")
         button.setObjectName("speed_slower" if sign == -1 else "speed_faster")
         button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         button.setAccessibleName(f"{accessible_name}: {verb.lower()}")
@@ -43,9 +57,13 @@ def speed_row(editor, *, percent_slider=False, accessible_name=None, parent=None
     row.setFocusProxy(editor)
 
     def sync(value):
-        minus.setEnabled(value > editor.minimum())
-        plus.setEnabled(value < editor.maximum())
+        editable = editor.isEnabled() and not (
+            isinstance(editor, QAbstractSpinBox) and editor.isReadOnly()
+        )
+        minus.setEnabled(editable and value > editor.minimum())
+        plus.setEnabled(editable and value < editor.maximum())
 
+    editor.installEventFilter(_RateStateWatcher(editor, sync))
     editor.valueChanged.connect(sync)
     sync(editor.value())
     return row

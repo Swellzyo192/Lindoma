@@ -7,8 +7,9 @@ Piper or Kokoro (fully offline) or in the cloud with Edge TTS (315 voices,
 automatic Piper fallback when the network drops).
 
 This source candidate also adds an optional local Russian Silero v5.6 engine.
-It is not the previously published v0.5.0 portable archive; no release was
-published for this change. See [Silero installation, licensing and validation](docs/silero.md).
+It is not the previously published v0.5.0 portable archive; the 0.5.1 rc
+pre-releases and the 0.5.3rc1 UX-fixed candidate are private builds. See
+[Silero installation, licensing and validation](docs/silero.md).
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
@@ -23,13 +24,40 @@ reauth_required on failure, three keys in .env via atomic merge. Archive SHA256:
 `42b4280bf144923045fab8376dc254fc8f475cb8994f4c9e1741de26a002832d`, size
 198,333,041 bytes.
 
+Private pre-releases after v0.5.0: **v0.5.1-rc1 … v0.5.1-rc4** (2026-12-22 …
+2026-12-25, queued synthesis, Silero v5.6 engine, halved portable ZIP, session
+restore, link-filter hardening, 200 ms playback buffer). The current private
+candidate is **0.5.3rc1 UX-fixed** — build ID `56cc09f396c7` — which keeps
+every rc4 feature and adds the GUI/UX fixes listed below. None of these
+pre-releases is published on GitHub.
+
 **v0.4.1** — withdrawn, never published; see v0.4.2.
+
+## 0.5.3rc1 UX-fixed (GUI/UX)
+
+- Catalog: a failed scan can retry and filter results without shrinking the
+  package list; empty RVC discovery no longer offers a missing model.
+- Sources: empty lists hide cleanly and cancel is explained; a failed manual
+  scan keeps the selection and draft without allowing speech.
+- Language filter: a popup with no matches keeps the current selection.
+- Settings: every stepper mirrors its sibling (readonly/disabled state and the
+  real increment), rate steps follow the editor lock with visible symbols, and
+  chat-limit actions are visibly marked and reachable.
+- Toasts wrap long text and keep the close glyph inside the bubble.
+- Windows: settings navigation no longer inflates the initial small window;
+  compact-bound connections keep account controls reachable; tab scrollers
+  have rendered arrows.
+- Auth: actions follow the sign-in phase and an expired device code is
+  replaced instead of sticking.
+- A late voice snapshot no longer renders after the dialog is closed or
+  reopened; error status retints while an explicit custom color survives.
 
 ## Download
 
 Portable build (bundled Python, no install):
 [Lindoma-Portable-v0.5.0.zip — release v0.5.0](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.0).
-Published release: **0.5.0**. This private test candidate: **0.5.2**. System requirements: Windows 10/11 x64,
+Published release: **0.5.0**. The latest private candidate: **0.5.3rc1
+UX-fixed** (build ID `56cc09f396c7`). System requirements: Windows 10/11 x64,
 internet for the Edge engine; Piper/Kokoro work offline.
 
 ## About the name
@@ -207,10 +235,16 @@ QT_QPA_PLATFORM=offscreen pytest tests/ -q -rs
 
 The full suite passes in CI, including the PyQt6 tests, which run headless via
 `QT_QPA_PLATFORM=offscreen` (CI installs the headless Qt system libraries and
-verifies the PyQt6 import before the suite runs). As of this commit:
-**1405 passed, 5 skipped** — the skips are network tests, run explicitly with
-`--run-network`. CI runs the same command plus a verbose per-test Qt proof
-(`.github/workflows/ci.yml`).
+verifies the PyQt6 import before the suite runs). As of the 0.5.3rc1 UX-fixed
+candidate: **2260 tests collected; local acceptance run 2200 passed, 48
+failed, 12 skipped** — every failure is local machine state (Windows
+Credential vault holding real Twitch credentials, a real GPU behind
+nvidia-smi), reproducible on the pristine base without the UX patch; the
+48-machine-state caveat does not apply to a clean CI runner. The geometry
+assertions need `QT_QPA_PLATFORM=windows` + `QT_STYLE_OVERRIDE=Fusion` on a
+Windows desktop; headless CI keeps the offscreen QPA plugin. The skips are
+network tests, run explicitly with `--run-network`. CI runs the same command
+plus a verbose per-test Qt proof (`.github/workflows/ci.yml`).
 
 ## Logs and diagnostics
 

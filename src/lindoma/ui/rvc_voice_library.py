@@ -33,10 +33,13 @@ class RvcVoiceLibrary(QScrollArea):
         self.endpoint = QLabel()
         self.endpoint.setWordWrap(True)
         layout.addWidget(self.endpoint)
-        hint = QLabel(tr("Это закладки моделей RVC, а не голоса TTS. Загрузите модель на сервере самостоятельно. Доступность не проверяется.",
-                         "These are RVC bookmarks, not TTS voices. Load the model on the server yourself. Availability is not checked."))
+        hint = QLabel(tr("Закладка сохраняет название и ID модели RVC. Саму модель нужно загрузить на сервер.",
+                         "A bookmark stores an RVC model’s name and ID. Load the model on your server separately."))
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        self.bookmarks_caption = QLabel()
+        self.bookmarks_caption.setWordWrap(True)
+        layout.addWidget(self.bookmarks_caption)
         self.listing = QListWidget()
         self.listing.setAccessibleName(tr("Сохранённые голоса RVC", "Saved RVC voices"))
         layout.addWidget(self.listing)
@@ -67,7 +70,7 @@ class RvcVoiceLibrary(QScrollArea):
         self.rows = []
         self.actions = []
         for ru, en, cmd in (
-            ("Добавить / переименовать", "Add / rename", "save"),
+            ("Сохранить закладку", "Save bookmark", "save"),
             ("Выбрать голос", "Use voice", "use"),
             ("Удалить закладку", "Remove bookmark", "delete"),
             ("В тестовый чат", "Open test chat", "test"),
@@ -75,17 +78,29 @@ class RvcVoiceLibrary(QScrollArea):
             btn = QPushButton(tr(ru, en))
             btn.clicked.connect(lambda _, c=cmd: self.run(c))
             layout.addWidget(btn)
+            if cmd == "save":
+                self.save_button = btn
             if cmd in ("use", "delete"):
                 self.actions.append(btn)
+        self.name.textChanged.connect(self._sync_save)
         self.listing.currentRowChanged.connect(self._selection)
         self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self._selection(-1)
+        self._sync_save()
+
+    def _sync_save(self):
+        self.save_button.setEnabled(self._endpoint is not None and bool(self.name.text().strip()))
 
     def _selection(self, row):
+        has_bookmarks = bool(self.rows)
+        self.listing.setVisible(has_bookmarks)
+        self.bookmarks_caption.setText(tr("Сохранённые закладки", "Saved bookmarks") if has_bookmarks
+                                      else tr("Закладок пока нет. Найдите модель на сервере или укажите её ID.", "No bookmarks yet. Search the server or enter a model ID."))
         valid = 0 <= row < len(self.rows)
         for btn in self.actions:
+            btn.setVisible(has_bookmarks)
             btn.setEnabled(valid)
         if valid:
             profile = self.rows[row]
@@ -104,13 +119,15 @@ class RvcVoiceLibrary(QScrollArea):
             self._endpoint = (cfg.host, cfg.port) if cfg.enabled else None
             self.discover.setEnabled(self._endpoint is not None)
             self.rows = [p for p in list_profiles() if (p.host, p.port) == (cfg.host, cfg.port)]
-            self.endpoint.setText(tr("Сервер из настроек: ", "Configured server: ") +
-                                  f"[{cfg.host}]:{cfg.port} · {cfg.model_id}")
+            host = f"[{cfg.host}]" if ":" in cfg.host else cfg.host
+            self.endpoint.setText(tr("Сервер: ", "Server: ") + f"{host}:{cfg.port}" +
+                                  (f" · {cfg.model_id}" if cfg.model_id else ""))
         except (ValueError, OSError):
             self.endpoint.setText(tr("Библиотека недоступна", "Library unavailable"))
         if old_endpoint is not None and old_endpoint != self._endpoint:
             self.name.clear()
             self.model.clear()
+        self._sync_save()
         self.listing.addItems([f"{p.name}  ·  {p.model_id}" for p in self.rows])
         self._selection(-1)
 
@@ -180,7 +197,11 @@ class RvcVoiceLibrary(QScrollArea):
         self.discovered.addItems([f"{m.name}  ·  {m.model_id}" for m in self._found])
         self.discovered.setVisible(bool(self._found))
         self.fill_discovered.setVisible(bool(self._found))
-        self.status.setText(tr("Найдено моделей: {0}. Выберите модель и сохраните закладку отдельно.", "Models found: {0}. Select one and save the bookmark separately.").format(len(self._found)))
+        if self._found:
+            self.status.setText(tr("Моделей: {0}. Выберите модель, чтобы создать закладку.", "Models: {0}. Select one to create a bookmark.").format(len(self._found)))
+        else:
+            self.status.setText(tr("Сервер не вернул ни одной модели. Проверьте модели на сервере или введите ID вручную.",
+                                   "The server returned no models. Check the server or enter a model ID manually."))
 
     def _fill_found(self):
         row = self.discovered.currentRow()
@@ -235,4 +256,8 @@ class RvcVoiceLibrary(QScrollArea):
             self.status.setText(tr("Изменения не сохранены. Проверьте название, ID и настройки плагина.",
                                    "Not saved. Check the name, ID and plugin settings."))
         else:
-            self.status.setText(tr("Сохранено.", "Saved."))
+            self.status.setText({
+                "save": tr("Закладка сохранена.", "Bookmark saved."),
+                "delete": tr("Закладка удалена. Модель осталась на сервере.", "Bookmark removed. The model is still on the server."),
+                "use": tr("Голос выбран.", "Voice selected."),
+            }[cmd])

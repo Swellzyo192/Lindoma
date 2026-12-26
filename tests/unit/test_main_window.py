@@ -102,8 +102,11 @@ class TestStyleAndUI:
         children = main_window.centralWidget().findChildren(QSplitter)
         assert len(children) >= 1
 
-    def test_status_bar_initial_message(self, main_window):
-        assert main_window.status_bar.currentMessage() != ""
+    def test_initial_status_and_connection_are_not_duplicated(self, main_window):
+        from lindoma.ui.i18n import tr
+        assert main_window.status_label.text() == tr("Готов к работе", "Ready")
+        assert main_window._queue_hint.text() == tr("Чат не подключён", "Chat disconnected")
+        assert main_window.status_bar.currentMessage() == ""
 
 
 # ============================================

@@ -8,7 +8,7 @@ from lindoma.ui.i18n import tr
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
-    QPushButton, QLabel, QSlider, QSizePolicy,
+    QPushButton, QLabel, QSlider, QSizePolicy, QStackedLayout,
     QWidget as QtWidget,
 )
 from PyQt6.QtCore import Qt, QSize, QTimer
@@ -97,6 +97,7 @@ class QueuePanel(QWidget):
         self._messages: list = []
         self._is_playing = False
         self._current_index = -1
+        self._chat_state = 'disconnected'
         self._volume = 1.0
         # SimpleModeController (slice 1): when bound, pause/resume/skip
         # act on the real worker, and the list mirrors its queue.
@@ -147,7 +148,19 @@ class QueuePanel(QWidget):
         self._queue_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._queue_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._queue_list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
-        layout.addWidget(self._queue_list)
+        # A hint is not a message: no fake row, selection rectangle, tab stop
+        # or screen-reader item when there are zero messages.
+        self._empty_hint = plain(QLabel())
+        self._empty_hint.setObjectName("queueEmptyHint")
+        self._empty_hint.setProperty("role", "muted")
+        self._empty_hint.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._empty_hint.setWordWrap(True)
+        self._empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_hint.setContentsMargins(8, 8, 8, 8)
+        self._queue_stack = QStackedLayout()
+        self._queue_stack.addWidget(self._empty_hint)
+        self._queue_stack.addWidget(self._queue_list)
+        layout.addLayout(self._queue_stack, 1)
 
         # Controls row
         controls = QHBoxLayout()
@@ -209,20 +222,14 @@ class QueuePanel(QWidget):
         scroll = self._queue_list.verticalScrollBar()
         at_end, old = scroll.value() == scroll.maximum(), scroll.value()
         if not self._messages:
-            if self._queue_list.count() == 1 and isinstance(
-                    self._queue_list.itemWidget(self._queue_list.item(0)), QLabel):
-                return
-            self._queue_list.clear()
-            empty = QLabel(tr('Здесь появятся сообщения из подключённого чата', 'Messages from the connected chat will appear here'))
-            empty.setWordWrap(True)
-            empty.setProperty("role", "muted")
-            empty.setContentsMargins(8, 4, 8, 4)
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            item = QListWidgetItem()
-            item.setSizeHint(QSize(0, self._empty_height(empty)))
-            self._queue_list.addItem(item)
-            self._queue_list.setItemWidget(item, empty)
+            if self._queue_list.count():
+                self._queue_list.clear()
+            self._sync_empty_hint()
+            self._queue_stack.setCurrentWidget(self._empty_hint)
+            self.status_label.hide()
             return
+        self.status_label.show()
+        self._queue_stack.setCurrentWidget(self._queue_list)
         keys = [_card_key(msg) for msg in self._messages]
         ahead = Counter(keys)
         width = self._queue_list.viewport().width()
@@ -261,9 +268,24 @@ class QueuePanel(QWidget):
         self._queue_list.removeItemWidget(item)
         self._queue_list.takeItem(row)
 
-    def _empty_height(self, label):
-        width = max(80, self._queue_list.viewport().width() - 4)
-        return max(40, label.heightForWidth(width) + 6)
+    def _sync_empty_hint(self):
+        # "running" also covers authentication and reconnect; only a listener's
+        # connected event is evidence that we are really waiting for chat.
+        if self._chat_state == "reconnecting":
+            hint = tr("Ждём восстановления связи с чатом.", "Waiting to reconnect to chat.")
+        elif self._chat_state == "connecting":
+            hint = tr("Открываем чат…", "Opening chat…")
+        elif self._chat_state == "terminal_error":
+            hint = tr("Устраните причину остановки и нажмите «Старт».",
+                      "Resolve the issue, then select Start.")
+        elif self._is_playing:  # The controller is paused, not playing.
+            hint = tr("Озвучка на паузе. Нажмите «Продолжить».",
+                      "Speech is paused. Select Resume to continue.")
+        elif self._chat_state == "connected":
+            hint = tr("Пока тихо. Ждём сообщений.", "All caught up. Waiting for a message.")
+        else:
+            hint = tr("Подключите чат для озвучки.", "Connect a chat to read it aloud.")
+        self._empty_hint.setText(hint)
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
@@ -275,8 +297,6 @@ class QueuePanel(QWidget):
             card = self._queue_list.itemWidget(item)
             if isinstance(card, QueueCard):
                 item.setSizeHint(QSize(0, card.row_height(width)))
-            elif isinstance(card, QLabel):
-                item.setSizeHint(QSize(0, self._empty_height(card)))
 
     # -- Controller binding (slice 1) ----------------------------------------
 
@@ -294,6 +314,11 @@ class QueuePanel(QWidget):
         # Master gain is also used for previews before a session exists.
         self.volume_slider.setEnabled(True)
         self.pause_btn.setEnabled(enabled and running)
+        pause_hint = (tr("Продолжить озвучку очереди.", "Resume reading the queue.")
+                      if self._is_playing else
+                      tr("Приостановить очередь после текущей реплики.", "Pause after the current message."))
+        self.pause_btn.setToolTip(pause_hint)
+        self.pause_btn.setAccessibleDescription(pause_hint)
         removable = enabled and running and bool(self._waiting())
         playing = self._displayed_playing_id()
         can_skip = (enabled and running and bool(playing)
@@ -370,7 +395,7 @@ class QueuePanel(QWidget):
             self.drops.clear()
             self.drops.hide()
             return
-        summary = tr("Не озвучено полностью из полученных: {0}", "Received but not fully played: {0}").format(sum(groups.values()))
+        summary = tr("Пропущено или прервано после получения: {0}", "Skipped or interrupted after receipt: {0}").format(sum(groups.values()))
         reasons = [f"{name}: {n}" for name, n in sorted(groups.items(), key=lambda pair: -pair[1])]
         visible = " · ".join([summary, *reasons[:2]])
         if len(reasons) > 2:
@@ -383,6 +408,10 @@ class QueuePanel(QWidget):
     def sync_playback_state(self, _text, kind):
         # The periodic poll alone can miss short utterances. Follow playback
         # transitions, reading current state rather than a delayed signal's text.
+        if kind in {"connecting", "connected", "reconnecting", "stopped", "terminal_error"}:
+            self._chat_state = kind
+            if not self._messages:
+                self._sync_empty_hint()
         if kind in ("playing", "idle", "paused", "stopped", "terminal_error"):
             self._sync_from_controller()
 
@@ -404,7 +433,7 @@ class QueuePanel(QWidget):
             if parts and isinstance(device, str):
                 parts.append(device.upper())
             if c.warming:
-                parts.append(tr("Прогрев", "Warming up"))
+                parts.append(tr("Готовим голос…", "Preparing voice…"))
             elif parts and not c.running:
                 parts.append(tr("Готов", "Ready"))
             if c.running:
@@ -501,6 +530,7 @@ class QueuePanel(QWidget):
     def _update_status(self):
         self._update_controls()
         if not self._messages:
+            self._sync_empty_hint()
             self.status_label.setText(tr('Очередь пуста · Пауза', 'Queue empty · Paused') if self._is_playing else tr('Очередь пуста', 'Queue empty'))
         elif self._skip_requested_id and self._skip_requested_id == self._inflight_id:
             self.status_label.setText(tr('Прерываю текущую реплику · ожидают: {0}',

@@ -1,6 +1,6 @@
 """Language facets shared by the stream, voice library and catalog."""
 from PyQt6.QtCore import Qt, QPoint, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLineEdit,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
     QMenu, QPushButton, QScrollArea, QVBoxLayout, QWidget, QWidgetAction)
 from lindoma.ui.i18n import tr
 
@@ -26,7 +26,22 @@ def accepts(selected, language, voice_id, engine):
 
 
 def label(key):
-    return {"en": "ENG", "universal": "Universal"}.get(key, key.upper())
+    return {"en": "ENG", "universal": "RU + EN"}.get(key, key.upper())
+
+
+class _LanguageMenu(QMenu):
+    def mousePressEvent(self, event):
+        # A native Qt popup may receive the press instead of its owner.
+        # Dismiss on the anchor, without replaying the click and reopening it.
+        anchor = self.parentWidget()
+        if (event.button() == Qt.MouseButton.LeftButton
+                and not self.rect().contains(event.position().toPoint())
+                and anchor.rect().contains(anchor.mapFromGlobal(event.globalPosition().toPoint()))):
+            self.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
+            event.accept()
+            self.close()
+            return
+        super().mousePressEvent(event)
 
 
 class LanguageFilter(QComboBox):
@@ -88,13 +103,15 @@ class LanguageFilter(QComboBox):
     def showPopup(self):
         if self._menu or not self.keys:
             return
-        menu = self._menu = QMenu(self)
+        menu = self._menu = _LanguageMenu(self)
         menu.aboutToHide.connect(self._closed)
         panel = QWidget()
         layout = QVBoxLayout(panel)
         # A visible parentless editor becomes a transient top-level window.
         search = QLineEdit(panel)
-        search.setPlaceholderText(tr("Поиск языка", "Find language"))
+        search_label = tr("Поиск языка", "Find language")
+        search.setPlaceholderText(search_label)
+        search.setAccessibleName(search_label)
         search.setClearButtonEnabled(True)
         layout.addWidget(search)
         if len(self.keys) <= 10:
@@ -109,12 +126,17 @@ class LanguageFilter(QComboBox):
         boxes = {}
         from lindoma.ui.languages import language_name
         for key in self.keys:
-            text = ("Universal · ENG + RU" if key == "universal" else
+            text = (tr("Русский и английский · RU + EN", "Russian and English · RU + EN") if key == "universal" else
                     f"{label(key)} · {language_name(key)}")
             box = boxes[key] = QCheckBox(text)
             box.setChecked(key in self.selected)
             box.toggled.connect(lambda _: self._set(k for k,b in boxes.items() if b.isChecked()))
             stack.addWidget(box)
+        no_matches = QLabel(tr("Язык не найден", "No matching languages"))
+        no_matches.setObjectName("languageNoMatches")
+        no_matches.setProperty("role", "muted")
+        no_matches.hide()
+        stack.addWidget(no_matches)
         stack.addStretch()
         scroll.setWidget(rows)
         height = min(320, max(80, rows.sizeHint().height()+8))
@@ -122,11 +144,17 @@ class LanguageFilter(QComboBox):
         scroll.setMinimumWidth(max(224, rows.sizeHint().width()+35))
         layout.addWidget(scroll)
         def narrow(value):
-            for key,box in boxes.items():
-                box.setVisible(value.strip().casefold() in (key+" "+box.text()).casefold())
+            query = value.strip().casefold()
+            any_matches = False
+            for key, box in boxes.items():
+                matches = query in (key + " " + box.text()).casefold()
+                box.setVisible(matches)
+                any_matches |= matches
+            no_matches.setVisible(not any_matches)
         search.textChanged.connect(narrow)
         buttons = QHBoxLayout()
         reset = QPushButton(tr("Все языки","All languages"))
+        reset.setToolTip(tr("Снять отметки и показать все языки", "Clear selections and show all languages"))
         done = QPushButton(tr("Готово","Done"))
         done.setProperty("role","accent")
         def clear():
@@ -144,7 +172,23 @@ class LanguageFilter(QComboBox):
         action = QWidgetAction(menu)
         action.setDefaultWidget(panel)
         menu.addAction(action)
-        menu.popup(self.mapToGlobal(QPoint(0,self.height())))
+        # QMenu otherwise clamps a tall list against the screen edge and can
+        # cover the field that opened it. Keep the field available to toggle.
+        top = self.mapToGlobal(QPoint(0, 0))
+        below = self.mapToGlobal(QPoint(0, self.height()))
+        # Leave a small screen-edge inset: popup window frames can move a
+        # menu at y=0 down by a few logical pixels, covering the anchor.
+        screen = self.screen().availableGeometry().adjusted(0, 4, 0, -4)
+        below_space = screen.bottom() + 1 - below.y()
+        above_space = top.y() - screen.top()
+        menu_height = menu.sizeHint().height()
+        open_above = below_space < menu_height and above_space > below_space
+        space = above_space if open_above else below_space
+        if menu_height > space:
+            scroll.setFixedHeight(max(1, height - (menu_height - space)))
+            layout.activate()
+            menu_height -= height - scroll.height()
+        menu.popup(QPoint(top.x(), top.y() - menu_height) if open_above else below)
         (search if len(self.keys)>10 else next(iter(boxes.values()),done)).setFocus()
 
     def _closed(self):
@@ -152,6 +196,14 @@ class LanguageFilter(QComboBox):
         super().hidePopup()
         if menu:
             menu.deleteLater()
+
+    def mousePressEvent(self, event):
+        # Some platforms deliver the second click straight to the combo.
+        if self._menu is not None and event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+            self._menu.close()
+            return
+        super().mousePressEvent(event)
 
     def wheelEvent(self, event):
         event.ignore()

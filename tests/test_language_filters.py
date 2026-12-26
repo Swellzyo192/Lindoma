@@ -86,6 +86,109 @@ class LanguageTests(unittest.TestCase):
             w._reset()
             self.assertEqual(visible(),5)
 
+    def test_stream_field_toggles_popup_without_losing_multiselect(self):
+        from PyQt6.QtCore import QPoint, Qt
+        from PyQt6.QtTest import QTest
+        from lindoma.ui.simple_mode import SimpleModeWindow
+        from lindoma.core.runtime import VoiceOption, SimpleModeController
+
+        options = [VoiceOption(k, k, "edge", language=lang) for k, lang in self.pairs]
+        with patch.object(SimpleModeController, "list_voices", return_value=options):
+            window = SimpleModeWindow()
+            self.addCleanup(window.close)
+            window.show()
+            self.app.processEvents()
+            field = window.lang_filter
+            left = Qt.MouseButton.LeftButton
+            for point in (field.rect().center(), QPoint(field.width() - 6, field.height() // 2)):
+                with self.subTest(point=point):
+                    QTest.mouseClick(field, left, pos=point)
+                    self.app.processEvents()
+                    menu = field._menu
+                    self.assertTrue(menu.isVisible())
+                    boxes = menu.findChildren(QCheckBox)
+                    for box in boxes[:2]:
+                        if not box.isChecked():
+                            QTest.mouseClick(box, left, pos=QPoint(6, box.height() // 2))
+                    self.assertEqual(field.selected, {"en", "ru"})
+                    self.assertIs(field._menu, menu)
+                    self.assertEqual(sum(not window._voice_list.item(i).isHidden()
+                                         for i in range(window._voice_list.count())), 3)
+                    QTest.mouseClick(field, left, pos=point)
+                    self.app.processEvents()
+                    self.assertIsNone(field._menu)
+                    self.assertEqual(field.selected, {"en", "ru"})
+
+    def test_popup_grab_dismissal_escape_and_done(self):
+        from PyQt6.QtCore import QPoint, Qt
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QWidget
+        from lindoma.ui.language_filter import LanguageFilter
+
+        window = QWidget()
+        self.addCleanup(window.close)
+        window.resize(320, 220)
+        field = LanguageFilter()
+        field.setParent(window)
+        field.setGeometry(20, 20, 165, 30)
+        field.set_options(["ru", "en", "de"])
+        window.show()
+        self.app.processEvents()
+        left = Qt.MouseButton.LeftButton
+        for anchor in (True, False):
+            with self.subTest(replayed_target_is_anchor=anchor):
+                QTest.mouseClick(field, left)
+                self.app.processEvents()
+                menu = field._menu
+                self.assertTrue(menu.isVisible())
+                no_replay = []
+                menu.aboutToHide.connect(lambda m=menu: no_replay.append(
+                    m.testAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)))
+                # Address the native window, not the widget: the Qt popup
+                # grab routes the pointer press/release to the open menu.
+                point = field.mapTo(window, field.rect().center()) if anchor else QPoint(5, 5)
+                QTest.mouseClick(window.windowHandle(), left, pos=point)
+                self.app.processEvents()
+                self.assertIsNone(field._menu)
+                self.assertEqual(no_replay, [anchor])
+        for method in ("escape", "done"):
+            with self.subTest(method=method):
+                field.setFocus()
+                QTest.keyClick(field, Qt.Key.Key_F4)
+                self.app.processEvents()
+                self.assertTrue(field._menu.isVisible())
+                if method == "escape":
+                    QTest.keyClick(self.app.focusWidget(), Qt.Key.Key_Escape)
+                else:
+                    done = field._menu.findChildren(QPushButton)[-1]
+                    QTest.mouseClick(done, left)
+                self.app.processEvents()
+                self.assertIsNone(field._menu)
+
+    def test_long_popup_keeps_anchor_visible_near_screen_edge(self):
+        from PyQt6.QtCore import QPoint, QRect
+        from PyQt6.QtWidgets import QWidget
+        from lindoma.ui.language_filter import LanguageFilter
+
+        w = QWidget()
+        self.addCleanup(w.close)
+        screen = w.screen().availableGeometry()
+        w.setGeometry(screen.adjusted(20, 20, -20, -20))
+        field = LanguageFilter()
+        field.setParent(w)
+        field.resize(180, 32)
+        field.set_options([f"x{i}" for i in range(25)])
+        w.show()
+        self.app.processEvents()
+        for y in (w.height() // 2, w.height() - 45):
+            field.move(20, y)
+            field.showPopup()
+            self.app.processEvents()
+            rect = field._menu.frameGeometry()
+            self.assertFalse(rect.intersects(QRect(field.mapToGlobal(QPoint()), field.size())))
+            self.assertTrue(screen.contains(rect))
+            field._menu.close()
+
     def test_search_never_shows_as_a_standalone_window(self):
         from PyQt6.QtCore import QEvent, QObject
         from PyQt6.QtWidgets import QLineEdit, QMenu, QWidget

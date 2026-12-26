@@ -42,8 +42,8 @@ class SpokenHistory(QWidget):
         actions.addWidget(self.clear)
         layout.addLayout(actions)
 
-        self.empty = plain(QLabel(tr("Здесь появятся сообщения после окончания озвучки.",
-                                      "Messages appear here after playback finishes.")))
+        self.empty = plain(QLabel(tr("Пока ни одного озвученного сообщения.",
+                                      "No messages played yet.")))
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
         layout.addWidget(self.empty, 1)

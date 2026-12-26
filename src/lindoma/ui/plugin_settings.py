@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QLabel, QLineEdi
 
 from lindoma.plugins.audio import AUDIO_PLUGINS, AudioPluginSettings, read_plugin_settings, save_plugin_settings
 from lindoma.ui.i18n import tr
+from lindoma.ui.number_stepper import add_number_row
 
 
 class PluginSettingsPanel(QWidget):
@@ -67,7 +68,7 @@ class PluginSettingsPanel(QWidget):
         self.model.setMaxLength(64)
         self.model.setPlaceholderText(tr("ID загруженной модели, не путь к файлу", "Loaded model ID, not a file path"))
         form.addRow(tr("Локальный адрес", "Loopback address"), self.host)
-        form.addRow(tr("Порт", "Port"), self.port)
+        add_number_row(form, tr("Порт RVC", "RVC port"), self.port)
         form.addRow(tr("ID модели", "Model ID"), self.model)
         root.addLayout(form)
         docs = QLabel("Simple RVC API: https://github.com/uziproj/rvc")
