@@ -560,6 +560,18 @@ def supports_build_host() -> bool:
         and not sysconfig.get_config_var("Py_GIL_DISABLED")
     )
 
+def _preflight_launcher(launcher_exe: Path | None, launcher_sha256: str | None) -> None:
+    """Reject missing or invalid required Windows build input before cleanup/downloads."""
+    if launcher_exe is None or launcher_sha256 is None:
+        raise ValueError("Build requires --launcher-exe and --launcher-sha256. "
+                         "Compile the pinned launcher in Linux/WSL first (see PORTABLE.md).")
+    if launcher_exe.resolve().is_relative_to(BUILD_DIR.resolve()):
+        raise ValueError("Launcher artifact must be outside the staging directory that is rebuilt")
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from build_launcher import check_launcher, project_version
+    check_launcher(launcher_exe, project_version(ROOT), launcher_sha256.lower())
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build Lindoma Portable")
     parser.add_argument("--clean", action="store_true", help="Clean build dir first (now always done)")
@@ -591,6 +603,10 @@ def main():
         parser.error("Only the complete locked bundle is supported; unlocked models are not shipped")
     if not supports_build_host():
         parser.error(f"Build requires standard Windows x64 CPython {EMBEDDED_PYTHON_VERSION}")
+    try:
+        _preflight_launcher(args.launcher_exe, args.launcher_sha256)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     validated_lock(PORTABLE_LOCK)
 
     # v0.3.1 G2: clean BEFORE building so no stale artifact (or stale .env) survives.
