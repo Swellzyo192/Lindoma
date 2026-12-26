@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from lindoma.plugins.base import (
     Plugin,
@@ -12,6 +11,7 @@ from lindoma.plugins.base import (
     PluginStatus,
 )
 from lindoma.plugins.hooks import (
+    HookCallback,
     HookContext,
     HookResult,
     HookType,
@@ -30,7 +30,7 @@ class PluginRegistry:
     and dispatching hooks to all registered plugins.
     """
 
-    def __init__(self, search_dirs: list[Path | str] | None = None):
+    def __init__(self, search_dirs: list[Path | str] | None = None) -> None:
         self.loader = PluginLoader(search_dirs)
         self._plugins: dict[str, Plugin] = {}
         self._metadata: dict[str, PluginMetadata] = {}
@@ -100,7 +100,7 @@ class PluginRegistry:
         self,
         plugin_id: str,
         hook_type: HookType,
-        callback,
+        callback: HookCallback,
         priority: int = 0,
     ) -> None:
         register_hook(hook_type, callback, plugin_id=plugin_id, priority=priority)

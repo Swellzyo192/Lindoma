@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-def _cis_catalog_ids():
+def _cis_catalog_ids() -> frozenset[str]:
     # Keep metadata-only catalog views independent of optional synthesis libraries.
     try:
         index = json.loads(Path(__file__).with_name("voice_index.json").read_text(encoding="utf-8"))
@@ -44,8 +44,8 @@ SOURCES = (
 )
 BY_KEY = {source.key:source for source in SOURCES}
 
-def matches_origin(selected, origin, voice_id):
-    source = BY_KEY.get(selected)
+def matches_origin(selected: str | None, origin: str, voice_id: str) -> bool:
+    source = BY_KEY.get(selected) if selected is not None else None
     if source is not None:
         return origin == "builtin" and voice_id in source.voice_ids
     return not selected or selected == origin

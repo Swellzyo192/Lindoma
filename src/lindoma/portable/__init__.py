@@ -25,7 +25,7 @@ from lindoma.user_paths import UserDataPaths
 class LindomaPaths:
     """Resolve bundle paths and editable user data without writing into a wheel."""
 
-    def __init__(self, app_root: Path | None = None, *, user_paths: UserDataPaths | None = None):
+    def __init__(self, app_root: Path | None = None, *, user_paths: UserDataPaths | None = None) -> None:
         if app_root is not None:
             app_root = Path(app_root).resolve()
         if user_paths is None:
@@ -133,7 +133,7 @@ class ModelInfo:
 class ModelManager:
     """Download and manage TTS models for portable install."""
 
-    def __init__(self, paths: LindomaPaths):
+    def __init__(self, paths: LindomaPaths) -> None:
         self.paths = paths
         self._manifest = self._load_manifest()
 
@@ -142,14 +142,14 @@ class ModelManager:
             return json.loads(self.paths.models_manifest.read_text(encoding="utf-8"))
         return {"models": {}, "last_check": None}
 
-    def _save_manifest(self):
+    def _save_manifest(self) -> None:
         self.paths.models_manifest.parent.mkdir(parents=True, exist_ok=True)
         self.paths.models_manifest.write_text(
             json.dumps(self._manifest, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
 
-    def register_model(self, model: ModelInfo):
+    def register_model(self, model: ModelInfo) -> None:
         """Register a model in the manifest."""
         self._manifest["models"][model.id] = {
             "id": model.id,
@@ -201,7 +201,7 @@ class ModelManager:
             return (self.paths.models_dir / "voices-v1.0.bin").exists()
         return False
 
-    def mark_installed(self, model_id: str, install_path: str = ""):
+    def mark_installed(self, model_id: str, install_path: str = "") -> None:
         """Mark a model as installed."""
         data = self._manifest["models"].get(model_id, {})
         data["installed"] = True
@@ -250,7 +250,7 @@ CORE_MODELS = [
 ]
 
 
-def register_core_models(manager: ModelManager):
+def register_core_models(manager: ModelManager) -> None:
     """Register all core models in the manifest."""
     for model in CORE_MODELS:
         model.installed = manager.is_installed(model.id)
@@ -276,7 +276,7 @@ class DependencyCheck:
 class DependencyChecker:
     """Check that all required dependencies are available."""
 
-    def __init__(self, paths: LindomaPaths):
+    def __init__(self, paths: LindomaPaths) -> None:
         self.paths = paths
 
     def check_all(self) -> list[DependencyCheck]:
@@ -362,14 +362,14 @@ class DependencyChecker:
 class PortableAPIServer:
     """HTTP server that runs in portable mode."""
 
-    def __init__(self, paths: LindomaPaths, user_paths=None):
+    def __init__(self, paths: LindomaPaths, user_paths: UserDataPaths | None = None) -> None:
         self.paths = paths
         # G2: the injected user-data paths object (portable or profile). Used for
         # the voice registry so every cache resolves under it.
         self._user_paths = user_paths if user_paths is not None else paths.user_paths
         self.settings = LindomaSettings.load(paths.config_file)
 
-    def start(self, host: str = "127.0.0.1", port: int = 8080):
+    def start(self, host: str = "127.0.0.1", port: int = 8080) -> None:
         """Start the experimental loopback-only HTTP server."""
         import uvicorn
         from lindoma.core.server import APIServer, local_uvicorn_config, require_loopback_bind

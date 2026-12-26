@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterator, Mapping
+from typing import Literal, TYPE_CHECKING, cast, overload
 
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
@@ -14,6 +14,7 @@ from lindoma.voices.model import Voice, VoiceFilter, VoiceSource
 
 if TYPE_CHECKING:
     from lindoma.tts.edge_engine import EdgeTTSEngine
+    from lindoma.tts._base_types import BaseEngine
 
 
 # Engines whose voices are NOT listed in the catalog / simple mode because the
@@ -31,7 +32,8 @@ class VoiceRegistry:
     Manages discovery, caching, filtering, and user preferences.
     """
 
-    def __init__(self, cache_dir: Path | str | None = None, user_paths=None):
+    def __init__(self, cache_dir: Path | str | None = None,
+                 user_paths: UserDataPaths | None = None) -> None:
         # G2: a UserDataPaths object is the preferred source of truth. When one
         # is injected (portable mode), every engine cache resolves under it; the
         # legacy ``cache_dir`` only pins the registry's own voice_cache.json and
@@ -45,7 +47,7 @@ class VoiceRegistry:
         self._cache_file = self._cache_dir / "voice_cache.json"
 
         # Engine instances (lazily created)
-        self._engines: dict[str, object] = {}
+        self._engines: dict[str, BaseEngine] = {}
         self._edge_seed: list[Voice] | None = None
         self._refresh_lock = threading.Lock()
         self._refresh_started = False
@@ -64,7 +66,13 @@ class VoiceRegistry:
     def _default_cache(self) -> Path:
         return self._user_paths.registry_cache_dir
 
-    def _get_engine(self, name: str) -> object:
+    @overload
+    def _get_engine(self, name: Literal["edge"]) -> EdgeTTSEngine: ...
+
+    @overload
+    def _get_engine(self, name: str) -> BaseEngine: ...
+
+    def _get_engine(self, name: str) -> BaseEngine:
         """Lazy engine loader to break circular import."""
         if name not in self._engines:
             if name == "edge":
@@ -88,13 +96,13 @@ class VoiceRegistry:
                 self._engines["kokoro"] = KokoroEngine(kokoro_dir)
         return self._engines[name]
 
-    def _load_cache(self):
+    def _load_cache(self) -> None:
         """Load user preferences from cache file."""
         data = read_settings(self._cache_file)
         self._favorites, self._ratings = self._preferences(data)
 
     @staticmethod
-    def _preferences(data):
+    def _preferences(data: Mapping[str, object]) -> tuple[list[str], dict[str, float]]:
         saved = []
         scores = {}
         favorites = data.get("favorites")
@@ -113,11 +121,11 @@ class VoiceRegistry:
                     scores[voice_id] = score
         return saved, scores
 
-    def _save_cache(self, mutate=None):
+    def _save_cache(self, mutate: Callable[[list[str], dict[str, float]], None] | None = None) -> None:
         """Merge against current disk preferences; publish memory only on success."""
         with self._preferences_lock:
             committed = None
-            def write(data):
+            def write(data: dict[str, object]) -> None:
                 nonlocal committed
                 favorites, ratings = self._preferences(data)
                 if mutate is not None:
@@ -125,10 +133,11 @@ class VoiceRegistry:
                 data.update(favorites=favorites, ratings=ratings)
                 committed = favorites, ratings
             update_settings(self._cache_file, write)
-            self._favorites, self._ratings = committed
+            # update_settings executes write synchronously before returning.
+            self._favorites, self._ratings = cast(tuple[list[str], dict[str, float]], committed)
 
     @property
-    def engines(self) -> dict[str, object]:
+    def engines(self) -> dict[str, BaseEngine]:
         return {
             "edge": self._get_engine("edge"),
             "piper": self._get_engine("piper"),
@@ -157,7 +166,7 @@ class VoiceRegistry:
                 continue
             try:
                 engine = self._get_engine(name)
-                voices = self._local_edge_voices(engine) if name == "edge" else engine.list_voices()
+                voices = self._local_edge_voices(cast("EdgeTTSEngine", engine)) if name == "edge" else engine.list_voices()
             except Exception:
                 # A missing optional engine/cache must not block other sources.
                 continue
@@ -242,16 +251,16 @@ class VoiceRegistry:
 
         return voices
 
-    def favorite_voice(self, voice_id: str):
+    def favorite_voice(self, voice_id: str) -> None:
         """Add voice to favorites."""
-        def add(favorites, ratings):
+        def add(favorites: list[str], ratings: dict[str, float]) -> None:
             if voice_id not in favorites:
                 favorites.append(voice_id)
         self._save_cache(add)
 
-    def unfavorite_voice(self, voice_id: str):
+    def unfavorite_voice(self, voice_id: str) -> None:
         """Remove voice from favorites."""
-        def remove(favorites, ratings):
+        def remove(favorites: list[str], ratings: dict[str, float]) -> None:
             if voice_id in favorites:
                 favorites.remove(voice_id)
         self._save_cache(remove)
@@ -259,7 +268,7 @@ class VoiceRegistry:
     def is_favorite(self, voice_id: str) -> bool:
         return voice_id in self._favorites
 
-    def set_rating(self, voice_id: str, rating: float):
+    def set_rating(self, voice_id: str, rating: float) -> None:
         """Set user rating 1-5 for a voice."""
         score = max(1.0, min(5.0, rating))
         self._save_cache(lambda favorites, ratings: ratings.update({voice_id: score}))
@@ -306,7 +315,7 @@ class VoiceRegistry:
         return self._profanity_filter
 
     @profanity_filter.setter
-    def profanity_filter(self, value: bool):
+    def profanity_filter(self, value: bool) -> None:
         self._profanity_filter = value
 
     @property
@@ -314,7 +323,7 @@ class VoiceRegistry:
         return self._banned_words
 
     @banned_words.setter
-    def banned_words(self, words: list[str]):
+    def banned_words(self, words: list[str]) -> None:
         self._banned_words = words
         self._save_cache()
 
@@ -337,7 +346,7 @@ class VoiceRegistry:
         return found
 
 
-def is_within_cache(cache_dir, path) -> bool:
+def is_within_cache(cache_dir: Path | str, path: Path | str) -> bool:
     """Low-priority guard: a resolved voice path must stay inside the cache."""
     try:
         Path(path).resolve().relative_to(Path(cache_dir).resolve())

@@ -100,7 +100,7 @@ class Voice:
             return False  # an uninstalled local-only pack is not a cloud engine
         return not self.is_local
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         # Normalize language to lowercase
         if self.language:
             object.__setattr__(self, 'language', self.language.lower())

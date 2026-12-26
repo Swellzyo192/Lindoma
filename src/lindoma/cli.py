@@ -11,10 +11,10 @@ from pathlib import Path
 _BOOT_STARTED = time.monotonic()
 
 from lindoma.portable import DependencyChecker, LindomaPaths
-from lindoma.user_paths import apply_user_paths
+from lindoma.user_paths import UserDataPaths, apply_user_paths
 
 
-def main(argv: list[str] | None = None, *, default_gui: bool = True):
+def main(argv: list[str] | None = None, *, default_gui: bool = True) -> int | None:
     parser = argparse.ArgumentParser(description="Lindoma — Text-to-Speech queue")
     parser.add_argument("--portable", type=str, nargs="?", const="auto",
                         help="Run in portable mode. Optional path to app root.")
@@ -97,11 +97,11 @@ def main(argv: list[str] | None = None, *, default_gui: bool = True):
     return launch_gui(paths, user_paths)
 
 
-def launch_gui(paths, user_paths=None):
+def launch_gui(paths: LindomaPaths, user_paths: UserDataPaths | None = None) -> int:
     """Launch the PyQt6 GUI."""
-    timings = []
+    timings: list[tuple[str, float]] = []
     previous = _BOOT_STARTED
-    def mark(stage):
+    def mark(stage: str) -> None:
         nonlocal previous
         now = time.monotonic()
         timings.append((stage, round((now - previous) * 1000, 2)))
@@ -140,14 +140,14 @@ def launch_gui(paths, user_paths=None):
     window.show()
     mark("window_show")
     from PyQt6.QtCore import QTimer
-    def first_event_loop():
+    def first_event_loop() -> None:
         mark("event_loop")
         # No diagnostic disk writes on the GUI thread. Fixed stage names and
         # durations only; this deliberately excludes NSIS/Windows startup time.
         from threading import Thread
         from lindoma.core.logger import get_logger
         snapshot = tuple(timings)
-        def record():
+        def record() -> None:
             log = get_logger("startup")
             for stage, ms in snapshot:
                 log.log("startup_stage", stage=stage, duration_ms=ms)
@@ -156,7 +156,7 @@ def launch_gui(paths, user_paths=None):
     if os.environ.get("LINDOMA_GUI_SMOKE") == "1":
         # Gate smoke-hook: no-op in ordinary launches. pythonw.exe has no
         # reliable stdout; the EXE test uses one exclusive local marker.
-        def smoke_ready():
+        def smoke_ready() -> None:
             if os.environ.get("LINDOMA_EXE_SMOKE") == "1":
                 import json
                 from lindoma import __version__
@@ -180,7 +180,8 @@ def launch_gui(paths, user_paths=None):
     _sys.exit(app.exec())
 
 
-def launch_server(paths, host, port, user_paths=None):
+def launch_server(paths: LindomaPaths, host: str, port: int,
+                  user_paths: UserDataPaths | None = None) -> None:
     """Launch the HTTP API server."""
     from lindoma.core.server import require_loopback_bind
     from lindoma.portable import PortableAPIServer
@@ -189,7 +190,7 @@ def launch_server(paths, host, port, user_paths=None):
     server.start(host, port)
 
 
-def desktop_main():
+def desktop_main() -> int | None:
     """Package entry point; desktop by default, same flags as the module."""
     return main()
 

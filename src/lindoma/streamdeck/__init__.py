@@ -258,7 +258,7 @@ class StreamDeckManager:
         key_color: str = "white",
         *,
         image_asset_root: str | Path | None = None,
-    ):
+    ) -> None:
         self.host = host
         self.port = port
         self._ws_url = f"ws://{host}:{port}"
@@ -427,7 +427,7 @@ class StreamDeckManager:
         if not self._connected or not self._context:
             return False
 
-        async def _flash():
+        async def _flash() -> None:
             for i in range(times):
                 await self._send({
                     "event": "com.elgato.streamDeck.keyUp",

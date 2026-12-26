@@ -23,11 +23,15 @@ import subprocess
 import threading
 import time
 import wave
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from lindoma.hardware.performance import Hardware
 
 from lindoma.user_paths import UserDataPaths
 
@@ -90,16 +94,17 @@ class SystemInfo:
 _MAX_CALIBRATION_BYTES = 128 * 1024
 
 
-def _calibration_number(data, key):
+def _calibration_number(data: Mapping[str, object], key: str) -> float | None:
     value = data.get(key)
     if value is None:
         return None
-    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+    if (type(value) is not int and type(value) is not float) or not math.isfinite(value) or value < 0:
         raise ValueError("Invalid calibration measurement")
     return float(value)
 
 
-def _calibration_text(data, key, default="", *, max_length=4096):
+def _calibration_text(data: Mapping[str, object], key: str, default: str = "", *,
+                      max_length: int = 4096) -> str:
     value = data.get(key, default)
     if not isinstance(value, str) or len(value) > max_length:
         raise ValueError("Invalid calibration text")
@@ -250,7 +255,7 @@ class HardwareScanner:
     _local_inventory = threading.local()
 
     @staticmethod
-    def _inventory():
+    def _inventory() -> Hardware:
         # Legacy scan calls three accessor methods; share exactly one local
         # GPU query per thread/scan rather than launching a subprocess three times.
         from lindoma.hardware.performance import detect_hardware

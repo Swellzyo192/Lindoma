@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import re
 import logging
-from typing import TYPE_CHECKING
+from typing import Protocol, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from lindoma.streamdeck import StreamDeckManager, DeckKeyState
+    from lindoma.tts._base_types import BaseEngine
+    from lindoma.voices.registry import VoiceRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,21 @@ def _local_origin(value: object) -> str | None:
     return "http://" + host + (":" + port if port else "")
 
 
+class _DeckOBS(Protocol):
+    """Legacy optional adapter expected by direct deck callbacks."""
+
+    async def set_current_program_scene(self, scene_name: str) -> object: ...
+    async def get_is_streaming(self) -> bool: ...
+    async def stop_stream(self) -> object: ...
+    async def start_stream(self) -> object: ...
+    async def get_is_recording(self) -> bool: ...
+    async def stop_recording(self) -> object: ...
+    async def start_recording(self) -> object: ...
+    async def get_is_virtcam_active(self) -> bool: ...
+    async def stop_virtual_cam(self) -> object: ...
+    async def start_virtual_cam(self) -> object: ...
+
+
 class StreamDeckActionHandler:
     """Route Stream Deck key presses to Lindoma backend operations.
 
@@ -40,11 +57,11 @@ class StreamDeckActionHandler:
     def __init__(
         self,
         deck: StreamDeckManager,
-        obs_connection=None,
-        tts_engine=None,
-        voice_registry=None,
+        obs_connection: _DeckOBS | None = None,
+        tts_engine: BaseEngine | None = None,
+        voice_registry: VoiceRegistry | None = None,
         api_base_url: str = "http://127.0.0.1:8080",
-    ):
+    ) -> None:
         self.deck = deck
         self.obs = obs_connection
         self.tts = tts_engine

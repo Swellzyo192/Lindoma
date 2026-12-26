@@ -10,10 +10,11 @@ import re
 import struct
 import threading
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import asdict, dataclass
 from pathlib import PureWindowsPath
 from types import MappingProxyType
+from typing import TypeVar
 
 from lindoma.core.privacy import offline_enabled
 from lindoma.core.settings_store import read_settings, update_settings
@@ -30,7 +31,7 @@ _LIST_COUNT = 1000
 _BREAKER_SECONDS = 30.0
 _BREAKER_LOCK = threading.Lock()
 _BREAKER_LIMIT = 32
-_BREAKERS = OrderedDict()  # (host, port, model_id) -> (deadline, stable error code)
+_BREAKERS: OrderedDict[tuple[str, int, str], tuple[float, str]] = OrderedDict()
 _KEY = "rvc_audio_plugin"
 log = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ AUDIO_PLUGINS = MappingProxyType({
 })
 
 
-def _validate(s):
+def _validate(s: object) -> AudioPluginSettings:
     if (type(s) is not AudioPluginSettings
         or any(type(v) is not bool for v in (s.enabled, s.live_enabled, s.fallback_original))
         or type(s.host) is not str or s.host not in ("127.0.0.1", "::1")
@@ -92,16 +93,16 @@ def save_plugin_settings(settings: AudioPluginSettings) -> None:
     update_settings(current().settings_file, lambda data: data.update({_KEY: value}))
 
 
-def _check(event):
+def _check(event: threading.Event | None) -> None:
     if event is not None and event.is_set():
         raise PluginCancelled("rvc_cancelled")
 
 
-def _breaker_key(s):
+def _breaker_key(s: AudioPluginSettings) -> tuple[str, int, str]:
     return s.host, s.port, s.model_id
 
 
-def _breaker_check(s):
+def _breaker_check(s: AudioPluginSettings) -> None:
     key = _breaker_key(s)
     with _BREAKER_LOCK:
         failure = _BREAKERS.get(key)
@@ -112,7 +113,7 @@ def _breaker_check(s):
             _BREAKERS.pop(key, None)
 
 
-def _breaker_failed(s, code):
+def _breaker_failed(s: AudioPluginSettings, code: str) -> None:
     if code not in {"rvc_service_unavailable", "rvc_timeout"}:
         return
     with _BREAKER_LOCK:
@@ -131,7 +132,7 @@ class RvcVoiceModel:
     name: str
 
 
-async def _list_request(host, port):
+async def _list_request(host: str, port: int) -> list[RvcVoiceModel]:
     import httpx
 
     address = "[::1]" if host == "::1" else "127.0.0.1"
@@ -214,7 +215,7 @@ def list_models(host: str, port: int, *, cancel: threading.Event | None = None) 
         _DISCOVERY_SLOT.release()
 
 
-def _pcm(blob):
+def _pcm(blob: object) -> tuple[bytes, float]:
     """Validate the entire RIFF container, then return a metadata-free mono WAV."""
     if (type(blob) is not bytes or not 44 <= len(blob) <= _MAX or blob[:4] != b"RIFF"
         or blob[8:12] != b"WAVE" or int.from_bytes(blob[4:8], "little") + 8 != len(blob)):
@@ -250,7 +251,7 @@ def _pcm(blob):
     return header + data, len(data) / (2 * hz)
 
 
-async def _convert(wav, s):
+async def _convert(wav: bytes, s: AudioPluginSettings) -> bytes:
     import httpx
 
     host = "[::1]" if s.host == "::1" else "127.0.0.1"
@@ -287,7 +288,11 @@ async def _convert(wav, s):
             return bytes(buf)
 
 
-async def _await_bounded(coro, cancel, timeout):
+_T = TypeVar("_T")
+
+
+async def _await_bounded(coro: Coroutine[object, object, _T],
+                         cancel: threading.Event | None, timeout: float) -> _T:
     pending = asyncio.create_task(coro)
     try:
         deadline = asyncio.get_running_loop().time() + timeout
@@ -308,7 +313,7 @@ async def _await_bounded(coro, cancel, timeout):
         await asyncio.gather(pending, return_exceptions=True)
 
 
-async def _run(wav, s, cancel):
+async def _run(wav: bytes, s: AudioPluginSettings, cancel: threading.Event | None) -> bytes:
     try:
         return await _await_bounded(_convert(wav, s), cancel, _TIMEOUT)
     except PluginError:
