@@ -1,6 +1,25 @@
 """Optional local Russian Silero adapter. The app never imports torch."""
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import AbstractContextManager
+from typing import TYPE_CHECKING, BinaryIO, Protocol, TypeAlias, cast
+from lindoma.core.model_transport import CancelCheck
+
+if TYPE_CHECKING:
+    from lindoma.hardware.performance import Plan
+    from lindoma.user_paths import UserDataPaths
+
+
+# Popen is subscriptable for static tools; this alias doesn't evaluate that
+# subscription at runtime (including the embedded Windows interpreter).
+Process: TypeAlias = 'subprocess.Popen[bytes]'
+
+
+class StageReporter(Protocol):
+    failed: bool
+    def __call__(self, name: str, backend: str | None = None) -> AbstractContextManager[None]: ...
+
 import io
 import json
 import math
@@ -28,7 +47,7 @@ class SileroNotReadyError(RuntimeError):
 
 
 class SileroWorkerError(RuntimeError):
-    def __init__(self, message=None, *, stage_code="model_system", retryable=None):
+    def __init__(self, message: str | None=None, *, stage_code: str="model_system", retryable: bool | None=None) -> None:
         self.stage_code = stage_code if stage_code in (*STAGE_BY_STATUS.values(), "cancel", "timeout") else "protocol"
         self.retryable = (message is None and self.stage_code == "model_system") if retryable is None else bool(retryable)
         super().__init__(message or "Ошибка Silero")
@@ -36,17 +55,17 @@ class SileroWorkerError(RuntimeError):
 
 class SileroTextError(SileroWorkerError, ValueError):
     """An isolated utterance error; the worker remains usable."""
-    def __init__(self, message="Silero не смог обработать эту фразу", *, stage_code="model_input"):
+    def __init__(self, message: str="Silero не смог обработать эту фразу", *, stage_code: str="model_input") -> None:
         super().__init__(message, stage_code=stage_code, retryable=False)
 
 
 class SileroExpandedLengthError(SileroTextError):
     """Adding spoken numbers exceeded the local model's input budget."""
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__("После преобразования чисел фраза слишком длинная", stage_code="normalization")
 
 
-def _read_exact(stream, n):
+def _read_exact(stream: BinaryIO, n: int) -> bytes:
     data = bytearray()
     while len(data) < n:
         b = stream.read(n - len(data))
@@ -56,7 +75,7 @@ def _read_exact(stream, n):
     return bytes(data)
 
 
-def _worker_env(threads=4, device="cpu"):
+def _worker_env(threads: int=4, device: str="cpu") -> dict[str, str]:
     """Only nonsecret OS/runtime necessities; do not inherit Twitch credentials,
     proxies, Python injection variables or a user-controlled PATH.
     """
@@ -78,13 +97,13 @@ def _worker_env(threads=4, device="cpu"):
 
 class _Session:
     """One owned process; cancel may interrupt blocking pipe I/O from any thread."""
-    def __init__(self):
+    def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.process = None
+        self.process: Process | None = None
         self.generation = 0
         self.warm = False
 
-    def stop(self, expected=None):
+    def stop(self, expected: Process | None=None) -> None:
         with self.lock:
             if expected is not None and self.process is not expected:
                 return
@@ -113,13 +132,13 @@ class SileroEngine(BaseEngine):
     cpu_impact = "medium"
     ram_impact_mb = 600  # planning estimate, not a measured working set
 
-    def __init__(self, cache_dir=None, *, user_paths=None):
+    def __init__(self, cache_dir: Path | str | None=None, *, user_paths: UserDataPaths | None=None) -> None:
         self._cache = Path(cache_dir) if cache_dir is not None else None
         self._user_paths = user_paths
         self._session = _Session()
-        self._model_key = None
-        self._failed_cuda = set()
-        self._verify_check = None
+        self._model_key: tuple[str, str, int] | None = None
+        self._failed_cuda: set[bool] = set()
+        self._verify_check: CancelCheck | None = None
         self.stream_available = threading.Event()
         self.stream_available.set()
         self._active = threading.Lock()
@@ -127,13 +146,13 @@ class SileroEngine(BaseEngine):
         self._finalizer = weakref.finalize(self, self._session.stop)
 
     @property
-    def has_warm_worker(self):
+    def has_warm_worker(self) -> bool:
         with self._session.lock:
             return (self._session.warm and self._session.process is not None
                     and self._session.process.poll() is None)
 
     @property
-    def active_compute_device(self):
+    def active_compute_device(self) -> str | None:
         """Actual backend after completed inference; no model, text or device identifiers."""
         with self._session.lock:
             if (self._session.warm and self._session.process is not None
@@ -141,11 +160,11 @@ class SileroEngine(BaseEngine):
                 return self._model_key[1]
         return None
 
-    def _cache_for(self, voice_id):
+    def _cache_for(self, voice_id: str | None) -> Path:
         from lindoma.user_paths import silero_cache_for
         return self._cache if self._cache is not None else silero_cache_for(voice_id, paths=self._user_paths)
 
-    def _installed_for(self,voice_id,device):
+    def _installed_for(self,voice_id: str | None,device: str) -> bool:
         from lindoma.tts import silero_assets as assets
         try:
             if device == "cuda" and os.name != "nt":
@@ -161,11 +180,11 @@ class SileroEngine(BaseEngine):
         except (OSError,ValueError):
             return False
 
-    def is_ready(self, voice_id=None):
+    def is_ready(self, voice_id: str | None=None) -> bool:
         """Cheap manifest/receipt hint. Never hashes weights or initializes CUDA on GUI."""
         return self._installed_for(voice_id,"cpu") or self._installed_for(voice_id,"cuda")
 
-    def list_voices(self):
+    def list_voices(self) -> list[Voice]:
         ready = self.is_ready()
         cis_ready = self.is_ready(CIS_VOICE_IDS[0])
         return [Voice(id=vid, name=name, source=VoiceSource.SILERO, language="ru",
@@ -179,24 +198,24 @@ class SileroEngine(BaseEngine):
                           is_local=cis_ready, tags=("neural", "offline", "MIT", "CIS"))
                     for vid, speaker in zip(CIS_VOICE_IDS, CIS_SPEAKERS)]
 
-    def supported_devices(self,voice_id=None):
+    def supported_devices(self,voice_id: str | None=None) -> tuple[str, ...]:
         """CPU is supported; CUDA is advertised only for a locally probed installation."""
         return ("cpu","cuda") if ((voice_id in CIS_VOICE_IDS) not in self._failed_cuda
                                    and self._installed_for(voice_id,"cuda")) else ("cpu",)
 
-    def _plan(self, voice_id, available=None):
+    def _plan(self, voice_id: str | None, available: tuple[str, ...] | None=None) -> Plan:
         from lindoma.hardware.performance import resolve
         from lindoma.core.settings_store import read_settings
         settings = read_settings(self._user_paths.settings_file) if self._user_paths is not None else None
-        return resolve("silero_cis" if voice_id in CIS_VOICE_IDS else "silero",
+        return cast("Plan", resolve("silero_cis" if voice_id in CIS_VOICE_IDS else "silero",
                        available=self.supported_devices(voice_id) if available is None else available,
-                       settings=settings)
+                       settings=settings))
 
-    def cold_budget_seconds(self,voice_id=None):
+    def cold_budget_seconds(self,voice_id: str | None=None) -> float:
         """Startup budget for the caller; only reads config and cheap receipt hints."""
         return 180.0 if self._plan(voice_id or SILERO_VOICE_IDS[0]).device == "cuda" else 45.0
 
-    def ensure_voice(self, voice_id):
+    def ensure_voice(self, voice_id: str) -> Plan:
         if voice_id not in CIS_VOICE_IDS and voice_id not in SILERO_VOICE_IDS:
             raise ValueError("Неизвестный голос Silero")
         plan=self._plan(voice_id)
@@ -209,7 +228,7 @@ class SileroEngine(BaseEngine):
             raise SileroNotReadyError("Установите проверенные модель и среду Silero для выбранного устройства.")
         return plan
 
-    def _command(self, voice_id=None, *, device="cpu", check_cancelled=None):
+    def _command(self, voice_id: str | None=None, *, device: str="cpu", check_cancelled: CancelCheck | None=None) -> list[str]:
         from lindoma.tts import silero_assets as assets
         cis = assets.is_cis(voice_id)
         cmd=[str(assets.verified_python(self._cache_for(voice_id),voice_id,device=device,check_cancelled=check_cancelled or self._verify_check)),
@@ -217,11 +236,11 @@ class SileroEngine(BaseEngine):
              str(assets.model_path(self._cache_for(voice_id),voice_id)),assets.CIS_SHA256 if cis else assets.MODEL_SHA256,
              str(assets.CIS_BYTES if cis else assets.MODEL_BYTES or 0),str(assets.MODEL_MAX_BYTES)]
         if device=="cuda":
-            speaker=voice_id.removeprefix("silero_cis_" if cis else "silero_ru_")
+            speaker=cast(str, voice_id).removeprefix("silero_cis_" if cis else "silero_ru_")
             cmd.extend(("--worker-cuda",speaker))
         return cmd
 
-    def _wait_done(self, done, seconds, p, generation, cancel_event):
+    def _wait_done(self, done: threading.Event, seconds: float, p: Process, generation: int, cancel_event: threading.Event | None) -> bool:
         deadline=time.monotonic()+seconds
         while True:
             if generation!=self._session.generation or (cancel_event is not None and cancel_event.is_set()):
@@ -233,10 +252,10 @@ class SileroEngine(BaseEngine):
             if done.wait(min(.05,remaining)):
                 return True
 
-    def _before_payload(self, plan, voice_id, cancel_event, generation, stage=None):
+    def _before_payload(self, plan: Plan, voice_id: str, cancel_event: threading.Event | None, generation: int, stage: StageReporter | None=None) -> tuple[Process, int]:
         """Verify/start in the synthesis thread; no user payload reaches a failing GPU."""
         cis = voice_id in CIS_VOICE_IDS
-        def check():
+        def check() -> None:
             if ((cancel_event is not None and cancel_event.is_set()) or generation!=self._session.generation):
                 raise SileroWorkerError("Синтез Silero отменён", stage_code="cancel")
         for _ in range(2):
@@ -278,10 +297,11 @@ class SileroEngine(BaseEngine):
                     self._session.process=p
                 if plan.device!="cuda":
                     return p,generation
-                done,ok=threading.Event(),[]
-                def ready():
+                done = threading.Event()
+                ok: list[bool] = []
+                def ready() -> None:
                     try:
-                        ok.append(_read_exact(p.stdout,4)==b"SCG1")
+                        ok.append(_read_exact(cast(BinaryIO, cast(Process, p).stdout),4)==b"SCG1")
                     except (EOFError,OSError,ValueError):
                         pass
                     finally:
@@ -316,10 +336,11 @@ class SileroEngine(BaseEngine):
                 raise PerformanceUnavailable("Silero CUDA probe failed; verified CPU runtime unavailable")
         raise SileroNotReadyError("Не удалось запустить локальный модуль Silero.")
 
-    def _exchange(self, p, payload):
-        write_all(p.stdin, struct.pack(">I", len(payload)) + payload)
-        p.stdin.flush()
-        status, n = struct.unpack(">BI", _read_exact(p.stdout, 5))
+    def _exchange(self, p: Process, payload: bytes) -> bytes:
+        stdin, stdout = cast(BinaryIO, p.stdin), cast(BinaryIO, p.stdout)
+        write_all(stdin, struct.pack(">I", len(payload)) + payload)
+        stdin.flush()
+        status, n = struct.unpack(">BI", _read_exact(stdout, 5))
         if status == 3 and n <= 600000:
             # At most one optional timing frame before a normal response.
             try:
@@ -329,7 +350,7 @@ class SileroEngine(BaseEngine):
                     duration_ms=n, outcome="ok")
             except Exception:
                 pass
-            status, n = struct.unpack(">BI", _read_exact(p.stdout, 5))
+            status, n = struct.unpack(">BI", _read_exact(stdout, 5))
         if status == 2 and n == 0:
             raise SileroTextError("Silero не смог обработать эту фразу")
         if status in STAGE_BY_STATUS and n == 0:
@@ -340,7 +361,7 @@ class SileroEngine(BaseEngine):
             raise SileroWorkerError("Ошибка выполнения Silero", stage_code="model_system")
         if status not in (0, 12) or not 44 < n <= MAX_WAV:
             raise SileroWorkerError("Некорректный ответ процесса Silero", stage_code="protocol")
-        data = _read_exact(p.stdout, n)
+        data = _read_exact(stdout, n)
         try:
             with wave.open(io.BytesIO(data)) as w:
                 if ((w.getframerate(), w.getsampwidth(), w.getnchannels()) != (SAMPLE_RATE, 2, 1)
@@ -358,7 +379,7 @@ class SileroEngine(BaseEngine):
                 pass
         return data
 
-    def speak(self, text: str, voice_id: str, speed: float = 1.0, *, cancel_event=None, accent_mode=None, allow_typographic_retry=False) -> bytes:
+    def speak(self, text: str, voice_id: str, speed: float = 1.0, *, cancel_event: threading.Event | None=None, accent_mode: str | None=None, allow_typographic_retry: bool=False) -> bytes:
         # An audition may follow a selection while its silent probe is in flight.
         while not self.stream_available.wait(.05):
             if cancel_event is not None and cancel_event.is_set():
@@ -387,7 +408,7 @@ class SileroEngine(BaseEngine):
         # Host-added stress marks count in the worker protocol length limit.
         if not isinstance(text, str) or not text.strip() or len(text) > (MAX_CIS_PROCESSED if cis else MAX_TEXT):
             raise SileroTextError("Silero: превышена длина обработанного текста", stage_code="accent")
-        request = {"text": text, "speaker": speaker, "speed": speed}
+        request: dict[str, str | float | None] = {"text": text, "speaker": speaker, "speed": speed}
         # Only streams that checked this exact alternate against their active
         # moderation policy can opt in. Never rewrite a CIS accentor's output.
         if not cis and allow_typographic_retry is True:
@@ -408,7 +429,7 @@ class SileroEngine(BaseEngine):
             raise SileroWorkerError("Silero занят предыдущим запросом")
         try:
             @contextmanager
-            def cold_stage(name, backend=None):
+            def cold_stage(name: str, backend: str | None=None) -> Generator[None, None, None]:
                 start = time.monotonic()
                 outcome = "error"
                 try:
@@ -423,16 +444,16 @@ class SileroEngine(BaseEngine):
                             duration_ms=int(1000*(time.monotonic()-start)))
                     except Exception:
                         pass
-            p,generation=self._before_payload(plan,voice_id,cancel_event,generation,stage=cold_stage)
+            p,generation=self._before_payload(plan,voice_id,cancel_event,generation,stage=cast(StageReporter, cold_stage))
             return self._request(p,generation,payload,cancel_event)
         finally:
             self._active.release()
 
-    def _request(self, p, generation, payload, cancel_event, *, publish=True):
-        result = []
+    def _request(self, p: Process, generation: int, payload: bytes, cancel_event: threading.Event | None, *, publish: bool=True) -> bytes:
+        result: list[bytes | Exception] = []
         done = threading.Event()
 
-        def run():
+        def run() -> None:
             try:
                 result.append(self._exchange(p, payload))
             except (EOFError, OSError, ValueError, wave.Error, SileroWorkerError) as exc:
@@ -466,7 +487,7 @@ class SileroEngine(BaseEngine):
                 self._session.warm = True
             return result[0]
 
-    def prepare(self, voice_id, *, cancel_event=None):
+    def prepare(self, voice_id: str, *, cancel_event: threading.Event | None=None) -> bool:
         """Prime an installed local worker, without user input, playback or downloads.
 
         Call on a background thread. False means another owner is active; a
@@ -475,39 +496,39 @@ class SileroEngine(BaseEngine):
         generation = self._session.generation
         if not self._active.acquire(blocking=False):
             return False
-        p = None
+        p: Process | None = None
         started = time.monotonic()
-        device = None
-        def emit(name, began, outcome, backend):
+        device: str | None = None
+        def emit(name: str, began: float, outcome: str, backend: str | None) -> None:
             try:
                 from lindoma.core.logger import get_event_logger
-                fields = dict(engine="silero", stage=name, duration_ms=int((time.monotonic()-began)*1000), outcome=outcome)
+                fields: dict[str, str | int] = dict(engine="silero", stage=name, duration_ms=int((time.monotonic()-began)*1000), outcome=outcome)
                 if backend in ("cpu","cuda"):
                     fields["compute_device"] = backend
                 get_event_logger("tts", paths=self._user_paths).log("silero_prepare_stage", **fields)
             except Exception:
                 pass
-        def failure():
+        def failure() -> str:
             return "cancelled" if cancel_event is not None and cancel_event.is_set() else "error"
         @contextmanager
-        def stage(name, backend=None):
+        def stage(name: str, backend: str | None=None) -> Generator[None, None, None]:
             began = time.monotonic()
-            stage.failed = False
+            cast(StageReporter, stage).failed = False
             try:
                 yield
             except BaseException:
                 emit(name, began, failure(), backend)
                 raise
             else:
-                emit(name, began, "error" if stage.failed else "ok", backend)
+                emit(name, began, "error" if cast(StageReporter, stage).failed else "ok", backend)
         outcome = "ok"
         try:
             with stage("hardware_plan"):
                 plan = self.ensure_voice(voice_id)
             device = plan.device
-            p, generation = self._before_payload(plan, voice_id, cancel_event, generation, stage=stage)
-            device = self._model_key[1]
-            def ensure_current():
+            p, generation = self._before_payload(plan, voice_id, cancel_event, generation, stage=cast(StageReporter, stage))
+            device = cast(tuple[str, str, int], self._model_key)[1]
+            def ensure_current() -> None:
                 if ((cancel_event is not None and cancel_event.is_set())
                         or self._session.generation != generation or self._session.process is not p):
                     raise SileroWorkerError("Прогрев Silero отменён", stage_code="cancel")
@@ -517,15 +538,15 @@ class SileroEngine(BaseEngine):
                     return True
                 # A CUDA process is returned only after a validated synthetic
                 # inference handshake; the chosen Auto plan may instead be CPU.
-                if self._model_key[1] == "cuda":
+                if cast(tuple[str, str, int], self._model_key)[1] == "cuda":
                     self._session.warm = True
                     return True
             speaker = voice_id.removeprefix("silero_cis_" if voice_id in CIS_VOICE_IDS else "silero_ru_")
-            request = {"text": "Проверка.", "speaker": speaker, "speed": 1.0}
+            request: dict[str, str | float] = {"text": "Проверка.", "speaker": speaker, "speed": 1.0}
             if voice_id in CIS_VOICE_IDS:
                 # Match the configured frontend without reading any chat draft.
                 from lindoma.tts.accent_config import prepare_cis
-                request["text"], request["accent_mode"] = prepare_cis(request["text"])
+                request["text"], request["accent_mode"] = prepare_cis(cast(str, request["text"]))
             with stage("warm_probe",device):
                 pcm = self._request(p, generation, json.dumps(request).encode("ascii"), cancel_event, publish=False)
                 if not any(memoryview(pcm)[44:]):
@@ -543,19 +564,19 @@ class SileroEngine(BaseEngine):
             self._active.release()
             emit("total", started, outcome, device)
 
-    def cancel(self):
+    def cancel(self) -> None:
         self._session.stop()
 
     close = cancel
 
-    def generate_file(self, text, voice_id, output_path, speed=1.0):
+    def generate_file(self, text: str, voice_id: str, output_path: Path | str, speed: float=1.0) -> Path:
         wav = self.speak(text, voice_id, speed)
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(wav)
         return output_path
 
-    def preview(self, voice_id, sample_text):
+    def preview(self, voice_id: str, sample_text: str) -> VoicePreview:
         data = self.speak(sample_text[:120], voice_id)
         with wave.open(io.BytesIO(data)) as w:
             return VoicePreview(voice_id, data, round(w.getnframes() * 1000 / SAMPLE_RATE), self.id)

@@ -98,19 +98,19 @@ class EdgeTTSEngine(BaseEngine):
             self._save_disk_cache(voices)
         return list(voices)
 
-    def _fetch_raw_voices(self) -> list[dict]:
+    def _fetch_raw_voices(self) -> list[dict[str, object]]:
         """Bound the request; this synchronous API belongs off the GUI thread."""
         from lindoma.core.privacy import require_network
         require_network()
         import edge_tts
 
-        async def fetch() -> list[dict]:
+        async def fetch() -> list[dict[str, object]]:
             return await asyncio.wait_for(edge_tts.list_voices(), timeout=8.0)
 
         return asyncio.run(fetch())
 
     @staticmethod
-    def _map_voice(item: dict) -> Optional[Voice]:
+    def _map_voice(item: dict[str, object]) -> Optional[Voice]:
         """Map one ``edge_tts.list_voices()`` dict entry to a unified Voice."""
         short_name = str(item.get("ShortName") or "").strip()
         if not short_name:
@@ -306,7 +306,7 @@ class EdgeTTSEngine(BaseEngine):
 
     @staticmethod
     def _guess_tags(voice_id: str, lang: str) -> list[str]:
-        tags = []
+        tags: list[str] = []
         if "multilingual" in voice_id.lower():
             tags.append("multilingual")
         if lang == "en" and "gb" in voice_id.lower():

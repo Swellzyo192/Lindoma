@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
+from threading import Event
+from typing import Protocol, TypeAlias, cast
+
 import asyncio
 import io
 import math
@@ -9,7 +13,7 @@ import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Optional, Callable, Any
+from typing import Optional, Callable
 
 from lindoma.voices.model import Voice, VoiceSource
 from lindoma.hardware.performance import PerformanceUnavailable
@@ -27,6 +31,14 @@ from lindoma.tts.types import (
     AudioMixResult,
     _PRIORITY_ORDER,
 )
+
+
+Engine: TypeAlias = EdgeTTSEngine | PiperEngine | KokoroEngine | SileroEngine
+CompletionCallback: TypeAlias = Callable[[str], Awaitable[None]]
+
+
+class ErrorCallback(Protocol):
+    def __call__(self, text: str, error: Exception = ..., /) -> Awaitable[None]: ...
 
 
 # ============================================
@@ -53,16 +65,16 @@ class InstanceConfig:
 class TTSInstance:
     """A single voice-speaking instance that wraps a TTS engine."""
 
-    def __init__(self, config: InstanceConfig, instance_id: str = None):
+    def __init__(self, config: InstanceConfig, instance_id: str | None = None) -> None:
         self.id: str = instance_id or str(uuid.uuid4())[:8]
         self.config = config
         self.state = InstanceState.IDLE
         self._engine = self._create_engine(config)
         self._silero_inflight = False
-        self._silero_cancel = None
+        self._silero_cancel: Event | None = None
         self._current_text: Optional[str] = None
-        self._on_speak_complete: Optional[Callable] = None
-        self._on_error: Optional[Callable] = None
+        self._on_speak_complete: CompletionCallback | None = None
+        self._on_error: ErrorCallback | None = None
 
     @property
     def voice(self) -> Optional[Voice]:
@@ -84,9 +96,9 @@ class TTSInstance:
     def can_speak(self) -> bool:
         return self.config.enabled and self.state in (InstanceState.IDLE,) and not self._silero_inflight
 
-    def _create_engine(self, config: InstanceConfig):
+    def _create_engine(self, config: InstanceConfig) -> Engine:
         """Create the appropriate TTS engine for this instance."""
-        source_map = {
+        source_map: dict[VoiceSource, type[Engine]] = {
             VoiceSource.EDGE: EdgeTTSEngine,
             VoiceSource.PIPER: PiperEngine,
             VoiceSource.KOKORO: KokoroEngine,
@@ -97,7 +109,7 @@ class TTSInstance:
             raise ValueError(f"Unknown source: {config.source}")
         return engine_class()
 
-    async def speak(self, text: str, on_complete: Callable = None, on_error: Callable = None) -> bytes:
+    async def speak(self, text: str, on_complete: CompletionCallback | None = None, on_error: ErrorCallback | None = None) -> bytes:
         """Speak a text using this instance's engine + voice."""
         if not self.can_speak:
             if on_error:
@@ -111,10 +123,8 @@ class TTSInstance:
         if on_error:
             self._on_error = on_error
 
-        extra = {}
+        extra: dict[str, Event] = {}
         if self.config.source == VoiceSource.SILERO:
-            from threading import Event
-
             self._silero_inflight = True
             self._silero_cancel = Event()
             extra["cancel_event"] = self._silero_cancel
@@ -155,26 +165,26 @@ class TTSInstance:
             self._silero_inflight = False
             self._silero_cancel = None
 
-    def pause(self):
+    def pause(self) -> None:
         """Pause the instance (no-op for now, would need streaming support)."""
         if self.state == InstanceState.SPEAKING:
             self.state = InstanceState.PAUSED
 
-    def resume(self):
+    def resume(self) -> None:
         """Resume the instance."""
         if self.state == InstanceState.PAUSED:
             self.state = InstanceState.IDLE
 
-    def stop(self):
+    def stop(self) -> None:
         """Stop current speech and reset state."""
         if self.config.source == VoiceSource.SILERO:
             if self._silero_cancel is not None:
                 self._silero_cancel.set()
-            self._engine.cancel()
+            cast(SileroEngine, self._engine).cancel()
         self.state = InstanceState.IDLE
         self._current_text = None
 
-    def get_status(self) -> dict:
+    def get_status(self) -> dict[str, object]:
         """Return instance status for API."""
         return {
             "id": self.id,
@@ -198,7 +208,7 @@ class TTSInstance:
 class InstanceManager:
     """Manages multiple TTS instances with lifecycle and routing."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._instances: dict[str, TTSInstance] = {}
         self._routing_queue: list[AudioRoute] = []
         self._max_instances: int = 10
@@ -212,7 +222,7 @@ class InstanceManager:
         return self._pipeline
 
     @property
-    def pipeline_status(self) -> dict:
+    def pipeline_status(self) -> dict[str, object]:
         s = self.pipeline.status
         return {
             "state": s.state.value,
@@ -355,7 +365,7 @@ class InstanceManager:
         speed: float = 1.0,
         priority: InstancePriority = InstancePriority.NORMAL,
         instance_id: str | None = None,
-        on_error: Callable | None = None,
+        on_error: ErrorCallback | None = None,
         *,
         temporary: bool = False,
     ) -> bytes | None:
@@ -403,7 +413,7 @@ class InstanceManager:
             elif temporary and source == VoiceSource.SILERO:
                 # The HTTP gate caps concurrent work, not the number of named
                 # instances. Leave no idle Torch workers behind on this path.
-                target._engine.close()
+                cast(SileroEngine, target._engine).close()
 
     async def mix_routes(
         self, routes: list[AudioRoute], *, max_concurrent: int = 1,
@@ -490,6 +500,6 @@ class InstanceManager:
                 results.append(audio)
         return results
 
-    def get_all_statuses(self) -> list[dict]:
+    def get_all_statuses(self) -> list[dict[str, object]]:
         """Return status for all instances."""
         return [inst.get_status() for inst in self._instances.values()]

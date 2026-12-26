@@ -1,5 +1,16 @@
 """Optional pinned Russian Kokoro v2 Q8 adapter; no runtime network."""
 from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Mapping
+from typing import TYPE_CHECKING, Protocol, cast
+from lindoma.core.model_transport import CancelCheck, ProgressCallback
+
+if TYPE_CHECKING:
+    from onnxruntime import InferenceSession
+
+
+class Phonemizer(Protocol):
+    def phonemize(self, text: list[str], *, strip: bool) -> list[str]: ...
 import hashlib, io, math, os, re, tempfile, threading, wave
 from pathlib import Path
 from functools import lru_cache
@@ -22,24 +33,24 @@ GRAPH_BYTES = {"onnx/model_quantized.onnx": 138_285_043,
                "onnx/model_dima_quantized.onnx": 138_285_044}
 
 
-def _asset_size(remote):
+def _asset_size(remote: str) -> int:
     return STYLE_SIZE if remote.endswith(".bin") else GRAPH_BYTES[remote]
 
 
-def is_catalog_asset(url, size, digest):
+def is_catalog_asset(url: str, size: int, digest: str) -> bool:
     """Authorize the larger transfer budget only for an exact managed asset."""
     return any((url, size, digest) == (BASE + remote, _asset_size(remote), pin)
                for voice_id in VOICE_IDS for remote, pin in _assets(voice_id))
 
 
-def _assets(voice_id):
+def _assets(voice_id: str) -> tuple[tuple[str, str], tuple[str, str]]:
     if voice_id not in VOICE_IDS: raise ValueError('Unknown Kokoro-RU voice')
     n=voice_id.rsplit('_',1)[1]
     return (GRAPHS['dima' if n=='dima' else 'shared'],('voices/'+n+'.bin',STYLES[n]))
 
-def _path(d,remote): return checked_cache_path(Path(d),'kokoro-ru-'+remote.split('/')[-1])
+def _path(d: Path | str,remote: str) -> Path: return checked_cache_path(Path(d),'kokoro-ru-'+remote.split('/')[-1])
 
-def _read(path,sha):
+def _read(path: Path,sha: str) -> bytes:
     limit=STYLE_SIZE if path.suffix=='.bin' else 150*1024**2
     with path.open('rb') as f: data=f.read(limit+1)
     if len(data)>limit or hashlib.sha256(data).hexdigest()!=sha: raise ValueError('Kokoro-RU integrity check failed')
@@ -47,7 +58,7 @@ def _read(path,sha):
     return data
 
 @lru_cache(maxsize=32)
-def _verified(path,sha,identity):
+def _verified(path: Path,sha: str,identity: tuple[int, ...]) -> bool:
     if path.suffix == '.onnx':
         # The dedicated validator verifies SHA-256 on the same mapped graph;
         # only the two upstream Q8 pins are allowed the extra duration output.
@@ -59,16 +70,16 @@ def _verified(path,sha,identity):
         raise ValueError('Kokoro-RU artifact changed during validation')
     return True
 
-def _ok(path,sha):
+def _ok(path: Path,sha: str) -> bool:
     try:
         s=path.stat(); return _verified(path,sha,(s.st_dev,s.st_ino,s.st_size,s.st_ctime_ns,s.st_mtime_ns))
     except (ValueError,OSError): return False
 
-def ready(directory,voice_id):
+def ready(directory: Path | str,voice_id: str) -> bool:
     try: return all(_ok(_path(directory,n),s) for n,s in _assets(voice_id))
     except (ValueError,OSError): return False
 
-def _install_assets(directory, assets, *, on_progress=None, check_cancelled=None):
+def _install_assets(directory: Path | str, assets: Iterable[tuple[str, str]], *, on_progress: ProgressCallback | None=None, check_cancelled: CancelCheck | None=None) -> tuple[Path, ...]:
     """Deduplicate shared graph downloads, stage every missing artifact before publication."""
     d=Path(directory)
     assets=tuple(dict.fromkeys(assets))
@@ -80,7 +91,7 @@ def _install_assets(directory, assets, *, on_progress=None, check_cancelled=None
         if check_cancelled: check_cancelled()
     try:
         with tempfile.TemporaryDirectory(dir=d) as td:
-            staged=[]
+            staged: list[tuple[Path, Path]] = []
             for idx, ((remote,sha),dest) in enumerate(zip(assets,paths)):
                 if check_cancelled: check_cancelled()
                 if _ok(dest,sha):
@@ -88,7 +99,7 @@ def _install_assets(directory, assets, *, on_progress=None, check_cancelled=None
                     continue
                 tmp=Path(td)/dest.name
                 style=dest.suffix=='.bin'
-                def report(p,done,size,idx=idx):
+                def report(p: float,done: float,size: float,idx: int=idx) -> None:
                     if on_progress: on_progress(100.0*(idx+p/100)/total,done,size)
                 stream_artifact(BASE+remote,tmp,origins=PIPER_ORIGINS,
                                 max_bytes=STYLE_SIZE if style else 150*1024**2,
@@ -101,7 +112,7 @@ def _install_assets(directory, assets, *, on_progress=None, check_cancelled=None
             if check_cancelled: check_cancelled()
             # Existing valid assets were not staged. Roll back newly published
             # bytes if a filesystem error interrupts the bundle transaction.
-            published=[]
+            published: list[tuple[Path, Path]] = []
             try:
                 for index,(tmp,dest) in enumerate(staged):
                     backup=Path(td)/f"previous-{index}"
@@ -124,12 +135,12 @@ def _install_assets(directory, assets, *, on_progress=None, check_cancelled=None
     return tuple(paths)
 
 
-def install(directory,voice_id,*,on_progress=None,check_cancelled=None):
+def install(directory: Path | str,voice_id: str,*,on_progress: ProgressCallback | None=None,check_cancelled: CancelCheck | None=None) -> tuple[Path, ...]:
     return _install_assets(directory,_assets(voice_id),on_progress=on_progress,
                            check_cancelled=check_cancelled)
 
 
-def install_pack(directory, voice_ids, *, on_progress=None, check_cancelled=None):
+def install_pack(directory: Path | str, voice_ids: Iterable[str], *, on_progress: ProgressCallback | None=None, check_cancelled: CancelCheck | None=None) -> tuple[Path, ...]:
     """An explicit package install is limited to the exact managed RU siblings."""
     selected=tuple(voice_ids)
     if set(selected) != set(VOICE_IDS[:2]) or len(selected)!=2:
@@ -140,13 +151,13 @@ def install_pack(directory, voice_ids, *, on_progress=None, check_cancelled=None
                            check_cancelled=check_cancelled)
 
 @lru_cache(maxsize=1)
-def _frontend():
+def _frontend() -> Phonemizer:
     import espeakng_loader
     from phonemizer.backend import EspeakBackend
     from phonemizer.backend.espeak.wrapper import EspeakWrapper
     EspeakWrapper.set_library(espeakng_loader.get_library_path()); EspeakWrapper.set_data_path(espeakng_loader.get_data_path())
-    return EspeakBackend(language='ru', preserve_punctuation=True, with_stress=True,
-                         language_switch='remove-flags', tie='^')
+    return cast(Phonemizer, EspeakBackend(language='ru', preserve_punctuation=True, with_stress=True,
+                         language_switch='remove-flags', tie='^'))
 
 
 # eSpeak's tied affricates and several Russian phonemes are not represented
@@ -218,7 +229,7 @@ _STRESSED_NUCLEI = dict(zip(_RU_VOWELS, ("a","e","o","i","o","u","ɨ","ɛ","u","
 _MARK_TOKEN = re.compile(r"https?://[^\s]+|www\.[^\s]+|[@#][\w.+-]+|(?<![\w+])[А-Яа-яЁё]*\+[АЕЁИОУЫЭЮЯаеёиоуыэюя][А-Яа-яЁё]*(?![\w+])", re.I)
 
 
-def _marked_word_ipa(word, frontend):
+def _marked_word_ipa(word: str, frontend: Phonemizer) -> str:
     bare = word.replace("+", "")
     stressed = sum(c.lower() in _RU_VOWELS for c in word[:word.index("+")])
     vowels = [c.lower() for c in bare if c.lower() in _RU_VOWELS]
@@ -232,8 +243,8 @@ def _marked_word_ipa(word, frontend):
     return ipa[:pos] + "ˈ" + _STRESSED_NUCLEI[vowels[stressed]] + ipa[pos+1:]
 
 
-def marked_ipa(text, frontend):
-    out = []
+def marked_ipa(text: str, frontend: Phonemizer) -> str:
+    out: list[str] = []
     pos = 0
     for m in _MARK_TOKEN.finditer(text):
         if m.group().startswith(("@", "#")) or m.group().lower().startswith(("http://", "https://", "www.")):
@@ -253,14 +264,14 @@ def marked_ipa(text, frontend):
     return " ".join(out)
 
 
-def chunks(ipa,vocab):
+def chunks(ipa: str,vocab: Mapping[str, int]) -> Iterator[list[int]]:
     seq=[vocab[c] for c in ipa if c in vocab]
     while seq:
         k=min(510,len(seq))
         if len(seq)>510 and vocab.get(' ') in seq[:k]: k=max(i for i,t in enumerate(seq[:k],1) if t==vocab[' '])
         yield seq[:k]; seq=seq[k:]
 
-def _check_session_signature(session):
+def _check_session_signature(session: InferenceSession) -> None:
     """Check the actual approved graph's typed ORT interface.
 
     Durations are auxiliary model output. Inference explicitly requests only
@@ -282,8 +293,11 @@ def _check_session_signature(session):
 
 
 class Runtime:
-    def __init__(self): self.lock=threading.Lock(); self.session=None; self.sha=None
-    def wav(self,directory,voice_id,text,speed):
+    def __init__(self) -> None:
+        self.lock=threading.Lock()
+        self.session: InferenceSession | None = None
+        self.sha: tuple[str, tuple[str, int, str]] | None = None
+    def wav(self,directory: Path | str,voice_id: str,text: str,speed: float) -> bytes:
         if not isinstance(text,str) or not text.strip() or len(text)>4096: raise ValueError('Invalid text length')
         if not math.isfinite(speed) or not .5<=speed<=2: raise ValueError('Invalid speed')
         (g,gs),(s,ss)=_assets(voice_id); gp=_path(directory,g); sp=_path(directory,s)
@@ -292,7 +306,7 @@ class Runtime:
         plan=hw.plan_for("kokoro")
         with self.lock:
             if self.sha!=(gs,hw.key(plan)):
-                session=hw.create_session(_read(gp,gs),plan)
+                session=cast("InferenceSession", hw.create_session(_read(gp,gs),plan))
                 _check_session_signature(session)
                 self.session=session; self.sha=(gs,hw.key(plan))
             style=np.frombuffer(_read(sp,ss),dtype='<f4').reshape(510,256)
@@ -302,10 +316,10 @@ class Runtime:
                 frontend=_frontend()
                 ipa=(frontend.phonemize([text.translate(_PUNCTUATION)], strip=True)[0]
                      if mode=="espeak" else marked_ipa(marked.translate(_PUNCTUATION), frontend))
-            pcm=[]; samples=0
+            pcm: list[bytes] = []; samples=0
             for ids in chunks(to_model_phonemes(ipa), DEFAULT_VOCAB):
                 args={'input_ids':np.array([[0,*ids,0]],dtype=np.int64),'style':style[len(ids)-1:len(ids)],'speed':np.array([speed],dtype=np.float32)}
-                data=np.asarray(self.session.run(['waveform'],args)[0],dtype=np.float32).reshape(-1); samples+=data.size
+                data=np.asarray(cast("InferenceSession", self.session).run(['waveform'],args)[0],dtype=np.float32).reshape(-1); samples+=data.size
                 if not data.size or samples>24000*600 or not np.isfinite(data).all(): raise ValueError('Invalid model audio')
                 pcm.append((np.clip(data,-1,1)*32767).astype('<i2').tobytes())
             if not pcm: raise ValueError('No Russian phonemes')

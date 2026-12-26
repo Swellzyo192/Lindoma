@@ -1,6 +1,13 @@
 """Local data-only Kokoro imports; no code or model execution during import."""
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, cast
+from numpy.typing import NDArray
+from lindoma.core.model_transport import CancelCheck
+
+if TYPE_CHECKING:
+    from lindoma.voices.model import Voice
+
 import hashlib
 import io
 import json
@@ -24,16 +31,16 @@ ID = re.compile(r"userkokoro-([a-f0-9]{64})-([a-z0-9_]{4,25})", re.ASCII)
 MODEL_MAX, STYLES_MAX = 600 << 20, 100 << 20
 
 
-def _cache(cache_dir):
+def _cache(cache_dir: Path | str | None) -> Path:
     from lindoma.user_paths import current
     return Path(cache_dir) if cache_dir is not None else current().kokoro_cache_dir
 
 
-def _redirect(p):
+def _redirect(p: Path) -> bool:
     return p.is_symlink() or getattr(p, "is_junction", lambda: False)()
 
 
-def _copy(source, dest, limit, check):
+def _copy(source: Path | str, dest: Path, limit: int, check: CancelCheck | None) -> str:
     src = Path(source)
     if _redirect(src) or not src.is_file() or not 0 < src.stat().st_size <= limit:
         raise ValueError("Invalid Kokoro file or size")
@@ -55,7 +62,7 @@ def _copy(source, dest, limit, check):
     return digest.hexdigest()
 
 
-def _normalize(a):
+def _normalize(a: NDArray[np.float32]) -> NDArray[np.float32]:
     if (a.shape not in ((510, 1, 256), (511, 1, 256), (512, 1, 256))
             or a.dtype.str != "<f4" or not np.isfinite(a).all()):
         raise ValueError("Expected finite float32 Kokoro style [510..512,1,256]")
@@ -63,7 +70,7 @@ def _normalize(a):
     return np.concatenate((a, a[-1:]), axis=0) if len(a) == 510 else a
 
 
-def _array(raw):
+def _array(raw: bytes) -> NDArray[np.float32]:
     f = io.BytesIO(raw)
     version = np.lib.format.read_magic(f)
     if version not in ((1, 0), (2, 0)):
@@ -73,10 +80,10 @@ def _array(raw):
     if (shape not in ((510, 1, 256), (511, 1, 256), (512, 1, 256))
             or dtype.str != "<f4" or len(raw) != f.tell() + shape[0] * 1024):
         raise ValueError("Expected float32 Kokoro style [510..512,1,256]")
-    return _normalize(np.load(io.BytesIO(raw), allow_pickle=False))
+    return _normalize(cast(NDArray[np.float32], np.load(io.BytesIO(raw), allow_pickle=False)))
 
 
-def _preflight_zip(path):
+def _preflight_zip(path: Path | str) -> None:
     # Numpy archives need no archive comment or split/ZIP64 central directory.
     # Bound the actual central directory before zipfile allocates its records.
     with Path(path).open("rb") as f:
@@ -99,7 +106,7 @@ def _preflight_zip(path):
             raise ValueError("Invalid Kokoro central directory")
 
 
-def _styles(src, original, out, check):
+def _styles(src: Path, original: Path, out: Path, check: CancelCheck | None) -> list[str]:
     # A standalone .npy or raw .bin voice must have its exact Kokoro speaker key.
     suffix = original.suffix.lower()
     if suffix == ".npy" or (suffix == ".bin" and not zipfile.is_zipfile(src)):
@@ -119,7 +126,7 @@ def _styles(src, original, out, check):
     if suffix not in (".npz", ".bin"):
         raise ValueError("Expected Kokoro .npz, .bin or .npy styles")
     _preflight_zip(src)
-    keys = []
+    keys: list[str] = []
     with zipfile.ZipFile(src) as z, zipfile.ZipFile(out, "w") as dst:
         members = z.infolist()
         if not 1 <= len(members) <= 128:
@@ -140,23 +147,23 @@ def _styles(src, original, out, check):
     return keys
 
 
-def _root(cache):
+def _root(cache: Path) -> Path:
     root = cache / "custom-packs"
     if _redirect(cache) or _redirect(root) or root.resolve().parent != cache.resolve():
         raise ValueError("Invalid Kokoro cache")
     return root
 
 
-def _hash(path):
+def _hash(path: Path) -> str:
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def _digest(model, styles):
+def _digest(model: Path, styles: Path) -> str:
     return hashlib.sha256((_hash(model) + _hash(styles)).encode("ascii")).hexdigest()
 
 
-def import_kokoro_pack(model_path, styles_path, *, check_cancelled=None, cache_dir=None):
+def import_kokoro_pack(model_path: Path | str | None, styles_path: Path | str, *, check_cancelled: CancelCheck | None=None, cache_dir: Path | str | None=None) -> list[str]:
     """Import one compatible ONNX/styles pair or styles for installed official ONNX."""
     from lindoma.core.settings_store import _writer_lock
     from lindoma.tts.kokoro_engine import MODEL_FILENAME
@@ -173,9 +180,9 @@ def import_kokoro_pack(model_path, styles_path, *, check_cancelled=None, cache_d
 IMPORT_BUDGET = 1536 << 20
 
 
-def _import_locked(root, model, styles_path, official, check_cancelled):
+def _import_locked(root: Path, model: Path, styles_path: Path, official: bool, check_cancelled: CancelCheck | None) -> list[str]:
     from lindoma.tts.kokoro_engine import MODEL_BYTES, MODEL_SHA256
-    sizes = []
+    sizes: list[int] = []
     for path, cap in ((model, MODEL_MAX), (styles_path, STYLES_MAX)):
         st = path.lstat()
         if _redirect(path) or not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= cap:
@@ -225,7 +232,7 @@ def _import_locked(root, model, styles_path, official, check_cancelled):
         return [f"userkokoro-{digest}-{key}" for key in keys]
 
 
-def _keys(pack):
+def _keys(pack: Path) -> list[str]:
     try:
         if _redirect(pack) or not pack.is_dir() or not re.fullmatch("[0-9a-f]{64}", pack.name):
             return []
@@ -237,20 +244,20 @@ def _keys(pack):
         if (isinstance(keys, list) and 1 <= len(keys) <= 128
                 and all(isinstance(k, str) and KEY.fullmatch(k) for k in keys)
                 and len(set(keys)) == len(keys)):
-            return keys
+            return cast(list[str], keys)
     except (OSError, ValueError, RecursionError):
         pass
     return []
 
 
-def verify_cached_styles(path):
+def verify_cached_styles(path: Path | str) -> set[str]:
     """Do not infer from a manually replaced or malformed cache archive."""
     _preflight_zip(path)
     with zipfile.ZipFile(path) as archive:
         members = archive.infolist()
         if not 1 <= len(members) <= 128:
             raise ValueError("Invalid Kokoro style inventory")
-        keys = set()
+        keys: set[str] = set()
         for item in members:
             name = item.filename.removesuffix(".npy")
             if (not KEY.fullmatch(name) or item.filename != name + ".npy" or name in keys
@@ -262,7 +269,7 @@ def verify_cached_styles(path):
             keys.add(name)
         return keys
 
-def resolve(voice_id, cache_dir=None):
+def resolve(voice_id: str, cache_dir: Path | str | None=None) -> tuple[Path, Path, str]:
     match = ID.fullmatch(voice_id)
     if not match:
         raise ValueError("Unknown custom Kokoro voice")
@@ -273,7 +280,7 @@ def resolve(voice_id, cache_dir=None):
     return pack / "model.onnx", pack / "styles.npz", key
 
 
-def list_custom_voices(cache_dir=None):
+def list_custom_voices(cache_dir: Path | str | None=None) -> list[Voice]:
     from lindoma.tts.kokoro_engine import _build_kokoro_voice
     try:
         root = _root(_cache(cache_dir))

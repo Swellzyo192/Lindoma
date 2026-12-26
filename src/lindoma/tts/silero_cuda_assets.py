@@ -1,6 +1,10 @@
 """Pinned optional Windows x64 CPython 3.12 CUDA 13.2 wheel; no import/exec/network."""
 from __future__ import annotations
 
+from email.message import Message
+from lindoma.core.model_transport import CancelCheck
+from lindoma.tts.silero_offline_kit import WheelArtifact
+
 import hashlib
 import os
 import shutil
@@ -15,7 +19,7 @@ CUDA_SHA256 = "14424b1514fc10a8a2352710234869c9af86a9223b582c3767b7512ec038f979"
 CUDA_SIZE = 2108273925
 CUDA_METADATA_SHA256 = "72d667b4f0f35bec11f5cff20d9cfe0b778089b1723502237f896d38ac066af0"
 CUDA_EXPANDED = 3107414639
-CUDA_WHEEL = dict(name=CUDA_NAME, url=CUDA_URL, sha256=CUDA_SHA256, size=CUDA_SIZE, platform="windows")
+CUDA_WHEEL: WheelArtifact = {"name": CUDA_NAME, "url": CUDA_URL, "sha256": CUDA_SHA256, "size": CUDA_SIZE, "platform": "windows"}
 CUDA_ORIGINS = frozenset({"download-r2.pytorch.org", "download.pytorch.org"})
 # Download + possible staging/installation copies + interpreter, other wheels and headroom.
 CUDA_FREE_BYTES = CUDA_SIZE + 2 * CUDA_EXPANDED + 1024**3
@@ -27,7 +31,7 @@ _DLLS = frozenset("torch/lib/" + name + ".dll" for name in
                   ("torch_cuda", "c10_cuda", "cudart64_13", "cudnn64_9", "cublas64_13"))
 
 
-def require_cuda_space(path):
+def require_cuda_space(path: Path | str) -> None:
     where = Path(path).absolute()
     while not where.exists() and where != where.parent:
         where = where.parent
@@ -35,11 +39,11 @@ def require_cuda_space(path):
         raise OSError("Insufficient free disk space for Silero CUDA (at least 9 GiB required)")
 
 
-def _one(msg, key, value):
+def _one(msg: Message, key: str, value: str) -> bool:
     return msg.get_all(key) == [value]
 
 
-def validate_cuda_wheel(path, *, check_cancelled=None):
+def validate_cuda_wheel(path: Path | str, *, check_cancelled: CancelCheck | None=None) -> Path:
     """Revalidate bytes in private staging just before using pip; never import the wheel."""
     path = Path(path)
     if path.name != CUDA_NAME or path.is_symlink() or getattr(path, "is_junction", lambda: False)():
@@ -70,7 +74,7 @@ def validate_cuda_wheel(path, *, check_cancelled=None):
                 metas = {n for n in names if n.casefold().endswith((".dist-info/metadata", ".dist-info/wheel"))}
                 if metas != {_PREFIX + "METADATA", _PREFIX + "WHEEL"}:
                     raise ValueError("Unexpected CUDA dist-info entries")
-                def header(name, limit):
+                def header(name: str, limit: int) -> Message:
                     info = z.getinfo(_PREFIX + name)
                     if not 0 < info.file_size <= limit or info.flag_bits & 1:
                         raise ValueError("Unexpected CUDA metadata size")

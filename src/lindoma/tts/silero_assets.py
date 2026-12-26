@@ -5,9 +5,15 @@ anything; neither a system Python nor pip in Lindoma's interpreter is required.
 """
 from __future__ import annotations
 
+from collections.abc import Generator, Sequence
+from typing import NoReturn, TypeGuard, cast
+from lindoma.core.model_transport import CancelCheck, ProgressCallback
+from lindoma.tts.silero_offline_kit import RuntimeLock, StageCallback, WheelArtifact
+
 import argparse
 import contextlib
 import hashlib
+import io
 import json
 import os
 import platform
@@ -31,7 +37,7 @@ from lindoma.tts.silero_offline_kit import bundled_v56_kit, stage_kit, OfflineKi
 from lindoma.tts.silero_worker import CIS_SPEAKERS, CIS_SHA256, CIS_BYTES, SPEAKERS
 
 CIS_URL = "https://models.silero.ai/models/tts/ru/v5_cis_base_nostress.pt"
-_STRESS_WHEEL = {
+_STRESS_WHEEL: WheelArtifact = {
     "name": "silero_stress-1.5-py3-none-any.whl",
     "url": "https://files.pythonhosted.org/packages/d4/ca/e5af7cf4f85a1422824463ab885880f00ab39e0fe9589342eadfc98862de/silero_stress-1.5-py3-none-any.whl",
     "size": 38701152, "sha256": "408e333e67ebb407be656f32e8d5c46ad811c2598ebdbaed0e627ee980579e4a",
@@ -39,7 +45,7 @@ _STRESS_WHEEL = {
 }
 
 
-def is_cis(voice_id):
+def is_cis(voice_id: str | None) -> bool:
     if voice_id is None or voice_id in tuple("silero_ru_" + s for s in SPEAKERS):
         return False
     if voice_id in tuple("silero_cis_" + s for s in CIS_SPEAKERS):
@@ -47,14 +53,14 @@ def is_cis(voice_id):
     raise ValueError("Unknown Silero voice ID")
 
 
-def _runtime_lock(cis):
-    lock = json.loads(files("lindoma.tts").joinpath("assets", "silero-runtime.json").read_text("utf8"))
+def _runtime_lock(cis: bool) -> RuntimeLock:
+    lock = cast(RuntimeLock, json.loads(files("lindoma.tts").joinpath("assets", "silero-runtime.json").read_text("utf8")))
     if cis:
         lock["wheels"].append(_STRESS_WHEEL.copy())
     return lock
 
 
-def _lock_for(cis, device):
+def _lock_for(cis: bool, device: str) -> RuntimeLock:
     lock = _runtime_lock(cis)
     if device == "cpu":
         return lock
@@ -62,10 +68,10 @@ def _lock_for(cis, device):
         raise ValueError("Unsupported Silero runtime")
     from lindoma.tts.silero_cuda_assets import CUDA_WHEEL
     replaced = 0
-    wheels = []
+    wheels: list[WheelArtifact] = []
     for item in lock["wheels"]:
         if item["name"].startswith("torch-") and item["platform"] == "windows":
-            wheels.append(dict(CUDA_WHEEL))
+            wheels.append(CUDA_WHEEL.copy())
             replaced += 1
         else:
             wheels.append(item)
@@ -78,7 +84,7 @@ MODEL_URL = "https://models.silero.ai/models/tts/ru/v5_6_ru.pt"
 # Independently published pin, not a publisher signature. Only official bytes
 # matching this fingerprint can enter the built-in model slot (see docs/silero-supply.md).
 MODEL_SHA256 = "04cc9b1d08ce38bcaa9d02c488d80d3e6806d17f7eaa7c95982f36a3cbf50b2e"
-MODEL_BYTES = None  # upstream has no signed exact-size manifest; never infer a size
+MODEL_BYTES: int | None = None  # upstream has no signed exact-size manifest; never infer a size
 MODEL_MAX_BYTES = 500 * 1024**2
 MODEL_ORIGINS = frozenset({"models.silero.ai"})
 PYTHON_ORIGINS = frozenset({"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"})
@@ -89,21 +95,21 @@ _GENERATION = re.compile(r"runtime-[0-9a-f]{32}\Z")
 _INSTALL_LOCK = threading.Lock()
 
 
-def _is_redirect(path):
+def _is_redirect(path: Path) -> bool:
     return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
 
 
-def _private_dir(path):
+def _private_dir(path: Path) -> Path:
     if _is_redirect(path):
         raise ValueError("Silero cache/runtime directory must not be a link or junction")
     return path
 
 
-def model_path(cache_dir, voice_id=None):
+def model_path(cache_dir: Path | str, voice_id: str | None=None) -> Path:
     return checked_cache_path(_private_dir(Path(cache_dir)), "v5_cis_base_nostress.pt" if is_cis(voice_id) else "v5_6_ru.pt")
 
 
-def _profile_root(cache_dir, cis, device="cpu"):
+def _profile_root(cache_dir: Path | str, cis: bool, device: str="cpu") -> Path:
     # Different private runtime and integrity receipt; untouched v5.6 need not reinstall.
     namespace = Path(cache_dir)/"cis-nostress-v1" if cis else Path(cache_dir)
     if device == "cuda":
@@ -113,7 +119,7 @@ def _profile_root(cache_dir, cis, device="cpu"):
     return _runtime_root(namespace)
 
 
-def _generation(cache_dir):
+def _generation(cache_dir: Path) -> Path | None:
     pointer = checked_cache_path(_private_dir(cache_dir), "active.txt")
     try:
         with pointer.open("rb") as handle:
@@ -125,13 +131,13 @@ def _generation(cache_dir):
     return _private_dir(cache_dir / name)
 
 
-def _exe(runtime):
+def _exe(runtime: Path) -> Path:
     if os.name == "nt":
         return runtime / "python.exe"
     return _private_dir(runtime / "bin") / "python"
 
 
-def _runtime_root(cache_dir):
+def _runtime_root(cache_dir: Path | str) -> Path:
     # Never execute from a movable portable ZIP. Store the executable AND its
     # installation receipt in a profile-private location. Existing caches need repair.
     home = Path.home()
@@ -147,7 +153,7 @@ def _runtime_root(cache_dir):
     return root
 
 
-def verified_python(cache_dir, voice_id=None, *, device="cpu", check_cancelled=None):
+def verified_python(cache_dir: Path | str, voice_id: str | None=None, *, device: str="cpu", check_cancelled: CancelCheck | None=None) -> Path:
     cis = is_cis(voice_id)
     root = _profile_root(cache_dir, cis, device)
     generation = _generation(root)
@@ -157,7 +163,7 @@ def verified_python(cache_dir, voice_id=None, *, device="cpu", check_cancelled=N
     return _exe(generation)
 
 
-def python_path(cache_dir, voice_id=None, *, device="cpu"):
+def python_path(cache_dir: Path | str, voice_id: str | None=None, *, device: str="cpu") -> Path:
     """Fixed private executable, never guesses a system executable on PATH."""
     cache_dir = _profile_root(cache_dir, is_cis(voice_id), device)
     generation = _generation(cache_dir)
@@ -170,7 +176,7 @@ def python_path(cache_dir, voice_id=None, *, device="cpu"):
     return path
 
 
-def verify_model(path, voice_id=None):
+def verify_model(path: Path | str, voice_id: str | None=None) -> bool:
     cis = is_cis(voice_id)
     path = Path(path)
     try:
@@ -185,7 +191,7 @@ def verify_model(path, voice_id=None):
 
 
 @contextlib.contextmanager
-def _exclusive(root):
+def _exclusive(root: Path) -> Generator[None, None, None]:
     """A crash releases the OS lock. The reusable lock file contains no credentials."""
     if not _INSTALL_LOCK.acquire(False):
         raise RuntimeError("Установка Silero уже выполняется")
@@ -213,7 +219,7 @@ def _exclusive(root):
         _INSTALL_LOCK.release()
 
 
-def _unpack_python(archive, target, check):
+def _unpack_python(archive: Path, target: Path, check: CancelCheck) -> None:
     # The pinned Windows archive is an install-only python/ tree. No links,
     # absolute names, drive names, NT streams, device names, or extraction escapes.
     reserved = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1,10)}
@@ -235,13 +241,13 @@ def _unpack_python(archive, target, check):
                 dest.mkdir(parents=True, exist_ok=True)
             else:
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                with tar.extractfile(member) as src, dest.open("xb") as dst:
+                with cast(io.BufferedIOBase, tar.extractfile(member)) as src, dest.open("xb") as dst:
                     while chunk := src.read(1024 * 1024):
                         check()
                         dst.write(chunk)
 
 
-def _run(args, check, cwd, timeout):
+def _run(args: Sequence[Path | str], check: CancelCheck, cwd: Path, timeout: float) -> None:
     # No shell, system/user PYTHONPATH, pip mirror/configuration or inherited chat secrets.
     keep = {"SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "LANG",
             "LC_ALL", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"}
@@ -307,7 +313,7 @@ with open(sys.argv[1], 'rb') as f:
 _RECEIPT = "runtime-tree.sha256"
 
 
-def _tree_hash(root, lock, check):
+def _tree_hash(root: Path, lock: RuntimeLock, check: CancelCheck) -> str:
     """Repair integrity for accidental cache damage (not a same-user trust boundary)."""
     digest = hashlib.sha256(json.dumps(lock, sort_keys=True).encode())
     for directory, dirs, filenames in os.walk(root, followlinks=False, onerror=_raise):
@@ -336,11 +342,11 @@ def _tree_hash(root, lock, check):
     return digest.hexdigest()
 
 
-def _raise(error):
+def _raise(error: OSError) -> NoReturn:
     raise error
 
 
-def _receipt_digest(generation):
+def _receipt_digest(generation: Path | None) -> str | None:
     if generation is not None and generation.is_dir():
         receipt = checked_cache_path(generation.parent, generation.name + ".sha256")
         if not receipt.is_file() or receipt.stat().st_size != 64:
@@ -352,7 +358,7 @@ def _receipt_digest(generation):
     return None
 
 
-def has_runtime_receipt(cache_dir, voice_id, *, device="cpu"):
+def has_runtime_receipt(cache_dir: Path | str, voice_id: str | None, *, device: str="cpu") -> bool:
     """Cheap catalog readiness hint only; verified_python hashes the tree before launch."""
     try:
         generation = _generation(_profile_root(cache_dir, is_cis(voice_id),device))
@@ -361,25 +367,25 @@ def has_runtime_receipt(cache_dir, voice_id, *, device="cpu"):
         return False
 
 
-def _intact(generation, lock, check):
+def _intact(generation: Path | None, lock: RuntimeLock, check: CancelCheck) -> TypeGuard[Path]:
     try:
         expected = _receipt_digest(generation)
-        return expected is not None and _tree_hash(generation, lock, check) == expected
+        return expected is not None and _tree_hash(cast(Path, generation), lock, check) == expected
     except (OSError, UnicodeError, ValueError):
         return False
 
 
-def _install_target():
+def _install_target() -> str:
     return "windows" if os.name == "nt" else "linux" if sys.platform == "linux" else ""
 
 
-def install_cuda(cache_dir, *, accept_license=False, voice_id=None, on_progress=None, check_cancelled=None, on_stage=None):
+def install_cuda(cache_dir: Path | str, *, accept_license: bool=False, voice_id: str | None=None, on_progress: ProgressCallback | None=None, check_cancelled: CancelCheck | None=None, on_stage: StageCallback | None=None) -> Path:
     """Explicit, separate Windows GPU installer; never called by synthesis or Auto."""
     return install(cache_dir,accept_license=accept_license,voice_id=voice_id,on_progress=on_progress,
                    check_cancelled=check_cancelled,on_stage=on_stage,_device="cuda")
 
 
-def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelled=None, voice_id=None, on_stage=None, local_model=None, legacy_cache=None, offline_kit=None, _device="cpu"):
+def install(cache_dir: Path | str, *, accept_license: bool=False, on_progress: ProgressCallback | None=None, check_cancelled: CancelCheck | None=None, voice_id: str | None=None, on_stage: StageCallback | None=None, local_model: Path | str | None=None, legacy_cache: Path | str | None=None, offline_kit: Path | str | None=None, _device: str="cpu") -> Path:
     """Opt-in, staged install. Previous runtime/model survive all validation failures."""
     cis = is_cis(voice_id)
     if accept_license is not True:
@@ -408,17 +414,17 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
     steps = len(wheels) + 4
     idx = 0
 
-    def stage(code, component=""):
+    def stage(code: str, component: str="") -> None:
         check()
         if on_stage is not None:
             on_stage(code, component)
         if on_progress is not None:
             on_progress(min(99, 100 * idx / steps), 0, 0)
 
-    offline_sources = {}
-    def fetch(url, dest, origins, digest, size=None, limit=500*1024**2):
+    offline_sources: dict[str, Path] = {}
+    def fetch(url: str, dest: Path, origins: frozenset[str], digest: str, size: int | None=None, limit: int=500*1024**2) -> None:
         nonlocal idx
-        def report(pct, mb, total_mb):
+        def report(pct: float, mb: float, total_mb: float) -> None:
             if on_progress:
                 on_progress(100 * (idx + pct/100) / steps, mb, total_mb)
         if offline_kit is not None:
@@ -476,17 +482,17 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
             check()
             stage_model.replace(pending)
             chosen_model = pending
-        def probe(exe):
+        def probe(exe: Path) -> None:
             stage("probe", model.name)
             if _device == "cuda":
-                speaker = voice_id.removeprefix("silero_cis_") if cis else (voice_id or "silero_ru_aidar").removeprefix("silero_ru_")
+                speaker = cast(str, voice_id).removeprefix("silero_cis_") if cis else (voice_id or "silero_ru_aidar").removeprefix("silero_ru_")
                 cmd = [exe, "-I", "-B", str(Path(__file__).with_name("silero_worker.py").resolve()),
                        str(chosen_model), CIS_SHA256 if cis else MODEL_SHA256, str(CIS_BYTES if cis else MODEL_BYTES or 0),
                        str(CIS_BYTES if cis else MODEL_MAX_BYTES),"--probe-cuda",speaker]
             elif cis:
                 cmd = [exe, "-I", "-B", str(Path(__file__).with_name("silero_worker.py").resolve()),
                        str(chosen_model), CIS_SHA256, str(CIS_BYTES), str(CIS_BYTES),
-                       "--probe", voice_id.removeprefix("silero_cis_")]
+                       "--probe", cast(str, voice_id).removeprefix("silero_cis_")]
             else:
                 cmd = [exe, "-I", "-B", "-c", _SMOKE, str(chosen_model), MODEL_SHA256, str(MODEL_MAX_BYTES)]
             _run(cmd, check, tmp, 180)
@@ -527,7 +533,7 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
             exe = _exe(generation)
             house = tmp / "wheels"
             house.mkdir()
-            pins = []
+            pins: list[str] = []
             for item in wheels:
                 pkg, version, *_ = item["name"].split("-")
                 origins = TORCH_ORIGINS if pkg == "torch" else PYPI_ORIGINS
@@ -572,7 +578,7 @@ def install(cache_dir, *, accept_license=False, on_progress=None, check_cancelle
     return model_path(root, voice_id)
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None=None) -> int:
     parser = argparse.ArgumentParser(description="Установка официальной модели Silero RU и отдельной CPU-среды")
     parser.add_argument("--accept-license", action="store_true", help="Принимаю CC BY-NC-SA 4.0 (некоммерческая модель)")
     parser.add_argument("--portable", type=Path, metavar="ROOT")
@@ -598,7 +604,7 @@ class InvalidLocalModel(ValueError):
     code = "invalid_local"
 
 
-def _copy_pinned_model(source, staged, voice_id, check):
+def _copy_pinned_model(source: Path | str, staged: Path, voice_id: str | None, check: CancelCheck) -> None:
     cis = is_cis(voice_id)
     src = Path(source)
     if str(src).startswith(("//", chr(92)*2)) or src.suffix.lower() != ".pt" or _is_redirect(src) or not src.is_file():
@@ -627,7 +633,7 @@ def _copy_pinned_model(source, staged, voice_id, check):
     check()
 
 
-def import_local_model(cache_dir, source, *, accept_license=False, check_cancelled=None, voice_id=None):
+def import_local_model(cache_dir: Path | str, source: Path | str, *, accept_license: bool=False, check_cancelled: CancelCheck | None=None, voice_id: str | None=None) -> Path:
     """Stage an exact official model without network or execution; never create a runtime receipt."""
     cis = is_cis(voice_id)
     if accept_license is not True:
@@ -644,11 +650,11 @@ def import_local_model(cache_dir, source, *, accept_license=False, check_cancell
         return destination
 
 
-def custom_records(cache_dir):
+def custom_records(cache_dir: Path | str) -> dict[str, object]:
     """Legacy portable trust receipts are untrusted and never activated."""
     return {}
 
 
-def import_trusted_package(cache_dir, source, speakers, *, trust_executable=False, check_cancelled=None):
+def import_trusted_package(cache_dir: Path | str, source: Path | str, speakers: Sequence[str], *, trust_executable: bool=False, check_cancelled: CancelCheck | None=None) -> NoReturn:
     """Fail closed: torch.package deserialization executes arbitrary Python."""
     raise ValueError("Only the fingerprint-pinned official Silero RU package is supported.")

@@ -1,6 +1,13 @@
 """Offline lexical stress via RUAccent's pinned character ONNX (not its context pipeline)."""
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+from threading import Event
+from lindoma.core.model_transport import ProgressCallback
+
+if TYPE_CHECKING:
+    from onnxruntime import InferenceSession
+
 import hashlib
 import os
 from functools import lru_cache
@@ -23,11 +30,11 @@ VOCAB = {c: i for i,c in enumerate("абвгдежзийклмнопрстуфх
 VOWELS = "аеёиоуыэюя"
 _WORD = re.compile(r"[А-Яа-яЁё+\u0301]+")
 _TOKEN = re.compile(r"https?://[^\s]+|www\.[^\s]+|[@#][\w.+-]+|(?<![\w+])[А-Яа-яЁё+\u0301]+(?![\w+])", re.I)
-def _path(cache_dir):
+def _path(cache_dir: Path | str | None) -> Path:
     base = Path(cache_dir) if cache_dir is not None else current().cache_dir / "ruaccent"
     return checked_cache_path(base, "ruaccent-word-v1.onnx")
 
-def _verified(path):
+def _verified(path: Path) -> bytes:
     if path.stat().st_size != SIZE:
         raise ValueError("RUAccent model size mismatch")
     with path.open("rb") as stream:
@@ -37,7 +44,7 @@ def _verified(path):
     return data
 
 @lru_cache(maxsize=1)
-def _session(path, ident):
+def _session(path: Path, ident: tuple[int, ...]) -> tuple[InferenceSession, set[str]]:
     import onnxruntime as ort
     opt = ort.SessionOptions()
     opt.intra_op_num_threads = 1
@@ -50,22 +57,22 @@ def _session(path, ident):
         raise ValueError("RUAccent CPU stress probe failed")
     return s, names
 
-def _load(cache_dir):
+def _load(cache_dir: Path | str | None) -> tuple[InferenceSession, set[str]]:
     path = _path(cache_dir)
     st = path.stat()
     return _session(path, (st.st_dev,st.st_ino,st.st_size,st.st_ctime_ns,st.st_mtime_ns))
 
-def is_ready(cache_dir=None):
+def is_ready(cache_dir: Path | str | None=None) -> bool:
     try:
         _load(cache_dir)
         return True
     except Exception:
         return False
 
-def install(cache_dir=None, progress=None, cancel_event=None):
+def install(cache_dir: Path | str | None=None, progress: ProgressCallback | None=None, cancel_event: Event | None=None) -> Path:
     path = _path(cache_dir)
     path.parent.mkdir(parents=True,exist_ok=True)
-    def cancel():
+    def cancel() -> None:
         if cancel_event is not None and cancel_event.is_set():
             raise InterruptedError("RUAccent installation cancelled")
     with LOCK:
@@ -81,7 +88,7 @@ def install(cache_dir=None, progress=None, cancel_event=None):
             os.replace(target,path)
     return path
 
-def _word(word,session,names):
+def _word(word: str,session: InferenceSession,names: set[str]) -> str:
     low=word.lower()
     if len(low)>58 or "+" in low or "\u0301" in low or sum(c in VOWELS for c in low)<2:
         return word
@@ -101,11 +108,11 @@ def _word(word,session,names):
     i=max(valid)[1]
     return word[:i]+"+"+word[i:]
 
-def accent(text,cache_dir=None):
+def accent(text: str,cache_dir: Path | str | None=None) -> str:
     if not isinstance(text,str) or len(text)>4096: raise ValueError("Invalid RUAccent text")
     session,names=_load(cache_dir)
-    memo={}
-    def replace(match):
+    memo: dict[str, str] = {}
+    def replace(match: re.Match[str]) -> str:
         word=match.group()
         if not _WORD.fullmatch(word): return word
         if word not in memo: memo[word]=_word(word,session,names)
