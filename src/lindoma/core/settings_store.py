@@ -10,17 +10,19 @@ import stat
 import threading
 import time
 from contextlib import contextmanager
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import Any
+from typing import TypeAlias, cast
+
+SettingsData: TypeAlias = dict[str, object]
 
 _LOCK = threading.RLock()
 
 
-def read_settings(path: Path | str, *, strict: bool = False) -> dict[str, Any]:
+def read_settings(path: Path | str, *, strict: bool = False) -> SettingsData:
     """Read one snapshot. Strict consumers must not silently disable a policy."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        data: object = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return {}  # First run: no user policy exists yet.
     except (OSError, ValueError):
@@ -29,14 +31,14 @@ def read_settings(path: Path | str, *, strict: bool = False) -> dict[str, Any]:
         return {}
     if strict and not isinstance(data, dict):
         raise ValueError("Invalid settings")
-    return data if isinstance(data, dict) else {}
+    return cast(SettingsData, data) if isinstance(data, dict) else {}
 
 
 class SettingsFormatError(OSError):
     """Existing profile is not editable JSON. Keep its original bytes intact."""
 
 
-def _read_for_update(path: Path) -> dict[str, Any]:
+def _read_for_update(path: Path) -> SettingsData:
     try:
         with path.open("rb") as stream:
             if not os.fstat(stream.fileno()).st_mode & 0o222:
@@ -45,16 +47,16 @@ def _read_for_update(path: Path) -> dict[str, Any]:
     except FileNotFoundError:
         return {}
     try:
-        data = json.loads(raw.decode("utf-8-sig"))
+        data: object = json.loads(raw.decode("utf-8-sig"))
     except ValueError as exc:
         raise SettingsFormatError("Файл настроек повреждён; оригинал сохранён.") from exc
     if not isinstance(data, dict):
         raise SettingsFormatError("Неверный формат файла настроек; оригинал сохранён.")
-    return data
+    return cast(SettingsData, data)
 
 
 @contextmanager
-def _writer_lock(target: Path):
+def _writer_lock(target: Path) -> Generator[None, None, None]:
     # Stable sidecar: replacing target changes its inode, so never lock the
     # target itself or unlink the lock file. Closing fd releases the OS lock.
     fd = os.open(target.with_name(target.name + ".lock"),
@@ -65,14 +67,14 @@ def _writer_lock(target: Path):
             raise OSError("Unusable settings lock")
         if os.name == "nt":
             import msvcrt
-            def acquire():
+            def acquire() -> None:
                 os.lseek(fd, 0, os.SEEK_SET)
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
             if info.st_uid != os.getuid() or info.st_nlink != 1:
                 raise OSError("Unusable settings lock")
-            def acquire():
+            def acquire() -> None:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         deadline = time.monotonic() + 0.4
         while True:
@@ -90,7 +92,7 @@ def _writer_lock(target: Path):
         os.close(fd)
 
 
-def update_settings(path: Path | str, update: Callable[[dict[str, Any]], None]) -> None:
+def update_settings(path: Path | str, update: Callable[[SettingsData], None]) -> None:
     """Serialize a read/modify/write transaction and publish with os.replace."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import stat
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Literal, TypeAlias
 
 from . import twitch_credentials as credential_store
 
@@ -62,12 +64,23 @@ def get_secret(name: str) -> str:
 TWITCH_KEYS = (credential_store.CLIENT_KEY, credential_store.ACCESS_KEY)
 
 
+CredentialSource: TypeAlias = Literal["environment", "windows_vault", "primary", "legacy", "missing", "incomplete"]
+
+
 class ResolveResult:
     """Result of the Twitch .env choice: source, file, values, gaps, full dict."""
 
     __slots__ = ("source", "path", "client_id", "token", "missing_keys", "env")
 
-    def __init__(self, source, path, client_id, token, missing_keys, env):
+    source: CredentialSource
+    path: Path | None
+    client_id: str | None
+    token: str | None
+    missing_keys: tuple[str, ...]
+    env: dict[str, str]
+
+    def __init__(self, source: CredentialSource, path: Path | None, client_id: str | None,
+                 token: str | None, missing_keys: Iterable[str], env: dict[str, str]) -> None:
         self.source = source
         self.path = path
         self.client_id = client_id
@@ -97,7 +110,7 @@ def _read_env_dict(path: Path) -> dict[str, str]:
     return _parse_env(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
 
 
-def read_private_env_text(path: Path, *, preserve_format=False) -> str:
+def read_private_env_text(path: Path, *, preserve_format: bool = False) -> str:
     """Read an owner-owned POSIX profile, tightening old file modes first."""
     flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
     try:
@@ -116,11 +129,11 @@ def read_private_env_text(path: Path, *, preserve_format=False) -> str:
         return file.read()
 
 
-def _filled(env: dict) -> list[str]:
+def _filled(env: Mapping[str, str]) -> list[str]:
     return [k for k in TWITCH_KEYS if env.get(k, "").strip()]
 
 
-def manual_environment():
+def manual_environment() -> ResolveResult | None:
     env = {key: os.environ[key] for key in TWITCH_KEYS
            if key not in _LOADED_KEYS and os.environ.get(key, "").strip()}
     if len(env) == len(TWITCH_KEYS):

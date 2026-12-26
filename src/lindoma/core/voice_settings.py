@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import SupportsFloat, SupportsIndex, cast
 
 from lindoma.core.audio_devices import SETTINGS_PATH
-from lindoma.core.settings_store import read_settings, update_settings
+from lindoma.core.settings_store import SettingsData, read_settings, update_settings
 
 #: Allowed range for the per-voice volume multiplier.
 MIN_VOLUME = 0.0
@@ -38,10 +38,10 @@ class VoiceTuning:
     speed: float = DEFAULT_SPEED
 
 
-def _clamp(value: Any, low: float, high: float, default: float) -> float:
+def _clamp(value: object, low: float, high: float, default: float) -> float:
     """Coerce ``value`` into ``[low, high]``, falling back to ``default``."""
     try:
-        num = float(value)
+        num = float(cast(str | SupportsFloat | SupportsIndex, value))
     except (TypeError, ValueError):
         return default
     if num != num:  # NaN
@@ -55,12 +55,13 @@ def load_voice_settings(path: Path | None = None) -> dict[str, VoiceTuning]:
     if not isinstance(raw, dict):
         return {}
     result: dict[str, VoiceTuning] = {}
-    for voice_id, entry in raw.items():
+    for voice_id, entry in cast(SettingsData, raw).items():
         if not isinstance(entry, dict):
             continue
+        values = cast(SettingsData, entry)
         result[str(voice_id)] = VoiceTuning(
-            volume=_clamp(entry.get("volume"), MIN_VOLUME, MAX_VOLUME, DEFAULT_VOLUME),
-            speed=_clamp(entry.get("speed"), MIN_SPEED, MAX_SPEED, DEFAULT_SPEED),
+            volume=_clamp(values.get("volume"), MIN_VOLUME, MAX_VOLUME, DEFAULT_VOLUME),
+            speed=_clamp(values.get("speed"), MIN_SPEED, MAX_SPEED, DEFAULT_SPEED),
         )
     return result
 
@@ -89,7 +90,7 @@ def save_voice_tuning(
         speed=_clamp(speed, MIN_SPEED, MAX_SPEED, DEFAULT_SPEED),
     )
 
-    def apply(data: dict[str, Any]) -> None:
+    def apply(data: SettingsData) -> None:
         raw = data.get(_KEY)
         entries = dict(raw) if isinstance(raw, dict) else {}
         entries[voice_id] = {"volume": tuning.volume, "speed": tuning.speed}

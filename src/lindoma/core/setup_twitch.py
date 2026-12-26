@@ -36,13 +36,29 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Protocol, SupportsIndex, SupportsInt, TypeAlias, TypeGuard, TypedDict, cast
 
 from . import twitch_credentials as credential_store
 from .env import _parse_env, _read_env_dict, read_private_env_text, resolve_twitch_env
 
 _VT = "LINDOMA_TWITCH_"
 SCOPES = ["user:read:chat"]
+
+_ConfirmReplacement: TypeAlias = Callable[[str, str], bool]
+_IntInput: TypeAlias = str | bytes | bytearray | SupportsInt | SupportsIndex
+
+
+class _DeviceAuthorizer(Protocol):
+    """Only the asynchronous OAuth operation used by the poller."""
+
+    async def device_code_authorization(self, *, device_code: str, interval: int) -> Mapping[str, object]: ...
+
+
+class _SetupOptions(TypedDict, total=False):
+    settings_file: Path
+
 
 
 def default_env_path() -> Path:
@@ -53,7 +69,7 @@ def default_env_path() -> Path:
     return resolve_twitch_env().path or current().env_file
 
 
-def write_env_atomic(path: Path, existing: str, updates: dict[str, str], *, confirm) -> tuple[list[str], list[str]]:
+def write_env_atomic(path: Path, existing: str, updates: dict[str, str], *, confirm: _ConfirmReplacement) -> tuple[list[str], list[str]]:
     """Merge and replace the file without publishing a partial write."""
     from lindoma.core.twitch_auth import write_private_env
     new_text, replaced, kept = merge_env_text(existing, updates, confirm=confirm)
@@ -66,7 +82,7 @@ def vt_key(suffix: str) -> str:
     return _VT + suffix
 
 
-def gui_emit(kind: str, **fields) -> None:
+def gui_emit(kind: str, **fields: object) -> None:
     """Use ASCII JSON so the UTF-8 GUI can read it even on Windows ACP pipes."""
     print(json.dumps({"type": kind, **fields}), flush=True)
 
@@ -92,7 +108,7 @@ def merge_env_text(
     existing: str,
     updates: dict[str, str],
     *,
-    confirm,
+    confirm: _ConfirmReplacement,
 ) -> tuple[str, list[str], list[str]]:
     """Merge ``updates`` into .env content, preserving comments/other keys.
 
@@ -108,7 +124,7 @@ def merge_env_text(
         stripped = line.strip()
         is_assignment = bool(stripped) and not stripped.startswith("#") and "=" in stripped
         key = stripped.split("=", 1)[0].strip() if is_assignment else None
-        if key in updates:
+        if key is not None and key in updates:
             if key in seen:
                 continue
             seen.add(key)
@@ -131,7 +147,7 @@ def merge_env_text(
     return text, sorted(replaced), sorted(kept)
 
 
-def _confirm_replacement(assume_yes: bool):
+def _confirm_replacement(assume_yes: bool) -> _ConfirmReplacement:
     def confirm(key: str, old: str) -> bool:
         if assume_yes:
             return True
@@ -165,13 +181,13 @@ _MESSAGES = {
 }
 
 
-def _fail(gui, code):
+def _fail(gui: bool, code: str) -> int:
     if code not in _MESSAGES:
         code = "unexpected"
     return _error(gui, _MESSAGES[code], code)
 
 
-def _success(gui, action, source, login="", configured=True):
+def _success(gui: bool, action: str, source: str, login: str = "", configured: bool = True) -> int:
     if gui:
         gui_emit("success", action=action, source=source, configured=configured,
                  verified=action in ("authorize","verify"),
@@ -179,7 +195,7 @@ def _success(gui, action, source, login="", configured=True):
     return 0
 
 
-def _classify(exc, default):
+def _classify(exc: BaseException, default: str) -> str:
     # Read known protocol markers only; never print exception strings or OAuth objects.
     fields = [getattr(exc, name, None) for name in ("error","message","reason")]
     extra = getattr(exc,"extra",None)
@@ -203,7 +219,7 @@ def _classify(exc, default):
     return default
 
 
-async def _poll_device(oauth, device_code, interval):
+async def _poll_device(oauth: _DeviceAuthorizer, device_code: str, interval: int) -> Mapping[str, object]:
     while True:
         try:
             return await oauth.device_code_authorization(device_code=device_code,interval=interval)
@@ -214,7 +230,7 @@ async def _poll_device(oauth, device_code, interval):
             await asyncio.sleep(interval)
 
 
-async def _inspect_token(token, client_id, *, exact_scopes=False):
+async def _inspect_token(token: str, client_id: str, *, exact_scopes: bool = False) -> tuple[str, str]:
     """Fixed Twitch endpoint. No redirects, token refresh, cookies or logging of payload."""
     import httpx
     raw = token.removeprefix("oauth:")
@@ -237,13 +253,15 @@ async def _inspect_token(token, client_id, *, exact_scopes=False):
                     if len(buf)+len(part)>32768:
                         return "invalid_response", ""
                     buf.extend(part)
-        data=json.loads(buf)
-        if not isinstance(data,dict):
+        parsed = cast(object, json.loads(buf))
+        if not isinstance(parsed, dict):
             return "invalid_response", ""
+        data = cast(dict[str, object], parsed)
         login=credential_store.safe_login(data.get("login"))
         scopes=data.get("scopes")
-        if (not login or data.get("client_id") != client_id or not isinstance(data.get("user_id"),str)
-            or not data["user_id"].isascii() or not data["user_id"].isdigit()
+        user_id = data.get("user_id")
+        if (not login or data.get("client_id") != client_id or not isinstance(user_id,str)
+            or not user_id.isascii() or not user_id.isdigit()
             or not isinstance(scopes,list) or not all(s in scopes for s in SCOPES)
             or (exact_scopes and scopes != SCOPES)):
             return "validation", ""
@@ -254,7 +272,7 @@ async def _inspect_token(token, client_id, *, exact_scopes=False):
         return "invalid_response", ""
 
 
-def _account_action(action, gui, profile, settings_file):
+def _account_action(action: str, gui: bool, profile: Path, settings_file: Path | None) -> int:
     from .env import manual_environment
     from .privacy import offline_enabled
     from .twitch_auth import profile_write_lock, write_private_env
@@ -292,26 +310,27 @@ def _account_action(action, gui, profile, settings_file):
                     write_private_env(profile,new)
         return _success(gui,action,"none",configured=False)
     saved=override or resolve_twitch_env(None if normal_profile else profile)
-    configured=bool(saved.client_id and saved.token)
+    token, client_id = saved.token, saved.client_id
+    configured=bool(client_id and token)
     source=("environment" if override is not None else "legacy" if saved.source=="legacy"
             else "profile" if configured else "none")
     login="" if override is not None else credential_store.safe_login(saved.env.get(credential_store.LOGIN_KEY))
     if action=="status":
         return _success(gui,action,source,login,configured)
-    if not configured:
+    if not token or not client_id:
         return _fail(gui,"not_configured")
     if offline_enabled(settings_file):
         return _fail(gui,"offline")
     try:
-        async def verify():
-            return await asyncio.wait_for(_inspect_token(saved.token,saved.client_id),timeout=12)
+        async def verify() -> tuple[str, str]:
+            return await asyncio.wait_for(_inspect_token(token, client_id), timeout=12)
         code,login=asyncio.run(verify())
     except TimeoutError:
         return _fail(gui,"network")
     return _fail(gui,code) if code else _success(gui,action,source,login)
 
 
-def _error(gui: bool, message: str, code="unexpected") -> int:
+def _error(gui: bool, message: str, code: str = "unexpected") -> int:
     if gui:
         gui_emit("error", code=code, message=message)
     else:
@@ -366,10 +385,14 @@ async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False,
         if not gui:
             print("[1/4] Запрашиваю device-код у Twitch...", flush=True)
         try:
-            flow = await asyncio.wait_for(oauth.device_code_flow(),timeout=15)
+            raw_flow = cast(object, await asyncio.wait_for(oauth.device_code_flow(),timeout=15))
         except Exception as exc:
             return _fail(gui,_classify(exc,"client_invalid"))
-        if not isinstance(flow,dict) or not isinstance(flow.get("device_code"),str) or not flow["device_code"]:
+        if not isinstance(raw_flow, dict):
+            return _fail(gui,"invalid_response")
+        flow = cast(Mapping[str, object], raw_flow)
+        device_code = flow.get("device_code")
+        if not isinstance(device_code, str) or not device_code:
             return _fail(gui,"invalid_response")
 
         uri = (
@@ -383,8 +406,8 @@ async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False,
         if not isinstance(code, str) or not credential_store.is_twitch_user_code(code):
             return _fail(gui,"invalid_response")
         try:
-            interval = max(1, int(flow.get("interval", 5)))
-            expires_in = int(flow.get("expires_in", 1800))
+            interval = max(1, int(cast(_IntInput, flow.get("interval", 5))))
+            expires_in = int(cast(_IntInput, flow.get("expires_in", 1800)))
             if not 1 <= expires_in <= 3600 or interval > 60:
                 raise ValueError("Invalid OAuth response")
         except (TypeError, ValueError):
@@ -408,7 +431,7 @@ async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False,
             gui_emit("polling", message="Ожидание авторизации...")
         try:
             resp = await asyncio.wait_for(
-                _poll_device(oauth, flow["device_code"], interval),
+                _poll_device(oauth, device_code, interval),
                 timeout=timeout,
             )
         except asyncio.TimeoutError:
@@ -421,9 +444,9 @@ async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False,
         try:
             access = resp["access_token"]
             refresh = resp["refresh_token"]
-            lifetime = int(resp["expires_in"])
-            if (not all(isinstance(value, str) and value and not any(c.isspace() for c in value)
-                        for value in (client_id, access, refresh)) or lifetime <= 0):
+            lifetime = int(cast(_IntInput, resp["expires_in"]))
+            if (not _device_token(client_id) or not _device_token(access) or not _device_token(refresh)
+                    or lifetime <= 0):
                 raise ValueError("Invalid OAuth response")
             payload = await asyncio.wait_for(oauth.validate_token(access),timeout=12)
             if (not payload.user_id or payload.client_id != client_id or
@@ -441,7 +464,12 @@ async def run_setup(client_id: str, *, env_path: Path, assume_yes: bool = False,
 
 
 
-def _store_authorized(client_id, access, refresh, lifetime, login, env_path, assume_yes, gui):
+def _device_token(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(value) and not any(c.isspace() for c in value)
+
+
+def _store_authorized(client_id: str, access: str, refresh: str, lifetime: int, login: str,
+                      env_path: Path, assume_yes: bool, gui: bool) -> int:
     from .twitch_auth import profile_write_lock
     updates = {vt_key("CLIENT_ID"): client_id, vt_key("TOKEN"): access,
                vt_key("REFRESH_TOKEN"): refresh,
@@ -469,7 +497,7 @@ def _store_authorized(client_id, access, refresh, lifetime, login, env_path, ass
     except (OSError, UnicodeError):
         return _fail(gui,"save")
     if gui:
-        _success(gui,"authorize","profile",login)
+        _ = _success(gui,"authorize","profile",login)
     if not gui:
         print(
             "    Готово: учётные данные сохранены.",
@@ -479,14 +507,14 @@ def _store_authorized(client_id, access, refresh, lifetime, login, env_path, ass
     return 0
 
 
-async def run_pkce(client_id, *, env_path, assume_yes=False, gui=False, settings_file=None):
+async def run_pkce(client_id: str, *, env_path: Path, assume_yes: bool = False, gui: bool = False, settings_file: Path | None = None) -> int:
     from .privacy import offline_enabled
     from . import twitch_pkce as pkce
     if offline_enabled(settings_file):
         return _fail(gui,"offline")
     if not client_id:
         return _fail(gui,"client_missing")
-    def publish(url, ttl):
+    def publish(url: str, ttl: int) -> None:
         if gui:
             gui_emit("browser_authorize",url=url,expires_in=ttl)
         else:
@@ -499,7 +527,7 @@ async def run_pkce(client_id, *, env_path, assume_yes=False, gui=False, settings
         verifier=pkce.secrets.token_urlsafe(64)
         code=await pkce.wait_for_code(client_id,verifier,publish)
         response=await asyncio.wait_for(pkce.exchange(client_id,code,verifier),15)
-        def usable(value):
+        def usable(value: object) -> TypeGuard[str]:
             return isinstance(value,str) and 1<=len(value)<=4096 and value.isascii() and all(32<ord(c)<127 for c in value)
         access,refresh,lifetime=response.get("access_token"),response.get("refresh_token"),response.get("expires_in")
         if not usable(access) or not usable(refresh) or type(lifetime) is not int or not 1<=lifetime<=366*86400:
@@ -564,7 +592,7 @@ def main(argv: list[str] | None = None) -> int:
                 return _error(True, "Импорт подписки Twitch запускается в консоли.")
             return migrate_legacy_credentials(args.migrate_legacy, env_path, assume_yes=args.yes)
         # Portable BATs (including older ones) pass the bundle's root .env.
-        options = {}
+        options: _SetupOptions = {}
         if args.settings_file:
             options["settings_file"] = args.settings_file
         elif args.env_file and env_path.name == ".env":

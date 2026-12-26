@@ -14,7 +14,7 @@ HOSTS = frozenset({"models.silero.ai", "www.python.org", "python.org", "download
                    "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"})
 
 
-def failure_code(exc):
+def failure_code(exc: BaseException) -> str:
     code = getattr(exc, "code", None)
     if type(code) is str and code in CODES:
         return code

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from typing import NoReturn
 
 from PyQt6.QtWidgets import QApplication
 
@@ -12,7 +13,7 @@ from lindoma.ui.main_window import MainWindow
 from lindoma.user_paths import UserDataPaths
 
 
-def main():
+def main() -> NoReturn:
     """Main entry point for Lindoma."""
     app = QApplication(sys.argv)
     app.setApplicationName("Lindoma")

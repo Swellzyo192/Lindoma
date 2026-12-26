@@ -2,10 +2,20 @@
 import json
 import re
 import stat
+from pathlib import Path
+from typing import Protocol
 from lindoma.user_paths import current
 
 
-def portable_build_id(paths=None):
+class BuildProfile(Protocol):
+    @property
+    def portable(self) -> bool: ...
+
+    @property
+    def root(self) -> Path: ...
+
+
+def portable_build_id(paths: BuildProfile | None = None) -> str | None:
     paths = paths or current()
     if not paths.portable:
         return None

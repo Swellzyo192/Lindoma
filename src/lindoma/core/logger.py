@@ -37,7 +37,8 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from collections.abc import Sequence, Sized
+from typing import NotRequired, TypedDict, cast
 
 from lindoma.user_paths import UserDataPaths
 
@@ -71,7 +72,14 @@ _LEVELS = {
 }
 
 _lock = threading.Lock()
-_state: dict[str, Any] = {"paths": None, "handler": None, "path": None}
+class _LoggingState(TypedDict):
+    paths: UserDataPaths | None
+    handler: logging.Handler | None
+    path: Path | None
+    handler_path: NotRequired[Path | None]
+
+
+_state: _LoggingState = {"paths": None, "handler": None, "path": None}
 
 
 # --------------------------------------------------------------------------
@@ -94,14 +102,14 @@ SECRET_KEY_HINTS = (
 REDACTED = "[REDACTED]"
 
 
-def _redact_secrets(payload: dict[str, Any]) -> dict[str, Any]:
+def _redact_secrets(payload: dict[str, object]) -> dict[str, object]:
     """Redact secret fields recursively without mutating caller data."""
-    def clean(value: Any, *, depth: int) -> Any:
+    def clean(value: object, *, depth: int) -> object:
         if depth > 12:
             return REDACTED
         if isinstance(value, dict):
-            safe = {}
-            for key, entry in value.items():
+            safe: dict[str, object] = {}
+            for key, entry in cast(dict[object, object], value).items():
                 if not isinstance(key, str):
                     continue
                 hint = key.lower().replace("-", "_")
@@ -113,12 +121,13 @@ def _redact_secrets(payload: dict[str, Any]) -> dict[str, Any]:
                              else clean(entry, depth=depth + 1))
             return safe
         if isinstance(value, (tuple, list)):
-            return [clean(x, depth=depth + 1) for x in value]
+            return [clean(x, depth=depth + 1) for x in cast(Sequence[object], value)]
         if isinstance(value, BaseException):
             return type(value).__name__
         return value
 
-    return clean(payload, depth=0)
+    # The outer input is a dict and clean preserves that container kind.
+    return cast(dict[str, object], clean(payload, depth=0))
 
 
 class _JsonFormatter(logging.Formatter):
@@ -157,7 +166,12 @@ def _now() -> str:
 # --------------------------------------------------------------------------
 
 
-def hash_text(text: str) -> dict[str, Any]:
+class TextHash(TypedDict):
+    text_hash: str
+    text_length: int
+
+
+def hash_text(text: str) -> TextHash:
     """Reduce ``text`` to ``{"text_hash": <12 hex>, "text_length": <int>}``.
 
     This is what every text-bearing event stores. It is enough to correlate two
@@ -366,13 +380,13 @@ class EventLogger:
     def _level_number(self, level: str) -> int:
         return _LEVELS.get(level.lower(), logging.INFO)
 
-    def log(self, event: str, level: str = "info", **fields: Any) -> None:
+    def log(self, event: str, level: str = "info", **fields: object) -> None:
         """Write one event line. Never raises."""
         try:
             logger, paths = self._logger_for_call()
             if logger is None:
                 return
-            payload: dict[str, Any] = {
+            payload: dict[str, object] = {
                 "ts": _now(),
                 "event": event,
                 "session_id": _SESSION_ID,
@@ -382,10 +396,10 @@ class EventLogger:
             # SECRETS: a text field is never logged verbatim unless DEBUG *and*
             # the user opted in. Anything not JSON-serialisable is stringified.
             for identifier in ("channel", "user", "text_hash"):
-                payload.pop(identifier, None)
+                _ = payload.pop(identifier, None)
             if "text" in payload:
                 text = payload.pop("text") or ""
-                payload["text_length"] = len(text)
+                payload["text_length"] = len(cast(Sized, text))
                 # DEBUG first: the settings read hits the disk, so skip it when
                 # full-text could not be emitted anyway.
                 if logger.isEnabledFor(logging.DEBUG) and _settings_allow_full_text(
@@ -459,7 +473,7 @@ class EventLogger:
         )
 
     def playback_started(
-        self, device: Any, fallback: bool = False, message_id: str | None = None
+        self, device: object, fallback: bool = False, message_id: str | None = None
     ) -> None:
         self.log(
             "playback_started",
@@ -469,7 +483,7 @@ class EventLogger:
         )
 
     def playback_completed(
-        self, duration_ms: float, device: Any, fallback: bool = False,
+        self, duration_ms: float, device: object, fallback: bool = False,
         message_id: str | None = None,
     ) -> None:
         self.log(
@@ -481,7 +495,7 @@ class EventLogger:
         )
 
     def playback_failed(
-        self, error_type: str, device: Any = None, detail: str | None = None,
+        self, error_type: str, device: object = None, detail: str | None = None,
         fallback: bool = False, message_id: str | None = None,
     ) -> None:
         self.log(
@@ -598,7 +612,7 @@ class EventLogger:
         )
 
 
-def _device_label(device: Any) -> str | None:
+def _device_label(device: object) -> str:
     """Render a device selector as a short string (``None`` = system default)."""
     if device is None:
         return "default"
