@@ -1,0 +1,256 @@
+"""ToastNotification — WinUI-style toast notification system."""
+
+from __future__ import annotations
+
+import weakref
+from enum import Enum
+
+
+from lindoma.ui.i18n import tr
+
+from PyQt6.QtWidgets import (
+    QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QApplication,
+)
+from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, pyqtSignal
+
+from lindoma.ui.safe_text import plain, tooltip
+
+
+# ============================================
+# Toast Types
+# ============================================
+
+class ToastType(Enum):
+    SUCCESS = ("success", "success", "✓")
+    INFO = ("info", "accent", "ℹ")
+    WARNING = ("warning", "warning", "⚠")
+    ERROR = ("error", "error", "✕")
+    SYSTEM = ("system", "accent", "◆")
+
+
+# ============================================
+# Toast Widget
+# ============================================
+
+class ToastWidget(QWidget):
+    """A single toast notification that slides in and fades out."""
+
+    dismissed = pyqtSignal(object)
+
+    def __init__(
+        self,
+        title: str,
+        message: str,
+        toast_type: ToastType = ToastType.INFO,
+        duration: int = 4000,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._type = toast_type
+        self._duration = duration
+        # Store the incoming text BEFORE _setup_ui() reads it. ``title`` goes
+        # through its property setter (-> self._title); ``message`` is a plain
+        # attribute read by _setup_ui. Without these the toast crashes on a real
+        # QWidget (self.message was never assigned).
+        self.title = title
+        self.message = message
+        self.setFixedSize(380, 72)
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setWindowOpacity(0.0)
+        self._setup_ui()
+        self._schedule_animation()
+
+    def _setup_ui(self):
+        # Main container
+        container = QFrame(self)
+        container.setFixedWidth(380)
+        container.setFixedHeight(72)
+        container.setProperty("role", "toast")
+        container.setObjectName("toast-container")
+
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(12)
+
+        # Icon
+        icon_label = QLabel(self._type.value[2])
+        icon_label.setObjectName("toastIcon")
+        icon_label.setProperty("role", self._type.value[1])
+        icon_label.setMinimumWidth(24)
+        icon_font = icon_label.font()
+        icon_font.setPixelSize(18)
+        icon_label.setFont(icon_font)
+        layout.addWidget(icon_label)
+
+        # Content
+        content_layout = QVBoxLayout()
+        content_layout.setSpacing(2)
+
+        title_label = plain(QLabel(self.title))
+        title_label.setToolTip(tooltip(self.title))
+        title_font = title_label.font()
+        title_font.setBold(True)
+        title_label.setFont(title_font)
+        content_layout.addWidget(title_label)
+
+        msg_label = plain(QLabel(self.message))
+        msg_label.setToolTip(tooltip(self.message))
+        msg_label.setProperty("role", "muted")
+        content_layout.addWidget(msg_label)
+
+        layout.addLayout(content_layout)
+        layout.addStretch()
+
+        # Close button
+        close_btn = QPushButton("✕")
+        close_btn.setFixedSize(28, 28)
+        close_btn.setAccessibleName(tr('Закрыть уведомление', 'Dismiss notification'))
+        close_btn.setToolTip(tr('Закрыть уведомление', 'Dismiss notification'))
+        close_btn.setProperty("role", "subtle")
+        close_btn.clicked.connect(self.dismiss)
+        layout.addWidget(close_btn)
+
+    def _schedule_animation(self):
+        # Fade in
+        self._anim_in = QPropertyAnimation(self, b"windowOpacity")
+        self._anim_in.setDuration(300)
+        self._anim_in.setStartValue(0.0)
+        self._anim_in.setEndValue(1.0)
+        self._anim_in.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self._anim_in.start()
+
+        # Auto-dismiss
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._on_dismiss_timeout)
+        self._timer.start(self._duration)
+
+    def _on_dismiss_timeout(self):
+        self._fade_out()
+
+    def _fade_out(self):
+        self._anim_out = QPropertyAnimation(self, b"windowOpacity")
+        self._anim_out.setDuration(250)
+        self._anim_out.setStartValue(1.0)
+        self._anim_out.setEndValue(0.0)
+        self._anim_out.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self._anim_out.finished.connect(self.close)
+        self._anim_out.start()
+
+    def closeEvent(self, event):
+        self._timer.stop()
+        self.dismissed.emit(self)
+        super().closeEvent(event)
+
+    def dismiss(self):
+        self._timer.stop()
+        if not hasattr(self, "_anim_out"):
+            self._fade_out()
+
+    @property
+    def title(self) -> str:
+        return getattr(self, "_title", "")
+
+    @title.setter
+    def title(self, value: str):
+        self._title = value
+
+
+# ============================================
+# Toast Manager
+# ============================================
+
+class ToastManager:
+    """Manages a stack of toast notifications."""
+
+    def __init__(self):
+        self._toasts: list[ToastWidget] = []
+        self._y_offset = 0
+        self._start_y = 20
+
+    def show(
+        self,
+        title: str,
+        message: str,
+        toast_type: ToastType = ToastType.INFO,
+        duration: int = 4000,
+        parent=None,
+    ) -> ToastWidget:
+        toast = ToastWidget(title, message, toast_type, duration, parent)
+        self._toasts.append(toast)
+        toast.dismissed.connect(self.on_toast_closed)
+        ref = weakref.ref(toast)
+        toast.destroyed.connect(lambda _obj=None: self.on_toast_closed(ref()))
+        toast.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+
+        # Position toast
+        screen_obj = parent.screen() if parent is not None else QApplication.primaryScreen()
+        screen = screen_obj.availableGeometry() if screen_obj else None
+        if screen:
+            x = screen.right() - 400
+            y = screen.top() + self._start_y + self._y_offset
+            toast.move(x, int(y))
+        else:
+            toast.move(20, self._start_y + self._y_offset)
+
+        self._y_offset += toast.height() + 8
+        toast.show()
+        return toast
+
+    def on_toast_closed(self, toast: ToastWidget):
+        if toast in self._toasts:
+            self._toasts.remove(toast)
+            self._restack()
+
+    def _restack(self):
+        self._y_offset = 0
+        for toast in self._toasts:
+            screen_obj = toast.screen()
+            screen = screen_obj.availableGeometry() if screen_obj else None
+            if screen:
+                x = screen.right() - 400
+                y = screen.top() + self._start_y + self._y_offset
+                toast.move(x, int(y))
+            else:
+                toast.move(20, self._start_y + self._y_offset)
+            self._y_offset += toast.height() + 8
+
+    @property
+    def active_count(self) -> int:
+        return len([t for t in self._toasts if t.isVisible()])
+
+
+# ============================================
+# Convenience Functions
+# ============================================
+
+_manager = ToastManager()
+
+
+def show_toast(
+    title: str,
+    message: str,
+    toast_type: ToastType = ToastType.INFO,
+    duration: int = 4000,
+    parent=None,
+) -> ToastWidget:
+    return _manager.show(title, message, toast_type, duration, parent)
+
+
+def show_success(title: str, message: str, duration: int = 4000, parent=None):
+    return show_toast(title, message, ToastType.SUCCESS, duration, parent)
+
+
+def show_info(title: str, message: str, duration: int = 4000, parent=None):
+    return show_toast(title, message, ToastType.INFO, duration, parent)
+
+
+def show_warning(title: str, message: str, duration: int = 4000, parent=None):
+    return show_toast(title, message, ToastType.WARNING, duration, parent)
+
+
+def show_error(title: str, message: str, duration: int = 4000, parent=None):
+    return show_toast(title, message, ToastType.ERROR, duration, parent)

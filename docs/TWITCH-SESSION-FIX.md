@@ -1,0 +1,14 @@
+# Twitch chat session after successful browser sign-in
+
+Baseline: private Twitch-CrashFix `f682c5376f94`. The diagnostic report supplied by a Windows user (CPython 3.14.11) contains two successful authorization events. The subsequent Twitch sessions ended after 3.127 s and 1.310 s with `reason=error`, before any recorded message or synthesis. The prior export did not include the failed listener stage, so the precise original error is not proven. The user also reported the generic `RuntimeError` and a successful sign-in modal that had to be closed manually.
+
+## Reproduced defects and fixes
+
+- Channel links were passed unmodified as login values to Helix `fetch_users(logins=[...])`. Accept and normalize ordinary names, `#`/`@` names and recognized official Twitch channel, channel-chat or popout-chat URLs before any network call, in the GUI, public runtime and listener. Reject other URLs/paths, trim query/fragment so no query text is transmitted. No URL is fetched.
+- The bundled TwitchIO 3.3.3 managed HTTP layer can mask an actual 401 as IndexError when the application supplies its own user token and the SDK's managed token database is empty. Detect only the genuine underlying HTTPException; use Lindoma's existing profile refresh rotation exactly once and retry. Existing scope and identity checks, logout isolation and token storage remain in force.
+- Type and localize known Twitch session failures. The new `twitch_session_stage` report records only the fixed stage (channel input, credential selection, client login, token validation, channel lookup, EventSub subscription), outcome, and fixed failure code. The runtime distinguishes listener failure from voice-worker/voice-preparation failure in `session_failure`. No account, channel, URL, token or text is exported in the new events.
+- Following a validated and persisted authorization success, accept/close the wizard automatically, return focus to the channel input, show the confirmed account and explicitly indicate that chat has not yet been connected. Do not start a session until the user presses Start. Failure or unconfirmed persistence leaves the modal open with recovery instructions. The ordinary PKCE and backup device code mechanisms are unchanged.
+
+## Verification
+
+The new regressions import the actual TwitchIO 3.3.3 library shipped in Portable and replace only HTTP/WebSocket interactions with deterministic test data. The old code reproduces the failure for a pasted URL; the new code converts it to the login and constructs the `channel.chat.message` subscription correctly. Also tested 401 context recovery with one rotation, separate forbidden/channel-not-found errors, URL rejection and privacy. The GUI success/failure dialog transition was verified with offscreen Qt5 and synthetic saved credentials; no actual Twitch consent, live Windows session, native audio or physical Silero inference occurred here. Existing source/portable checks and prior fixes remain.

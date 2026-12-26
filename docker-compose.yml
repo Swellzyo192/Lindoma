@@ -1,0 +1,13 @@
+services:
+  lindoma:
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    # Experimental local API stays on this container's loopback only.
+    network_mode: none
+    volumes:
+      - lindoma-data:/var/lib/lindoma
+
+volumes:
+  lindoma-data:

@@ -1,0 +1,4 @@
+af_heart.wav: original, unmodified recording by hexgrad, Kokoro-82M.
+Source: https://huggingface.co/hexgrad/Kokoro-82M/blob/main/samples/af_heart_0.wav
+Upstream license: Apache License, Version 2.0. See Apache-2.0.txt.
+This audio is not part of the MIT-licensed Lindoma source code.

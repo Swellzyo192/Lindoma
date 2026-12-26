@@ -1,0 +1,72 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# PyInstaller
+*.spec
+
+# Distribution
+dist/
+build/
+*.tar.gz
+*.zip
+
+# Local config
+*.local
+.env
+*.env
+
+# Cache
+.cache/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Lindoma specific
+.config/lindoma/
+.cache/lindoma/
+*.log
+*.db
+
+# Scratch artifacts (workspace experiments, never repo content)
+_write_test*.py
+mw_results*.txt
+_test_output*.txt
+README-new*.md
+.env*
+!.env.example
+body0*.txt
+new0*.txt
+warn.txt
+cache/

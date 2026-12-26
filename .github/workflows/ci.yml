@@ -1,0 +1,231 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: pytest (full suite, incl. Qt offscreen)
+    runs-on: ubuntu-latest
+    env:
+      # Headless Qt: the offscreen QPA plugin needs no X server / display.
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # System libraries the test suite dlopen()s at import time:
+      #  - libportaudio2: sounddevice (runtime dep) loads libportaudio.so.2
+      #  - the rest: the shared-object set headless PyQt6 needs for
+      #    QtCore/QtGui/QtWidgets with QT_QPA_PLATFORM=offscreen
+      #    (libEGL/libGL for the offscreen plugin, xkbcommon+dbus for the
+      #    platform glue, fontconfig/freetype/glib for text rendering).
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libportaudio2 \
+            libegl1 libgl1 \
+            libxkbcommon0 libxkbcommon-x11-0 \
+            libdbus-1-3 \
+            libfontconfig1 libfreetype6 \
+            libglib2.0-0 \
+            libx11-6 libxcb1 libxext6 libxrender1 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          pip install pytest pytest-asyncio httpx2
+
+      # Verify the headless Qt import for real before the suite runs: this
+      # step fails fast with the exact missing .so if a library above is
+      # wrong, instead of the suite silently skipping Qt tests.
+      - name: Verify PyQt6 imports headless (offscreen)
+        run: |
+          python -c "import PyQt6.QtCore, PyQt6.QtGui, PyQt6.QtWidgets; print('PyQt6 headless import OK (offscreen)')"
+
+      # Qt tests run for real here — no --ignore, no libEGL skips.
+      # -rs prints the reason for every skip so nothing hides silently.
+      - name: Run full test suite (incl. Qt, offscreen)
+        run: pytest tests/ -q -rs
+
+      # Explicit per-test proof for the log: the Qt suite with -v shows
+      # every Qt test by name as PASSED (the aggregate line above cannot
+      # distinguish Qt tests from the rest).
+      - name: Qt suite verbose (per-test proof)
+        run: |
+          pytest -v --tb=short \
+            tests/unit/test_app.py \
+            tests/unit/test_cli.py \
+            tests/unit/test_main_window.py \
+            tests/unit/test_queue_panel.py \
+            tests/unit/test_theme.py \
+            tests/unit/test_toast.py \
+            tests/unit/test_voice_picker.py \
+            tests/unit/test_simple_mode_window.py \
+            tests/unit/test_winui_chat_controls.py \
+            tests/unit/test_voice_catalog.py \
+            tests/unit/test_manual_chat.py \
+            tests/test_community_voices_qt.py \
+            tests/unit/test_multi_engine_import_ui.py \
+            tests/unit/test_catalog_languages.py \
+            tests/test_interface_language.py \
+            tests/unit/test_appearance.py \
+            tests/unit/test_chat_appearance.py \
+            tests/unit/test_safe_text.py \
+            tests/unit/test_mobile_panel_policy.py
+
+      - name: Set up Node for mobile GUI regressions
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Mobile panel command and recovery tests (mock DOM/API)
+        run: node tests/mobile_panel_controls.cjs
+
+      - name: Smoke-test an installed, read-only wheel from the sdist
+        shell: bash
+        env:
+          LINDOMA_GUI_SMOKE: "1"
+          LINDOMA_EDGE_CATALOG_REFRESH: "0"
+        run: |
+          python -m pip install build
+          smoke="$(mktemp -d)"
+          mkdir -p "$smoke/sdist" "$smoke/source" "$smoke/wheel" "$smoke/home"
+          python -m build --sdist --outdir "$smoke/sdist"
+          tar -xzf "$smoke"/sdist/*.tar.gz -C "$smoke/source" --strip-components=1
+          python -m build --wheel --outdir "$smoke/wheel" "$smoke/source"
+          python -m venv "$smoke/venv"
+          "$smoke/venv/bin/python" -m pip install "$smoke"/wheel/*.whl
+          cp scripts/check_installed_wheel.py "$smoke/"
+          cd "$smoke"
+          export HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/home/config"
+          export XDG_DATA_HOME="$smoke/home/data" XDG_CACHE_HOME="$smoke/home/cache"
+          package="$("$smoke/venv/bin/python" -I -c 'from pathlib import Path; import lindoma; print(Path(lindoma.__file__).parent)')"
+          chmod -R a-w "$package"
+          test ! -w "$package"
+          "$smoke/venv/bin/python" -I check_installed_wheel.py
+          timeout 30 "$smoke/venv/bin/lindoma" --check-deps | tee dependencies.log
+          grep -F '0 missing' dependencies.log
+          timeout 30 "$smoke/venv/bin/lindoma" --gui | tee gui.log
+          grep -E '^GUI_READY .*visible=True' gui.log
+
+  launcher:
+    name: Pinned reproducible Windows x64 launcher
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile twice from pinned NSIS packages
+        run: |
+          python scripts/build_launcher.py --out artifacts/Lindoma.exe --cache "$RUNNER_TEMP/nsis"
+          python scripts/build_launcher.py --out artifacts/second.exe --cache "$RUNNER_TEMP/nsis"
+          cmp artifacts/Lindoma.exe artifacts/second.exe
+          rm artifacts/second.exe artifacts/second.json
+      - name: Record compiler artifact digest
+        id: digest
+        run: echo "sha256=$(sha256sum artifacts/Lindoma.exe | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-launcher
+          path: |
+            artifacts/Lindoma.exe
+            artifacts/Lindoma.json
+          if-no-files-found: error
+
+  supply-chain:
+    name: Secret scan and exact Windows dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install audit tools
+        run: python -m pip install detect-secrets==1.5.0 pip-audit==2.10.1
+      - run: git ls-files -z -- ':!.secrets.baseline' | xargs -0 -r detect-secrets-hook --baseline .secrets.baseline
+      - run: pip-audit -r requirements/portable-win.lock --require-hashes --disable-pip
+
+  windows-portable:
+    name: Windows portable native launcher smoke (${{ matrix.variant }})
+    runs-on: windows-latest
+    timeout-minutes: 45
+    needs: [launcher, pytest, docker-api, supply-chain]
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [full, compact]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.11"
+          architecture: x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-launcher
+          path: artifacts
+      - name: Build Windows ZIP
+        shell: pwsh
+        env:
+          LAUNCHER_SHA: ${{ needs.launcher.outputs.sha256 }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          python build_portable.py --variant $env:VARIANT --launcher-exe artifacts/Lindoma.exe --launcher-sha256 $env:LAUNCHER_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify the relocated ZIP and its launchers
+        shell: pwsh
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          $version = python -c "import tomllib; from pathlib import Path; print(tomllib.loads(Path('pyproject.toml').read_text(encoding='UTF-8'))['project']['version'])"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tag = $env:GITHUB_REF_NAME.TrimStart('v') -replace '-rc', 'rc'
+            if ($tag -ne $version) { throw "Tag and application version mismatch" }
+          }
+          $suffix = if ($env:VARIANT -eq "compact") { "-Compact" } else { "" }
+          $zip = "dist/Lindoma-Portable-v$version$suffix.zip"
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash
+          python scripts/release_gate.py --only C --version $version --zip $zip --sha256 $hash
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-portable-${{ matrix.variant }}
+          path: dist/Lindoma-Portable-v*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  docker-api:
+    name: Experimental container health smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, start and check health
+        run: |
+          docker compose up --wait --wait-timeout 60 --build
+          docker compose exec -T lindoma python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5).read().decode())"
+      - name: Show logs and clean up
+        if: always()
+        run: |
+          docker compose logs
+          docker compose down -v
