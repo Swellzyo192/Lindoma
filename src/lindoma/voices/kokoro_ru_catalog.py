@@ -1,4 +1,6 @@
 """Public identifiers of separately installed Russian Kokoro adaptations."""
+from collections.abc import Iterator
+
 RU_NAMES = {
     "kokoro_ru_sveta": ("Света", "Sveta"),
     "kokoro_ru_masha": ("Маша", "Masha"),
@@ -6,7 +8,7 @@ RU_NAMES = {
 }
 
 
-def index_entries(created_at):
+def index_entries(created_at: str) -> Iterator[dict[str, object]]:
     for voice_id in RU_NAMES:
         gender = "male" if voice_id == "kokoro_ru_dima" else "female"
         yield dict(voice_id=voice_id, engine="kokoro", language="ru", gender=gender,

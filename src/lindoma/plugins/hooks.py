@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any, Callable
+from typing import Callable
 
 
 class HookType(Enum):
@@ -32,17 +32,17 @@ class HookType(Enum):
 
 
 # Type alias for hook callbacks
-HookCallback = Callable[..., Any]
+HookCallback = Callable[["HookContext"], object]
 
 
 @dataclass(frozen=True)
 class HookContext:
     """Context passed to a hook callback. Immutable."""
     hook_type: HookType
-    data: dict[str, Any] = field(default_factory=dict)
+    data: dict[str, object] = field(default_factory=dict)
     plugin_id: str = ""
 
-    def with_data(self, **kwargs) -> HookContext:
+    def with_data(self, **kwargs: object) -> HookContext:
         """Return a copy with additional data."""
         new_data = dict(self.data)
         new_data.update(kwargs)
@@ -52,7 +52,7 @@ class HookContext:
             plugin_id=self.plugin_id,
         )
 
-    def get(self, key: str, default: Any = None) -> Any:
+    def get(self, key: str, default: object = None) -> object:
         return self.data.get(key, default)
 
 
@@ -62,7 +62,7 @@ class HookResult:
     hook_type: HookType
     plugin_id: str
     success: bool
-    output: Any = None
+    output: object = None
     error: Exception | None = None
 
 

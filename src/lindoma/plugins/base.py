@@ -79,7 +79,7 @@ class Plugin:
     - get_status() -> PluginStatus: Return current status
     """
 
-    def __init__(self, metadata: PluginMetadata):
+    def __init__(self, metadata: PluginMetadata) -> None:
         self.metadata = metadata
         self.state = PluginState.DISCOVERED
         self.config = PluginConfig()

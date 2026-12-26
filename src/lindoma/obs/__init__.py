@@ -25,7 +25,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Optional
+from collections.abc import Awaitable, Mapping
+from typing import Any, Callable, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from websockets.asyncio.client import ClientConnection
 
 from lindoma.voices.registry import VoiceRegistry
 
@@ -259,7 +263,7 @@ def _loopback_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Addres
 
 async def _open_loopback_websocket(
     address: ipaddress.IPv4Address | ipaddress.IPv6Address, port: int
-):
+) -> ClientConnection:
     """Use a pre-connected literal socket: no proxy, DNS, or redirect hops."""
     from websockets.asyncio.client import connect
 
@@ -298,16 +302,16 @@ class OBSConnection:
     reconnect_delay: float = 5.0
 
     # Internal state
-    _ws: Any = None
+    _ws: ClientConnection | None = None
     _connected: bool = False
     _closed: bool = False
-    _listener_task: Optional[asyncio.Task] = None
-    _reconnect_task: Optional[asyncio.Task] = None
+    _listener_task: asyncio.Task[None] | None = None
+    _reconnect_task: asyncio.Task[None] | None = None
     _reconnect_attempts: int = 0
     _current_scene_name: Optional[str] = None
     _scenes_cache: list = field(default_factory=list)
-    _subscribed_events: set = field(default_factory=set)
-    _event_handlers: dict[str, list[Callable]] = field(default_factory=dict)
+    _subscribed_events: set[str] = field(default_factory=set)
+    _event_handlers: dict[str, list[Callable[[dict[str, object]], object]]] = field(default_factory=dict)
     _request_futures: dict[str, asyncio.Future] = field(default_factory=dict)
     _request_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _connect_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -352,7 +356,7 @@ class OBSConnection:
                 await self.disconnect()
                 return False
 
-    async def disconnect(self):
+    async def disconnect(self) -> None:
         """Close the current connection and cancel pending requests."""
         self._closed = True
         self._connected = False
@@ -378,7 +382,7 @@ class OBSConnection:
                 self._request_futures.clear()
             self._subscribed_events.clear()
 
-    async def _listener(self, ws):
+    async def _listener(self, ws: ClientConnection) -> None:
         """Background listener for incoming legacy messages."""
         try:
             async for msg in ws:
@@ -415,7 +419,7 @@ class OBSConnection:
                     if not future.done():
                         future.set_exception(ConnectionError("OBS connection closed"))
 
-    async def _dispatch_event(self, event_type: str, data: dict):
+    async def _dispatch_event(self, event_type: str, data: dict[str, object]) -> None:
         """Dispatch event to all registered handlers."""
         if event_type == OBSEvent.CURRENT_SCENE_CHANGED:
             self._current_scene_name = data.get("sceneName")
@@ -438,7 +442,7 @@ class OBSConnection:
             self._subscribed_events = set(all_events)
         return result is not None
 
-    def on(self, event: OBSEvent, handler: Callable):
+    def on(self, event: OBSEvent, handler: Callable[[dict[str, object]], object]) -> None:
         """Register an event handler.
 
         Example:
@@ -446,7 +450,7 @@ class OBSConnection:
         """
         self._event_handlers.setdefault(event.value, []).append(handler)
 
-    def off(self, event: OBSEvent, handler: Callable):
+    def off(self, event: OBSEvent, handler: Callable[[dict[str, object]], object]) -> None:
         """Remove an event handler."""
         handlers = self._event_handlers.get(event.value, [])
         if handler in handlers:
@@ -454,7 +458,7 @@ class OBSConnection:
 
     # ─── Request/response ─────────────────────────────────────
 
-    async def send_request(self, request_type: str, data: dict = None) -> Optional[dict]:
+    async def send_request(self, request_type: str, data: dict | None = None) -> Optional[dict]:
         """Send a request and await the response. Returns None on error."""
         if not self._connected:
             return None
@@ -897,16 +901,17 @@ class OBSTrigger:
 class OBSTriggerEngine:
     """Event-driven trigger engine for OBS events → Lindoma actions."""
 
-    def __init__(self, obs: OBSConnection, settings: dict = None):
+    def __init__(self, obs: OBSConnection, settings: Mapping[str, object] | None = None) -> None:
         self.obs = obs
         self.settings = settings or {}
         self.triggers: dict[str, OBSTrigger] = {}
-        self._trigger_callbacks: dict[str, Callable] = {}
+        self._trigger_callbacks: dict[str, Callable[[dict[str, object]], Awaitable[None]]] = {}
         self._last_fired: dict[str, float] = {}
         self._enabled = True
-        self._action_handlers: dict[TriggerAction, Callable] = {}
+        self._action_handlers: dict[TriggerAction, Callable[[OBSTrigger, OBSAction], Awaitable[object]]] = {}
 
-    def register_handler(self, action: TriggerAction, handler: Callable):
+    def register_handler(self, action: TriggerAction,
+                         handler: Callable[[OBSTrigger, OBSAction], Awaitable[object]]) -> None:
         """Register a handler for a trigger action."""
         self._action_handlers[action] = handler
 
@@ -948,7 +953,7 @@ class OBSTriggerEngine:
             for t in self.triggers.values()
         ]
 
-    async def _on_event(self, trigger: OBSTrigger, data: dict):
+    async def _on_event(self, trigger: OBSTrigger, data: dict[str, object]) -> None:
         if not self._enabled or not trigger.enabled or self.triggers.get(trigger.id) is not trigger:
             return
 
@@ -971,7 +976,7 @@ class OBSTriggerEngine:
         if self.triggers.get(trigger.id) is trigger:
             self._last_fired[trigger.id] = time.time()
 
-    async def _execute_action(self, trigger: OBSTrigger, action: OBSAction):
+    async def _execute_action(self, trigger: OBSTrigger, action: OBSAction) -> None:
         params = action.params
 
         handler = self._action_handlers.get(action.action)
@@ -1019,16 +1024,16 @@ class OBSTriggerEngine:
                 await asyncio.sleep(params.get("flash_duration", 2.0))
                 await self.obs.switch_scene(revert)
 
-    def enable_all(self):
+    def enable_all(self) -> None:
         self._enabled = True
 
-    def disable_all(self):
+    def disable_all(self) -> None:
         self._enabled = False
 
 
 # ─── Default triggers ──────────────────────────────────────────
 
-def create_default_triggers(obs: OBSConnection, settings: dict = None) -> OBSTriggerEngine:
+def create_default_triggers(obs: OBSConnection, settings: Mapping[str, object] | None = None) -> OBSTriggerEngine:
     """Create sensible default triggers."""
     engine = OBSTriggerEngine(obs, settings)
 

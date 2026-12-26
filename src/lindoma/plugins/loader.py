@@ -20,12 +20,12 @@ class PluginLoader:
     _MAX_MANIFEST = 64 * 1024
     _MAX_ENTRIES = 256
 
-    def __init__(self, search_dirs: list[Path | str] | None = None):
+    def __init__(self, search_dirs: list[Path | str] | None = None) -> None:
         self.search_dirs = [Path(d) for d in (search_dirs or [])]
         self._plugins: dict[str, Plugin] = {}
 
     @staticmethod
-    def _no_link(path):
+    def _no_link(path: Path) -> bool:
         return not path.is_symlink() and not getattr(path, "is_junction", lambda: False)()
 
     def discover(self) -> dict[str, PluginMetadata]:

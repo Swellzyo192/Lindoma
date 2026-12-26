@@ -5,7 +5,7 @@ backends that passed its own trusted runtime/adapter probe for this engine.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 import math
@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import threading
+from typing import BinaryIO, cast
 
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import current
@@ -60,14 +61,14 @@ class PerformanceUnavailable(RuntimeError):
     """The selected engine/runtime cannot use the explicitly requested device."""
 
 
-def modes_for(engine):
+def modes_for(engine: str) -> tuple[str, ...]:
     try:
         return _MODES[engine]
     except (KeyError, TypeError):
         raise ValueError("Unknown TTS engine") from None
 
 
-def get_preference(engine, settings=None):
+def get_preference(engine: str, settings: object = None) -> Preference:
     modes = modes_for(engine)
     if settings is None:
         settings = read_settings(current().settings_file)
@@ -81,12 +82,13 @@ def get_preference(engine, settings=None):
                       threads if engine != "edge" and type(threads) is int and 0 <= threads <= MAX_THREADS else 0)
 
 
-def save_preference(engine, mode, threads=0, *, path=None):
+def save_preference(engine: str, mode: str, threads: int = 0, *,
+                    path: Path | str | None = None) -> None:
     if mode not in modes_for(engine) or type(threads) is not int or not 0 <= threads <= MAX_THREADS:
         raise ValueError("Invalid performance setting")
     if engine == "edge" and threads:
         raise ValueError("Cloud voice has no local inference threads")
-    def merge(data):
+    def merge(data: dict[str, object]) -> None:
         perf = data.get("performance")
         perf = dict(perf) if isinstance(perf, dict) else {}
         entry = perf.get(engine)
@@ -96,7 +98,7 @@ def save_preference(engine, mode, threads=0, *, path=None):
 
 
 @lru_cache(maxsize=1)
-def _cpu():
+def _cpu() -> Hardware:
     logical = max(1, (getattr(os, "process_cpu_count", os.cpu_count)() or 1))
     physical = ram = None
     try:
@@ -109,7 +111,7 @@ def _cpu():
     return Hardware(logical=logical, physical=physical, ram_gib=ram)
 
 
-def _label(raw):
+def _label(raw: object) -> str | None:
     if not isinstance(raw,str) or not raw.strip() or len(raw)>160:
         return None
     if not all(c.isprintable() for c in raw) or "<" in raw or ">" in raw:
@@ -117,7 +119,7 @@ def _label(raw):
     return raw.strip()
 
 
-def _cpu_name():
+def _cpu_name() -> str | None:
     try:
         if sys.platform=="win32":
             import winreg
@@ -133,7 +135,7 @@ def _cpu_name():
     return None
 
 
-def _trusted_smi():
+def _trusted_smi() -> Path | None:
     """Never use PATH, cwd, environment-derived Program Files or SystemRoot."""
     try:
         if sys.platform=="win32":
@@ -162,18 +164,21 @@ def _trusted_smi():
         return None
 
 
-def _smi_output(exe):
+def _smi_output(exe: Path) -> bytes | None:
     """Read no more than 4 KiB, discard stderr, bound wall-clock and clean up."""
     env={"LC_ALL":"C","PATH":str(exe.parent)}
     if sys.platform=="win32":
         env.update(SystemRoot=str(exe.parent.parent), WINDIR=str(exe.parent.parent))
-    packet=[]
+    packet: list[bytes] = []
     with subprocess.Popen([str(exe),"--id=0","--query-gpu=name,memory.total,driver_version","--format=csv,noheader,nounits"],
             shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env=env,cwd=str(exe.parent),creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as proc:
-        def read():
+        # stdout is present because this process was created with stdout=PIPE.
+        stdout = cast(BinaryIO, proc.stdout)
+
+        def read() -> None:
             try:
-                packet.append(proc.stdout.read(4097))
+                packet.append(stdout.read(4097))
             except (OSError,ValueError):
                 pass
         reader=threading.Thread(target=read,daemon=True)
@@ -187,7 +192,7 @@ def _smi_output(exe):
         return packet[0] if proc.returncode==0 and packet and len(packet[0])<=4096 else None
 
 
-def _windows_display_names():
+def _windows_display_names() -> tuple[str, ...]:
     """OS display inventory only. Never inspect/export GPU device IDs or registry keys."""
     if sys.platform != "win32":
         return ()
@@ -216,7 +221,7 @@ def _windows_display_names():
         return ()
 
 
-def detect_hardware():
+def detect_hardware() -> Hardware:
     """Call on a worker; no device initialization, subprocess fallback or model download."""
     cpu=_cpu()
     label=vram=driver=None
@@ -243,7 +248,8 @@ def detect_hardware():
                     _cpu_name(),adapters,driver if label else None)
 
 
-def resolve(engine, *, available=(), hardware=None, settings=None):
+def resolve(engine: str, *, available: Iterable[str] = (),
+            hardware: Hardware | None = None, settings: object = None) -> Plan:
     """Fast routing. 'available' means verified accelerator, never installed DLLs."""
     if settings is None:
         settings = read_settings(current().settings_file)

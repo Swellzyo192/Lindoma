@@ -1,4 +1,5 @@
 """Private, data-only list of named references to externally managed RVC models."""
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 import unicodedata
 
@@ -18,7 +19,7 @@ class RvcVoiceProfile:
     port: int = 8000
 
 
-def _profile(p):
+def _profile(p: object) -> RvcVoiceProfile:
     if type(p) is not RvcVoiceProfile or type(p.name) is not str:
         raise PluginError("rvc_invalid_profile")
     if len(p.name) > 256 or any(unicodedata.category(c).startswith("C") or c in "<>\u2028\u2029" for c in p.name):
@@ -30,11 +31,11 @@ def _profile(p):
     return replace(p, name=name)
 
 
-def _key(p):
+def _key(p: RvcVoiceProfile) -> tuple[str, int, str]:
     return p.host, p.port, p.model_id
 
 
-def _read(data):
+def _read(data: Mapping[str, object]) -> dict[tuple[str, int, str], RvcVoiceProfile]:
     raw = data.get(_LIBRARY, [])
     if type(raw) is not list or len(raw) > _LIMIT:
         raise PluginError("rvc_invalid_library")
@@ -59,7 +60,7 @@ def list_profiles() -> list[RvcVoiceProfile]:
 def save_profile(profile: RvcVoiceProfile) -> None:
     p = _profile(profile)
 
-    def update(data):
+    def update(data: dict[str, object]) -> None:
         records = _read(data)
         if _key(p) not in records and len(records) >= _LIMIT:
             raise PluginError("rvc_library_full")
@@ -72,7 +73,7 @@ def save_profile(profile: RvcVoiceProfile) -> None:
 def delete_profile(profile: RvcVoiceProfile) -> None:
     p = _profile(profile)
 
-    def update(data):
+    def update(data: dict[str, object]) -> None:
         records = _read(data)
         if records.get(_key(p)) != p:
             raise PluginError("rvc_profile_not_found")
@@ -85,17 +86,20 @@ def delete_profile(profile: RvcVoiceProfile) -> None:
 def select_profile(profile: RvcVoiceProfile) -> None:
     p = _profile(profile)
 
-    def update(data):
+    def update(data: dict[str, object]) -> None:
         if _read(data).get(_key(p)) != p:
             raise PluginError("rvc_profile_not_found")
+        raw = data.get(_KEY, {})
+        if not isinstance(raw, dict):
+            raise PluginError("rvc_invalid_settings")
         try:
-            active = _validate(AudioPluginSettings(**data.get(_KEY, {})))
+            active = _validate(AudioPluginSettings(**raw))
         except TypeError:
             raise PluginError("rvc_invalid_settings") from None
         if not active.enabled:
             raise PluginError("rvc_disabled")
         if (active.host, active.port) != (p.host, p.port):
             raise PluginError("rvc_endpoint_mismatch")
-        data[_KEY] = {**data[_KEY], "model_id": p.model_id}
+        data[_KEY] = {**raw, "model_id": p.model_id}
 
     update_settings(current().settings_file, update)

@@ -10,6 +10,7 @@ import io
 import json
 import re
 import tempfile
+import threading
 import wave
 from dataclasses import dataclass
 from functools import lru_cache
@@ -72,7 +73,7 @@ def _verified(data: bytes, demo: Demo) -> bool:
     return len(data) == demo.size and hashlib.sha256(data).hexdigest() == demo.sha256
 
 
-def _check(event):
+def _check(event: threading.Event | None) -> None:
     if event is not None and event.is_set():
         raise InterruptedError("Прослушивание остановлено")
 
@@ -99,7 +100,7 @@ def _pcm(data: bytes) -> bytes:
     return out.getvalue()
 
 
-def read_demo(demo: Demo, cache_dir: Path, cancel=None) -> bytes:
+def read_demo(demo: Demo, cache_dir: Path, cancel: threading.Event | None = None) -> bytes:
     _check(cancel)
     if demo.mode == "bundled":
         with files("lindoma.voices").joinpath("demos", demo.asset).open("rb") as f:
