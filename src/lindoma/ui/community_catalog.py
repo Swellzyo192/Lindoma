@@ -1,6 +1,8 @@
 """Desktop-only manager of explicitly chosen sources; all file/network work is off Qt."""
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from threading import Event, Thread
 from pathlib import Path
 
@@ -21,7 +23,7 @@ class _Result(QObject):
 class CommunityDialog(QDialog):
     changed=pyqtSignal(object)
 
-    def __init__(self,root,parent=None):
+    def __init__(self,root: Path | None,parent: QWidget | None=None) -> None:
         super().__init__(parent)
         self.root=cv.directory(root)
         self.setWindowTitle(tr('Свои каталоги и модели', 'Custom catalogs and models'))
@@ -81,7 +83,7 @@ class CommunityDialog(QDialog):
         self.close_btn=QPushButton(tr('Закрыть', 'Close'));self.close_btn.clicked.connect(self.reject);outer.addWidget(self.close_btn)
         self.sources.itemSelectionChanged.connect(self._controls);self._reload()
 
-    def _reload(self):
+    def _reload(self) -> None:
         previous=self._selected()
         rows=list(cv.snapshot(self.root).get('sources',{}))
         self.sources.clear();self.sources.addItems(rows)
@@ -91,32 +93,32 @@ class CommunityDialog(QDialog):
         if rows: self.sources.setCurrentRow(rows.index(previous) if previous in rows else 0)
         self._controls()
 
-    def _selected(self):
+    def _selected(self) -> str:
         item=self.sources.currentItem()
         return item.text() if item else ''
 
-    def _controls(self):
+    def _controls(self) -> None:
         for widget in (self.add,self.local,self.url,self.sources,self.kokoro,self.styles,self.official): widget.setEnabled(not self._busy)
         for widget in (self.refresh,self.remove):widget.setEnabled(not self._busy and bool(self._selected()))
         self.add.setEnabled(not self._busy and bool(self.url.text().strip()))
         self.cancel.setVisible(self._busy)
         self.progress.setVisible(self._busy)
 
-    def _request_cancel(self):
+    def _request_cancel(self) -> None:
         if self._busy:
             self._stop.set()
             self.cancel.setEnabled(False)
             self.message.setText(tr('Отменяем операцию…', 'Cancelling…'))
 
-    def _run(self,fn,pending=None):
+    def _run(self,fn: Callable[[Callable[[], None]], tuple[list[str], str]],pending: str | None=None) -> None:
         if self._busy: return
         self._busy=True;self._stop.clear();self.cancel.setEnabled(True);self._controls()
         self.message.setText(pending or tr('Импортируем файлы…', 'Importing files…'))
         stop=self._stop
         bridge=self.result_signal
-        def check():
+        def check() -> None:
             if stop.is_set(): raise InterruptedError(tr('Операция отменена.', 'Operation cancelled.'))
-        def work():
+        def work() -> None:
             ids=[];err=None;msg=''
             try: ids,msg=fn(check)
             except Exception as exc:  # worker must always terminate visibly
@@ -129,33 +131,33 @@ class CommunityDialog(QDialog):
             except RuntimeError: pass  # application closed
         Thread(target=work,daemon=True,name='Lindoma catalog import').start()
 
-    def _fetch(self,url):
+    def _fetch(self,url: str) -> None:
         try: cv.url_parts(url)
         except ValueError as exc:
             self.message.setText(catalog_error(str(exc)));return
         root=self.root
-        def run(check):
+        def run(check: Callable[[], None]) -> tuple[list[str], str]:
             rows=cv.fetch_source(url,check);check();cv.save_source(root,url,rows)
             return [],tr('Каталог сохранён: {0} голосов. Модели не скачивались.', 'Catalog saved: {0} voices. No models were downloaded.').format(len(rows))
         self._run(run, tr("Загружаем список голосов…", "Fetching the voice list…"))
 
-    def _remove(self):
+    def _remove(self) -> None:
         url=self._selected()
         if not url:return
         try: cv.remove_source(self.root,url)
         except (OSError,ValueError,TypeError):self.message.setText(tr('Не удалось сохранить изменение.', 'Could not save this change.'));return
         self._reload();self.changed.emit([]);self.message.setText(tr('Источник убран. Уже установленные голоса сохранены.', 'Source removed. Installed voices have been kept.'))
 
-    def _import(self):
+    def _import(self) -> None:
         paths,_=QFileDialog.getOpenFileNames(self,tr('Выберите модели Piper с соседним .onnx.json', 'Select Piper models with matching .onnx.json files'),"","Piper (*.onnx)")
         if not paths:return
         root=self.root
-        def run(check):
+        def run(check: Callable[[], None]) -> tuple[list[str], str]:
             ids,errors=cv.import_models(root,paths,check)
             return ids,tr('Готово: {0}; не добавлено: {1}.', 'Added: {0}; not added: {1}.').format(len(ids), len(errors)) + ("\n"+"\n".join(map(catalog_error, errors[:3])) if errors else '')
         self._run(run)
 
-    def _kokoro(self, with_model):
+    def _kokoro(self, with_model: bool) -> None:
         model=None
         if with_model:
             model,_=QFileDialog.getOpenFileName(self,tr('Модель Kokoro ONNX','Kokoro ONNX model'),'','ONNX (*.onnx)')
@@ -165,7 +167,7 @@ class CommunityDialog(QDialog):
         if len(styles)>32:
             self.message.setText(tr('Выберите не более 32 файлов за раз.', 'Select at most 32 files at a time.'))
             return
-        def run(check):
+        def run(check: Callable[[], None]) -> tuple[list[str], str]:
             from lindoma.tts.custom_kokoro import import_kokoro_pack
             ids=[];failed=0
             for path in styles:
@@ -177,7 +179,7 @@ class CommunityDialog(QDialog):
             return list(dict.fromkeys(ids)),tr('Добавлено голосов: {n}. Файлов с ошибками: {bad}. Модель и стили должны быть совместимы.','Voices added: {n}. Files with errors: {bad}. The model and styles must be compatible.').format(n=len(set(ids)),bad=failed)
         self._run(run)
 
-    def _silero(self,custom):
+    def _silero(self,custom: bool) -> None:
         if custom:
             return  # Untrusted executable packages are disabled.
         from lindoma.user_paths import silero_cache_for
@@ -192,20 +194,20 @@ class CommunityDialog(QDialog):
         question.setStandardButtons(QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
         question.setDefaultButton(QMessageBox.StandardButton.No)
         if question.exec()!=QMessageBox.StandardButton.Yes:return
-        def run(check):
+        def run(check: Callable[[], None]) -> tuple[list[str], str]:
             from lindoma.tts.silero_assets import import_local_model
             from lindoma.tts.silero_engine import SileroEngine
             import_local_model(root,path,accept_license=True,check_cancelled=check)
             return (['silero_ru_aidar'] if SileroEngine().is_ready() else []),tr('Модель проверена и импортирована. Для озвучки нужна среда Silero.','Model verified and imported. Synthesis requires the Silero runtime.')
         self._run(run)
 
-    def _done(self,ids,err,msg):
+    def _done(self,ids: list[str],err: str | None,msg: str) -> None:
         self._busy=False;self._reload();self.message.setText(err or msg);self.changed.emit(ids)
         if self._close_after_cancel:
             self._close_after_cancel=False
             super().reject()
 
-    def reject(self):
+    def reject(self) -> None:
         if self._busy:
             self._close_after_cancel=True
             self._request_cancel()

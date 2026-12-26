@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Protocol, cast
+from threading import Event
+from PyQt6.QtGui import QCloseEvent, QEnterEvent, QResizeEvent, QShowEvent
+from PyQt6.QtCore import QEvent
+
+if TYPE_CHECKING:
+    from lindoma.voices.model import Voice
+
 from lindoma.core.privacy import edge_refresh_enabled
 from lindoma.hardware.performance import PerformanceUnavailable
 from threading import Thread
@@ -26,7 +34,7 @@ from lindoma.voices.registry import VoiceRegistry
 # Voice Card Widget
 # ============================================
 
-def _availability(voice):
+def _availability(voice: Voice) -> tuple[str, str]:
     if voice.source.value in ("piper", "kokoro", "silero"):
         return ("✓", tr('Установлен', 'Installed')) if voice.is_local else ("↓", tr('Требуется установка', 'Installation required'))
     return "☁", tr('Облачный голос', 'Cloud voice')
@@ -35,7 +43,7 @@ def _availability(voice):
 class VoiceCard(QtWidget):
     """A single voice card displayed in the list."""
 
-    def __init__(self, voice, parent=None):
+    def __init__(self, voice: Voice, parent: QWidget | None=None) -> None:
         super().__init__(parent)
         self.setObjectName("voice-picker-row")
         self.setProperty("voiceSelected", False)
@@ -45,7 +53,7 @@ class VoiceCard(QtWidget):
         self.setMinimumHeight(56)
         self._setup_ui()
 
-    def _setup_ui(self):
+    def _setup_ui(self) -> None:
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(10)
@@ -140,7 +148,7 @@ class VoiceCard(QtWidget):
         layout.addWidget(select_icon)
         self._select_icon = select_icon
 
-    def _update_icon_style(self):
+    def _update_icon_style(self) -> None:
         """Update the icon avatar style."""
         color = self._icon_color
         if self._hovered and not self._selected:
@@ -150,7 +158,7 @@ class VoiceCard(QtWidget):
         self._icon_label.setProperty("role", "voiceAvatar")
         self._icon_label.setStyleSheet(f"border: {glow} solid {color};")
 
-    def set_selected(self, selected: bool):
+    def set_selected(self, selected: bool) -> None:
         self._selected = selected
         self.setProperty("voiceSelected", selected)
         self._select_icon.setText("◆" if selected else "◇")
@@ -160,12 +168,12 @@ class VoiceCard(QtWidget):
             control.update()
         self._update_icon_style()
 
-    def enterEvent(self, event):
+    def enterEvent(self, event: QEnterEvent | None) -> None:
         self._hovered = True
         self._update_icon_style()
         super().enterEvent(event)
 
-    def leaveEvent(self, event):
+    def leaveEvent(self, event: QEvent | None) -> None:
         self._hovered = False
         self._update_icon_style()
         super().leaveEvent(event)
@@ -175,18 +183,22 @@ class VoiceCard(QtWidget):
 # VoicePicker Widget
 # ============================================
 
+class _CancellablePreviewEngine(Protocol):
+    def cancel(self) -> None: ...
+
+
 class _PickerJobs(QObject):
     """Workers retain this bridge, never the picker or one of its signals."""
 
     snapshot = pyqtSignal(object)
     preview_finished = pyqtSignal(object)
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()  # deliberately not a child of the widget
-        self.preview = None
+        self.preview: tuple[_CancellablePreviewEngine | None, Event] | None = None
 
     @pyqtSlot()
-    def cancel_preview(self):
+    def cancel_preview(self) -> None:
         job = self.preview
         if job is not None:
             engine, cancel = job
@@ -201,15 +213,15 @@ class VoicePicker(QWidget):
     selectionChanged = pyqtSignal(str)
     can_apply = pyqtSignal(bool)
 
-    def __init__(self, registry):
+    def __init__(self, registry: VoiceRegistry) -> None:
         super().__init__()
-        self._snapshot = [] if type(registry) is VoiceRegistry else None
+        self._snapshot: list[Voice] | None = [] if type(registry) is VoiceRegistry else None
         self._scan_busy = self._scan_dirty = self._scan_failed = False
         self._jobs = _PickerJobs()
         self._scan_closed = self._rescan_on_show = False
         self._jobs.snapshot.connect(self._finish_scan, Qt.ConnectionType.QueuedConnection)
         self._registry = registry
-        self._current_voice_id = None
+        self._current_voice_id: str | None = None
         self._preview_busy = False
         self._page = 0
         self._setup_ui()
@@ -231,7 +243,7 @@ class VoicePicker(QWidget):
             self._catalog_timer.timeout.connect(self._apply_edge_refresh)
             self._catalog_timer.start(150)
 
-    def _apply_edge_refresh(self):
+    def _apply_edge_refresh(self) -> None:
         if not self._edge_refresh_done.is_set():
             return
         self._catalog_timer.stop()
@@ -239,7 +251,7 @@ class VoicePicker(QWidget):
             return
         self.refresh_voices()
 
-    def _setup_ui(self):
+    def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
@@ -371,7 +383,7 @@ class VoicePicker(QWidget):
         # Initial population so the list is not empty on start
         self._filter_voices()
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: QResizeEvent | None) -> None:
         super().resizeEvent(event)
         if not hasattr(self, "_adaptive"):
             return
@@ -390,11 +402,11 @@ class VoicePicker(QWidget):
                 row, col = (0, i) if wide else compact[i]
                 layout.addWidget(widget, row, col)
 
-    def _turn_page(self, delta):
+    def _turn_page(self, delta: int) -> None:
         self._page += delta
         self._filter_voices(reset_page=False)
 
-    def refresh_voices(self):
+    def refresh_voices(self) -> None:
         if self._scan_closed:
             self._rescan_on_show = True
             return
@@ -407,7 +419,7 @@ class VoicePicker(QWidget):
         if self._snapshot == []:
             self._filter_voices(reset_page=False)
         registry, jobs = self._registry, self._jobs
-        def scan():
+        def scan() -> None:
             try:
                 from lindoma.voices.model import Voice, VoiceFilter
                 # Materialize the complete result before handing it to the UI:
@@ -421,7 +433,7 @@ class VoicePicker(QWidget):
         Thread(target=scan, name="lindoma-picker-voices", daemon=True).start()
 
     @pyqtSlot(object)
-    def _finish_scan(self, result):
+    def _finish_scan(self, result: list[Voice] | None) -> None:
         self._scan_busy = False
         if self._scan_closed:
             return
@@ -450,12 +462,12 @@ class VoicePicker(QWidget):
                 combo.blockSignals(blocked)
             self._filter_voices(reset_page=False)
 
-    def _lookup(self, voice_id):
+    def _lookup(self, voice_id: str) -> Voice | None:
         if self._snapshot is None:
             return self._registry.get_voice_by_id(voice_id)
         return next((v for v in self._snapshot if v.id == voice_id), None)
 
-    def _toggle_favorite(self):
+    def _toggle_favorite(self) -> None:
         voice_id = self._current_voice_id
         if not voice_id:
             return
@@ -469,7 +481,7 @@ class VoicePicker(QWidget):
             return
         self._filter_voices(reset_page=False)
 
-    def _filter_voices(self, *_changed, reset_page=True):
+    def _filter_voices(self, *_changed: object, reset_page: bool=True) -> None:
         """Apply current filters and update card list."""
         from lindoma.voices.model import VoiceFilter
         
@@ -559,7 +571,7 @@ class VoicePicker(QWidget):
         self._list_widget.blockSignals(False)
         self._update_actions()
 
-    def _update_actions(self):
+    def _update_actions(self) -> bool:
         voice_id = self._current_voice_id
         voice = self._lookup(voice_id) if voice_id else None
         usable = voice is not None and (voice.source.value not in ("piper", "silero", "kokoro") or voice.is_local)
@@ -574,7 +586,7 @@ class VoicePicker(QWidget):
             )
         return usable
 
-    def _select_voice(self, item):
+    def _select_voice(self, item: QListWidgetItem) -> None:
         """Handle voice selection."""
         voice_id = item.data(Qt.ItemDataRole.UserRole)
         if voice_id is None:
@@ -594,7 +606,7 @@ class VoicePicker(QWidget):
         if self._update_actions():
             self.selectionChanged.emit(self._current_voice_id)
 
-    def _play_preview(self):
+    def _play_preview(self) -> None:
         """Synthesize and play a preview in a cancellable background job."""
         if not self._current_voice_id:
             return
@@ -635,7 +647,7 @@ class VoicePicker(QWidget):
         self._stop_preview.setEnabled(True)
         self._preview_status.setText(tr('Подготовка прослушивания…', 'Preparing preview…'))
 
-        def run():
+        def run() -> None:
             engine = None
             error = None
             try:
@@ -650,7 +662,7 @@ class VoicePicker(QWidget):
                     error = tr("Движок недоступен. Проверьте установку.", "Engine unavailable. Check the installation.")
                     return
                 if silero:
-                    jobs.preview = engine, cancel
+                    jobs.preview = cast(_CancellablePreviewEngine, engine), cancel
                     if cancel.is_set():
                         return
                     if not engine.is_ready(voice_id):
@@ -692,13 +704,13 @@ class VoicePicker(QWidget):
         self._preview_worker = Thread(target=run, daemon=True, name="lindoma-picker-preview")
         self._preview_worker.start()
 
-    def _cancel_silero_preview(self):
+    def _cancel_silero_preview(self) -> None:
         self._jobs.cancel_preview()
         if self._preview_busy:
             self._stop_preview.setEnabled(False)
             self._preview_status.setText(tr('Остановка прослушивания…', 'Stopping preview…'))
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent | None) -> None:
         self._scan_closed = True
         if self._scan_busy:
             self._rescan_on_show = True
@@ -706,7 +718,7 @@ class VoicePicker(QWidget):
         self._cancel_silero_preview()
         super().closeEvent(event)
 
-    def showEvent(self, event):
+    def showEvent(self, event: QShowEvent | None) -> None:
         super().showEvent(event)
         self._scan_closed = False
         if self._rescan_on_show:
@@ -714,7 +726,7 @@ class VoicePicker(QWidget):
             self.refresh_voices()
 
     @pyqtSlot(object)
-    def _silero_preview_done(self, error):
+    def _silero_preview_done(self, error: str | None) -> None:
         self._preview_busy = False
         self._stop_preview.setEnabled(False)
         self._update_actions()

@@ -15,6 +15,14 @@ signal lets any open simple-mode window refresh its voice dropdown automatically
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence, Set
+from typing import TYPE_CHECKING, TypedDict, Unpack
+from PyQt6.QtGui import QCloseEvent, QResizeEvent
+
+if TYPE_CHECKING:
+    from lindoma.tts._base_types import BaseEngine
+    from lindoma.voices.index import VoiceMetadata
+
 from collections import Counter
 
 from dataclasses import dataclass, field
@@ -71,7 +79,7 @@ GENDER_LABELS = {"female": ('Женский', 'Female'), "male": ('Мужско�
 QUALITY_LABELS = {"low": ('Низкое', 'Low'), "medium": ('Среднее', 'Medium'), "high": ('Высокое', 'High'),
                   "premium": ('Премиум', 'Premium'), "neural": ('Нейро', 'Neural')}
 
-def _label(labels, key):
+def _label(labels: Mapping[str, tuple[str, str]], key: str) -> str:
     pair = labels.get(key)
     return tr(*pair) if pair else key
 
@@ -169,7 +177,7 @@ def preview_text(language: str) -> str:
     }.get(lang, "Hello, this is a voice test")
 
 
-def catalog_voice_from_metadata(meta) -> CatalogVoice:
+def catalog_voice_from_metadata(meta: VoiceMetadata) -> CatalogVoice:
     """Build a :class:`CatalogVoice` from a ``VoiceMetadata`` index record."""
     engine = getattr(meta, "engine", "piper")
     voice_id = getattr(meta, "voice_id", "")
@@ -187,7 +195,7 @@ def catalog_voice_from_metadata(meta) -> CatalogVoice:
     )
 
 
-def _installed_entries(entries, piper_dir=None):
+def _installed_entries(entries: Sequence[CatalogVoice], piper_dir: Path | None=None) -> set[str]:
     """Cold hashes may read hundreds of MiB; never run this on the Qt thread."""
     from lindoma.tts.kokoro_engine import KokoroEngine
     from lindoma.tts.silero_engine import SileroEngine
@@ -211,7 +219,7 @@ class _CatalogScan(QObject):
     finished = pyqtSignal(object, object)
 
 
-def _community_entries(cache_dir=None):
+def _community_entries(cache_dir: Path | None=None) -> list[CatalogVoice]:
     from lindoma.core.community_voices import records
     rows=records(cache_dir)
     entries=[CatalogVoice(id=vid,name=row["name"],engine="piper",language=row["language"],
@@ -234,7 +242,7 @@ def _community_entries(cache_dir=None):
     return entries
 
 
-def build_catalog_entries(*, check_installed=True, cache_dir=None) -> list[CatalogVoice]:
+def build_catalog_entries(*, check_installed: bool=True, cache_dir: Path | None=None) -> list[CatalogVoice]:
     from lindoma.voices.index import load_voice_index
     entries = [catalog_voice_from_metadata(meta) for meta in load_voice_index()]
     entries.extend(_community_entries(cache_dir))
@@ -252,7 +260,7 @@ def build_catalog_entries(*, check_installed=True, cache_dir=None) -> list[Catal
 _KOKORO_PACK = "@kokoro-v1.0"
 
 
-def _kokoro_pack_key():
+def _kokoro_pack_key() -> tuple[Path, str]:
     from lindoma.user_paths import current
     return current().kokoro_cache_dir.resolve(), _KOKORO_PACK
 
@@ -261,7 +269,7 @@ _CIS_PACK = "@silero-cis-base-ru"
 _SILERO_PACK = "@silero-v5.6-ru"
 
 
-def _silero_pack_key(cis=False) -> tuple[Path, str]:
+def _silero_pack_key(cis: bool=False) -> tuple[Path, str]:
     from lindoma.user_paths import silero_cache_for
     return (silero_cache_for("silero_cis_ru_aigul" if cis else None).absolute(),
             _CIS_PACK if cis else _SILERO_PACK)
@@ -271,18 +279,25 @@ _KOKORO_RU_SHARED_PACK = "@kokoro-ru-shared"
 _KOKORO_RU_DIMA_PACK = "@kokoro-ru-dima"  # accepted alias; UI keeps the single-voice key
 
 
+class _SileroInstallOptions(TypedDict, total=False):
+    voice_id: str
+    legacy_cache: Path
+    offline_kit: Path
+    local_model: Path
+
+
 class _DownloadThread(DownloadMailbox):
     """Plain daemon worker: never targets a QObject, even on forced application exit.
 
     Chunk callbacks overwrite one immutable snapshot. Qt samples it, not the
     reverse. A slow or suspended event loop cannot accumulate progress events.
     """
-    def __init__(self, key, download_url: str | None, parent=None) -> None:
+    def __init__(self, key: tuple[Path, str], download_url: str | None, parent: QObject | None=None) -> None:
         super().__init__()
         self.key = key
         self.download_url = download_url
-        self.local_model = None
-        self.offline_kit = None
+        self.local_model: Path | None = None
+        self.offline_kit: Path | None = None
         from lindoma.core.logger import get_logger
         self._diagnostic_log = get_logger("catalog_install")
         voice_id = key[1]
@@ -295,7 +310,7 @@ class _DownloadThread(DownloadMailbox):
         self._last_diagnostic = 0.0
         self._failure_meta = {}
 
-    def _entry(self):
+    def _entry(self) -> None:
         self._diagnostic_log.log("catalog_install_started", package=self._package_type)
         try:
             super()._entry()
@@ -305,13 +320,13 @@ class _DownloadThread(DownloadMailbox):
             self._diagnostic_log.log("catalog_install_finished", package=self._package_type,
                                      outcome=outcome, **self._failure_meta)
 
-    def _on_stage(self, stage, component):
+    def _on_stage(self, stage: str, component: str) -> None:
         super()._on_stage(stage, component)
         if stage in {"verify", "model", "probe", "publish", "runtime", "unpack", "install", "wheel"}:
             self._diagnostic_log.log("catalog_install_stage", package=self._package_type,
                                      stage=stage)
 
-    def _on_progress(self, percent, downloaded, total):
+    def _on_progress(self, percent: float, downloaded: float, total: float) -> None:
         super()._on_progress(percent, downloaded, total)
         from time import monotonic
         now = monotonic()
@@ -357,7 +372,7 @@ class _DownloadThread(DownloadMailbox):
                 from lindoma.tts.silero_assets import install
                 from lindoma.tts.silero_engine import CIS_VOICE_IDS, SileroEngine
 
-                options = {"voice_id": next(iter(CIS_VOICE_IDS))} if voice_id == _CIS_PACK else {}
+                options: _SileroInstallOptions = {"voice_id": next(iter(CIS_VOICE_IDS))} if voice_id == _CIS_PACK else {}
                 if voice_id == _SILERO_PACK and directory == _silero_pack_key()[0]:
                     from lindoma.user_paths import current
                     profile = current()
@@ -422,8 +437,8 @@ class _CatalogDownloads(QObject):
         self._progress: dict[tuple[Path, str], tuple[float, float, float]] = {}
         self._closing = False
         self._close_started = None
-        self._stages = {}
-        self._results = {}  # session-only, recently completed package keys
+        self._stages: dict[tuple[Path, str], tuple[str, str] | None] = {}
+        self._results: dict[tuple[Path, str], tuple[bool, str | None]] = {}  # session-only, recently completed package keys
         from PyQt6.QtCore import QTimer
         self._timer = QTimer(self)
         self._timer.setInterval(150)
@@ -435,7 +450,7 @@ class _CatalogDownloads(QObject):
         target = cache_dir if cache_dir is not None else voice_downloader.PIPER_CACHE_DIR
         return Path(target).resolve(), voice_id
 
-    def start(self, key: tuple[Path, str], url: str | None, *, local_model=None, offline_kit=None) -> bool:
+    def start(self, key: tuple[Path, str], url: str | None, *, local_model: Path | str | None=None, offline_kit: Path | str | None=None) -> bool:
         if offline_kit is not None and (key[1] != _SILERO_PACK or local_model is not None):
             return False
         if local_model is not None and key[1] not in (_SILERO_PACK, _CIS_PACK):
@@ -467,7 +482,7 @@ class _CatalogDownloads(QObject):
             self._timer.start()
         return True
 
-    def cancel(self, key) -> bool:
+    def cancel(self, key: tuple[Path, str]) -> bool:
         job = self._jobs.get(key)
         if job is None:
             return False
@@ -477,20 +492,20 @@ class _CatalogDownloads(QObject):
     def snapshot(self, key: tuple[Path, str]) -> tuple[float, float, float] | None:
         return self._progress.get(key)
 
-    def stage(self, key):
+    def stage(self, key: tuple[Path, str]) -> tuple[str, str] | None:
         return self._stages.get(key)
 
-    def last_result(self, key):
+    def last_result(self, key: tuple[Path, str]) -> tuple[bool, str | None] | None:
         """None if unknown; otherwise (succeeded, safe error or None)."""
         return self._results.get(key)
 
-    def _remember(self, key, error):
+    def _remember(self, key: tuple[Path, str], error: str | None) -> None:
         self._results.pop(key,None)
         self._results[key] = (error is None, error)
         if len(self._results) > 64:
             del self._results[next(iter(self._results))]
 
-    def _poll(self):
+    def _poll(self) -> None:
         for key, job in tuple(self._jobs.items()):
             # Acquire terminal flag first so a finished worker's last update cannot be lost.
             finished = job._done.is_set()
@@ -516,7 +531,7 @@ class _CatalogDownloads(QObject):
         if not self._jobs:
             self._timer.stop()
 
-    def _shutdown(self):
+    def _shutdown(self) -> None:
         self._closing = True
         self._timer.stop()
         # Never block the application thread on TLS, antivirus, DNS or subprocess I/O.
@@ -635,11 +650,11 @@ class _CatalogPreviews(QObject):
         self._silero_engine = None
         app.aboutToQuit.connect(self._shutdown)
 
-    def _shutdown(self):
+    def _shutdown(self) -> None:
         self._closing.set()
         self.cancel(self.active)
 
-    def cancel(self, key):
+    def cancel(self, key: Path | None) -> None:
         if key is None or self.active != key:
             return
         self._cancel.set()
@@ -649,7 +664,7 @@ class _CatalogPreviews(QObject):
 
     def start(
         self, key: Path, voice: CatalogVoice, previews_dir: Path | None,
-        engine: Callable[[], object], player: Callable[[bytes], None] | None, surface=None,
+        engine: Callable[[], object], player: Callable[[bytes], None] | None, surface: QWidget | None=None,
     ) -> bool:
         if self.active is not None or self._closing.is_set():
             return False
@@ -663,7 +678,7 @@ class _CatalogPreviews(QObject):
         def run() -> None:
             error = None
             try:
-                def preview_engine():
+                def preview_engine() -> object:
                     instance = engine()
                     if voice.engine == "silero":
                         self._silero_engine = instance
@@ -716,7 +731,7 @@ def _catalog_previews() -> _CatalogPreviews:
     return previews
 
 
-def _build_preview_engine(engine: str, cache_dir: Path | None):
+def _build_preview_engine(engine: str, cache_dir: Path | None) -> BaseEngine:
     if engine == "silero":
         from lindoma.tts.silero_engine import SileroEngine
 
@@ -751,10 +766,10 @@ class VoiceCatalogCard(QFrame):
         self,
         voice: CatalogVoice,
         *,
-        piper_engine=None,
-        edge_engine=None,
-        kokoro_engine=None,
-        silero_engine=None,
+        piper_engine: BaseEngine | None=None,
+        edge_engine: BaseEngine | None=None,
+        kokoro_engine: BaseEngine | None=None,
+        silero_engine: BaseEngine | None=None,
         player: Optional[Callable[[bytes], None]] = None,
         cache_dir: Optional[Path] = None,
         previews_dir: Optional[Path] = None,
@@ -916,7 +931,7 @@ class VoiceCatalogCard(QFrame):
             self._download_btn.setToolTip(tr('Пакет стандартных голосов Kokoro (без Kokoro RU): 337,4 МиБ', 'Stock Kokoro package (not Kokoro RU): 337.4 MiB'))
         self._sync_voice_actions()
 
-    def _sync_voice_actions(self):
+    def _sync_voice_actions(self) -> None:
         self._preview_btn.setEnabled(True)
         self._preview_btn.setText(tr("Послушать", "Listen"))
         self._preview_btn.setToolTip(tr("Прослушать выбранный голос", "Preview selected voice"))
@@ -981,7 +996,7 @@ class VoiceCatalogCard(QFrame):
         kind, cache_dir = self._voice.engine, self._cache_dir
         return lambda: _build_preview_engine(kind, cache_dir)
 
-    def _engine_for(self):
+    def _engine_for(self) -> object:
         return self._engine_factory()()
 
     def ensure_preview_audio(self) -> bytes:
@@ -1007,14 +1022,14 @@ class VoiceCatalogCard(QFrame):
         self._status_label.setText(tr('Готовим пример…', 'Preparing a sample…'))
         self._sync_cancel()
 
-    def _sync_cancel(self):
+    def _sync_cancel(self) -> None:
         key = getattr(self, "_transfer_key", None) or self._download_key()
         downloading = self._downloads.snapshot(key) is not None
         playing = self._previews.active == self._preview_key()
         self._cancel_btn.setVisible(playing or downloading)
         self._cancel_btn.setText(tr('Отменить загрузку', 'Cancel download') if downloading else tr('Остановить прослушивание', 'Stop preview'))
 
-    def _cancel_activity(self):
+    def _cancel_activity(self) -> None:
         if self._downloads.cancel(self._download_key()):
             self._status_label.setText(tr('Отмена загрузки…', 'Cancelling download…'))
         else:
@@ -1109,14 +1124,14 @@ class VoiceCatalogCard(QFrame):
         if any(progress) or getattr(self._downloads, "stage", lambda key: None)(self._transfer_key):
             self._on_progress(*progress)
 
-    def _on_job_progress(self, key, percent: float, downloaded: float, total: float) -> None:
+    def _on_job_progress(self, key: tuple[Path, str], percent: float, downloaded: float, total: float) -> None:
         if key == self._transfer_key:
             if self._progress.isHidden():
                 self._restore_download()
             else:
                 self._on_progress(percent, downloaded, total)
 
-    def _on_job_completed(self, key, error: str | None) -> None:
+    def _on_job_completed(self, key: tuple[Path, str], error: str | None) -> None:
         if key != self._transfer_key:
             return
         self._sync_cancel()
@@ -1164,10 +1179,23 @@ class VoiceCatalogCard(QFrame):
 from lindoma.voices.catalog_groups import _group_rows, _package_id
 
 
+class _CardOptions(TypedDict, total=False):
+    piper_engine: BaseEngine | None
+    edge_engine: BaseEngine | None
+    kokoro_engine: BaseEngine | None
+    silero_engine: BaseEngine | None
+    player: Callable[[bytes], None] | None
+    cache_dir: Path | None
+    previews_dir: Path | None
+    on_installed: Callable[[str], None] | None
+    parent: QWidget | None
+    notify_download: bool
+
+
 class VoicePackageCard(VoiceCatalogCard):
     """One transfer subscription, progress bar and action set per shared pack."""
 
-    def __init__(self, members, *, pack_total=None, **kwargs):
+    def __init__(self, members: Sequence[CatalogVoice], *, pack_total: int | None=None, **kwargs: Unpack[_CardOptions]) -> None:
         self.members = tuple(members)
         self._offline_kit = None
         if _package_id(members[0]) == "silero56":
@@ -1231,19 +1259,19 @@ class VoicePackageCard(VoiceCatalogCard):
         if result is not None and not result[0] and self._downloads.snapshot(self._transfer_key) is None:
             self._on_download_failed(result[1] or tr("Установка не завершена", "Install did not finish"))
 
-    def _sync_cancel(self):
+    def _sync_cancel(self) -> None:
         super()._sync_cancel()
         if self._offline_kit is not None and self._downloads.snapshot(self._download_key()) is not None:
             self._cancel_btn.setText(tr("Отменить активацию", "Cancel activation"))
 
-    def _sync_kit_action(self, *_):
+    def _sync_kit_action(self, *_: object) -> None:
         if not hasattr(self, "_kit_terms"):
             return
         idle = self._downloads.snapshot(self._transfer_key) is None
         self._kit_terms.setEnabled(idle)
         self._download_btn.setEnabled(idle and self._kit_terms.isChecked())
 
-    def _pick_official_model(self):
+    def _pick_official_model(self) -> None:
         if self._downloads.snapshot(self._transfer_key) is not None:
             return
         from lindoma.tts.silero_assets import CIS_URL, MODEL_URL
@@ -1266,7 +1294,7 @@ class VoicePackageCard(VoiceCatalogCard):
         self._downloads.start(self._transfer_key, None, local_model=Path(name))
         self._restore_download()
 
-    def _restore_download(self):
+    def _restore_download(self) -> None:
         super()._restore_download()
         self._sync_kit_action()
         if self._offline_kit is not None and self._downloads.snapshot(self._transfer_key) == (0, 0, 0):
@@ -1275,19 +1303,19 @@ class VoicePackageCard(VoiceCatalogCard):
         if hasattr(self, "local_model_button"):
             self.local_model_button.setEnabled(self._downloads.snapshot(self._transfer_key) is None)
 
-    def _on_job_completed(self, key, error):
+    def _on_job_completed(self, key: tuple[Path, str], error: str | None) -> None:
         super()._on_job_completed(key, error)
         if key == self._transfer_key:
             self._sync_kit_action()
         if key == self._transfer_key and hasattr(self, "local_model_button"):
             self.local_model_button.setEnabled(True)
 
-    def _download_key(self):
+    def _download_key(self) -> tuple[Path, str]:
         if _package_id(self._voice) == "kokoro_ru_shared":
             return _kokoro_pack_key()[0], _KOKORO_RU_SHARED_PACK
         return super()._download_key()
 
-    def _refresh_installed(self):
+    def _refresh_installed(self) -> None:
         super()._refresh_installed()
         if self._voice.engine == "kokoro":
             self._download_btn.show()
@@ -1297,7 +1325,7 @@ class VoicePackageCard(VoiceCatalogCard):
                 self._status_label.setText("Kokoro RU · OpenRAIL")
                 self._installed_label.clear()  # A filtered/partial style is not proof of the complete pack.
 
-    def _on_download(self):
+    def _on_download(self) -> None:
         pack = _package_id(self._voice)
         if self._offline_kit is not None:
             if self._downloads.snapshot(self._transfer_key) is not None or not self._kit_terms.isChecked():
@@ -1327,7 +1355,7 @@ class VoicePackageCard(VoiceCatalogCard):
         self._downloads.start(self._transfer_key, self._voice.download_url)
         self._restore_download()
 
-    def _on_progress(self, percent, downloaded_mb, total_mb):
+    def _on_progress(self, percent: float, downloaded_mb: float, total_mb: float) -> None:
         self._progress.setValue(int(percent))
         label = tr("Пакет: {0:.0f}%", "Pack: {0:.0f}%").format(percent)
         stage = getattr(self._downloads, "stage", lambda key: None)(self._transfer_key)
@@ -1345,13 +1373,13 @@ class VoicePackageCard(VoiceCatalogCard):
             label += tr(" · файл: {0:.1f}/{1:.1f} МиБ", " · file: {0:.1f}/{1:.1f} MiB").format(downloaded_mb, total_mb)
         self._status_label.setText(label)
 
-    def _expand(self, open_):
+    def _expand(self, open_: bool) -> None:
         self._is_expanded = open_
         self.selector.setVisible(open_)
         self._preview_btn.setVisible(open_)
         self._select_btn.setVisible(open_ and self._voice.is_local)
 
-    def _choose_member(self, index):
+    def _choose_member(self, index: int) -> None:
         if not 0 <= index < len(self.members):
             return
         if self._previews.active == self._preview_key():
@@ -1362,13 +1390,13 @@ class VoicePackageCard(VoiceCatalogCard):
         self._expand(self._is_expanded)
         self._sync_cancel()
 
-    def _on_download_failed(self, message):
+    def _on_download_failed(self, message: str) -> None:
         super()._on_download_failed(message)
         if self._offline_kit is not None:
             self._download_btn.setText(tr("Повторить без сети", "Retry offline"))
             self._sync_kit_action()
 
-    def _on_downloaded(self, *, notify=True):
+    def _on_downloaded(self, *, notify: bool=True) -> None:
         for item in self.members:
             item.is_local = True
         super()._on_downloaded(notify=notify)
@@ -1395,10 +1423,10 @@ class VoiceCatalogWindow(QMainWindow):
         self,
         *,
         entries: Optional[list[CatalogVoice]] = None,
-        piper_engine=None,
-        edge_engine=None,
-        kokoro_engine=None,
-        silero_engine=None,
+        piper_engine: BaseEngine | None=None,
+        edge_engine: BaseEngine | None=None,
+        kokoro_engine: BaseEngine | None=None,
+        silero_engine: BaseEngine | None=None,
         player: Optional[Callable[[bytes], None]] = None,
         cache_dir: Optional[Path] = None,
         previews_dir: Optional[Path] = None,
@@ -1432,7 +1460,7 @@ class VoiceCatalogWindow(QMainWindow):
             self._scroll.setEnabled(False)
             self._count_label.setText(tr('Проверяем установленные голоса…', 'Checking installed voices…'))
 
-            def verify():
+            def verify() -> None:
                 try:
                     installed = _installed_entries(models, directory)
                 except Exception:
@@ -1449,7 +1477,7 @@ class VoiceCatalogWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             pass
 
-    def _receive_install_scan(self, installed, error):
+    def _receive_install_scan(self, installed: set[str], error: str | None) -> None:
         # A concurrent explicit install may already have marked entries ready.
         for entry in self._entries:
             if entry.id in installed:
@@ -1528,10 +1556,10 @@ class VoiceCatalogWindow(QMainWindow):
         layout.addWidget(self._scroll, 1)
 
     @staticmethod
-    def _origin(entry):
+    def _origin(entry: CatalogVoice) -> str:
         return entry.tags[0] if entry.id.startswith(("userpiper-","userkokoro-","silero_custom_")) and entry.tags else "builtin"
 
-    def _fill_origins(self):
+    def _fill_origins(self) -> None:
         combo=self._origin_combo
         saved=combo.currentData()
         combo.blockSignals(True)
@@ -1545,14 +1573,14 @@ class VoiceCatalogWindow(QMainWindow):
         finally:
             combo.blockSignals(False)
 
-    def _open_community(self):
+    def _open_community(self) -> None:
         from lindoma.ui.community_catalog import CommunityDialog
         if not getattr(self,"_community_dialog",None):
             self._community_dialog=CommunityDialog(self._cache_dir,self)
             self._community_dialog.changed.connect(self._refresh_community)
         self._community_dialog.open()
 
-    def _refresh_community(self,installed_ids):
+    def _refresh_community(self,installed_ids: list[str]) -> None:
         # Never turn a source URL into an automatic model download.
         old_ready={e.id for e in self._entries if e.is_local}
         self._entries=[e for e in self._entries if not e.id.startswith(("userpiper-", "userkokoro-", "silero_custom_"))]
@@ -1632,7 +1660,7 @@ class VoiceCatalogWindow(QMainWindow):
             control.setMinimumContentsLength(8)
         return wrapper
 
-    def _reflow_filters(self):
+    def _reflow_filters(self) -> None:
         columns = 4 if self.width() >= 900 else 2 if self.width() >= 470 else 1
         if columns == self._filter_columns:
             return
@@ -1644,7 +1672,7 @@ class VoiceCatalogWindow(QMainWindow):
             row, col = divmod(index, columns)
             self._filter_bar.addWidget(control, row, col)
 
-    def _reset_filters(self):
+    def _reset_filters(self) -> None:
         controls = [self._search, self._engine_combo, self._language_combo,
                     self._gender_combo, self._quality_combo, self._origin_combo]
         for ctl in controls:
@@ -1658,7 +1686,7 @@ class VoiceCatalogWindow(QMainWindow):
                 ctl.blockSignals(False)
         self._apply_filters()
 
-    def _turn_page(self, delta):
+    def _turn_page(self, delta: int) -> None:
         self._page += delta
         self._apply_filters(reset_page=False)
         self._scroll.verticalScrollBar().setValue(0)
@@ -1676,7 +1704,7 @@ class VoiceCatalogWindow(QMainWindow):
         entry: CatalogVoice,
         query: str,
         engine: Optional[str],
-        language: Optional[str],
+        language: str | Set[str] | None,
         gender: Optional[str],
         quality: Optional[str],
     ) -> bool:
@@ -1698,13 +1726,13 @@ class VoiceCatalogWindow(QMainWindow):
                 return False
         return True
 
-    def show_cis_pack(self):
+    def show_cis_pack(self) -> None:
         self._search.clear()
         for combo in (self._engine_combo, self._language_combo, self._gender_combo, self._quality_combo):
             combo.reset_languages() if combo is self._language_combo else combo.setCurrentIndex(0)
         self._origin_combo.setCurrentIndex(self._origin_combo.findData("curated:cis"))
 
-    def _apply_filters(self, *, reset_page=True) -> None:
+    def _apply_filters(self, *, reset_page: bool=True) -> None:
         query = self._search.text().strip().lower()
         engine = self._engine_combo.currentData()
         language = self._language_combo.selected
@@ -1755,34 +1783,35 @@ class VoiceCatalogWindow(QMainWindow):
         pack_sizes = Counter(_package_id(entry) for entry in self._entries)
         for index, members in enumerate(groups):
             grouped = _package_id(members[0]) is not None
-            cls = VoicePackageCard if grouped else VoiceCatalogCard
-            card = cls(
-                members if grouped else members[0],
-                piper_engine=self._piper_engine,
-                edge_engine=self._edge_engine,
-                kokoro_engine=self._kokoro_engine,
-                silero_engine=self._silero_engine,
-                player=self._player,
-                cache_dir=self._cache_dir,
-                previews_dir=self._previews_dir,
-                parent=self._grid_container,
-                notify_download=False,
-                **({"pack_total": pack_sizes[_package_id(members[0])]} if grouped else {}),
-            )
+            options: _CardOptions = {
+                "piper_engine": self._piper_engine,
+                "edge_engine": self._edge_engine,
+                "kokoro_engine": self._kokoro_engine,
+                "silero_engine": self._silero_engine,
+                "player": self._player,
+                "cache_dir": self._cache_dir,
+                "previews_dir": self._previews_dir,
+                "parent": self._grid_container,
+                "notify_download": False,
+            }
+            if grouped:
+                card = VoicePackageCard(members, pack_total=pack_sizes[_package_id(members[0])], **options)
+            else:
+                card = VoiceCatalogCard(members[0], **options)
             card.voice_installed.connect(self._on_voice_installed)
             card.voice_selected.connect(self._on_voice_selected)
             row, col = divmod(index, self._grid_columns)
             self._grid.addWidget(card, row, col)
             self._cards.append(card)
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent | None) -> None:
         # Transfers outlive their windows; auditioning should not.
         previews = _catalog_previews()
         if getattr(previews, "surface", None) is self:
             previews.cancel(previews.active)
         super().closeEvent(event)
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: QResizeEvent | None) -> None:
         super().resizeEvent(event)
         if not hasattr(self, "_grid"):
             return
@@ -1799,7 +1828,7 @@ class VoiceCatalogWindow(QMainWindow):
 
     # -- installed callback ------------------------------------------------
 
-    def _on_catalog_download_completed(self, key, error: str | None) -> None:
+    def _on_catalog_download_completed(self, key: tuple[Path, str], error: str | None) -> None:
         if error is None and key == (_kokoro_pack_key()[0], _KOKORO_RU_SHARED_PACK):
             for entry in self._entries:
                 if _package_id(entry) == "kokoro_ru_shared":
