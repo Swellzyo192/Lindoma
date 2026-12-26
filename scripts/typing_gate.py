@@ -306,7 +306,10 @@ def semantic_check(repo: Path, project: Path) -> int:
     program = shutil.which('basedpyright', path=str(Path(sys.executable).parent)) or shutil.which('basedpyright')
     if program is None:
         raise GateError('basedpyright is missing; install requirements/typing-linux.lock')
-    command = [program, '--project', str(project), '--outputjson', '--warnings']
+    # Analyze the same interpreter that installed the locked checker dependencies,
+    # not an ambient Python resolved through PATH.
+    command = [program, '--pythonpath', sys.executable, '--project', str(project),
+               '--outputjson', '--warnings']
     result = subprocess.run(command, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             encoding='utf-8', text=True, check=False)
     if result.returncode not in (0, 1):

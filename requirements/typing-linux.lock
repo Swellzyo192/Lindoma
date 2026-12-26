@@ -1,3 +1,7 @@
-# Linux x86_64 / CPython 3.12: strict checker and its Node 24 runtime.
+# Linux x86_64 / CPython 3.12: checker, Node 24 runtime and scoped type dependencies.
 basedpyright==1.40.3 --hash=sha256:ead5357f9b30f372479ef0f281d2cd386275a109d14f3ed1bfafff37dd5ed718
 nodejs-wheel-binaries==24.19.0 --hash=sha256:4196a947bcc883f2003ab101762d729f3e99b5e86b75bd09151563403e2eceb8
+# Checker-only NumPy supports the strict Python 3.11 analysis target;
+# the Windows runtime lock may use a newer NumPy with Python >=3.12.
+numpy==2.3.5 --hash=sha256:0d8163f43acde9a73c2a33605353a4f1bc4798745a8b1d73183b28e5b435ae28
+typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
