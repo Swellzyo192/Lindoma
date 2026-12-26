@@ -1,0 +1,3 @@
+# Linux x86_64 / CPython 3.12: strict checker and its Node 24 runtime.
+basedpyright==1.40.3 --hash=sha256:ead5357f9b30f372479ef0f281d2cd386275a109d14f3ed1bfafff37dd5ed718
+nodejs-wheel-binaries==24.19.0 --hash=sha256:4196a947bcc883f2003ab101762d729f3e99b5e86b75bd09151563403e2eceb8

@@ -1,0 +1,39 @@
+name: Typing
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  typing:
+    name: Signature regression and strict semantic scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # For a PR checkout the test-merge tree, but compare the actual source
+      # and target commits below (including branches predating this workflow).
+      - name: Check production signature regression against the merge base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^1' }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python scripts/typing_gate.py signatures --base "$BASE" --head "$HEAD"
+      - name: Install exact semantic checker and Node 24 runtime
+        run: >-
+          python -m pip install --only-binary=:all: --no-deps --require-hashes
+          -r requirements/typing-linux.lock
+      - name: Test the typing gate (including negative fixtures)
+        run: python -m unittest discover -s tests -p test_typing_gate.py
+      - name: Check strict semantic production scope
+        run: python scripts/typing_gate.py semantic
