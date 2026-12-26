@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any
+from collections.abc import Mapping
 
 
 class PluginState(Enum):
@@ -40,13 +40,13 @@ class PluginMetadata:
 
 @dataclass
 class PluginConfig:
-    """Mutable configuration for a plugin."""
-    data: dict[str, Any] = field(default_factory=dict)
+    """Mutable plugin configuration. Consumers narrow values before using them."""
+    data: dict[str, object] = field(default_factory=dict)
 
-    def get(self, key: str, default: Any = None) -> Any:
+    def get(self, key: str, default: object = None) -> object:
         return self.data.get(key, default)
 
-    def set(self, key: str, value: Any) -> None:
+    def set(self, key: str, value: object) -> None:
         self.data[key] = value
 
     def has(self, key: str) -> bool:
@@ -61,11 +61,11 @@ class PluginConfig:
     def clear(self) -> None:
         self.data.clear()
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         return dict(self.data)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> PluginConfig:
+    def from_dict(cls, data: Mapping[str, object]) -> PluginConfig:
         return cls(data=dict(data))
 
 

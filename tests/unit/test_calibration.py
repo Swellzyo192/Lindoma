@@ -270,3 +270,24 @@ def test_engine_recommendations_failed_measurement_noted():
     recs = HardwareScanner.get_engine_recommendations(HardwareProfile.MID, calibration=cal)
     piper = next(r for r in recs if r["engine"] == "piper")
     assert "замер не удался" in piper["reason"]
+
+def test_calibration_accepts_speech_only_capability():
+    class SpeechOnly:
+        def speak(self, text: str, voice_id: str) -> bytes:
+            return make_wav(1.0)
+
+    result = scanner.calibrate(engines={"piper": SpeechOnly()}, save=False)
+    assert result.measurements["piper"].ok
+
+
+def test_invalid_optional_provisioner_keeps_failure_classification():
+    class InvalidProvisioner:
+        ensure_voice = None
+
+        def speak(self, text: str, voice_id: str) -> bytes:
+            raise AssertionError("Synthesis must not run when provisioning fails")
+
+    result = scanner.calibrate(engines={"piper": InvalidProvisioner()}, save=False)
+    measurement = result.measurements["piper"]
+    assert not measurement.ok
+    assert measurement.error == "ensure_voice: 'NoneType' object is not callable"
