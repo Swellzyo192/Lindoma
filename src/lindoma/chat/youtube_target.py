@@ -9,7 +9,7 @@ _HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com"})
 _ID_PATHS = frozenset({"live", "shorts", "embed", "v"})
 
 
-def youtube_video_id(target: str) -> str:
+def youtube_video_id(target: object) -> str:
     """Accept an exact video ID or an official YouTube link."""
     value = target.strip() if isinstance(target, str) else ""
     if not value or len(value) > 2048 or any(ord(ch) < 33 or ord(ch) == 127 for ch in value) or "\\" in value:

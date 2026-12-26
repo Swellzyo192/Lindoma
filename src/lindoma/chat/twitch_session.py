@@ -15,17 +15,17 @@ _LOGIN = re.compile(r"[A-Za-z0-9_]{1,25}", re.ASCII)
 
 class TwitchSessionError(RuntimeError):
     """Locally classified failure: message never includes a service response."""
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str) -> None:
         self.code = code
         super().__init__(message)
 
 class TwitchChannelError(TwitchSessionError):
-    def __init__(self):
+    def __init__(self) -> None:
         # URL/query can contain private text. This fixed message is safe for the UI.
         super().__init__("invalid_channel", "Invalid Twitch channel input.")
 
 
-def normalize_twitch_channel(target: str) -> str:
+def normalize_twitch_channel(target: object) -> str:
     if not isinstance(target, str):
         raise TwitchChannelError()
     value = target.strip()
