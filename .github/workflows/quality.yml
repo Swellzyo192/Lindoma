@@ -1,8 +1,6 @@
 name: Quality
 
 on:
-  push:
-    branches: [main]
   pull_request:
   schedule:
     - cron: "17 5 * * 1"  # new vulnerabilities appear without any commits

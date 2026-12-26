@@ -5,7 +5,7 @@ cd "$(git rev-parse --show-toplevel)"
 for python in .venv/bin/python .venv/Scripts/python.exe python3 python; do
     if command -v "$python" >/dev/null 2>&1; then
         "$python" scripts/check_staged.py
-        exec "$python" scripts/quality.py
+        exec "$python" scripts/quality.py staged
     fi
 done
 echo "Python not found" >&2
