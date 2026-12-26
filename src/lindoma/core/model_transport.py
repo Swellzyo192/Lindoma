@@ -20,6 +20,9 @@ from urllib.request import HTTPRedirectHandler, build_opener
 MAX_MODEL_BYTES = 500 * 1024 * 1024
 READ_TIMEOUT = 15
 FILE_DEADLINE = 180
+_PIPER_MIN_BYTES_PER_SECOND = 128 * 1024
+_PIPER_MAX_SECONDS = 3600
+_PIPER_RETRY_DELAYS = (1.0, 3.0)
 CHUNK_SIZE = 64 * 1024
 _PUBLISH_LOCK = threading.RLock()
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -217,13 +220,23 @@ def stream_artifact(
                       and expected_sha256 == CUDA_SHA256 and bool(origins) and origins <= CUDA_ORIGINS)
         if not large_cuda:
             raise ValueError("Large runtime transfers require the exact pinned CUDA artifact")
-    deadline = time.monotonic() + (max(FILE_DEADLINE, min(14400 if large_cuda else 3600, (expected_size or max_bytes) / (48 * 1024) + 60))
-                                  if pinned_runtime_transfer else FILE_DEADLINE)
-    # Only a caller that supplies a content pin opts into a bounded retry. Both
-    # attempts share one deadline, expected digest, fixed trusted origin and an
-    # exclusively created staging handle. Never append mismatched HTTP ranges.
+    # All attempts for a file share one wall-clock budget. Socket read
+    # timeouts, staging limits and content validation are independent of it.
+    seconds = FILE_DEADLINE
+    pinned = bool(re.fullmatch(r"[a-f0-9]{64}", expected_sha256 or ""))
+    retry_delays = (0.5,) if pinned else ()
+    if pinned_runtime_transfer:
+        seconds = max(FILE_DEADLINE, min(14400 if large_cuda else 3600,
+                                         (expected_size or max_bytes) / (48 * 1024) + 60))
+    elif pinned and expected_size is not None and origins == PIPER_ORIGINS:
+        from lindoma.core.piper_assets import is_catalog_asset
+        if is_catalog_asset(url, expected_size, expected_sha256):
+            seconds = min(_PIPER_MAX_SECONDS,
+                          FILE_DEADLINE + expected_size / _PIPER_MIN_BYTES_PER_SECOND)
+            retry_delays = _PIPER_RETRY_DELAYS
+    deadline = time.monotonic() + seconds
+    # A retry starts at byte zero in the same exclusively opened staging file.
     from contextlib import ExitStack
-    pinned = bool(re.fullmatch(r"[a-f0-9]{64}",expected_sha256 or ""))
     host = urlsplit(url).hostname
     with ExitStack() as stack:
         handle = None
@@ -236,7 +249,7 @@ def stream_artifact(
                     destination.unlink()
             except FileNotFoundError:
                 pass
-        for attempt in (1, 2):
+        for attempt in range(1, len(retry_delays) + 2):
             if check_cancelled:
                 check_cancelled()
             try:
@@ -266,10 +279,11 @@ def stream_artifact(
                 error.attempts = attempt
                 if not error.host:
                     error.host = host
-                if attempt == 2 or not pinned or not error.retryable:
+                if attempt > len(retry_delays) or not error.retryable:
                     raise
                 try:
-                    _pause_for_retry(max(.5,error.retry_after),deadline,check_cancelled)
+                    _pause_for_retry(max(retry_delays[attempt - 1], error.retry_after),
+                                     deadline, check_cancelled)
                 except DownloadError as pause_error:
                     pause_error.host = error.host
                     pause_error.attempts = attempt

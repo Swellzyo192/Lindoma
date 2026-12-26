@@ -34,18 +34,14 @@ from lindoma.core.model_transport import (
     DownloadError, MAX_MODEL_BYTES, PIPER_ORIGINS, checked_cache_path,
     publish_pair, stream_artifact,
 )
-from lindoma.core.piper_assets import PINNED_VOICES, PIPER_REVISION
+from lindoma.core.piper_assets import (
+    PINNED_VOICES,
+    PIPER_REVISION as PIPER_REVISION,
+    _parse_voice_id as _parse_voice_id,
+    piper_urls as piper_urls,
+)
 from lindoma.user_paths import UserDataPaths
 
-URL_FORMAT = (
-    "https://huggingface.co/rhasspy/piper-voices/resolve/{revision}/"
-    "{lang_family}/{lang_code}/{voice_name}/{voice_quality}/"
-    "{lang_code}-{voice_name}-{voice_quality}{extension}?download=true"
-)
-_PIPER_PATTERN = re.compile(
-    r"(?P<family>[a-z]{2,3})_(?P<region>[A-Z]{2,3})-"
-    r"(?P<name>[A-Za-z0-9][A-Za-z0-9_-]{0,70})-(?P<quality>x_low|low|medium|high)"
-)
 _MAX_DOWNLOAD_BYTES = MAX_MODEL_BYTES
 _MAX_CONFIG_BYTES = 1024 * 1024
 
@@ -60,36 +56,6 @@ VOICE_INDEX_COPY = _user_paths.voice_index_file
 
 # A progress callback receives (percent, downloaded_mb, total_mb).
 ProgressCallback = Callable[[float, float, float], None]
-
-
-def _parse_voice_id(voice_id: str) -> Optional[tuple[str, str, str, str]]:
-    """Split a canonical Piper identifier into safe URL path segments."""
-    match = _PIPER_PATTERN.fullmatch(voice_id)
-    if match is None:
-        return None
-    family, region, name, quality = match.groups()
-    return family, f"{family}_{region}", name, quality
-
-
-def piper_urls(voice_id: str, download_url: Optional[str] = None) -> tuple[str, str]:
-    """Build the pinned upstream URLs, never a caller-controlled download origin."""
-    parsed = _parse_voice_id(voice_id)
-    if parsed is None:
-        raise ValueError(f"Invalid Piper voice identifier: {voice_id!r}")
-    lang_family, lang_code, name, quality = parsed
-
-    def canonical(extension: str, revision: str) -> str:
-        return URL_FORMAT.format(
-            revision=revision, lang_family=lang_family, lang_code=lang_code,
-            voice_name=name, voice_quality=quality, extension=extension,
-        )
-
-    onnx_url = canonical(".onnx", PIPER_REVISION)
-    # The shipped index has a legacy /main/ URL; use the pinned equivalent.
-    # Do not silently allow other owners, paths or additional query parameters.
-    if download_url not in (None, onnx_url, canonical(".onnx", "main")):
-        raise ValueError("The Piper model must come from its canonical upstream path")
-    return onnx_url, canonical(".onnx.json", PIPER_REVISION)
 
 
 def _validate_cache_id(voice_id: str) -> None:
