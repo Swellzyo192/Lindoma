@@ -28,6 +28,7 @@ import time
 import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
+from itertools import chain
 from pathlib import Path
 from typing import Callable
 
@@ -179,12 +180,50 @@ def _manual_spans(text, words):
         yield from (match.span(1) for match in pattern.finditer(text))
 
 
+# Same single prefix-stress convention as the Russian marked phoneme adapter.
+# Full Cyrillic words only; retain literal pluses in arithmetic and identifiers.
+_MARKED_RUSSIAN_WORD = re.compile(
+    r"(?<![\w+])[А-Яа-яЁё]*\+[АЕЁИОУЫЭЮЯаеёиоуыэюя][А-Яа-яЁё]*(?![\w+])"
+)
+
+
+def _stressless_copy(text, spans):
+    """Matching-only alias; attach each removed prefix mark to its vowel span."""
+    if "+" not in text:
+        return None
+    marks = {text.index("+", match.start(), match.end())
+             for match in _MARKED_RUSSIAN_WORD.finditer(text)}
+    if not marks:
+        return None
+    parts, offsets = [], []
+    prefix = None
+    for pos, (char, (left, right)) in enumerate(zip(text, spans)):
+        if pos in marks:
+            prefix = left
+            continue
+        parts.append(char)
+        offsets.append((min(prefix, left) if prefix is not None else left, right))
+        prefix = None
+    return "".join(parts), offsets
+
+
 def _word_hits(text, settings, platform):
     plain, spans = _matching_copy(text)
-    return (
-        _source_spans(match_spans(plain, settings.preset_ids, platform), spans),
-        _source_spans(_manual_spans(plain, settings.swear_words), spans),
-    )
+
+    def hits(copy, offsets):
+        return (
+            _source_spans(match_spans(copy, settings.preset_ids, platform), offsets),
+            _source_spans(_manual_spans(copy, settings.swear_words), offsets),
+        )
+
+    original = hits(plain, spans)
+    alias = _stressless_copy(plain, spans)
+    if alias is None:
+        return original
+    # Do not replace the original matcher: literal rules including '+' must
+    # still work. The union also rechecks custom replacement phrases.
+    normalized = hits(*alias)
+    return chain(original[0], normalized[0]), chain(original[1], normalized[1])
 
 
 def _link_hits(text):

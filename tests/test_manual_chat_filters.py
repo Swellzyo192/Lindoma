@@ -205,3 +205,25 @@ def test_legacy_filter_in_real_editor_blocks_the_last_rule(form):
     registry._get_engine.assert_not_called()
     assert not chat.history.toPlainText()
     panel.close()
+
+
+@pytest.mark.parametrize("voice,source", [("kokoro_ru_sveta", "kokoro"), ("silero_cis_ru_aigul", "silero"), (SILERO, "silero")])
+def test_marked_cyrillic_word_is_filtered_in_actual_test_chat(form, voice, source):
+    chat, registry, path = form
+    chat._receive_scan([SimpleNamespace(id=voice, name=voice, language="ru", source=source, is_local=True)], [])
+    raw = "до пров+ерка, сл+ово!"
+    panel = ChatFilterSettingsPanel(settings_path=path)
+    panel.words.setPlainText("проверка")
+    panel.save.click()
+    enter(chat, raw, voice)
+    finish(chat)
+    registry._get_engine.assert_not_called()
+    assert chat.input.text() == raw and not chat.history.toPlainText()
+    panel.swears.setCurrentIndex(panel.swears.findData("replace"))
+    panel.replacement.setText("скрыто")
+    panel.save.click()
+    panel.close()
+    enter(chat, raw, voice)
+    finish(chat)
+    assert registry._get_engine.return_value.speak.call_args.args[0] == "до скрыто, сл+ово!"
+    assert "пров+ерка" not in chat.history.toPlainText()
