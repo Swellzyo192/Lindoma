@@ -238,12 +238,14 @@ class TwitchListener(BaseChatListener):
                 raise
             except Exception as exc:
                 await self._close_client()
-                if attempt == 0 and _http_status(exc) == HTTPStatus.UNAUTHORIZED:
+                revoked = self._fatal_disconnect_reason
+                failure = TwitchSessionError(SessionFailure.REVOKED, revoked) if revoked else exc
+                if attempt == 0 and _http_status(failure) == HTTPStatus.UNAUTHORIZED:
                     client_id, access_token = await asyncio.to_thread(
                         self._resolve_credentials, access_token
                     )
                     continue
-                fatal = _twitch_connect_error(exc, self._stage)
+                fatal = _twitch_connect_error(failure, self._stage)
                 if fatal is not None:
                     raise fatal from None
                 raise ConnectionError("Соединение с Twitch временно недоступно.") from None

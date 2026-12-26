@@ -43,6 +43,7 @@ class FakeTwitch:
         self.rejected_tokens: set[str] = set()
         self.users: list[dict[str, str]] = [USER]
         self.subscribe_status = 200
+        self.revoked = False
         twitch = self
 
         async def handshake(socket: Websocket, **_options: bool) -> None:
@@ -75,9 +76,26 @@ class FakeTwitch:
         assert url.path.endswith("/eventsub/subscriptions")
         for number in range(self.early):
             await self.push(number)
+        if self.revoked:
+            await self.revoke()
         if self.subscribe_status != 200:
             raise HTTPException(status=self.subscribe_status, extra={"message": "private"})
         return {"data": [{"id": "local-sub"}]}
+
+    async def revoke(self) -> None:
+        assert self.socket is not None
+        subscription = {
+            "id": "local-sub",
+            "status": "authorization_revoked",
+            "type": "channel.chat.message",
+            "version": "1",
+            "cost": 0,
+            "transport": {"method": "websocket", "session_id": "local-session"},
+            "created_at": "2025-01-01T00:00:00Z",
+        }
+        revocation: Any = {"payload": {"subscription": subscription}}
+        await self.socket._process_revocation(revocation)
+        await asyncio.sleep(0)
 
     async def push(self, number: int) -> None:
         event: dict[str, object] = {
@@ -145,6 +163,20 @@ async def test_early_messages_of_a_refused_subscription_are_not_read(twitch: Fak
     assert error.value.code is SessionFailure.FORBIDDEN
     assert "private" not in str(error.value)
     assert seen == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [200, 503])
+async def test_revocation_during_the_subscription_is_a_final_error(
+    twitch: FakeTwitch, status: int
+) -> None:
+    listener = TwitchListener("app", "manual")
+    twitch.revoked = True
+    twitch.subscribe_status = status
+    with pytest.raises(TwitchSessionError, match="отозван") as error:
+        await listener.connect("room_123")
+    assert error.value.code is SessionFailure.REVOKED
+    assert not listener.connected
 
 
 @pytest.mark.asyncio
