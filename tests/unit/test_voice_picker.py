@@ -401,7 +401,7 @@ def test_real_picker_and_catalog_cannot_claim_output_together(mock_registry, mon
         assert "Другое превью" in card._status_label.text()
         assert card._previews.active is None
         picker.close()
-        assert picker._silero_preview[0][1].is_set()
+        assert picker._jobs.preview[1].is_set()
     finally:
         release.set()
         picker._preview_worker.join(3)
@@ -458,3 +458,108 @@ def test_rate_buttons_are_explicit_keyboard_usable_and_reach_synthesis(mock_regi
     finally:
         picker.close()
         QApplication.processEvents()
+
+
+def test_scan_finishing_after_close_does_not_render_and_reopens_fresh(mock_registry):
+    from threading import Event
+    from time import monotonic, sleep
+    from lindoma.ui.voice_picker import VoicePicker
+
+    app = QApplication.instance()
+    started, release = Event(), Event()
+    picker = VoicePicker(mock_registry)
+    picker.show()
+    calls = []
+
+    def scan(_filter):
+        calls.append(None)
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(2)
+            return [_voice(id='old')]
+        return [_voice(id='fresh')]
+
+    mock_registry.filter_voices.side_effect = scan
+    try:
+        picker.refresh_voices()
+        assert started.wait(1)
+        picker.close()
+        release.set()
+        deadline = monotonic() + 2
+        while picker._scan_busy and monotonic() < deadline:
+            app.processEvents()
+            sleep(.005)
+        assert not picker._scan_busy
+        assert picker._snapshot is None
+        picker.show()
+        deadline = monotonic() + 2
+        while not picker._snapshot and monotonic() < deadline:
+            app.processEvents()
+            sleep(.005)
+        assert [row.id for row in picker._snapshot] == ['fresh']
+    finally:
+        release.set()
+        picker.close()
+
+
+def test_deleting_picker_during_preview_cancels_worker_and_releases_output(mock_registry):
+    from threading import Event
+    from PyQt6.QtCore import QEvent
+    from lindoma.ui.voice_picker import VoicePicker
+    from lindoma.ui.preview_controller import preview_controller
+
+    app, output = QApplication.instance(), preview_controller()
+    entered, finish = Event(), Event()
+    voice = _voice(id='test-local', source=VoiceSource.SILERO, is_local=True)
+    engine = MagicMock()
+    def synthesize(*args, **kwargs):
+        entered.set()
+        assert finish.wait(3)
+        return b'unused'
+
+    engine.speak.side_effect = synthesize
+    mock_registry.filter_voices.return_value = [voice]
+    mock_registry.get_voice_by_id.return_value = voice
+    mock_registry.engines = {'silero': engine}
+    picker = VoicePicker(mock_registry)
+    picker._list_widget.setCurrentRow(0)
+    worker = None
+    try:
+        picker.preview_btn.click()
+        worker = picker._preview_worker
+        assert entered.wait(2)
+        picker.deleteLater()
+        app.sendPostedEvents(picker, QEvent.Type.DeferredDelete)
+        assert engine.speak.call_args.kwargs['cancel_event'].is_set()
+        engine.cancel.assert_called_once()
+    finally:
+        finish.set()
+        if worker is not None:
+            worker.join(2)
+        app.processEvents()
+    assert not worker.is_alive()
+    assert not output.busy
+
+
+def test_failed_lazy_scan_preserves_previous_snapshot(mock_registry):
+    from time import monotonic, sleep
+    from lindoma.ui.voice_picker import VoicePicker
+
+    def partial_rows():
+        yield _voice(id='partial')
+        raise OSError('incomplete snapshot')
+
+    picker = VoicePicker(mock_registry)
+    picker._finish_scan([_voice(id='previous')])
+    mock_registry.filter_voices.return_value = partial_rows()
+    try:
+        picker.refresh_voices()
+        deadline = monotonic() + 2
+        while picker._scan_busy and monotonic() < deadline:
+            QApplication.processEvents()
+            sleep(.005)
+        assert not picker._scan_busy and picker._scan_failed
+        assert not picker._retry_scan.isHidden()
+        assert [row.id for row in picker._snapshot] == ['previous']
+    finally:
+        picker.close()

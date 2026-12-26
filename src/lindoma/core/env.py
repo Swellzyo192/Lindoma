@@ -107,7 +107,9 @@ def read_private_env_text(path: Path, *, preserve_format=False) -> str:
     with os.fdopen(fd, encoding="utf-8" if preserve_format else "utf-8-sig",
                    newline="" if preserve_format else None) as file:
         info = os.fstat(file.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+        # Atomic renewal can unlink the old inode after open; the descriptor
+        # still identifies the same private snapshot. Reject multiple links.
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink not in (0, 1):
             raise OSError("Unsafe Twitch settings file")
         if stat.S_IMODE(info.st_mode) != 0o600:
             os.fchmod(file.fileno(), 0o600)
