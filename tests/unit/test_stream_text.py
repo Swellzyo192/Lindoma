@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+from threading import Event
 from unittest.mock import Mock
 
 import pytest
@@ -22,6 +24,26 @@ def test_only_silero_gets_prepared_text(
         session.push("42 😀")
         assert wait_for(lambda: session.controller.played == 1)
     assert session.speakers.finished == [spoken]
+
+
+def test_message_that_waited_for_the_voice_to_load_is_not_stale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = Event()
+
+    def load(_voice_id: str) -> None:
+        loaded.wait(5)
+
+    settings = FilterSettings(cooldown_seconds=0.0, max_message_age_s=0.2)
+    session = Session(monkeypatch, settings=settings)
+    monkeypatch.setattr(session.engine, "ensure_voice", load)
+    with session:
+        session.push("early")
+        assert wait_for(lambda: session.controller.pending_messages)
+        time.sleep(0.3)
+        loaded.set()
+        assert wait_for(lambda: not session.controller.pending_messages)
+    assert session.speakers.finished == ["early"]
 
 
 def test_rejected_texts_are_counted_and_do_not_stop_the_stream(

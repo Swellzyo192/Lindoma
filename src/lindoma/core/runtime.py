@@ -816,10 +816,13 @@ class SimpleModeController:
     ) -> None:
         if not await self._load_voice(voice_id):
             return
+        ready_at = self._pause_clock.now()
         while not (stop.is_set() or self._thread_stop.is_set() or self._limit_reached):
             item = await queue.get()
             if item is None:
                 break
+            # The chat connects before the voice has loaded; that wait does not age a message.
+            item = item._replace(received_at=max(item.received_at, ready_at))
             cancel = await self._wait_turn(item, queue, stop)
             spoken = skipped = False
             if cancel is not None:
