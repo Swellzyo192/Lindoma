@@ -72,7 +72,7 @@ from lindoma.voices.engines import ENGINES, EngineSpec
 from lindoma.voices.model import VoiceSource
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Awaitable, Callable, Iterator
 
 __all__ = [
     "CURATED_VOICES",
@@ -393,6 +393,7 @@ class SimpleModeController:
         # A fresh filter also resets the cooldown of every viewer.
         self._filter = MessageFilter(self._filter_settings, self._clock, platform=self._platform)
         self._stop_requested = False
+        self._final_status = "Остановлено"
         self._thread_stop.clear()
         self._error = None
         # G4: the consecutive-failure counter lives within one active session.
@@ -591,7 +592,7 @@ class SimpleModeController:
                 loop.close()
                 self._messages.reset()
                 self._queue = self._asyncio_stop = None
-                self._emit("Остановлено", "stopped")
+                self._emit(self._final_status, "stopped")
                 if self._error is not None:
                     self._emit(f"Ошибка: {self.describe_error(self._error)}", "error")
 
@@ -619,14 +620,11 @@ class SimpleModeController:
         supervise_task = asyncio.create_task(self._supervise(listener, channel, stop))
         health_task = asyncio.create_task(self._health_loop(queue, stop))
         try:
-            done, _pending = await asyncio.wait(
-                {worker_task, supervise_task}, return_when=asyncio.FIRST_COMPLETED
-            )
-            for task in done:
-                exc = task.exception()
-                if exc is not None:
-                    self._error = exc
-                    raise exc
+            await asyncio.wait({worker_task, supervise_task}, return_when=asyncio.FIRST_COMPLETED)
+            await self._finish_run(queue, worker_task, supervise_task, stop)
+        except Exception as exc:
+            self._error = exc
+            raise
         finally:
             # Release any default-executor thread waiting on bounded daemon
             # work, even if a listener failure (rather than Stop) ended the run.
@@ -650,6 +648,35 @@ class SimpleModeController:
                 reason=self._stop_reason(),
                 played=self._played,
             )
+
+    async def _finish_run(
+        self,
+        queue: asyncio.Queue[QueueItem | None],
+        worker: asyncio.Task[None],
+        chat: asyncio.Task[None],
+        stop: asyncio.Event,
+    ) -> None:
+        """Raise the failure of the first task that ended; speak the rest of a broadcast."""
+        if chat.done():
+            await chat
+        if worker.done():
+            await worker
+        elif not stop.is_set():
+            await self._speak_rest(queue, worker)
+
+    async def _speak_rest(
+        self, queue: asyncio.Queue[QueueItem | None], worker: asyncio.Task[None]
+    ) -> None:
+        """Let the worker finish the queue of a broadcast that is over."""
+        self._emit("Трансляция завершена, дочитываю очередь", "info")
+        # A full queue has no room for the mark until the worker takes a message.
+        end_mark = asyncio.create_task(queue.put(None))
+        try:
+            await worker
+        finally:
+            end_mark.cancel()
+        if not self._stop_requested:
+            self._final_status = "Трансляция завершена"
 
     async def _health_loop(self, queue: asyncio.Queue, stop: asyncio.Event) -> None:
         """Emit ``system_health`` every 60 s for long E2E runs.
@@ -1048,15 +1075,8 @@ class SimpleModeController:
                 break
             self._emit(f"Подключено: #{channel}", "connected")
             attempt = 0
-            disconnected = asyncio.ensure_future(listener.wait_disconnected())
-            stopped = asyncio.ensure_future(stop.wait())
-            try:
-                await asyncio.wait({disconnected, stopped}, return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                disconnected.cancel()
-                stopped.cancel()
-                await asyncio.gather(disconnected, stopped, return_exceptions=True)
-            if stop.is_set():
+            broadcast_over = await _until_disconnected(listener.wait_disconnected(), stop)
+            if stop.is_set() or broadcast_over:
                 break
             # G5: a mid-stream fatal disconnect (e.g. the chat subscription was
             # revoked because the token expired) must stop the stream with a clear
@@ -1076,6 +1096,19 @@ class SimpleModeController:
                 backoff_s=delay,
             )
             await asyncio.sleep(delay)
+
+
+async def _until_disconnected(connection: Awaitable[object], stop: asyncio.Event) -> bool:
+    """Wait for the end of the connection or of the session; True when the broadcast is over."""
+    disconnected = asyncio.ensure_future(connection)
+    stopped = asyncio.ensure_future(stop.wait())
+    try:
+        await asyncio.wait({disconnected, stopped}, return_when=asyncio.FIRST_COMPLETED)
+        return disconnected.done() and bool(disconnected.result())
+    finally:
+        disconnected.cancel()
+        stopped.cancel()
+        await asyncio.gather(disconnected, stopped, return_exceptions=True)
 
 
 def _error_type(exc: Exception) -> str:
