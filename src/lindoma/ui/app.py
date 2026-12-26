@@ -1,4 +1,13 @@
 """One real top-level Qt window for both installed and portable Lindoma."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from lindoma.portable import LindomaPaths
+    from lindoma.user_paths import UserDataPaths
+
 from pathlib import Path
 
 from PyQt6.QtGui import QIcon
@@ -13,7 +22,7 @@ class GuiStartupError(RuntimeError):
 
 
 class LindomaApp(MainWindow):
-    def __init__(self, paths=None, user_paths=None):
+    def __init__(self, paths: LindomaPaths | None=None, user_paths: UserDataPaths | None=None) -> None:
         from lindoma.portable import DependencyChecker, LindomaPaths
         from lindoma.voices.registry import VoiceRegistry
 

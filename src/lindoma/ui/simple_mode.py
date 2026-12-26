@@ -15,6 +15,16 @@ the calibrate button, which runs a real measurement in the background.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import TYPE_CHECKING, TypeVarTuple, Unpack, cast
+from PyQt6.QtGui import QCloseEvent, QShowEvent
+
+if TYPE_CHECKING:
+    from lindoma.core.env import ResolveResult
+    from lindoma.voices.registry import VoiceRegistry
+
+_Ts = TypeVarTuple("_Ts")
+
 import json
 import os
 import re
@@ -115,7 +125,7 @@ def _recommendation_reason(reason: str) -> str:
     return reason
 
 
-def twitch_status_text(res) -> str:
+def twitch_status_text(res: ResolveResult) -> str:
     """Twitch status from the resolver result (slice 1D)."""
     if res.source in ("primary", "legacy", "environment", "windows_vault"):
         return tr('подключено', 'Connected')
@@ -124,7 +134,7 @@ def twitch_status_text(res) -> str:
     return tr('Twitch не настроен', 'Twitch is not configured')
 
 
-def twitch_reauth_needed(res) -> bool:
+def twitch_reauth_needed(res: ResolveResult) -> bool:
     """Token present but expires_at in the past — re-auth needed."""
     if res.source not in ("primary", "legacy", "environment", "windows_vault"):
         return False
@@ -143,7 +153,7 @@ class TwitchSetupDialog(QDialog):
     success -> "Готово", error -> the message/stderr.
     """
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent: QWidget | None=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr('Настройка Twitch', 'Twitch setup'))
         self.setModal(True)
@@ -191,7 +201,7 @@ class TwitchSetupDialog(QDialog):
         layout.addLayout(actions)
         self._clear_code()
 
-    def show_authorization(self, url, client_id):
+    def show_authorization(self, url: str, client_id: str | None) -> None:
         self._clear_code()
         self._pkce_client = client_id
         self._url = url
@@ -213,12 +223,12 @@ class TwitchSetupDialog(QDialog):
                     tr('Браузер не открылся — зайди вручную: {v0}', 'Browser did not open. Visit this address: {v0}').format(v0=self._url)
                 )
 
-    def _copy_code(self):
+    def _copy_code(self) -> None:
         if self._code and self._copy_button.isEnabled():
             QApplication.clipboard().setText(self._code)
             self._copy_button.setText(tr("Код скопирован", "Code copied"))
 
-    def _tick(self):
+    def _tick(self) -> None:
         remaining = max(0, int(self._expires - time.monotonic() + 0.999))
         self._ttl.setText(tr("Код действует ещё {t}", "Code expires in {t}").format(t=f"{remaining // 60}:{remaining % 60:02d}"))
         if remaining == 0:
@@ -228,7 +238,7 @@ class TwitchSetupDialog(QDialog):
             self._ttl.show()
             self._dismiss_button.setText(tr("Закрыть", "Close"))
 
-    def _clear_code(self):
+    def _clear_code(self) -> None:
         self._clock.stop()
         self._pkce_client = None
         self._ttl.clear()
@@ -240,7 +250,7 @@ class TwitchSetupDialog(QDialog):
         self._copy_button.setEnabled(False)
         self._browser_button.setEnabled(False)
 
-    def show_code(self, code: str, url: str, expires_in=None) -> None:
+    def show_code(self, code: str, url: str, expires_in: object=None) -> None:
         if not isinstance(code, str) or not twitch_credentials.is_twitch_user_code(code):
             self.show_error(tr("Некорректный код активации Twitch.", "Invalid Twitch activation code."))
             return
@@ -281,7 +291,7 @@ class TwitchSetupDialog(QDialog):
         set_style_state(self._status_label, "role", "error")
         self._status_label.setText(tr('Ошибка: {v0}', 'Error: {v0}').format(v0=message))
 
-    def mark_done(self, message=None) -> None:
+    def mark_done(self, message: str | None=None) -> None:
         self._clear_code()
         self._url = ""
         self._code_label.clear()
@@ -301,7 +311,7 @@ class SimpleModeWindow(QMainWindow):
     master_volume_changed = pyqtSignal(int)
     _voiceSnapshot = pyqtSignal(int, object)
 
-    def __init__(self, controller: SimpleModeController | None = None, *, parent=None, settings_path=None) -> None:
+    def __init__(self, controller: SimpleModeController | None = None, *, parent: QWidget | None=None, settings_path: Path | None=None) -> None:
         super().__init__(parent)
         self.embedded = bool(getattr(parent, "_stream_host", False))
         self._settings_path = settings_path
@@ -491,7 +501,7 @@ class SimpleModeWindow(QMainWindow):
         self._apply_rec.clicked.connect(self._apply_recommendation)
         rec_row.addWidget(self._apply_rec, 0)
 
-        def section(title):
+        def section(title: str) -> QVBoxLayout:
             card = QFrame()
             card.setProperty("role", "card")
             body = QVBoxLayout(card)
@@ -504,7 +514,7 @@ class SimpleModeWindow(QMainWindow):
             layout.addWidget(card)
             return body
 
-        def caption(body, text, control):
+        def caption(body: QVBoxLayout, text: str, control: QWidget) -> QLabel:
             label = QLabel(text)
             label.setProperty("role", "muted")
             label.setWordWrap(True)
@@ -700,7 +710,7 @@ class SimpleModeWindow(QMainWindow):
             result = None
         self._render_voice_options(result)
 
-    def _render_voice_options(self, result):
+    def _render_voice_options(self, result: list[VoiceOption] | None) -> None:
         options = [v for v in result if isinstance(v, VoiceOption)] if isinstance(result, list) else []
         if not options and not self.embedded:
             options = list(CURATED_VOICES)
@@ -750,7 +760,7 @@ class SimpleModeWindow(QMainWindow):
         self._filter()
         self._on_voice_selection_changed(self._voice_list.currentRow())
 
-    def _filter(self, *_):
+    def _filter(self, *_: object) -> None:
         words = self.search.text().casefold().split()
         engine, lang = self.engine_filter.currentData(), self.lang_filter.selected
         role = Qt.ItemDataRole.UserRole
@@ -769,31 +779,31 @@ class SimpleModeWindow(QMainWindow):
         if self._voice_list.currentItem() and not self._voice_list.currentItem().isHidden():
             self._voice_list.scrollToItem(self._voice_list.currentItem())
 
-    def _first_match(self):
+    def _first_match(self) -> None:
         for i in range(self._voice_list.count()):
             if not self._voice_list.item(i).isHidden():
                 self._voice_list.setCurrentRow(i)
                 self._voice_list.setFocus()
                 break
 
-    def _reset(self):
+    def _reset(self) -> None:
         self.search.clear()
         self.engine_filter.setCurrentIndex(0)
         self.lang_filter.reset_languages()
 
-    def reveal_voice(self):
+    def reveal_voice(self) -> None:
         self._reset()
         self._show_control(self.search)
         if self._voice_list.currentItem():
             self._voice_list.scrollToItem(self._voice_list.currentItem())
 
-    def set_voice_registry(self, registry) -> None:
+    def set_voice_registry(self, registry: VoiceRegistry) -> None:
         bind = getattr(self._controller, "set_voice_registry", None)
         if callable(bind):
             bind(registry)
             self.refresh_voices()
 
-    def refresh_voices(self):
+    def refresh_voices(self) -> None:
         if self._voice_scan_closed:
             return
         if self._voices_busy:
@@ -802,7 +812,7 @@ class SimpleModeWindow(QMainWindow):
         self._voices_busy = True
         epoch = self._voice_scan_epoch
         controller = self._controller
-        def scan():
+        def scan() -> None:
             try:
                 options = controller.list_voices()
             except Exception:
@@ -813,7 +823,7 @@ class SimpleModeWindow(QMainWindow):
                 pass  # Window already destroyed
         threading.Thread(target=scan, name="lindoma-simple-voices", daemon=True).start()
 
-    def _finish_voice_scan(self, epoch, options):
+    def _finish_voice_scan(self, epoch: int, options: list[VoiceOption] | None) -> None:
         if self._voice_scan_closed or epoch != self._voice_scan_epoch:
             return  # A snapshot from before close/reopen cannot touch widgets.
         self._voices_busy = False
@@ -829,7 +839,7 @@ class SimpleModeWindow(QMainWindow):
         if pending:
             self.select_voice(pending)
 
-    def select_voice(self, voice_id: str) -> bool:
+    def select_voice(self, voice_id: str) -> bool | None:
         """Select a voice in the dropdown by id — the catalog's Selected button
         calls this through MainWindow. Only the current selection changes; the
         dropdown structure is left untouched."""
@@ -874,7 +884,7 @@ class SimpleModeWindow(QMainWindow):
         for row in range(self._device_combo.count()):
             self._device_combo.setItemData(row, tooltip(self._device_combo.itemText(row)), Qt.ItemDataRole.ToolTipRole)
 
-    def _device_changed(self, *_):
+    def _device_changed(self, *_: object) -> None:
         preview_controller().set_device(self._selected_device())
         self._sync_controls()
 
@@ -891,7 +901,7 @@ class SimpleModeWindow(QMainWindow):
         self._recommended = engine
         self._rec_label.setText(tr('рекомендовано: {v0} ({v1})', 'Recommended: {v0} ({v1})').format(v0=engine, v1=_recommendation_reason(reason)))
 
-    def _apply_recommendation(self):
+    def _apply_recommendation(self) -> None:
         if self._running or self._calibrating:
             return
         engine = self._recommended
@@ -942,7 +952,7 @@ class SimpleModeWindow(QMainWindow):
 
     # -- Twitch setup button (GUI device-code flow) ---------------------------
 
-    def _show_control(self, control):
+    def _show_control(self, control: QWidget) -> None:
         if self.isWindow():
             self.show()
             self.raise_()
@@ -954,7 +964,7 @@ class SimpleModeWindow(QMainWindow):
             scroll.ensureWidgetVisible(control, 0, 16)
             scroll.horizontalScrollBar().setValue(0)
 
-    def open_twitch_connection(self):
+    def open_twitch_connection(self) -> None:
         if not self._running:
             self._platform_combo.setCurrentIndex(self._platform_combo.findData("twitch"))
         self.refresh_connection_policy()
@@ -964,7 +974,7 @@ class SimpleModeWindow(QMainWindow):
             self._show_control(self._status_label)
             self._on_status(tr("Остановите сессию YouTube, чтобы выбрать Twitch.", "Stop the YouTube session to select Twitch."), "info")
 
-    def start_twitch_login(self, flow):
+    def start_twitch_login(self, flow: str) -> None:
         if flow in {"pkce", "device"} and self._platform_combo.currentData() == "twitch":
             self._refresh_twitch_status()
             if self._account_configured:
@@ -972,27 +982,27 @@ class SimpleModeWindow(QMainWindow):
                 return
             self._on_configure_twitch(flow=flow)
 
-    def open_youtube_connection(self):
+    def open_youtube_connection(self) -> None:
         if not self._running:
             self._platform_combo.setCurrentIndex(self._platform_combo.findData("youtube"))
         self._show_control(self._video_id_edit if self._platform_combo.currentData() == "youtube" else self._status_label)
 
-    def open_audio_settings(self):
+    def open_audio_settings(self) -> None:
         self._show_control(self._device_combo)
 
-    def twitch_connection_summary(self):
+    def twitch_connection_summary(self) -> str:
         return self._auth_label.text()
 
-    def refresh_connection_policy(self):
+    def refresh_connection_policy(self) -> None:
         self._refresh_twitch_status()
 
-    def _account_operation(self, action):
+    def _account_operation(self, action: str) -> None:
         try:
             self._run_account_operation(action)
         except Exception:
             self._twitch_callback_failed()
 
-    def _run_account_operation(self, action):
+    def _run_account_operation(self, action: str) -> None:
         if action not in {"verify", "logout"} or self._running or self._setup_busy:
             return
         from lindoma.core.privacy import offline_enabled
@@ -1010,13 +1020,13 @@ class SimpleModeWindow(QMainWindow):
                 return
         self._launch_twitch_operation(action)
 
-    def _on_configure_twitch(self, checked=False, *, force_client=False, flow="pkce") -> None:
+    def _on_configure_twitch(self, checked: bool=False, *, force_client: bool=False, flow: str="pkce") -> None:
         try:
             self._configure_twitch(force_client=force_client, flow=flow)
         except Exception:
             self._twitch_callback_failed()
 
-    def _configure_twitch(self, *, force_client, flow):
+    def _configure_twitch(self, *, force_client: bool, flow: str) -> None:
         """Run the packaged Twitch setup module without blocking the GUI."""
         if self._running:
             self._on_status(tr('Остановите чтение чата перед настройкой Twitch.', 'Stop reading chat before setting up Twitch.'), "info")
@@ -1049,7 +1059,7 @@ class SimpleModeWindow(QMainWindow):
                 return
         self._launch_twitch_operation("authorize", client_id.strip(), flow=flow)
 
-    def _ask_twitch_client_id(self, previous=""):
+    def _ask_twitch_client_id(self, previous: str="") -> tuple[str, bool]:
         dialog = QDialog(self)
         dialog.setWindowTitle(tr("Вход в Twitch · Client ID", "Twitch sign-in · Client ID"))
         fit_initial(dialog, 520, 300)
@@ -1084,7 +1094,7 @@ class SimpleModeWindow(QMainWindow):
         proceed.clicked.connect(dialog.accept)
         actions.addWidget(proceed)
         layout.addLayout(actions)
-        def sync():
+        def sync() -> None:
             proceed.setEnabled(bool(re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", field.text().strip())))
         field.textChanged.connect(sync)
         sync()
@@ -1093,7 +1103,7 @@ class SimpleModeWindow(QMainWindow):
         dialog.deleteLater()
         return value, accepted
 
-    def _trace_twitch(self, outcome, code=None):
+    def _trace_twitch(self, outcome: str, code: str | None=None) -> None:
         from lindoma.ui.twitch_connection import log_account_action
         if outcome != "started":
             if getattr(self, "_traced_twitch_terminal", False):
@@ -1101,7 +1111,7 @@ class SimpleModeWindow(QMainWindow):
             self._traced_twitch_terminal = True
         log_account_action(self._twitch_action, outcome, code)
 
-    def _launch_twitch_operation(self, action, client_id=None, *, flow="pkce"):
+    def _launch_twitch_operation(self, action: str, client_id: str | None=None, *, flow: str="pkce") -> None:
         if self._setup_busy:
             return
         previous = getattr(self, "_twitch_process", None)
@@ -1163,8 +1173,8 @@ class SimpleModeWindow(QMainWindow):
         self._twitch_error_shown = False
         self._twitch_success_seen = False
         self._twitch_bad_protocol = False
-        def guard(slot):
-            def current_only(*args):
+        def guard(slot: Callable[[Unpack[_Ts]], None]) -> Callable[[Unpack[_Ts]], None]:
+            def current_only(*args: Unpack[_Ts]) -> None:
                 if self._twitch_process is process and self._setup_busy:
                     try:
                         slot(*args)
@@ -1179,7 +1189,7 @@ class SimpleModeWindow(QMainWindow):
         process.start()
         self._twitch_dialog.show()
 
-    def _twitch_callback_failed(self):
+    def _twitch_callback_failed(self) -> None:
         # Exceptions escaping PyQt event callbacks can abort the entire desktop.
         # Fail this operation only; never display exception text, URLs or secrets.
         self._setup_busy = False
@@ -1216,7 +1226,7 @@ class SimpleModeWindow(QMainWindow):
             terminate_timer.timeout.connect(process.kill)
             terminate_timer.start(1000)
 
-    def _on_twitch_process_error(self, error) -> None:
+    def _on_twitch_process_error(self, error: QProcess.ProcessError) -> None:
         if error == QProcess.ProcessError.FailedToStart:
             self._trace_twitch("error", "unexpected")
             self._twitch_error_shown = True
@@ -1319,7 +1329,7 @@ class SimpleModeWindow(QMainWindow):
         # Child exceptions can contain request data; never display raw stderr.
         self._twitch_process.readAllStandardError()
 
-    def _on_twitch_finished(self, exit_code: int, _status) -> None:
+    def _on_twitch_finished(self, exit_code: int, _status: QProcess.ExitStatus) -> None:
         self._on_twitch_stdout()
         self._on_twitch_stderr()
         self._setup_busy = False
@@ -1468,7 +1478,7 @@ class SimpleModeWindow(QMainWindow):
 
     # -- per-voice tuning (slice 1) -------------------------------------------
 
-    def _queue_voice(self):
+    def _queue_voice(self) -> None:
         item = self._voice_list.currentItem()
         if not self._running or item is None:
             return
@@ -1483,14 +1493,14 @@ class SimpleModeWindow(QMainWindow):
             self._requested_voice = target
             self._sync_controls()
 
-    def _live_hint(self):
-        def label_for(vid):
+    def _live_hint(self) -> None:
+        def label_for(vid: str) -> str:
             for i in range(self._voice_list.count()):
                 item = self._voice_list.item(i)
                 if item.data(Qt.ItemDataRole.UserRole) == vid:
                     return item.text().split(" (")[0]
             return vid
-        text = tr("В эфире: ", "Live: ") + label_for(self._live_id)
+        text = tr("В эфире: ", "Live: ") + label_for(cast(str, self._live_id))
         if self._requested_voice:
             text += tr(" · Далее: ", " · Next: ") + label_for(self._requested_voice)
         if self._selected_voice_id() != (self._requested_voice or self._live_id):
@@ -1512,7 +1522,7 @@ class SimpleModeWindow(QMainWindow):
                 if self._saved_voice_id else tr('Выберите голос. Для офлайн-озвучки установите Silero в каталоге.', 'Select a voice. For offline speech, install Silero in the catalog.'))
         self._sync_controls()
 
-    def _warm_selection(self):
+    def _warm_selection(self) -> None:
         if (self._voice_list.currentRow() >= 0 and not self._running and self.isVisible() and not preview_controller().busy
                 and isinstance(self._controller, SimpleModeController)):
             self._controller.warm_voice(self._selected_voice_id())
@@ -1554,7 +1564,7 @@ class SimpleModeWindow(QMainWindow):
             self._load_voice_tuning(self._selected_voice_id())
             self._on_status(tr('Настройки голоса не сохранены. Показаны прежние значения.', 'Voice settings were not saved. Previous values restored.'), "error")
 
-    def _update_tuning_captions(self):
+    def _update_tuning_captions(self) -> None:
         self._voice_vol_caption.setProperty("role", "warning" if not self._voice_volume_slider.value() else "muted")
         self._voice_vol_caption.setText(tr('Громкость голоса: {v0}%', 'Voice volume: {v0}%').format(v0=self._voice_volume_slider.value()) + (tr(" · Без звука", " · Muted") if not self._voice_volume_slider.value() else ""))
         percent = self._voice_speed_slider.value()
@@ -1563,7 +1573,7 @@ class SimpleModeWindow(QMainWindow):
         self._speed_caption.setText(tr("Скорость речи: {0}×{1}", "Speech rate: {0}×{1}").format(rate, normal))
         self._master_caption.setText(tr('Общая громкость: {v0}%', 'Master volume: {v0}%').format(v0=self._volume_slider.value()))
 
-    def _chat_target(self, youtube):
+    def _chat_target(self, youtube: bool) -> tuple[str, str]:
         """One local parser for live validation and the actual Start action."""
         from lindoma.chat.twitch_session import TwitchChannelError, normalize_twitch_channel
         from lindoma.chat.youtube_target import youtube_video_id
@@ -1579,7 +1589,7 @@ class SimpleModeWindow(QMainWindow):
             return "", tr("Укажите логин канала или ссылку на канал Twitch.",
                           "Enter a channel login or a Twitch channel link.")
 
-    def _sync_controls(self, *_):
+    def _sync_controls(self, *_: object) -> None:
         idle = not self._running
         youtube = self._platform_combo.currentData() == "youtube"
         target = self._video_id_edit if youtube else self._channel_edit
@@ -1728,7 +1738,7 @@ class SimpleModeWindow(QMainWindow):
         else:
             self._stop_without_blocking_ui()
 
-    def _save_session_choices(self):
+    def _save_session_choices(self) -> None:
         # Canonicalize identifiers before saving; pasted URLs may carry private
         # query parameters. Invalid unfinished drafts cannot replace last use.
         from lindoma.chat.twitch_session import normalize_twitch_channel, TwitchChannelError
@@ -1816,7 +1826,7 @@ class SimpleModeWindow(QMainWindow):
 
     # -- lifecycle ------------------------------------------------------------
 
-    def showEvent(self, event):
+    def showEvent(self, event: QShowEvent | None) -> None:
         super().showEvent(event)
         if self._voice_scan_closed:
             self._voice_scan_closed = False
@@ -1833,7 +1843,7 @@ class SimpleModeWindow(QMainWindow):
         if hasattr(self, "_auth_label"):
             self._refresh_twitch_status()
 
-    def closeEvent(self, event) -> None:  # noqa: N802 — Qt naming
+    def closeEvent(self, event: QCloseEvent | None) -> None:
         if self._setup_busy and hasattr(self, "_twitch_process"):
             try:
                 self._cancel_twitch_setup()

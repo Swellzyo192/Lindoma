@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+from PyQt6.QtGui import QResizeEvent
+
+if TYPE_CHECKING:
+    from lindoma.core.runtime import PendingMessage, SimpleModeController
+    from lindoma.voices.registry import VoiceRegistry
+
 from collections import Counter
 
 from lindoma.ui.i18n import tr
@@ -21,7 +28,7 @@ from lindoma.ui.style_state import set_style_state
 # Queue Item Card
 # ============================================
 
-def _card_key(message):
+def _card_key(message: object) -> tuple[str, ...]:
     """Match only identical displayed data and identity, never just row index."""
     return tuple(str(getattr(message, name, "")) for name in
                  ("message_id", "platform", "user", "message", "is_subscriber", "is_vip", "is_mod"))
@@ -30,7 +37,7 @@ def _card_key(message):
 class QueueCard(QtWidget):
     """A single queue item card with platform badge and status."""
 
-    def __init__(self, message: object, is_current: bool = False, parent=None):
+    def __init__(self, message: PendingMessage, is_current: bool = False, parent: QWidget | None=None) -> None:
         super().__init__(parent)
         self._msg = message
         self.key = _card_key(message)
@@ -41,7 +48,7 @@ class QueueCard(QtWidget):
         self._setup_ui()
         self._apply_style()
 
-    def _setup_ui(self):
+    def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 4, 10, 4)
         layout.setSpacing(2)
@@ -65,20 +72,20 @@ class QueueCard(QtWidget):
         layout.addWidget(self._body)
         self.setAccessibleName(f"{self._msg.platform}, {self._msg.user}: {self._msg.message}")
 
-    def row_height(self, available):
+    def row_height(self, available: int) -> int:
         # Up to three lines on narrow panels; full literal message via tooltip.
         line = self._body.fontMetrics().lineSpacing()
         height = self._body.heightForWidth(max(60, available - 28))
         return max(56, self._status_icon.sizeHint().height() + 11 + min(line * 3, max(line, height)))
 
-    def _apply_style(self):
+    def _apply_style(self) -> None:
         role = (tr('Подписчик', 'Subscriber') if self._msg.is_subscriber else "VIP" if self._msg.is_vip
                 else tr('Модератор', 'Moderator') if self._msg.is_mod else "")
         self._status_icon.setText(tr('Озвучивается', 'Playing') if self._is_current else role)
         set_style_state(self._status_icon, "role", "success" if self._is_current else "muted")
         set_style_state(self, "active", self._is_current)
 
-    def set_current(self, current: bool):
+    def set_current(self, current: bool) -> None:
         if self._is_current != current:
             self._is_current = current
             self._apply_style()
@@ -91,10 +98,10 @@ class QueueCard(QtWidget):
 class QueuePanel(QWidget):
     """Message queue display with playback controls."""
 
-    def __init__(self, registry, controller=None):
+    def __init__(self, registry: VoiceRegistry, controller: SimpleModeController | None=None) -> None:
         super().__init__()
         self._registry = registry
-        self._messages: list = []
+        self._messages: list[PendingMessage] = []
         self._is_playing = False
         self._current_index = -1
         self._chat_state = 'disconnected'
@@ -114,7 +121,7 @@ class QueuePanel(QWidget):
         if controller is not None:
             self.set_controller(controller)
 
-    def _setup_ui(self):
+    def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
@@ -210,14 +217,14 @@ class QueuePanel(QWidget):
         vol_layout.addWidget(self._volume_value)
         layout.addLayout(vol_layout)
 
-    def add_message(self, message):
+    def add_message(self, message: PendingMessage) -> None:
         """Add a message to the queue with card widget."""
         self._messages.append(message)
         self._render_queue()
         self._update_status()
         self._update_controls()
 
-    def _render_queue(self):
+    def _render_queue(self) -> None:
         """Reuse matching cards under FIFO updates; only new rows allocate widgets."""
         scroll = self._queue_list.verticalScrollBar()
         at_end, old = scroll.value() == scroll.maximum(), scroll.value()
@@ -257,18 +264,18 @@ class QueuePanel(QWidget):
         else:
             scroll.setValue(old)
 
-    def _row_key(self, row):
+    def _row_key(self, row: int) -> tuple[str, ...] | None:
         if row >= self._queue_list.count():
             return None
         card = self._queue_list.itemWidget(self._queue_list.item(row))
         return card.key if isinstance(card, QueueCard) else ()
 
-    def _remove_row(self, row):
+    def _remove_row(self, row: int) -> None:
         item = self._queue_list.item(row)
         self._queue_list.removeItemWidget(item)
         self._queue_list.takeItem(row)
 
-    def _sync_empty_hint(self):
+    def _sync_empty_hint(self) -> None:
         # "running" also covers authentication and reconnect; only a listener's
         # connected event is evidence that we are really waiting for chat.
         if self._chat_state == "reconnecting":
@@ -287,7 +294,7 @@ class QueuePanel(QWidget):
             hint = tr("Подключите чат для озвучки.", "Connect a chat to read it aloud.")
         self._empty_hint.setText(hint)
 
-    def resizeEvent(self, event):  # noqa: N802
+    def resizeEvent(self, event: QResizeEvent | None) -> None:
         super().resizeEvent(event)
         if not hasattr(self, "_queue_list"):
             return
@@ -306,11 +313,11 @@ class QueuePanel(QWidget):
         self._controls_allowed = bool(enabled)
         self._update_controls()
 
-    def _waiting(self):
+    def _waiting(self) -> list[PendingMessage]:
         return [m for m in self._messages if not self._inflight_id
                 or getattr(m, "message_id", None) != self._inflight_id]
 
-    def _update_controls(self):
+    def _update_controls(self) -> None:
         running = bool(getattr(self._controller, "running", True))
         enabled = self._controls_allowed
         # Master gain is also used for previews before a session exists.
@@ -340,7 +347,7 @@ class QueuePanel(QWidget):
         self.skip_btn.setAccessibleDescription(hint)
         self.clear_btn.setEnabled(removable)
 
-    def reflect_master_volume(self, value):
+    def reflect_master_volume(self, value: int) -> None:
         self._volume = max(0, min(value, 100)) / 100
         previous = self.volume_slider.blockSignals(True)
         try:
@@ -349,7 +356,7 @@ class QueuePanel(QWidget):
             self.volume_slider.blockSignals(previous)
         self._volume_value.setText(f"{self.volume_slider.value()}%")
 
-    def set_controller(self, controller):
+    def set_controller(self, controller: SimpleModeController) -> None:
         """Bind a SimpleModeController: the buttons act on the worker,
         the list shows its queue of pending messages."""
         self._controller = controller
@@ -358,7 +365,7 @@ class QueuePanel(QWidget):
         self._start_controller_sync()
         self._sync_from_controller()
 
-    def _start_controller_sync(self):
+    def _start_controller_sync(self) -> None:
         if self._controller_timer is None:
             self._controller_timer = QTimer(self)
             self._controller_timer.setInterval(500)
@@ -366,7 +373,7 @@ class QueuePanel(QWidget):
         if not self._controller_timer.isActive():
             self._controller_timer.start()
 
-    def _sync_drops(self, counts):
+    def _sync_drops(self, counts: object) -> None:
         # Never show raw diagnostic/category strings or transcript text here.
         labels = {
             "queue_full": ("переполнена очередь", "queue full"),
@@ -407,7 +414,7 @@ class QueuePanel(QWidget):
         self.drops.setAccessibleDescription(self.drops.toolTip())
         self.drops.show()
 
-    def sync_playback_state(self, _text, kind):
+    def sync_playback_state(self, _text: str, kind: str) -> None:
         # The periodic poll alone can miss short utterances. Follow playback
         # transitions, reading current state rather than a delayed signal's text.
         if kind in {"connecting", "connected", "reconnecting", "stopped", "terminal_error"}:
@@ -417,7 +424,7 @@ class QueuePanel(QWidget):
         if kind in ("playing", "idle", "paused", "stopped", "terminal_error"):
             self._sync_from_controller()
 
-    def _sync_from_controller(self):
+    def _sync_from_controller(self) -> None:
         """Mirror the controller queue and pause state into the list."""
         if self._controller is None:
             return
@@ -475,7 +482,7 @@ class QueuePanel(QWidget):
         self._update_status()
         self._update_controls()
 
-    def _toggle_pause(self):
+    def _toggle_pause(self) -> None:
         if self._controller is not None:
             if self._controller.paused:
                 self._controller.resume()
@@ -491,17 +498,17 @@ class QueuePanel(QWidget):
         self.pause_btn.setText(tr('Продолжить', 'Resume') if self._is_playing else tr('Пауза', 'Pause'))
         self._update_status()
 
-    def _displayed_playing_id(self):
+    def _displayed_playing_id(self) -> str | None:
         if 0 <= self._current_index < len(self._messages):
             return getattr(self._messages[self._current_index], "message_id", None)
         return None
 
-    def _capture_skip_target(self):
+    def _capture_skip_target(self) -> None:
         # Capture on mouse/key DOWN. A different card may be painted by the
         # time the button is released; never redirect that click to its successor.
         self._skip_pressed_id = self._displayed_playing_id()
 
-    def _skip_message(self):
+    def _skip_message(self) -> None:
         target = self._skip_pressed_id or self._displayed_playing_id()
         self._skip_pressed_id = None
         skip = getattr(self._controller, "skip_current", None)
@@ -513,7 +520,7 @@ class QueuePanel(QWidget):
             self._update_status()
         self._sync_from_controller()
 
-    def _clear_queue(self):
+    def _clear_queue(self) -> None:
         if self._controller is not None:
             self._controller.clear()
             self._sync_from_controller()
@@ -523,13 +530,13 @@ class QueuePanel(QWidget):
         self._render_queue()
         self._update_status()
 
-    def _set_volume(self, value):
+    def _set_volume(self, value: int) -> None:
         self._volume = value / 100.0
         self._volume_value.setText(f"{value}%")
         if self._controller is not None:
             self._controller.set_volume(self._volume)
 
-    def _update_status(self):
+    def _update_status(self) -> None:
         self._update_controls()
         if not self._messages:
             self._sync_empty_hint()

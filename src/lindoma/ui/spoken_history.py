@@ -1,4 +1,13 @@
 """Read-only, in-memory history of completed stream speech; never a source of audio."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+from PyQt6.QtGui import QShowEvent, QHideEvent
+
+if TYPE_CHECKING:
+    from lindoma.core.runtime import SimpleModeController
+
 from datetime import datetime
 
 from PyQt6.QtCore import QPoint, Qt, QTimer
@@ -14,7 +23,7 @@ from lindoma.ui.safe_text import plain
 class SpokenHistory(QWidget):
     """Render the controller's bounded history; clearing doesn't touch its queue."""
 
-    def __init__(self, controller, parent=None):
+    def __init__(self, controller: SimpleModeController, parent: QWidget | None=None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._signature = None
@@ -62,20 +71,20 @@ class SpokenHistory(QWidget):
         self.poll.timeout.connect(self.refresh)
         self.refresh()
 
-    def showEvent(self, event):  # noqa: N802
+    def showEvent(self, event: QShowEvent | None) -> None:
         super().showEvent(event)
         self.refresh()
         self.poll.start()
 
-    def hideEvent(self, event):  # noqa: N802
+    def hideEvent(self, event: QHideEvent | None) -> None:
         self.poll.stop()
         super().hideEvent(event)
 
-    def _clear(self):
+    def _clear(self) -> None:
         self._controller.clear_played_history()
         self.refresh()
 
-    def refresh(self):
+    def refresh(self) -> None:
         history = getattr(self._controller, "played_history", ())
         recent = list(reversed(history[-100:])) if isinstance(history, (tuple, list)) else []
         signature = tuple(row.message_id for row in recent)

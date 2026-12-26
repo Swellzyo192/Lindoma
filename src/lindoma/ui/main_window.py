@@ -1,6 +1,24 @@
 """The primary desktop workspace and ownership of its auxiliary windows."""
 from __future__ import annotations
 
+from pathlib import Path
+from typing import TYPE_CHECKING, Never, TypedDict, Unpack, cast
+from PyQt6.QtGui import QCloseEvent, QResizeEvent
+
+if TYPE_CHECKING:
+    from lindoma.core.runtime import PendingMessage, SimpleModeController
+    from lindoma.voices.registry import VoiceRegistry
+    from lindoma.ui.appearance import AppearanceDialog
+    from lindoma.ui.manual_chat import ManualChat
+    from lindoma.ui.simple_mode import SimpleModeWindow as _SimpleModeWindow
+    from lindoma.ui.spoken_history import SpokenHistory
+    from lindoma.ui.voice_catalog import VoiceCatalogWindow as _VoiceCatalogWindow
+    from lindoma.ui.voice_picker import VoicePicker as _VoicePicker
+    from lindoma.ui.rvc_voice_library import RvcVoiceLibrary
+    from lindoma.tts._base_types import BaseEngine
+    from lindoma.ui.voice_catalog import CatalogVoice
+from collections.abc import Callable
+
 from lindoma.ui.window_geometry import fit_initial
 from lindoma.ui.i18n import configure, tr
 
@@ -16,23 +34,36 @@ from lindoma.ui.lazy_page import LazyTabs
 from lindoma.core.session_settings import load_session
 
 
-def VoicePicker(*args, **kwargs):
+def VoicePicker(*args: VoiceRegistry, **kwargs: VoiceRegistry) -> _VoicePicker:
     from lindoma.ui.voice_picker import VoicePicker as Picker
     return Picker(*args, **kwargs)
 
 
-def SimpleModeWindow(*args, **kwargs):
+def SimpleModeWindow(controller: SimpleModeController | None = None, *, parent: QWidget | None = None,
+                     settings_path: Path | None = None) -> _SimpleModeWindow:
     # This window is optional at startup; its runtime/chat imports can wait.
     from lindoma.ui.simple_mode import SimpleModeWindow as Window
-    return Window(*args, **kwargs)
+    return Window(controller, parent=parent, settings_path=settings_path)
 
 
-def VoiceCatalogWindow(*args, **kwargs):
+class _CatalogWindowOptions(TypedDict, total=False):
+    entries: list[CatalogVoice] | None
+    piper_engine: BaseEngine | None
+    edge_engine: BaseEngine | None
+    kokoro_engine: BaseEngine | None
+    silero_engine: BaseEngine | None
+    player: Callable[[bytes], None] | None
+    cache_dir: Path | None
+    previews_dir: Path | None
+    parent: QWidget | None
+
+
+def VoiceCatalogWindow(*args: Never, **kwargs: Unpack[_CatalogWindowOptions]) -> _VoiceCatalogWindow:
     from lindoma.ui.voice_catalog import VoiceCatalogWindow as Window
     return Window(*args, **kwargs)
 
 
-def request_catalog_shutdown():
+def request_catalog_shutdown() -> bool:
     # If the catalog module was never imported, it cannot own any workers.
     import sys
     module = sys.modules.get("lindoma.ui.voice_catalog")
@@ -42,24 +73,24 @@ def request_catalog_shutdown():
 class MainWindow(QMainWindow):
     """Desktop workspace: live queue plus shortcuts to voices and session setup."""
 
-    def __init__(self, registry, *, settings_path=None):
+    def __init__(self, registry: VoiceRegistry, *, settings_path: Path | None=None) -> None:
         super().__init__()
         configure(settings_path)
         self._registry = registry
         self._settings_path = settings_path
         self._saved_session = load_session(settings_path)
-        self._manual_chat = None
-        self._voice_picker = None
-        self._spoken_history = None
+        self._manual_chat: ManualChat | None = None
+        self._voice_picker: _VoicePicker | None = None
+        self._spoken_history: SpokenHistory | None = None
         from lindoma.core.build_identity import portable_build_id
         build = portable_build_id()
         self.setWindowTitle((build or "Lindoma") + " — Multi-Engine Chat TTS")
         fit_initial(self, 1000, 740)
-        self._catalog_window = None
-        self._simple_window = None
+        self._catalog_window: _VoiceCatalogWindow | None = None
+        self._simple_window: _SimpleModeWindow | None = None
         self._waiting_for_children = False
-        self._appearance_window = None
-        self._account_summary = None
+        self._appearance_window: AppearanceDialog | None = None
+        self._account_summary: str | None = None
         self._status_color = ""
         self._status_is_error = False
         theme_manager().load(settings_path)
@@ -67,11 +98,11 @@ class MainWindow(QMainWindow):
         self._setup_ui()
         theme_manager().changed.connect(self._retint_status)
 
-    def _open_accounts(self):
+    def _open_accounts(self) -> None:
         self._open_settings()
         self._appearance_window.tabs.setCurrentWidget(self._appearance_window.connections)
 
-    def _open_settings(self):
+    def _open_settings(self) -> None:
         if self._manual_chat is not None:
             self._manual_chat.cancel_prepare()
         from lindoma.ui.appearance import AppearanceDialog
@@ -102,11 +133,11 @@ class MainWindow(QMainWindow):
         self._appearance_window.connections.set_saved(self._simple_window._account_configured)
         self._present(self._appearance_window)
 
-    def _open_plugins(self):
+    def _open_plugins(self) -> None:
         self._open_settings()
         self._appearance_window.tabs.setCurrentWidget(self._appearance_window.plugins)
 
-    def _sync_rvc_tab(self):
+    def _sync_rvc_tab(self) -> None:
         from lindoma.plugins.audio import read_plugin_settings
         try:
             active = read_plugin_settings().enabled
@@ -123,16 +154,16 @@ class MainWindow(QMainWindow):
         elif self.rvc_library is not None:
             self.tabs.removeTab(self.tabs.indexOf(self.rvc_library))
             self.rvc_library.deleteLater()
-            self.rvc_library = None
+            self.rvc_library: RvcVoiceLibrary | None = None
 
-    def _rvc_selected(self):
+    def _rvc_selected(self) -> None:
         if self._appearance_window is not None:
             self._appearance_window.reload_plugins_if_built()
 
-    def _retint_status(self):
+    def _retint_status(self) -> None:
         self.set_status(self.status_label.text(), self._status_color, error=self._status_is_error)
 
-    def _setup_ui(self):
+    def _setup_ui(self) -> None:
         from pathlib import Path
         from PyQt6.QtGui import QPixmap
         from PyQt6.QtWidgets import QFrame
@@ -184,7 +215,7 @@ class MainWindow(QMainWindow):
         self.splitter.setObjectName("main-splitter")
         self.splitter.setHandleWidth(3)
         self.splitter.setChildrenCollapsible(False)
-        def panel(name, heading, subtitle):
+        def panel(name: str, heading: str, subtitle: str) -> tuple[QVBoxLayout, QLabel]:
             frame = QFrame()
             frame.setObjectName(name)
             frame.setProperty("role", "card")
@@ -272,7 +303,7 @@ class MainWindow(QMainWindow):
             self._edge_timer.timeout.connect(self._edge_refreshed)
             self._edge_timer.start(150)
 
-    def _edge_refreshed(self):
+    def _edge_refreshed(self) -> None:
         if self._edge_refresh_done.is_set():
             self._edge_timer.stop()
             if self._registry.edge_catalog_refreshed:
@@ -280,17 +311,17 @@ class MainWindow(QMainWindow):
                 if self._manual_chat is not None:
                     self._manual_chat.refresh()
 
-    def _build_manual_chat(self):
+    def _build_manual_chat(self) -> ManualChat:
         from lindoma.ui.manual_chat import ManualChat
         self._manual_chat = ManualChat(self._registry, self.tabs, settings_path=self._settings_path)
         self._manual_chat.open_catalog.connect(self._open_voice_catalog)
         return self._manual_chat
 
     @property
-    def manual_chat(self):
+    def manual_chat(self) -> ManualChat:
         return self._manual_page.ensure_built()
 
-    def _build_library(self):
+    def _build_library(self) -> QScrollArea:
         self._voice_picker = VoicePicker(self._registry)
         self.use_voice = QPushButton(tr("Выбрать для трансляции", "Use for stream"))
         self.use_voice.setProperty("role","accent")
@@ -307,29 +338,29 @@ class MainWindow(QMainWindow):
         return library
 
     @property
-    def voice_picker(self):
+    def voice_picker(self) -> _VoicePicker:
         if self._voice_picker is None:
             self._library_page.ensure_built()
-        return self._voice_picker
+        return cast("_VoicePicker", self._voice_picker)
 
     @voice_picker.setter
-    def voice_picker(self, picker):
+    def voice_picker(self, picker: _VoicePicker | None) -> None:
         self._voice_picker = picker
 
-    def _build_history(self):
+    def _build_history(self) -> SpokenHistory:
         from lindoma.ui.spoken_history import SpokenHistory
         self._spoken_history = SpokenHistory(self._simple_window.controller, self.tabs)
         return self._spoken_history
 
     @property
-    def spoken_history(self):
+    def spoken_history(self) -> SpokenHistory:
         return self._history_page.ensure_built()
 
-    def _test_limit_saved(self, value):
+    def _test_limit_saved(self, value: int) -> None:
         if self._manual_chat is not None:
             self._manual_chat.set_text_limit(value)
 
-    def _workspace_changed(self, _index):
+    def _workspace_changed(self, _index: int) -> None:
         # Only the stream workspace owns platform connections. Leave vertical
         # space for the composer/history and plugin tools on other pages.
         page = self.tabs.currentWidget()
@@ -340,7 +371,7 @@ class MainWindow(QMainWindow):
             self._load_catalog()
         self._previous_page = page
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: QResizeEvent | None) -> None:
         super().resizeEvent(event)
         if hasattr(self, "splitter"):
             panels_width = sum(self.splitter.widget(i).minimumSizeHint().width()
@@ -352,20 +383,20 @@ class MainWindow(QMainWindow):
                 self.splitter.setOrientation(orientation)
                 self.splitter.setSizes([460, 500])
 
-    def add_chat_message(self, message):
+    def add_chat_message(self, message: PendingMessage) -> None:
         self.queue_panel.add_message(message)
         self.set_status(tr("Новое сообщение от {0}", "New message from {0}").format(message.user))
 
-    def _open_cis_catalog(self):
+    def _open_cis_catalog(self) -> None:
         self._open_voice_catalog()
         self._catalog_window.show_cis_pack()
 
-    def _open_voice_catalog(self):
+    def _open_voice_catalog(self) -> None:
         if self._appearance_window:
             self._appearance_window.hide()
         self.tabs.setCurrentWidget(self.catalog_page)
 
-    def _load_catalog(self):
+    def _load_catalog(self) -> None:
         if self._manual_chat is not None:
             self._manual_chat.cancel_prepare()
         if self._catalog_window is None:
@@ -377,7 +408,7 @@ class MainWindow(QMainWindow):
             self._catalog_window.show()
 
     @staticmethod
-    def _present(window):
+    def _present(window: QWidget) -> None:
         if window.isMinimized():
             window.showNormal()
         else:
@@ -385,7 +416,7 @@ class MainWindow(QMainWindow):
         window.raise_()
         window.activateWindow()
 
-    def _refresh_connection_policy(self):
+    def _refresh_connection_policy(self) -> None:
         self.connections.refresh_policy()
         if self._manual_chat is not None:
             self._manual_chat._sync()
@@ -394,7 +425,7 @@ class MainWindow(QMainWindow):
         if self._simple_window is not None and hasattr(self._simple_window, "refresh_connection_policy"):
             self._simple_window.refresh_connection_policy()
 
-    def _twitch_entry_failed(self):
+    def _twitch_entry_failed(self) -> None:
         message = tr("Не удалось открыть вход в Twitch. Проверьте раздел «Подключения».",
                      "Could not open Twitch sign-in. Check Connections.")
         self.statusBar().showMessage(message)
@@ -402,7 +433,7 @@ class MainWindow(QMainWindow):
         if self._appearance_window is not None:
             self._appearance_window.connections.set_account(message)
 
-    def _open_twitch(self):
+    def _open_twitch(self) -> bool:
         try:
             self._open_simple_mode()
             self._simple_window.open_twitch_connection()
@@ -411,7 +442,7 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def _start_twitch_login(self, flow):
+    def _start_twitch_login(self, flow: str) -> None:
         if not self._open_twitch():
             return
         try:
@@ -419,22 +450,22 @@ class MainWindow(QMainWindow):
         except Exception:
             self._twitch_entry_failed()
 
-    def _open_youtube(self):
+    def _open_youtube(self) -> None:
         self._open_simple_mode()
         self._simple_window.open_youtube_connection()
 
-    def _open_audio(self):
+    def _open_audio(self) -> None:
         self._open_simple_mode()
         self._simple_window.open_audio_settings()
 
-    def _account_changed(self, summary):
+    def _account_changed(self, summary: str) -> None:
         self._account_summary = summary
         self.connections.set_account(summary)
         if self._appearance_window is not None:
             self._appearance_window.connections.set_account(summary)
             self._appearance_window.connections.set_saved(self._simple_window._account_configured)
 
-    def _open_simple_mode(self):
+    def _open_simple_mode(self) -> None:
         if self._manual_chat is not None:
             self._manual_chat.cancel_prepare()
         if self._appearance_window is not None:
@@ -444,9 +475,9 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
-    def _bind_stream(self):
+    def _bind_stream(self) -> None:
         import weakref
-        preview_controller().stream_window = weakref.ref(self._simple_window)
+        preview_controller().stream_window = weakref.ref(cast("_SimpleModeWindow", self._simple_window))
         master = self.queue_panel.volume_slider.value()
         if hasattr(self._simple_window, "twitch_connection_changed"):
             self._simple_window.twitch_connection_changed.connect(self._account_changed)
@@ -471,7 +502,7 @@ class MainWindow(QMainWindow):
         self._queue_hint.setText(tr("Чат не подключён", "Chat disconnected"))
         self._refresh_connection_policy()
 
-    def _session_status(self, text, kind):
+    def _session_status(self, text: str, kind: str) -> None:
         # Do not place unbounded chat text in the permanent status bar.
         labels = {"connecting": tr('Подключение к чату', 'Connecting to chat'), "connected": tr('Чат подключён', 'Chat connected'),
                   "reconnecting": tr('Восстанавливаем соединение', 'Reconnecting'), "idle": tr('Ожидаем сообщения', 'Waiting for messages'),
@@ -493,7 +524,7 @@ class MainWindow(QMainWindow):
                 self.set_status(labels[kind])
             self.status_bar.clearMessage()
 
-    def _on_catalog_voice_installed(self, voice_id):
+    def _on_catalog_voice_installed(self, voice_id: str) -> None:
         if self._manual_chat is not None:
             self._manual_chat.refresh()
         if self._simple_window is not None:
@@ -501,13 +532,13 @@ class MainWindow(QMainWindow):
         if self._voice_picker is not None:
             self._voice_picker.refresh_voices()
 
-    def _use_library_voice(self):
+    def _use_library_voice(self) -> None:
         if self.voice_picker._update_actions():
             self._on_catalog_voice_selected(self.voice_picker._current_voice_id)
         else:
             self.use_voice.setEnabled(False)
 
-    def _on_catalog_voice_selected(self, voice_id):
+    def _on_catalog_voice_selected(self, voice_id: str | None) -> None:
         if not voice_id:
             return
         if self.tabs.currentWidget() is self.catalog_page:
@@ -517,7 +548,7 @@ class MainWindow(QMainWindow):
             return
         self._apply_selected_voice(voice_id)
 
-    def _apply_selected_voice(self, voice_id):
+    def _apply_selected_voice(self, voice_id: str) -> bool:
         accepted = self._simple_window.select_voice(voice_id)
         if accepted is None:
             self.tabs.setCurrentWidget(self.workspace)
@@ -531,7 +562,7 @@ class MainWindow(QMainWindow):
         self.status_bar.showMessage(tr("Голос недоступен. Проверьте установку в каталоге.", "Voice unavailable. Check installation in the catalog."), 6500)
         return bool(accepted)
 
-    def set_status(self, message, color="", *, error=False):
+    def set_status(self, message: str, color: str="", *, error: bool=False) -> None:
         self._status_is_error = error
         self._status_color = color
         if error:
@@ -550,9 +581,9 @@ class MainWindow(QMainWindow):
             tone = current_palette().SUCCESS
         self._status_dot.setStyleSheet(f"color: {tone};")
 
-    def _wait_to_close(self, event, status):
+    def _wait_to_close(self, event: QCloseEvent | None, status: str) -> None:
         """Keep the GUI event loop alive while owned workers finish cleanup."""
-        event.ignore()
+        cast(QCloseEvent, event).ignore()
         self.status_bar.showMessage(status)
         if not self._waiting_for_children:
             self._waiting_for_children = True
@@ -561,7 +592,7 @@ class MainWindow(QMainWindow):
             self._close_timer.timeout.connect(self._retry_close)
             self._close_timer.start()
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent | None) -> None:
         # Wait asynchronously for the session and trusted staged downloads. The
         # window remains alive during the bounded cooperative cancellation period.
         if self._simple_window is not None and not self._simple_window.close():
@@ -586,7 +617,7 @@ class MainWindow(QMainWindow):
             self._waiting_for_children = False
         super().closeEvent(event)
 
-    def _retry_close(self):
+    def _retry_close(self) -> None:
         if getattr(self._simple_window, "_running", False):
             return
         self.close()
