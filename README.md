@@ -313,7 +313,11 @@ it fail with `error_type=Timeout` and the message is skipped. Both keys live in
 ```bash
 pip install -e ".[dev]"
 
-# Lint with ruff
+# Run the same zero-baseline correctness gate as CI (no model or audio device needed)
+python -m pip install ruff==0.17.8
+python scripts/quality.py correctness
+
+# Optional: run the broader project lint configuration
 ruff check src/
 ```
 
