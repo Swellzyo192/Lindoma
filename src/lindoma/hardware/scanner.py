@@ -41,9 +41,6 @@ except ImportError:  # pragma: no cover — psutil is a declared dependency
     psutil = None  # type: ignore[assignment]
 
 
-# ---------------------------------------------------------------------------
-# Calibration constants (step 8)
-# ---------------------------------------------------------------------------
 
 #: Fixed test phrase synthesised by every engine during calibration. Chosen so
 #: the produced audio is a few seconds long — long enough to measure RTF and
@@ -68,10 +65,10 @@ def calibration_path() -> Path:
 
 
 class HardwareProfile(Enum):
-    ENTRY = "entry"         # Low-end: only cloud TTS
-    MID = "mid"             # Mid-range: cloud + Piper
-    HIGH = "high"           # High-end: + Kokoro
-    ULTRA = "ultra"         # High-end + GPU: + Bark/Coqui
+    ENTRY = "entry"
+    MID = "mid"
+    HIGH = "high"
+    ULTRA = "ultra"
 
 
 @dataclass
@@ -305,7 +302,6 @@ class HardwareScanner:
                 capture_output=True, text=True, timeout=5
             )
             if result.returncode == 0:
-                # Parse "time=XXms" from output
                 match = re.search(r"time=(\d+)", result.stdout)
                 if match:
                     return float(match.group(1))
@@ -316,7 +312,6 @@ class HardwareScanner:
     @staticmethod
     def recommend(info: SystemInfo) -> HardwareProfile:
         """Recommend hardware profile based on system specs."""
-        # Check GPU first (Kokoro needs it)
         has_gpu = info.gpu_available and info.gpu_vram_gb >= 2
         ram = info.ram_total_gb
         cores = info.cpu_cores
@@ -398,9 +393,6 @@ class HardwareScanner:
         return "\n".join(lines)
 
 
-# ---------------------------------------------------------------------------
-# Audio duration helpers (step 8)
-# ---------------------------------------------------------------------------
 
 
 def _audio_duration_seconds(data: bytes) -> float | None:
@@ -412,7 +404,6 @@ def _audio_duration_seconds(data: bytes) -> float | None:
     """
     if not data:
         return None
-    # WAV (the normal case — both engines return WAV)
     try:
         with wave.open(io.BytesIO(data)) as w:
             framerate = w.getframerate()
@@ -420,7 +411,6 @@ def _audio_duration_seconds(data: bytes) -> float | None:
                 return w.getnframes() / framerate
     except Exception:
         pass
-    # soundfile (MP3/OGG/FLAC via libsndfile)
     try:
         import soundfile as sf
 
@@ -429,7 +419,6 @@ def _audio_duration_seconds(data: bytes) -> float | None:
             return float(info.duration)
     except Exception:
         pass
-    # MP3 frame-walk estimate (fallback)
     return _mp3_duration_estimate(data)
 
 
@@ -464,9 +453,6 @@ def _mp3_duration_estimate(data: bytes) -> float | None:
     return total if found else None
 
 
-# ---------------------------------------------------------------------------
-# Calibration (step 8) — measure, don't guess
-# ---------------------------------------------------------------------------
 
 
 class _CalibrationEngine(Protocol):

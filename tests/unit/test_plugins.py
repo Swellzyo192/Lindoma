@@ -38,7 +38,6 @@ def isolated_hook_registry(monkeypatch):
     monkeypatch.setattr(hooks, "_hook_registry", {})
 
 
-# ==================== PluginMetadata ====================
 
 class TestPluginMetadata:
     def test_defaults(self):
@@ -54,7 +53,6 @@ class TestPluginMetadata:
             meta.id = "new"
 
 
-# ==================== PluginConfig ====================
 
 class TestPluginConfig:
     def test_default_empty(self):
@@ -106,7 +104,6 @@ class TestPluginConfig:
         assert configuration.get("another") is value
 
 
-# ==================== Plugin Base ====================
 
 class TestPluginBase:
     def test_initial_state(self):
@@ -171,7 +168,6 @@ class TestCustomPlugin:
         assert plugin.config.get("enabled_count") == 1
 
 
-# ==================== Hooks ====================
 
 class TestHookContext:
     def test_creation(self):
@@ -222,7 +218,6 @@ class TestHookCallback:
 
 class TestHookRegistry:
     def setup_method(self):
-        # Clear global registry
         from lindoma.plugins import hooks
         hooks._hook_registry.clear()
 
@@ -308,7 +303,6 @@ class TestHookRegistry:
         assert results[-1].output == 42
 
 
-# ==================== PluginLoader ====================
 
 class TestPluginLoader:
     def test_discover_empty(self):
@@ -357,7 +351,6 @@ class TestPluginLoader:
             assert found["mp"].version == "2.0.0"
 
 
-# ==================== PluginRegistry ====================
 
 class TestPluginRegistry:
     def test_initial_state(self):
@@ -512,7 +505,6 @@ class TestPluginRegistry:
             assert len(registry.get_plugins()) == 2
 
 
-# ==================== Integration ====================
 
 class TestPluginIntegration:
     def test_full_lifecycle(self):
@@ -524,26 +516,20 @@ class TestPluginIntegration:
                 encoding="utf-8",
             )
             registry = PluginRegistry(search_dirs=[tmpdir])
-            # Discover
             registry.discover()
             assert "fp" in registry._metadata
-            # Load
             plugin = registry.load("fp")
             assert plugin.state == PluginState.LOADED
-            # Enable
             plugin = registry.enable("fp")
             assert plugin.state == PluginState.ENABLED
             assert registry.active_count == 1
-            # Hook
             called = []
             registry.register_hook("fp", HookType.POST_SPEAK, lambda ctx: called.append(1))
             [result] = registry.dispatch(HookType.POST_SPEAK, HookContext(hook_type=HookType.POST_SPEAK))
             assert result.plugin_id == "fp" and result.success
             assert len(called) == 1
-            # Disable
             plugin = registry.disable("fp")
             assert plugin.state == PluginState.DISABLED
-            # Status report
             report = registry.get_status_report()
             assert report[0]["status"] == "inactive"
 
