@@ -1,0 +1,14 @@
+{
+  "include": [
+    "src/lindoma/core/filter_presets.py",
+    "src/lindoma/core/piper_assets.py"
+  ],
+  "typeCheckingMode": "strict",
+  "pythonVersion": "3.11",
+  "pythonPlatform": "Linux",
+  "reportIgnoreCommentWithoutRule": "error",
+  "reportImplicitOverride": "error",
+  "reportUnnecessaryTypeIgnoreComment": "error",
+  "reportUnreachable": "error",
+  "enableTypeIgnoreComments": false
+}
