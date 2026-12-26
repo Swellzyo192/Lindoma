@@ -96,6 +96,15 @@ class TestPluginConfig:
         config = PluginConfig.from_dict({"k": 42})
         assert config.get("k") == 42
 
+    def test_opaque_values_are_preserved(self):
+        value = object()
+        configuration = PluginConfig.from_dict({"custom": value})
+        assert configuration.get("custom") is value
+        assert configuration.get("missing", value) is value
+        assert configuration.to_dict()["custom"] is value
+        configuration.set("another", value)
+        assert configuration.get("another") is value
+
 
 # ==================== Plugin Base ====================
 

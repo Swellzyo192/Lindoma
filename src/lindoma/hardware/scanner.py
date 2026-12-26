@@ -28,7 +28,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import Protocol, TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from lindoma.hardware.performance import Hardware
@@ -94,7 +94,7 @@ class SystemInfo:
 _MAX_CALIBRATION_BYTES = 128 * 1024
 
 
-def _calibration_number(data: Mapping[str, object], key: str) -> float | None:
+def _calibration_number(data: Mapping[object, object], key: str) -> float | None:
     value = data.get(key)
     if value is None:
         return None
@@ -103,7 +103,7 @@ def _calibration_number(data: Mapping[str, object], key: str) -> float | None:
     return float(value)
 
 
-def _calibration_text(data: Mapping[str, object], key: str, default: str = "", *,
+def _calibration_text(data: Mapping[object, object], key: str, default: str = "", *,
                       max_length: int = 4096) -> str:
     value = data.get(key, default)
     if not isinstance(value, str) or len(value) > max_length:
@@ -125,23 +125,29 @@ class EngineMeasurement:
     latency_ms: float | None = None
     error: str | None = None
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> EngineMeasurement:
-        if not isinstance(data, dict) or type(data.get("ok", False)) is not bool:
+    def from_dict(cls, data: object) -> EngineMeasurement:
+        if not isinstance(data, dict):
+            raise ValueError("Invalid calibration measurement")
+        # A checked dictionary can be viewed through a read-only mapping of
+        # arbitrary Python objects. Its individual fields are validated below.
+        fields = cast(Mapping[object, object], data)
+        ok = fields.get("ok", False)
+        if type(ok) is not bool:
             raise ValueError("Invalid calibration measurement")
         return cls(
-            engine=_calibration_text(data, "engine", max_length=128),
-            voice_id=_calibration_text(data, "voice_id", max_length=512),
-            ok=data.get("ok", False),
-            wall_time_s=_calibration_number(data, "wall_time_s"),
-            audio_duration_s=_calibration_number(data, "audio_duration_s"),
-            rtf=_calibration_number(data, "rtf"),
-            peak_rss_mb=_calibration_number(data, "peak_rss_mb"),
-            latency_ms=_calibration_number(data, "latency_ms"),
-            error=None if data.get("error") is None else _calibration_text(data, "error"),
+            engine=_calibration_text(fields, "engine", max_length=128),
+            voice_id=_calibration_text(fields, "voice_id", max_length=512),
+            ok=ok,
+            wall_time_s=_calibration_number(fields, "wall_time_s"),
+            audio_duration_s=_calibration_number(fields, "audio_duration_s"),
+            rtf=_calibration_number(fields, "rtf"),
+            peak_rss_mb=_calibration_number(fields, "peak_rss_mb"),
+            latency_ms=_calibration_number(fields, "latency_ms"),
+            error=None if fields.get("error") is None else _calibration_text(fields, "error"),
         )
 
 
@@ -155,7 +161,7 @@ class Calibration:
     recommended_engine: str = "piper"
     reason: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         return {
             "timestamp": self.timestamp,
             "phrase": self.phrase,
@@ -165,20 +171,25 @@ class Calibration:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Calibration:
+    def from_dict(cls, data: object) -> Calibration:
         if not isinstance(data, dict):
             raise ValueError("Invalid calibration")
-        rows = data.get("measurements", {})
-        if (not isinstance(rows, dict) or len(rows) > 32
+        fields = cast(Mapping[object, object], data)
+        raw_rows = fields.get("measurements", {})
+        if not isinstance(raw_rows, dict):
+            raise ValueError("Invalid calibration measurements")
+        rows = cast(Mapping[object, object], raw_rows)
+        if (len(rows) > 32
                 or any(not isinstance(name, str) or not 1 <= len(name) <= 128 for name in rows)):
             raise ValueError("Invalid calibration measurements")
-        measurements = {name: EngineMeasurement.from_dict(m) for name, m in rows.items()}
+        # The complete key set was checked immediately above.
+        measurements = {cast(str, name): EngineMeasurement.from_dict(m) for name, m in rows.items()}
         return cls(
-            timestamp=_calibration_text(data, "timestamp", max_length=128),
-            phrase=_calibration_text(data, "phrase", CALIBRATION_PHRASE),
+            timestamp=_calibration_text(fields, "timestamp", max_length=128),
+            phrase=_calibration_text(fields, "phrase", CALIBRATION_PHRASE),
             measurements=measurements,
-            recommended_engine=_calibration_text(data, "recommended_engine", "piper", max_length=128),
-            reason=_calibration_text(data, "reason"),
+            recommended_engine=_calibration_text(fields, "recommended_engine", "piper", max_length=128),
+            reason=_calibration_text(fields, "reason"),
         )
 
 
@@ -458,9 +469,24 @@ def _mp3_duration_estimate(data: bytes) -> float | None:
 # ---------------------------------------------------------------------------
 
 
+class _CalibrationEngine(Protocol):
+    """Blocking synthesis used by calibration, including injected test engines."""
+
+    def speak(self, text: str, voice_id: str) -> bytes: ...
+
+
+class _MemoryInfo(Protocol):
+    @property
+    def rss(self) -> int: ...
+
+
+class _MemoryProcess(Protocol):
+    def memory_info(self) -> _MemoryInfo: ...
+
+
 def _measure_engine(
     name: str,
-    engine: Any,
+    engine: _CalibrationEngine,
     voice_id: str,
     phrase: str,
     ensure: bool = False,
@@ -473,7 +499,12 @@ def _measure_engine(
     """
     if ensure and hasattr(engine, "ensure_voice"):
         try:
-            engine.ensure_voice(voice_id)
+            # Provisioning is optional and separate from blocking synthesis.
+            # Narrow the dynamically supplied capability before calling it.
+            ensure_voice: object = getattr(engine, "ensure_voice")
+            if not callable(ensure_voice):
+                raise TypeError(f"'{type(ensure_voice).__name__}' object is not callable")
+            ensure_voice(voice_id)
         except Exception as exc:  # noqa: BLE001 — surfaced via .error
             return EngineMeasurement(
                 engine=name, voice_id=voice_id, ok=False, error=f"ensure_voice: {exc}"
@@ -483,7 +514,7 @@ def _measure_engine(
     samples: list[int] = []
     stop = threading.Event()
 
-    def _sampler(p: Any) -> None:
+    def _sampler(p: _MemoryProcess) -> None:
         while not stop.is_set():
             try:
                 samples.append(p.memory_info().rss)
@@ -535,12 +566,12 @@ def _measure_engine(
     )
 
 
-def _build_calibrate_engines(internet: bool | None = None) -> dict[str, Any]:
+def _build_calibrate_engines(internet: bool | None = None) -> dict[str, _CalibrationEngine]:
     """Build the default engines for calibration.
 
     Piper is always included (local). Edge requires explicit Internet opt-in.
     """
-    engines: dict[str, Any] = {}
+    engines: dict[str, _CalibrationEngine] = {}
     from lindoma.tts.piper_engine import PiperEngine
 
     engines["piper"] = PiperEngine()
@@ -553,7 +584,7 @@ def _build_calibrate_engines(internet: bool | None = None) -> dict[str, Any]:
 
 
 def calibrate(
-    engines: dict[str, Any] | None = None,
+    engines: Mapping[str, _CalibrationEngine] | None = None,
     phrase: str = CALIBRATION_PHRASE,
     path: Path | str | None = None,
     save: bool = True,
