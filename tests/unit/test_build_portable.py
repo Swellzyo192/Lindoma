@@ -14,6 +14,9 @@ Pins the contract introduced by the bat/build substep:
 
 from __future__ import annotations
 
+import hashlib
+import shutil
+import struct
 import sys
 from pathlib import Path
 
@@ -47,17 +50,36 @@ def test_build_aborts_when_env_present(tmp_path, monkeypatch):
     assert not (tmp_path / "dist" / "Lindoma-Portable").exists()
 
 
-def test_build_does_not_abort_without_env(tmp_path, monkeypatch):
-    """Without .env the guard must not fire (build proceeds past it).
-
-    We stop right after the guard by making cleanup() raise a sentinel, so the
-    test proves the guard passed without running the whole (slow) build.
-    """
+@pytest.fixture
+def build_preflight(tmp_path, monkeypatch):
+    """Minimal isolated source/staging tree and a non-executable PE header fixture."""
     monkeypatch.setattr(bp, "ROOT", tmp_path)
-    monkeypatch.setattr(bp, "BUILD_DIR", tmp_path / "dist" / "Lindoma-Portable")
-    monkeypatch.setattr(sys, "argv", ["build_portable.py"])
-
+    stage = tmp_path / "dist" / "Lindoma-Portable"
+    monkeypatch.setattr(bp, "BUILD_DIR", stage)
     monkeypatch.setattr(bp, "supports_build_host", lambda: True)
+    (tmp_path / "scripts").mkdir()
+    shutil.copyfile(REPO_ROOT / "scripts/build_launcher.py", tmp_path / "scripts/build_launcher.py")
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.5.3rc1"\n', encoding="utf-8")
+    exe = tmp_path / "Lindoma.exe"
+    payload = bytearray(256)
+    payload[:2] = b"MZ"
+    pe = 64
+    struct.pack_into("<I", payload, 0x3c, pe)
+    payload[pe:pe+4] = b"PE\0\0"
+    struct.pack_into("<H", payload, pe+4, 0x8664)
+    struct.pack_into("<H", payload, pe+24, 0x20b)
+    struct.pack_into("<H", payload, pe+24+68, 2)
+    version = "FileVersion\0".encode("utf-16le") + "0.5.3rc1\0".encode("utf-16le")
+    payload[164:164+len(version)] = version
+    exe.write_bytes(payload)
+    return exe, hashlib.sha256(payload).hexdigest(), stage
+
+
+def test_build_does_not_abort_without_env(build_preflight, monkeypatch):
+    """Valid supplied PE/SHA follows the existing build path without downloads."""
+    exe, digest, _ = build_preflight
+    monkeypatch.setattr(sys, "argv", ["build_portable.py", "--launcher-exe", str(exe),
+                                     "--launcher-sha256", digest.upper()])
 
     class _Sentinel(Exception):
         pass
@@ -66,10 +88,55 @@ def test_build_does_not_abort_without_env(tmp_path, monkeypatch):
         raise _Sentinel
 
     monkeypatch.setattr(bp, "cleanup", _stop)
-
     with pytest.raises(_Sentinel):
         bp.main()
-    # If we got here, the .env guard did NOT abort (no .env was present).
+
+
+@pytest.mark.parametrize("case, error", [
+    ("missing", "Build requires --launcher-exe and --launcher-sha256"),
+    ("missing-sha", "Build requires --launcher-exe and --launcher-sha256"),
+    ("missing-exe", "Build requires --launcher-exe and --launcher-sha256"),
+    ("invalid-digest", "Launcher SHA-256 mismatch"),
+    ("wrong-hash", "Launcher SHA-256 mismatch"),
+    ("bad-exe", "Not a Windows executable"),
+    ("inside-staging", "outside the staging directory"),
+    ("no-exe", "The release requires the project EXE launcher"),
+])
+def test_invalid_launcher_fails_before_cleanup_or_download(build_preflight, monkeypatch, capsys, case, error):
+    exe, digest, stage = build_preflight
+    stage.mkdir(parents=True)
+    sentinel = stage / "existing.txt"
+    sentinel.write_text("existing staging data", encoding="utf-8")
+    args = ["--launcher-exe", str(exe), "--launcher-sha256", digest]
+    if case == "missing":
+        args = []
+    elif case == "missing-sha":
+        args = args[:2]
+    elif case == "missing-exe":
+        args = args[2:]
+    elif case == "invalid-digest":
+        args[-1] = "invalid"
+    elif case == "wrong-hash":
+        args[-1] = "0" * 64
+    elif case == "bad-exe":
+        exe.write_bytes(b"not an executable")
+    elif case == "inside-staging":
+        moved = stage / "Lindoma.exe"
+        shutil.copyfile(exe, moved)
+        args[1] = str(moved)
+    elif case == "no-exe":
+        args = ["--no-exe"]
+    monkeypatch.setattr(sys, "argv", ["build_portable.py", *args])
+    def reached(*_a, **_k):
+        pytest.fail("Invalid launcher reached build side effects")
+    monkeypatch.setattr(bp, "cleanup", reached)
+    monkeypatch.setattr(bp, "validated_lock", reached)
+    monkeypatch.setattr(bp, "bundle_python_packages", reached)
+    with pytest.raises(SystemExit) as exc:
+        bp.main()
+    assert exc.value.code == 2
+    assert error in capsys.readouterr().err
+    assert sentinel.read_text(encoding="utf-8") == "existing staging data"
 
 
 # ---------------------------------------------------------------------------

@@ -86,9 +86,25 @@ python -m lindoma.cli --version
 
 ## 🛠 Сборка портативной версии
 
+Сначала в Linux x86_64 / WSL соберите EXE штатным скриптом, который проверяет
+официальные NSIS-пакеты по SHA-256 (без установки компилятора в систему).
+В том же доверенном checkout выполните:
+
+```bash
+python scripts/build_launcher.py --out artifacts/Lindoma.exe
+```
+
 На Windows x64 установите обычный (не free-threaded) CPython **3.14.11**.
-Запустите `python build_portable.py`. Сборщик проверяет SHA-256 официального
-архива CPython [по данным Python.org](https://www.python.org/downloads/release/python-31411/)
+Из того же checkout с полученными EXE и JSON-записью SHA-256 запустите:
+
+```powershell
+$sha = (Get-Content artifacts/Lindoma.json | ConvertFrom-Json).sha256
+python build_portable.py --launcher-exe artifacts/Lindoma.exe --launcher-sha256 $sha
+```
+
+Обе опции с EXE и SHA-256 обязательны; без корректного EXE сборщик завершит
+работу до очистки staging и скачивания зависимостей. При копировании EXE
+проверка повторяется. Сборщик проверяет SHA-256 официального архива CPython [по данным Python.org](https://www.python.org/downloads/release/python-31411/)
 до распаковки. Он скачивает только колёса из фиксированного PyPI-индекса с
 `--require-hashes`, затем устанавливает из локальной папки без сети. Сборка
 завершится ошибкой, если lock-файл отсутствует либо разрешённое колесо
@@ -203,12 +219,11 @@ python scripts/release_gate.py --only C --version <версия> --zip <архи
 Twitch и воспроизведение на устройстве проверяйте отдельно.
 
 ### Завершение сборки и проверка целостности
-Для варианта с графическим EXE до упаковки положите Lindoma.ico в
-dist/Lindoma-Portable и выполните `makensis scripts/portable_launcher.nsi`
-(требуется NSIS с поддержкой Target amd64-unicode). Сценарий запускает только
-комплектный pythonw.exe; обе BAT также требуют комплектный python.exe.
-EXE не подписан. Для воспроизведения бинарного хеша нужны те же сборка NSIS,
-ресурсы и параметры времени; совпадение бинарников разных сборок не гарантируется.
+Графический EXE обязателен и собирается только описанным выше штатным способом
+с закреплёнными NSIS-пакетами. Сценарий запускает только комплектный
+pythonw.exe; обе BAT также требуют комплектный python.exe. EXE не подписан.
+Для воспроизведения бинарного хеша нужны те же закреплённые NSIS-пакеты,
+исходники и ресурсы.
 
 Упаковщик пишет BUNDLE-MANIFEST.json с SHA-256 каждого поставляемого файла
 кроме самого манифеста. Проверяйте внешний SHA-256 ZIP из независимого
@@ -241,21 +256,8 @@ Portable. Опциональная отдельная CUDA-среда Silero у�
 а итоговый RECORD и BUNDLE-MANIFEST отражают точное содержимое архива.
 Native Windows Gate C обязателен для каждой отдельной версии.
 
-Соберите EXE на Linux x86_64 / WSL из официальных SHA-256 pinned NSIS packages
-(без установки в систему):
-
-```bash
-python scripts/build_launcher.py --out artifacts/Lindoma.exe
-```
-
-Затем на Windows x64 CPython 3.14.11:
-
-```powershell
-$sha = (Get-Content artifacts/Lindoma.json | ConvertFrom-Json).sha256
-python build_portable.py --launcher-exe artifacts/Lindoma.exe --launcher-sha256 $sha
-```
-
-Компилятор-артефакт должен происходить из этого же доверенного checkout;
+Команды сборки EXE и полного ZIP приведены выше в разделе сборки портативной
+версии. Компилятор-артефакт должен происходить из этого же доверенного checkout;
 при несовпадении версии/PE-архитектуры/SHA сборка прекращается. Gate C запускает
 BAT, setup CLI и реальный Lindoma.exe через встроенный pythonw.exe с отдельным
 одноразовым локальным marker после начала Qt event loop. Никаких логинов или
