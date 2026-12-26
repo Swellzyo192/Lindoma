@@ -56,19 +56,9 @@ QUEUE_SIZE = 100
 # stops after this many failures IN A ROW. Named constant, not a magic number.
 MAX_CONSECUTIVE_FAILURES = 3
 
-# Network errors that trigger the Piper fallback (same set as the edge slice).
-try:
-    import aiohttp
-
-    NETWORK_ERRORS: tuple[type[BaseException], ...] = (OSError, aiohttp.ClientError)
-except ImportError:  # pragma: no cover — aiohttp ships with edge-tts
-    NETWORK_ERRORS = (OSError,)
-try:
-    from edge_tts.exceptions import EdgeTTSException
-
-    NETWORK_ERRORS = NETWORK_ERRORS + (EdgeTTSException,)
-except ImportError:  # pragma: no cover
-    pass
+# EdgeTTSEngine converts vendor/service failures to ConnectionError (OSError).
+# Keep startup and local synthesis independent of optional network libraries.
+NETWORK_ERRORS: tuple[type[BaseException], ...] = (OSError,)
 
 
 @dataclass(frozen=True)

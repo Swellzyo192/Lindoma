@@ -18,9 +18,6 @@ import wave
 from pathlib import Path
 from typing import Optional
 
-import edge_tts
-import soundfile
-
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
@@ -105,6 +102,8 @@ class EdgeTTSEngine(BaseEngine):
         """Bound the request; this synchronous API belongs off the GUI thread."""
         from lindoma.core.privacy import require_network
         require_network()
+        import edge_tts
+
         async def fetch() -> list[dict]:
             return await asyncio.wait_for(edge_tts.list_voices(), timeout=8.0)
 
@@ -204,7 +203,15 @@ class EdgeTTSEngine(BaseEngine):
         if not text:
             raise ValueError("No text to synthesize")
         rate = self._format_rate(speed)
-        mp3_bytes = asyncio.run(self._stream_mp3(text, voice_id, rate))
+        from aiohttp import ClientError
+        from edge_tts.exceptions import EdgeTTSException
+
+        try:
+            mp3_bytes = asyncio.run(self._stream_mp3(text, voice_id, rate))
+        except (ClientError, EdgeTTSException):
+            # Maintain the runtime's network fallback contract without leaking
+            # vendor exception details or importing cloud libraries at startup.
+            raise ConnectionError("Edge TTS service request failed") from None
         return self._mp3_to_wav(mp3_bytes)
 
     @staticmethod
@@ -217,6 +224,8 @@ class EdgeTTSEngine(BaseEngine):
     @staticmethod
     async def _stream_mp3(text: str, voice_id: str, rate: str) -> bytes:
         """Stream the MP3 body for one utterance from the Edge endpoint."""
+        import edge_tts
+
         communicate = edge_tts.Communicate(text, voice_id, rate=rate)
         chunks: list[bytes] = []
         async for chunk in communicate.stream():
@@ -230,6 +239,8 @@ class EdgeTTSEngine(BaseEngine):
     @staticmethod
     def _mp3_to_wav(mp3_bytes: bytes) -> bytes:
         """Decode MP3 to 16-bit PCM WAV via soundfile (libsndfile >= 1.1)."""
+        import soundfile
+
         try:
             data, sample_rate = soundfile.read(io.BytesIO(mp3_bytes))
         except Exception as exc:  # noqa: BLE001 — libsndfile raises various types
