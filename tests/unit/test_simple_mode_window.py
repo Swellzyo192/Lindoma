@@ -55,9 +55,15 @@ FAKE_OUTPUT_DEVICES = [
 @pytest.fixture(autouse=True)
 def synthetic_account(monkeypatch):
     from lindoma.core import env
-    monkeypatch.setattr(env, "resolve_twitch_env", lambda: env.ResolveResult("primary", None, "test-app", "test-token", (), {}))
 
-@pytest.fixture()
+    monkeypatch.setattr(
+        env,
+        "resolve_twitch_env",
+        lambda: env.ResolveResult("primary", None, "test-app", "test-token", (), {}),
+    )
+
+
+@pytest.fixture
 def window(app, monkeypatch):
     """A SimpleModeWindow with a MagicMock controller and fake audio devices."""
     monkeypatch.setattr(audio_devices, "load_output_device", lambda path=None: "")
@@ -218,7 +224,9 @@ class TestSimpleModeWindow:
         assert "11" in w["status"].text()
         w["video_id"].setText("https://www.youtube.com/live/abcde_fg-12?feature=share")
         w["start_stop"].click()
-        window._test_controller.start.assert_called_once_with("abcde_fg-12", DEFAULT_VOICE, device=None, platform="youtube")
+        window._test_controller.start.assert_called_once_with(
+            "abcde_fg-12", DEFAULT_VOICE, device=None, platform="youtube"
+        )
 
     def test_disabled_start_explains_empty_youtube_field(self, window):
         w = _widgets(window)
@@ -549,13 +557,13 @@ def test_voice_speed_buttons_use_persisted_value_and_reflect_limits(window):
     slider = _widgets(window)["voice_speed"]
     slower = window.findChild(QToolButton, "speed_slower")
     faster = window.findChild(QToolButton, "speed_faster")
-    controller.voice_tuning.return_value = VoiceTuning(volume=.4, speed=1.37)
+    controller.voice_tuning.return_value = VoiceTuning(volume=0.4, speed=1.37)
     window._load_voice_tuning(DEFAULT_VOICE)
     controller.set_voice_tuning.reset_mock()
     assert slider.value() == 137
     assert "137%" in window._speed_caption.text() and "1× — обычная" in window._speed_caption.text()
     faster.click()
-    controller.set_voice_tuning.assert_called_once_with(DEFAULT_VOICE, .4, 1.47)
+    controller.set_voice_tuning.assert_called_once_with(DEFAULT_VOICE, 0.4, 1.47)
     slower.click()
     assert slider.value() == 137
     slider.setValue(50)
@@ -566,15 +574,17 @@ def test_voice_speed_buttons_use_persisted_value_and_reflect_limits(window):
 
 def test_english_live_and_queue_keep_model_ids_and_user_text(app, monkeypatch):
     from PyQt6.QtWidgets import QToolButton
+
     from lindoma.ui import i18n
     from lindoma.ui.queue_panel import QueuePanel
     from lindoma.ui.simple_mode import TwitchSetupDialog
 
     monkeypatch.setattr(i18n, "_active", "en")
-    monkeypatch.setattr(audio_devices, "list_output_devices", lambda: [])
+    monkeypatch.setattr(audio_devices, "list_output_devices", list)
     monkeypatch.setattr(audio_devices, "load_output_device", lambda: "")
-    monkeypatch.setattr(scanner, "current_recommendation",
-                        lambda: ("piper", "нет замеров — нажмите «Калибровать»"))
+    monkeypatch.setattr(
+        scanner, "current_recommendation", lambda: ("piper", "нет замеров — нажмите «Калибровать»")
+    )
     controller = MagicMock()
     controller.running = False
     win = SimpleModeWindow(controller=controller)
@@ -585,7 +595,11 @@ def test_english_live_and_queue_keep_model_ids_and_user_text(app, monkeypatch):
         assert win._selected_voice_id() == DEFAULT_VOICE
         assert ", local)" in win._voice_list.currentItem().text()
         assert "No measurements yet" in win._rec_label.text()
-        assert win._voice_speed_row.findChild(QToolButton, "speed_faster").toolTip().startswith("Faster")
+        assert (
+            win._voice_speed_row.findChild(QToolButton, "speed_faster")
+            .toolTip()
+            .startswith("Faster")
+        )
         assert "1.00×" in win._speed_caption.text()
         assert panel.pause_btn.text() == "Pause"
         assert panel.status_label.text() == "Queue empty"
@@ -602,8 +616,11 @@ def test_english_live_and_queue_keep_model_ids_and_user_text(app, monkeypatch):
 @pytest.mark.parametrize("width", (420, 490, 600, 800))
 def test_audio_deep_link_never_pans_form_horizontal(app, monkeypatch, width):
     long_name = "USB Audio Device " * 40
-    monkeypatch.setattr(audio_devices, "list_output_devices", lambda: [
-        audio_devices.OutputDevice(index=1, name=long_name)])
+    monkeypatch.setattr(
+        audio_devices,
+        "list_output_devices",
+        lambda: [audio_devices.OutputDevice(index=1, name=long_name)],
+    )
     window = SimpleModeWindow(controller=MagicMock())
     window.resize(width, 500)
     window.show()
@@ -616,5 +633,7 @@ def test_audio_deep_link_never_pans_form_horizontal(app, monkeypatch, width):
     assert scroll.widget().width() == scroll.viewport().width()
     assert window._apply_rec.width() >= window._apply_rec.minimumSizeHint().width()
     index = window._device_combo.findData(long_name)
-    assert index >= 0 and long_name.strip() in window._device_combo.itemData(index, Qt.ItemDataRole.ToolTipRole)
+    assert index >= 0 and long_name.strip() in window._device_combo.itemData(
+        index, Qt.ItemDataRole.ToolTipRole
+    )
     window.close()

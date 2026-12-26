@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import io
 import json
-from lindoma.hardware import onnx_backend as hw
 import threading
 import wave
 from pathlib import Path
 
+from lindoma.hardware import onnx_backend as hw
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
@@ -259,25 +259,37 @@ class PiperEngine(BaseEngine):
         for vid, name, lang, lang_name, quality, gender, accent, size in PIPER_VOICES:
             # Check if model is downloaded
             is_local = self._is_model_downloaded(vid)
-            voices.append(Voice(
-                id=vid,
-                name=name,
-                source=VoiceSource.PIPER,
-                language=lang,
-                language_name=lang_name,
-                quality=quality,
-                gender=gender,
-                accent=accent,
-                is_local=is_local,
-                download_size_mb=size if not is_local else 0,
-                tags=[quality.value, gender.value],
-            ))
+            voices.append(
+                Voice(
+                    id=vid,
+                    name=name,
+                    source=VoiceSource.PIPER,
+                    language=lang,
+                    language_name=lang_name,
+                    quality=quality,
+                    gender=gender,
+                    accent=accent,
+                    is_local=is_local,
+                    download_size_mb=size if not is_local else 0,
+                    tags=[quality.value, gender.value],
+                )
+            )
         from lindoma.core.community_voices import records
+
         for vid, row in records(self._cache_dir, installed_only=True).items():
             if self._is_model_downloaded(vid):
-                voices.append(Voice(id=vid, name=row["name"], source=VoiceSource.PIPER,
-                                    language=row["language"], language_name=row["language"],
-                                    quality=VoiceQuality.STANDARD, is_local=True, tags=("Пользовательский",)))
+                voices.append(
+                    Voice(
+                        id=vid,
+                        name=row["name"],
+                        source=VoiceSource.PIPER,
+                        language=row["language"],
+                        language_name=row["language"],
+                        quality=VoiceQuality.STANDARD,
+                        is_local=True,
+                        tags=("Пользовательский",),
+                    )
+                )
         return voices
 
     # ------------------------------------------------------------------
@@ -354,11 +366,11 @@ class PiperEngine(BaseEngine):
             if voice is not None and self._device_keys.get(voice_id) == hw.key(plan):
                 return voice
 
-            from piper_tts.voice import PiperVoice
-
             # Do not delete the live pair merely because its backend failed
             # to initialize; the failure may be an unavailable local runtime.
             from piper_tts.config import PiperConfig
+            from piper_tts.voice import PiperVoice
+
             with config_path.open("r", encoding="utf-8") as file:
                 config = PiperConfig.from_dict(json.load(file))
             session = hw.create_session(str(model_path), plan)
@@ -378,6 +390,7 @@ class PiperEngine(BaseEngine):
 
         voice = self._load_voice(voice_id)
         from piper_tts.config import SynthesisConfig
+
         # Piper's length_scale is the inverse of speech speed:
         # speed=2.0 -> length_scale=0.5 (twice as fast).
         syn_config = SynthesisConfig(length_scale=1.0 / speed) if speed != 1.0 else None

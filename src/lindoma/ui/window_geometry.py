@@ -1,4 +1,5 @@
 """Initial sizes are Qt logical pixels, bounded to the owner's current work area."""
+
 from PyQt6.QtWidgets import QApplication
 
 

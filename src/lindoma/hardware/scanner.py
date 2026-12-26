@@ -161,6 +161,7 @@ class HardwareScanner:
     def scan(*, network_probe: bool = False) -> SystemInfo:
         """Perform full hardware scan."""
         from lindoma.core.privacy import offline_enabled
+
         probe = network_probe is True and not offline_enabled()
         return SystemInfo(
             cpu_name=HardwareScanner._cpu_name(),
@@ -181,10 +182,13 @@ class HardwareScanner:
     @staticmethod
     def _cpu_name() -> str:
         from lindoma.hardware.performance import _cpu_name
+
         return _cpu_name() or "Unknown CPU"
+
     @staticmethod
     def _cpu_cores() -> int:
         from lindoma.hardware.performance import _cpu
+
         cpu = _cpu()
         return cpu.physical or cpu.logical
 
@@ -234,6 +238,7 @@ class HardwareScanner:
         # Legacy scan calls three accessor methods; share exactly one local
         # GPU query per thread/scan rather than launching a subprocess three times.
         from lindoma.hardware.performance import detect_hardware
+
         memo = HardwareScanner._local_inventory
         if not hasattr(memo, "value") or time.monotonic() - memo.time > 2:
             memo.value = detect_hardware()
@@ -243,9 +248,11 @@ class HardwareScanner:
     @staticmethod
     def _gpu_name() -> str:
         return HardwareScanner._inventory().gpu_label or "GPU unknown"
+
     @staticmethod
     def _gpu_vram() -> float:
         return HardwareScanner._inventory().vram_gib or 0.0
+
     @staticmethod
     def _gpu_available() -> bool:
         return HardwareScanner._gpu_vram() > 0
@@ -528,6 +535,7 @@ def _build_calibrate_engines(internet: bool | None = None) -> dict[str, Any]:
 
     engines["piper"] = PiperEngine()
     from lindoma.core.privacy import offline_enabled
+
     if internet is True and not offline_enabled():
         from lindoma.tts.edge_engine import EdgeTTSEngine
 
@@ -557,8 +565,11 @@ def calibrate(
     measurements: dict[str, EngineMeasurement] = {}
     if "piper" in engines:
         measurements["piper"] = _measure_engine(
-            "piper", engines["piper"], CALIBRATION_PIPER_VOICE, phrase,
-            ensure=provided_engines or internet is True
+            "piper",
+            engines["piper"],
+            CALIBRATION_PIPER_VOICE,
+            phrase,
+            ensure=provided_engines or internet is True,
         )
     if "edge" in engines:
         measurements["edge"] = _measure_engine(

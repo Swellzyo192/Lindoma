@@ -5,6 +5,7 @@ payment formatting and channel metadata. None of those are needed to read a
 chat message; a missing avatar could otherwise discard the rest of the poll.
 Keep polling/continuation handling in the SDK; accept only added chat items.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -53,9 +54,14 @@ def _text(field) -> str:
     return "".join(parts)
 
 
-_RENDERERS = ("liveChatTextMessageRenderer", "liveChatPaidMessageRenderer",
-              "liveChatPaidStickerRenderer", "liveChatDonationAnnouncementRenderer",
-              "liveChatMembershipItemRenderer", "liveChatLegacyPaidMessageRenderer")
+_RENDERERS = (
+    "liveChatTextMessageRenderer",
+    "liveChatPaidMessageRenderer",
+    "liveChatPaidStickerRenderer",
+    "liveChatDonationAnnouncementRenderer",
+    "liveChatMembershipItemRenderer",
+    "liveChatLegacyPaidMessageRenderer",
+)
 
 
 class YouTubeTextProcessor:
@@ -87,12 +93,20 @@ class YouTubeTextProcessor:
                 if not message and kind == "liveChatMembershipItemRenderer":
                     message = _text(data.get("headerSubtext")) or "Welcome New Member!"
                 elif not message and kind == "liveChatLegacyPaidMessageRenderer":
-                    message = " / ".join(part for part in
-                                          (_text(data.get("eventText")), _text(data.get("detailText"))) if part)
+                    message = " / ".join(
+                        part
+                        for part in (_text(data.get("eventText")), _text(data.get("detailText")))
+                        if part
+                    )
                 if message.strip():
                     ident = data.get("id")
-                    items.append(_Item(ident if isinstance(ident, str) else "",
-                                       _Author(_text(data.get("authorName")) or "?"), message))
+                    items.append(
+                        _Item(
+                            ident if isinstance(ident, str) else "",
+                            _Author(_text(data.get("authorName")) or "?"),
+                            message,
+                        )
+                    )
         return _Batch(items, interval)
 
     def finalize(self):

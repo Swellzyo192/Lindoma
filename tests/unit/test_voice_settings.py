@@ -140,6 +140,7 @@ class TestMergeWithExistingSettings:
         # A save on a corrupt file rewrites it cleanly.
         save_voice_tuning("voice-a", 0.5, 1.0, settings_file)
         assert get_voice_tuning("voice-a", settings_file).volume == pytest.approx(0.5)
+
     def test_non_dict_file_treated_as_empty(self, settings_file):
         settings_file.write_text(json.dumps(["a", "b"]), encoding="utf-8")
         assert load_voice_settings(settings_file) == {}

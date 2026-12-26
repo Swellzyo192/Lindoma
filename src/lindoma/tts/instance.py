@@ -12,15 +12,15 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Optional
 
-from lindoma.voices.model import Voice, VoiceSource
 from lindoma.hardware.performance import PerformanceUnavailable
-from lindoma.tts.edge_engine import EdgeTTSEngine
-from lindoma.tts.piper_engine import PiperEngine, PiperModelNotReady
-from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
-from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
-from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
 from lindoma.tts.audio_pipeline import AudioPipeline
 from lindoma.tts.audio_utils import apply_audio_volume, mix_audio_streams
+from lindoma.tts.audio_utils import apply_volume as _apply_volume
+from lindoma.tts.audio_utils import mix_pcm_streams as _mix_pcm_streams
+from lindoma.tts.edge_engine import EdgeTTSEngine
+from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
+from lindoma.tts.piper_engine import PiperEngine, PiperModelNotReady
+from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
 from lindoma.tts.types import (
     _PRIORITY_ORDER,
     AudioMixResult,
@@ -148,7 +148,12 @@ class TTSInstance:
                 await self._on_speak_complete(text)
             return audio
 
-        except (SileroNotReadyError, KokoroModelNotReady, PiperModelNotReady, PerformanceUnavailable):
+        except (
+            SileroNotReadyError,
+            KokoroModelNotReady,
+            PiperModelNotReady,
+            PerformanceUnavailable,
+        ):
             # A user may install the pack and retry this same named instance.
             self.state = InstanceState.IDLE
             self._current_text = None

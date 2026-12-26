@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-import re
 import logging
+import re
 from typing import TYPE_CHECKING
+
 if TYPE_CHECKING:
-    from lindoma.streamdeck import StreamDeckManager, DeckKeyState
+    from lindoma.streamdeck import DeckKeyState, StreamDeckManager
 logger = logging.getLogger(__name__)
 
 
@@ -255,6 +256,7 @@ class StreamDeckActionHandler:
 
     async def _api_post(self, path: str, body: dict | None = None) -> None:
         await self._request(path, body, read_json=False)
+
     async def _api_json(self, path: str, body: dict | None = None) -> dict:
         return await self._request(path, body, read_json=True)
 
@@ -270,25 +272,34 @@ class StreamDeckActionHandler:
             data = json.dumps(body or {}, ensure_ascii=False, allow_nan=False).encode("utf-8")
             if len(data) > _BODY_LIMIT:
                 return {}
-            async with aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=3), trust_env=False,
-                cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=False,
-            ) as session:
-                async with session.post(
-                    origin + path, data=data, headers={"Content-Type": "application/json"},
+            async with (
+                aiohttp.ClientSession(
+                    timeout=aiohttp.ClientTimeout(total=3),
+                    trust_env=False,
+                    cookie_jar=aiohttp.DummyCookieJar(),
+                    auto_decompress=False,
+                ) as session,
+                session.post(
+                    origin + path,
+                    data=data,
+                    headers={"Content-Type": "application/json"},
                     allow_redirects=False,
-                ) as resp:
-                    if not read_json or not 200 <= resp.status < 300:
+                ) as resp,
+            ):
+                if not read_json or not 200 <= resp.status < 300:
+                    return {}
+                if (
+                    resp.content_type != "application/json"
+                    or resp.headers.get("Content-Encoding", "identity") != "identity"
+                ):
+                    return {}
+                raw = bytearray()
+                async for chunk in resp.content.iter_chunked(4096):
+                    if len(raw) + len(chunk) > _BODY_LIMIT:
                         return {}
-                    if resp.content_type != "application/json" or resp.headers.get("Content-Encoding", "identity") != "identity":
-                        return {}
-                    raw = bytearray()
-                    async for chunk in resp.content.iter_chunked(4096):
-                        if len(raw) + len(chunk) > _BODY_LIMIT:
-                            return {}
-                        raw.extend(chunk)
-                    result = json.loads(raw.decode("utf-8"))
-                    return result if isinstance(result, dict) else {}
+                    raw.extend(chunk)
+                result = json.loads(raw.decode("utf-8"))
+                return result if isinstance(result, dict) else {}
         except Exception:
             logger.debug("Stream Deck local API request failed")
             return {}

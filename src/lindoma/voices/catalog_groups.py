@@ -1,5 +1,7 @@
 """Data-only grouping for the catalog. No filesystem probes, Qt or synthesis dependencies."""
+
 from lindoma.voices.kokoro_ru_catalog import RU_NAMES
+
 
 def _package_id(entry):
     if entry.engine == "silero":
@@ -9,7 +11,11 @@ def _package_id(entry):
             return "silero_cis"
     if entry.engine == "kokoro" and entry.id in ("kokoro_ru_sveta", "kokoro_ru_masha"):
         return "kokoro_ru_shared"
-    if entry.engine == "kokoro" and entry.id not in RU_NAMES and not entry.id.startswith("userkokoro-"):
+    if (
+        entry.engine == "kokoro"
+        and entry.id not in RU_NAMES
+        and not entry.id.startswith("userkokoro-")
+    ):
         return "kokoro_stock"
     return None
 
@@ -22,5 +28,3 @@ def _group_rows(entries):
         key = ("pack", pack) if pack else ("voice", entry.id)
         groups.setdefault(key, []).append(entry)
     return list(groups.values())
-
-

@@ -1,9 +1,10 @@
 """Private, data-only list of named references to externally managed RVC models."""
-from dataclasses import asdict, dataclass, replace
+
 import unicodedata
+from dataclasses import asdict, dataclass, replace
 
 from lindoma.core.settings_store import read_settings, update_settings
-from lindoma.plugins.audio import AudioPluginSettings, PluginError, _KEY, _validate
+from lindoma.plugins.audio import _KEY, AudioPluginSettings, PluginError, _validate
 from lindoma.user_paths import current
 
 _LIBRARY = "rvc_voice_library"
@@ -21,7 +22,9 @@ class RvcVoiceProfile:
 def _profile(p):
     if type(p) is not RvcVoiceProfile or type(p.name) is not str:
         raise PluginError("rvc_invalid_profile")
-    if len(p.name) > 256 or any(unicodedata.category(c).startswith("C") or c in "<>\u2028\u2029" for c in p.name):
+    if len(p.name) > 256 or any(
+        unicodedata.category(c).startswith("C") or c in "<>\u2028\u2029" for c in p.name
+    ):
         raise PluginError("rvc_invalid_name")
     name = " ".join(unicodedata.normalize("NFC", p.name).split())
     if not 1 <= len(name) <= 64:

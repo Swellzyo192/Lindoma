@@ -1,4 +1,5 @@
 """Network policy and local log smoke tests; no socket, credential or GUI access."""
+
 import json
 import os
 import tempfile
@@ -39,34 +40,47 @@ class TestPrivacyPolicy(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 community_transport.transfer(url, None, limit=32, hosts={"example.com"})
         with self.assertRaises(PermissionError):
-            model_transport.stream_artifact(url, dest, origins=frozenset({"example.com"}),
-                                            url_opener=lambda _: self.fail("unexpected network"))
+            model_transport.stream_artifact(
+                url,
+                dest,
+                origins=frozenset({"example.com"}),
+                url_opener=lambda _: self.fail("unexpected network"),
+            )
         self.assertFalse(dest.exists())
 
     def test_portable_twitch_setup_blocks_before_credentials_or_network(self):
         from lindoma.core import setup_twitch
+
         portable = self.paths.root / "other-bundle"
         settings = portable / "config" / "settings.json"
         settings.parent.mkdir(parents=True)
         settings.write_text('{"privacy":{"offline":true}}', encoding="utf-8")
         with patch.object(setup_twitch, "resolve_twitch_env", side_effect=AssertionError):
-            for args in (["--env-file", str(portable / ".env")], ["--settings-file", str(settings)]):
-                with patch.object(setup_twitch, "default_env_path", return_value=self.paths.env_file):
+            for args in (
+                ["--env-file", str(portable / ".env")],
+                ["--settings-file", str(settings)],
+            ):
+                with patch.object(
+                    setup_twitch, "default_env_path", return_value=self.paths.env_file
+                ):
                     self.assertEqual(setup_twitch.main(["--gui", *args]), 1)
 
     def test_refresh_never_posts_in_offline_mode(self):
         from lindoma.core import twitch_auth
+
         privacy.save_option("offline", True)
         with patch.object(twitch_auth.httpx, "post", side_effect=AssertionError):
             with self.assertRaises(PermissionError):
                 twitch_auth._post_refresh({})
 
     def test_no_automatic_probe(self):
-        with patch.object(HardwareScanner, "_check_internet", side_effect=AssertionError), \
-             patch.object(HardwareScanner, "_ping_latency", side_effect=AssertionError), \
-             patch.object(HardwareScanner, "_gpu_name", return_value="offline"), \
-             patch.object(HardwareScanner, "_gpu_vram", return_value=0), \
-             patch.object(HardwareScanner, "_gpu_available", return_value=False):
+        with (
+            patch.object(HardwareScanner, "_check_internet", side_effect=AssertionError),
+            patch.object(HardwareScanner, "_ping_latency", side_effect=AssertionError),
+            patch.object(HardwareScanner, "_gpu_name", return_value="offline"),
+            patch.object(HardwareScanner, "_gpu_vram", return_value=0),
+            patch.object(HardwareScanner, "_gpu_available", return_value=False),
+        ):
             self.assertFalse(HardwareScanner.scan().internet_available)
             privacy.save_option("offline", True)
             self.assertFalse(HardwareScanner.scan(network_probe=True).internet_available)
@@ -75,7 +89,14 @@ class TestPrivacyPolicy(unittest.TestCase):
         logger.configure_logging(self.paths)
         self.addCleanup(logger.reset_logging)
         logger.get_logger("privacy-test", paths=self.paths).chat_message_received(
-            platform="twitch", channel="private-room", user="private-name", text="private", queue_size=1)
-        record = json.loads((self.paths.log_dir / logger.LOG_FILENAME).read_text(encoding="utf-8").strip())
+            platform="twitch",
+            channel="private-room",
+            user="private-name",
+            text="private",
+            queue_size=1,
+        )
+        record = json.loads(
+            (self.paths.log_dir / logger.LOG_FILENAME).read_text(encoding="utf-8").strip()
+        )
         self.assertEqual(record["text_length"], 7)
         self.assertTrue({"text", "text_hash", "user", "channel"}.isdisjoint(record))

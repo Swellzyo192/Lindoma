@@ -1,10 +1,18 @@
 """Read-only, in-memory history of completed stream speech; never a source of audio."""
+
 from datetime import datetime
 
 from PyQt6.QtCore import QPoint, Qt, QTimer
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QHBoxLayout, QLabel, QListView, QListWidget,
-    QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
+    QAbstractItemView,
+    QHBoxLayout,
+    QLabel,
+    QListView,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
 
 from lindoma.ui.i18n import tr
@@ -23,11 +31,16 @@ class SpokenHistory(QWidget):
         heading = plain(QLabel(tr("История озвучки", "Spoken history")))
         heading.setProperty("role", "heading")
         layout.addWidget(heading)
-        note = plain(QLabel(tr(
-            "Последние 100 полностью озвученных сообщений трансляции. Новые сверху. "
-            "История хранится только до закрытия приложения.",
-            "The last 100 fully played stream messages, newest first. "
-            "History is kept only until the app closes.")))
+        note = plain(
+            QLabel(
+                tr(
+                    "Последние 100 полностью озвученных сообщений трансляции. Новые сверху. "
+                    "История хранится только до закрытия приложения.",
+                    "The last 100 fully played stream messages, newest first. "
+                    "History is kept only until the app closes.",
+                )
+            )
+        )
         note.setWordWrap(True)
         layout.addWidget(note)
 
@@ -36,21 +49,32 @@ class SpokenHistory(QWidget):
         actions.addWidget(self.count)
         actions.addStretch(1)
         self.clear = QPushButton(tr("Очистить историю", "Clear history"))
-        self.clear.setToolTip(tr("Очистить только этот список, не меняя очередь и озвучку.",
-                                 "Clear this list only, without affecting the queue or playback."))
+        self.clear.setToolTip(
+            tr(
+                "Очистить только этот список, не меняя очередь и озвучку.",
+                "Clear this list only, without affecting the queue or playback.",
+            )
+        )
         self.clear.clicked.connect(self._clear)
         actions.addWidget(self.clear)
         layout.addLayout(actions)
 
-        self.empty = plain(QLabel(tr("Здесь появятся сообщения после окончания озвучки.",
-                                      "Messages appear here after playback finishes.")))
+        self.empty = plain(
+            QLabel(
+                tr(
+                    "Здесь появятся сообщения после окончания озвучки.",
+                    "Messages appear here after playback finishes.",
+                )
+            )
+        )
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
         layout.addWidget(self.empty, 1)
         self.items = QListWidget()
         self.items.setObjectName("spokenHistoryList")
-        self.items.setAccessibleName(tr("Озвученные сообщения, новые сверху",
-                                        "Completed messages, newest first"))
+        self.items.setAccessibleName(
+            tr("Озвученные сообщения, новые сверху", "Completed messages, newest first")
+        )
         self.items.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.items.setWordWrap(True)
         self.items.setTextElideMode(Qt.TextElideMode.ElideNone)

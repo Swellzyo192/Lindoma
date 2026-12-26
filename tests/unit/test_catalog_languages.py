@@ -1,4 +1,5 @@
 """Both UI languages must preserve voice identity and the synthesis language."""
+
 import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")

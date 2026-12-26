@@ -1,11 +1,27 @@
 """Explicit opt-in settings for the local audio conversion plugin."""
+
 from dataclasses import replace
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QLabel, QLineEdit,
-                             QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 
-from lindoma.plugins.audio import AUDIO_PLUGINS, AudioPluginSettings, read_plugin_settings, save_plugin_settings
+from lindoma.plugins.audio import (
+    AUDIO_PLUGINS,
+    AudioPluginSettings,
+    read_plugin_settings,
+    save_plugin_settings,
+)
 from lindoma.ui.i18n import tr
 
 
@@ -27,7 +43,9 @@ class PluginSettingsPanel(QWidget):
         title.setProperty("role", "title")
         root.addWidget(title)
         for info in AUDIO_PLUGINS.values():
-            label = QLabel(f"{info.plugin_id.upper()} · API v{info.api_version} · {info.input_format}")
+            label = QLabel(
+                f"{info.plugin_id.upper()} · API v{info.api_version} · {info.input_format}"
+            )
             label.setWordWrap(True)
             root.addWidget(label)
         self.state = QLabel()
@@ -43,13 +61,16 @@ class PluginSettingsPanel(QWidget):
         self.details.toggled.connect(self.editor.setVisible)
         self.editor.hide()
         root = QVBoxLayout(self.editor)
-        note = QLabel(tr(
-            "Сервер не входит в portable. Запустите доверенный сервер Simple RVC API и загрузите модель на сервере. "
-            "Lindoma передаёт ему синтезированную речь (локальный сервер может её хранить), а не исходный текст или токены. "
-            "Автономный режим блокирует передачу. Приложение не скачивает и не запускает модели RVC.",
-            "The portable build does not include the server. Start a trusted Simple RVC API server and load a model there. Lindoma sends synthesized "
-            "speech (the local server might retain it), not the original text or credentials. Offline mode blocks the transfer. "
-            "Lindoma does not download or run RVC models."))
+        note = QLabel(
+            tr(
+                "Сервер не входит в portable. Запустите доверенный сервер Simple RVC API и загрузите модель на сервере. "
+                "Lindoma передаёт ему синтезированную речь (локальный сервер может её хранить), а не исходный текст или токены. "
+                "Автономный режим блокирует передачу. Приложение не скачивает и не запускает модели RVC.",
+                "The portable build does not include the server. Start a trusted Simple RVC API server and load a model there. Lindoma sends synthesized "
+                "speech (the local server might retain it), not the original text or credentials. Offline mode blocks the transfer. "
+                "Lindoma does not download or run RVC models.",
+            )
+        )
         note.setWordWrap(True)
         root.addWidget(note)
         self.enabled = QCheckBox(tr("RVC в тестовом чате", "RVC in test chat"))
@@ -65,7 +86,9 @@ class PluginSettingsPanel(QWidget):
         self.port.setRange(1, 65535)
         self.model = QLineEdit()
         self.model.setMaxLength(64)
-        self.model.setPlaceholderText(tr("ID загруженной модели, не путь к файлу", "Loaded model ID, not a file path"))
+        self.model.setPlaceholderText(
+            tr("ID загруженной модели, не путь к файлу", "Loaded model ID, not a file path")
+        )
         form.addRow(tr("Локальный адрес", "Loopback address"), self.host)
         form.addRow(tr("Порт", "Port"), self.port)
         form.addRow(tr("ID модели", "Model ID"), self.model)
@@ -93,7 +116,9 @@ class PluginSettingsPanel(QWidget):
         except (ValueError, OSError):
             valid = False
             cfg = AudioPluginSettings()
-            self.status.setText(tr("Не удалось прочитать настройки RVC.", "Could not read RVC settings."))
+            self.status.setText(
+                tr("Не удалось прочитать настройки RVC.", "Could not read RVC settings.")
+            )
         self._summary(cfg, valid)
         self.enabled.setChecked(cfg.enabled)
         self.live.setChecked(cfg.live_enabled)
@@ -108,11 +133,18 @@ class PluginSettingsPanel(QWidget):
         if not valid:
             self.state.setText(tr("Настройки недействительны.", "Invalid settings."))
             return
-        mode = (tr("Выключен", "Disabled") if not cfg.enabled else
-                tr("Тестовый чат и трансляция", "Test chat and live streams") if cfg.live_enabled else
-                tr("Только тестовый чат", "Test chat only"))
-        self.state.setText(mode + " · " + tr("Настройки корректны; сервер не проверен.",
-                                             "Valid settings; server not checked."))
+        mode = (
+            tr("Выключен", "Disabled")
+            if not cfg.enabled
+            else tr("Тестовый чат и трансляция", "Test chat and live streams")
+            if cfg.live_enabled
+            else tr("Только тестовый чат", "Test chat only")
+        )
+        self.state.setText(
+            mode
+            + " · "
+            + tr("Настройки корректны; сервер не проверен.", "Valid settings; server not checked.")
+        )
 
     def _disable(self):
         try:
@@ -139,18 +171,31 @@ class PluginSettingsPanel(QWidget):
         enabled = self.enabled.isChecked()
         model = self.model.text().strip()
         if enabled and not model:
-            self.status.setText(tr("Введите ID модели, загруженной на сервере.", "Enter the ID of a model loaded on the server."))
+            self.status.setText(
+                tr(
+                    "Введите ID модели, загруженной на сервере.",
+                    "Enter the ID of a model loaded on the server.",
+                )
+            )
             self.model.setFocus()
             return
         try:
             cfg = AudioPluginSettings(
-                enabled=enabled, live_enabled=enabled and self.live.isChecked(),
-                fallback_original=enabled and self.fallback.isChecked(), host=self.host.currentText(),
-                port=self.port.value(), model_id=model)
+                enabled=enabled,
+                live_enabled=enabled and self.live.isChecked(),
+                fallback_original=enabled and self.fallback.isChecked(),
+                host=self.host.currentText(),
+                port=self.port.value(),
+                model_id=model,
+            )
             save_plugin_settings(cfg)
         except (OSError, ValueError):
-            self.status.setText(tr("Не удалось сохранить. Проверьте ID модели и файл настроек.",
-                                   "Could not save. Check the model ID and settings file."))
+            self.status.setText(
+                tr(
+                    "Не удалось сохранить. Проверьте ID модели и файл настроек.",
+                    "Could not save. Check the model ID and settings file.",
+                )
+            )
         else:
             self._summary(cfg)
             if not enabled:

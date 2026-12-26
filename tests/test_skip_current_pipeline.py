@@ -3,6 +3,7 @@
 No network, ML models or physical playback. The native output loop itself is
 exercised with deterministic mock PortAudio writes.
 """
+
 import asyncio
 import sys
 import threading
@@ -44,20 +45,26 @@ def wait_for(predicate, timeout=4):
     while time.monotonic() < until:
         if predicate():
             return True
-        time.sleep(.005)
+        time.sleep(0.005)
     return False
 
 
 class CurrentClip(unittest.TestCase):
     def controller(self, *, player=None, depth=1, queue_size=100):
         listener = LocalListener()
-        c = SimpleModeController(engines={"piper": SimpleNamespace()},
-            listener_factory=lambda: listener, queue_size=queue_size, player=player,
-            filter_settings=FilterSettings(cooldown_seconds=0, max_message_age_s=0))
+        c = SimpleModeController(
+            engines={"piper": SimpleNamespace()},
+            listener_factory=lambda: listener,
+            queue_size=queue_size,
+            player=player,
+            filter_settings=FilterSettings(cooldown_seconds=0, max_message_age_s=0),
+        )
         c._synthesize = lambda text, voice: (text.encode(), False)
         c._log = Mock()
         self.addCleanup(c.stop, timeout=2)
-        self.enterContext(patch.object(StreamOptions, "load", return_value=StreamOptions(depth=depth)))
+        self.enterContext(
+            patch.object(StreamOptions, "load", return_value=StreamOptions(depth=depth))
+        )
         c.start("localtest", DEFAULT_VOICE)
         self.assertTrue(listener.open.wait(2))
         return c, listener
@@ -96,10 +103,15 @@ class CurrentClip(unittest.TestCase):
         def read(buf, dtype):
             return np.ones(400, dtype=dtype), 1000  # 20 native 20-ms writes
 
-        self.enterContext(patch.dict(sys.modules, sounddevice=SimpleNamespace(OutputStream=FakeOutput),
-                                     soundfile=SimpleNamespace(read=read)))
+        self.enterContext(
+            patch.dict(
+                sys.modules,
+                sounddevice=SimpleNamespace(OutputStream=FakeOutput),
+                soundfile=SimpleNamespace(read=read),
+            )
+        )
         c, l = self.controller()
-        c.set_volume(.0001)
+        c.set_volume(0.0001)
         self.addCleanup(release_b.set)
         self.addCleanup(release.set)
         self.assertFalse(c.skip())
@@ -129,18 +141,22 @@ class CurrentClip(unittest.TestCase):
 
     def test_ready_b_not_held_hostage_by_future_c(self):
         first, release_a, rendering_c, release_c, heard_b = (threading.Event() for i in range(5))
+
         def play(wav, volume):
             if wav == b"a":
                 first.set()
                 release_a.wait(3)
             if wav == b"b":
                 heard_b.set()
+
         c, l = self.controller(player=play, depth=3)
+
         def render(text, voice):
             if text == "c":
                 rendering_c.set()
                 release_c.wait(3)
             return text.encode(), False
+
         c._synthesize = render
         self.addCleanup(release_c.set)
         self.addCleanup(release_a.set)
@@ -156,10 +172,12 @@ class CurrentClip(unittest.TestCase):
 
     def test_burst_bounded_fifo_and_per_received_terminal_disposition(self):
         commenced, release = threading.Event(), threading.Event()
+
         def play(wav, volume):
             if wav == b"first":
                 commenced.set()
                 release.wait(3)
+
         c, l = self.controller(player=play, queue_size=10, depth=3)
         self.addCleanup(release.set)
         l.push("first")
@@ -170,12 +188,16 @@ class CurrentClip(unittest.TestCase):
         release.set()
         self.assertTrue(wait_for(lambda: c.played == 11))
         hist = c.played_history
-        self.assertEqual([m.message for m in hist], ["first", *["item" + str(i) for i in range(150,160)]])
+        self.assertEqual(
+            [m.message for m in hist], ["first", *["item" + str(i) for i in range(150, 160)]]
+        )
         observed = [a.kwargs["message_id"] for a in c._log.chat_message_received.call_args_list]
         dropped = [a.kwargs["message_id"] for a in c._log.message_dropped.call_args_list]
         self.assertEqual(Counter(observed), Counter(dropped + [x.message_id for x in hist]))
         self.assertEqual(len(set(observed)), 161)
-        self.assertEqual({a.kwargs["reason"] for a in c._log.message_dropped.call_args_list}, {"queue_full"})
+        self.assertEqual(
+            {a.kwargs["reason"] for a in c._log.message_dropped.call_args_list}, {"queue_full"}
+        )
 
     def test_history_is_limited_isolated_and_retained_between_sessions(self):
         c, l = self.controller(player=lambda wav, volume: None, queue_size=200)
@@ -190,8 +212,10 @@ class CurrentClip(unittest.TestCase):
         self.assertEqual(len(c.played_history), 100)
         c.start("localtest", DEFAULT_VOICE)
         self.assertTrue(l.open.wait(2))
+
         def failed(text, voice):
             raise ValueError("fake")
+
         c._synthesize = failed
         l.push("failure")
         self.assertTrue(wait_for(lambda: c._dropped_by_reason.get("synthesis_failed") == 1))
@@ -201,9 +225,11 @@ class CurrentClip(unittest.TestCase):
 
     def test_stop_interrupt_is_not_played_or_skipped(self):
         entered = threading.Event()
+
         def play(wav, volume, *, cancel):
             entered.set()
             cancel.wait(2)
+
         c, l = self.controller(player=play)
         l.push("test")
         self.assertTrue(entered.wait(2))
@@ -213,17 +239,19 @@ class CurrentClip(unittest.TestCase):
         self.assertEqual(c._dropped_by_reason, {"stopped": 1})
 
     def test_no_expiry_at_zero_even_if_received_long_ago(self):
-        c = SimpleModeController(engines={"piper": SimpleNamespace()},
+        c = SimpleModeController(
+            engines={"piper": SimpleNamespace()},
             filter_settings=FilterSettings(cooldown_seconds=0, max_message_age_s=0),
-            player=lambda wav, volume: None)
+            player=lambda wav, volume: None,
+        )
         c._log = Mock()
-        c._synthesize = lambda text, voice: (b"audio",False)
+        c._synthesize = lambda text, voice: (b"audio", False)
         q = asyncio.Queue()
         c._make_handler(q)(SimpleNamespace(message="old", user="viewer"))
         user, text, mid, _ = q.get_nowait()
-        q.put_nowait((user,text,mid,time.perf_counter()-3600))
+        q.put_nowait((user, text, mid, time.perf_counter() - 3600))
         q.put_nowait(None)
-        self.assertEqual(asyncio.run(c._worker(q,DEFAULT_VOICE,asyncio.Event())), 1)
+        self.assertEqual(asyncio.run(c._worker(q, DEFAULT_VOICE, asyncio.Event())), 1)
 
 
 if __name__ == "__main__":

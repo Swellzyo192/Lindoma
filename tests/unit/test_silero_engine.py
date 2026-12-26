@@ -16,7 +16,13 @@ from unittest.mock import patch
 
 from lindoma.tts import silero_worker
 from lindoma.tts.silero_engine import (
-    CIS_VOICE_IDS, SILERO_VOICE_IDS, SileroEngine, SileroNotReadyError, SileroWorkerError, _worker_env,)
+    CIS_VOICE_IDS,
+    SILERO_VOICE_IDS,
+    SileroEngine,
+    SileroNotReadyError,
+    SileroWorkerError,
+    _worker_env,
+)
 
 _FAKE = """
 import io, json, struct, sys, time, wave
@@ -64,8 +70,12 @@ class EngineTests(unittest.TestCase):
 
     def test_voice_ids_and_lazy_catalog(self):
         self.assertEqual(len(SILERO_VOICE_IDS), 5)
-        self.assertEqual({v.id for v in self.e.list_voices()}, set(SILERO_VOICE_IDS + CIS_VOICE_IDS))
-        self.assertTrue(all(v.source.value == "silero" and v.language == "ru" for v in self.e.list_voices()))
+        self.assertEqual(
+            {v.id for v in self.e.list_voices()}, set(SILERO_VOICE_IDS + CIS_VOICE_IDS)
+        )
+        self.assertTrue(
+            all(v.source.value == "silero" and v.language == "ru" for v in self.e.list_voices())
+        )
         self.assertIsNone(self.e._session.process)
 
     def test_missing_pack_explicit_error_no_subprocess(self):
@@ -253,10 +263,20 @@ sys.modules['torch']=types.SimpleNamespace(set_num_threads=lambda n: None,
     package=types.SimpleNamespace(PackageImporter=Importer))
 sys.argv=sys.argv[1:]
 ns=runpy.run_path(sys.argv[0]); ns['main'].__globals__['OFFICIAL_SHA256']=sys.argv[2]; sys.exit(ns['main']())
-""", encoding="utf-8")
-        self.e._command = lambda *_: [sys.executable, "-I", "-u", str(loader),
-                                   str(Path(silero_worker.__file__).resolve()), str(model),
-                                   hashlib.sha256(b"fixture").hexdigest(), "7", "4096"]
+""",
+            encoding="utf-8",
+        )
+        self.e._command = lambda *_: [
+            sys.executable,
+            "-I",
+            "-u",
+            str(loader),
+            str(Path(silero_worker.__file__).resolve()),
+            str(model),
+            hashlib.sha256(b"fixture").hexdigest(),
+            "7",
+            "4096",
+        ]
         for vid, speed in (("silero_ru_baya", 1.0), ("silero_ru_aidar", 1.4)):
             with wave.open(io.BytesIO(self.e.speak("Привет!", vid, speed))) as w:
                 self.assertEqual(w.getframerate(), 24000)

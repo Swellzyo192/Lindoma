@@ -1,4 +1,5 @@
 """Desktop stream failure classification, bounded retry and moderation; no speaker/network."""
+
 import unittest
 from unittest.mock import Mock, patch
 
@@ -14,9 +15,12 @@ class SileroFailureRuntime(unittest.TestCase):
         listener = LocalListener()
         engine = Mock()
         heard = []
-        c = SimpleModeController(engines={"silero": engine}, player=lambda data, vol: heard.append(data),
-            listener_factory=lambda: listener, filter_settings=settings or FilterSettings(
-                cooldown_seconds=0, max_message_age_s=0))
+        c = SimpleModeController(
+            engines={"silero": engine},
+            player=lambda data, vol: heard.append(data),
+            listener_factory=lambda: listener,
+            filter_settings=settings or FilterSettings(cooldown_seconds=0, max_message_age_s=0),
+        )
         c._synthesize = render
         c._log = Mock()
         self.addCleanup(c.stop, timeout=2)
@@ -27,6 +31,7 @@ class SileroFailureRuntime(unittest.TestCase):
 
     def test_isolated_failures_are_distinct_and_next_message_plays(self):
         sensitive = "not-for-diagnostic-export"
+
         def render(text, voice):
             if text == "model":
                 raise SileroWorkerError(sensitive, stage_code="model_system")
@@ -35,6 +40,7 @@ class SileroFailureRuntime(unittest.TestCase):
             if text == "unreadable":
                 raise SileroTextError(sensitive, stage_code="model_input")
             return b"sample", False
+
         render = Mock(side_effect=render)
         c, listener, heard, engine = self.controller(render)
         for text in ("unreadable", "model", "audio", "good"):
@@ -65,11 +71,14 @@ class SileroFailureRuntime(unittest.TestCase):
 
     def test_moderation_rechecked_for_normalized_and_alternate(self):
         seen = []
+
         def render(text, voice):
             seen.append(text)
             return b"sample", False
-        settings = FilterSettings(cooldown_seconds=60, max_message_age_s=0,
-                                  swear_words=["ёлка", "что-то"])
+
+        settings = FilterSettings(
+            cooldown_seconds=60, max_message_age_s=0, swear_words=["ёлка", "что-то"]
+        )
         c, listener, heard, engine = self.controller(render, settings=settings)
         listener.push("е\u0308лка", "first")
         listener.push("что‑то", "second")
@@ -84,9 +93,17 @@ class SileroFailureRuntime(unittest.TestCase):
     def test_exact_engine_call_only_grants_checked_alternative(self):
         def fake_speak(text, voice, **opts):
             return b"sample"
-        c, listener, heard, engine = self.controller(None, settings=FilterSettings(
-            cooldown_seconds=0, max_message_age_s=0, swear_words=["что-то", "ёлка"],
-            swear_mode="replace", swear_replacement="замена"))
+
+        c, listener, heard, engine = self.controller(
+            None,
+            settings=FilterSettings(
+                cooldown_seconds=0,
+                max_message_age_s=0,
+                swear_words=["что-то", "ёлка"],
+                swear_mode="replace",
+                swear_replacement="замена",
+            ),
+        )
         # Use the real host adapter/timeout boundary rather than a mock renderer.
         del c._synthesize
         engine.has_warm_worker = True
@@ -97,6 +114,8 @@ class SileroFailureRuntime(unittest.TestCase):
         self.assertTrue(wait_for(lambda: c.played == 3))
         calls = engine.speak.call_args_list
         self.assertEqual([call.args[0] for call in calls], ["замена", "что‑то", "что‑либо"])
-        self.assertEqual([call.kwargs.get("allow_typographic_retry", False) for call in calls],
-                         [False, False, True])
+        self.assertEqual(
+            [call.kwargs.get("allow_typographic_retry", False) for call in calls],
+            [False, False, True],
+        )
         self.assertEqual([m.message for m in c.played_history], ["замена", "что‑то", "что‑либо"])

@@ -21,7 +21,13 @@ STORED_KEYS = (CLIENT_KEY, ACCESS_KEY, REFRESH_KEY, EXPIRES_KEY, LOGIN_KEY)
 
 
 def safe_login(value) -> str:
-    return value.lower() if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_]{1,25}", value) else ""
+    return (
+        value.lower()
+        if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_]{1,25}", value)
+        else ""
+    )
+
+
 _ERROR_NOT_FOUND = 1168
 _CRED_TYPE_GENERIC = 1
 _CRED_PERSIST_LOCAL_MACHINE = 2

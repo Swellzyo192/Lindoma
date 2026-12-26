@@ -266,7 +266,8 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         dropped_keys = (dropped_keys & received_keys) - played_keys
         failed_keys = (failed_keys & received_keys) - played_keys - dropped_keys
         delivery = {
-            "played": len(played_keys), "dropped": len(dropped_keys),
+            "played": len(played_keys),
+            "dropped": len(dropped_keys),
             "failed": len(failed_keys),
             "pending_or_unobserved": len(received_keys - played_keys - dropped_keys - failed_keys),
         }
@@ -401,9 +402,7 @@ def render_text(report: dict[str, Any]) -> str:
         lines.append(f"  {kind}: {count}")
     lines.append(f"reconnects: {report['reconnects']} {report['reconnect_reasons'] or ''}".rstrip())
     lines.append(f"fallbacks: {report['fallbacks']}")
-    lines.append(
-        f"dropped: {report['dropped']} {report['dropped_by_reason'] or ''}".rstrip()
-    )
+    lines.append(f"dropped: {report['dropped']} {report['dropped_by_reason'] or ''}".rstrip())
     delivery = report.get("delivery_by_capture")
     if delivery is not None:
         lines.append(
@@ -412,7 +411,7 @@ def render_text(report: dict[str, Any]) -> str:
             f"+ in-flight/unprocessed {delivery['pending_or_unobserved']}"
         )
     else:
-        queued = sum(report['dropped_by_reason'].get(k, 0) for k in ('queue_full', 'stale'))
+        queued = sum(report["dropped_by_reason"].get(k, 0) for k in ("queue_full", "stale"))
         lines.append(
             f"legacy approximate accounting: received {report['messages']} = queued-dropped {queued}"
             f" + synthesized {report['synthesized']} + failed_final {report['failed_final']}"

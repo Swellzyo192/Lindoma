@@ -492,6 +492,7 @@ class TestCatalogCardSignal:
 class TestMainWindowSimpleMode:
     def test_simple_button_exists_and_opens_window(self, main_window, monkeypatch):
         from lindoma.ui import simple_mode as sm
+
         monkeypatch.setattr(sm, "SimpleModeController", lambda *a, **k: MagicMock())
         assert hasattr(main_window, "simple_button")
         assert main_window.simple_button.text() == "Простой режим"
@@ -502,6 +503,7 @@ class TestMainWindowSimpleMode:
     def test_open_simple_mode_binds_controller_to_queue_panel(self, main_window, monkeypatch):
         """Slice 1: opening simple mode wires its controller into the queue panel."""
         from lindoma.ui import simple_mode as sm
+
         monkeypatch.setattr(sm, "SimpleModeController", lambda *a, **k: MagicMock())
         recorder = MagicMock()
         main_window.queue_panel = recorder
@@ -970,6 +972,7 @@ def test_kokoro_ru_separate_consent_and_install_key(qapp, monkeypatch, tmp_path)
 
 def test_offline_v56_card_requires_consent_and_retains_kit(qapp, tmp_path, monkeypatch):
     from lindoma.tts import silero_assets
+
     kit = tmp_path / "bundled-kit"
     kit.mkdir()
     monkeypatch.setattr(silero_assets, "bundled_v56_kit", lambda: kit)

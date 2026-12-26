@@ -91,6 +91,7 @@ def test_cache_link_is_not_treated_as_installed_data(tmp_path):
 
 def test_kokoro_pair_uses_only_fixed_release_assets(tmp_path, monkeypatch):
     from tests.kokoro_fixture import pair, pins
+
     model, styles = pair()
     models = {kokoro.MODEL_URL: model, kokoro.VOICES_URL: styles}
     for name, value in pins(model, styles).items():

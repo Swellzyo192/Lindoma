@@ -3,28 +3,131 @@
 Work on bounded, already cleaned text. Preserve every decimal digit of codes,
 choose a literal reading for ambiguous formats, never guess a noun's case.
 """
+
 import re
 import unicodedata
 from datetime import date
 
-_ONES = "ноль один два три четыре пять шесть семь восемь девять".split()
-_TEENS = "десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать".split()
-_TENS = ("", "", *"двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто".split())
-_HUNDREDS = ("", *"сто двести триста четыреста пятьсот шестьсот семьсот восемьсот девятьсот".split())
-_SCALES = (None, ("тысяча", "тысячи", "тысяч"), ("миллион", "миллиона", "миллионов"),
-           ("миллиард", "миллиарда", "миллиардов"))
-_ORD = dict(zip([*_ONES[1:], *_TEENS, *_TENS[2:], *_HUNDREDS[1:]], (
-    "перв втор треть четвёрт пят шест седьм восьм девят "
-    "десят одиннадцат двенадцат тринадцат четырнадцат пятнадцат шестнадцат семнадцат восемнадцат девятнадцат "
-    "двадцат тридцат сороков пятидесят шестидесят семидесят восьмидесят девяност "
-    "сот двухсот трёхсот четырёхсот пятисот шестисот семисот восьмисот девятисот").split(), strict=True))
-_MONTH = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+_ONES = ["ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять"]
+_TEENS = [
+    "десять",
+    "одиннадцать",
+    "двенадцать",
+    "тринадцать",
+    "четырнадцать",
+    "пятнадцать",
+    "шестнадцать",
+    "семнадцать",
+    "восемнадцать",
+    "девятнадцать",
+]
+_TENS = (
+    "",
+    "",
+    *[
+        "двадцать",
+        "тридцать",
+        "сорок",
+        "пятьдесят",
+        "шестьдесят",
+        "семьдесят",
+        "восемьдесят",
+        "девяносто",
+    ],
+)
+_HUNDREDS = (
+    "",
+    *[
+        "сто",
+        "двести",
+        "триста",
+        "четыреста",
+        "пятьсот",
+        "шестьсот",
+        "семьсот",
+        "восемьсот",
+        "девятьсот",
+    ],
+)
+_SCALES = (
+    None,
+    ("тысяча", "тысячи", "тысяч"),
+    ("миллион", "миллиона", "миллионов"),
+    ("миллиард", "миллиарда", "миллиардов"),
+)
+_ORD = dict(
+    zip(
+        [*_ONES[1:], *_TEENS, *_TENS[2:], *_HUNDREDS[1:]],
+        [
+            "перв",
+            "втор",
+            "треть",
+            "четвёрт",
+            "пят",
+            "шест",
+            "седьм",
+            "восьм",
+            "девят",
+            "десят",
+            "одиннадцат",
+            "двенадцат",
+            "тринадцат",
+            "четырнадцат",
+            "пятнадцат",
+            "шестнадцат",
+            "семнадцат",
+            "восемнадцат",
+            "девятнадцат",
+            "двадцат",
+            "тридцат",
+            "сороков",
+            "пятидесят",
+            "шестидесят",
+            "семидесят",
+            "восьмидесят",
+            "девяност",
+            "сот",
+            "двухсот",
+            "трёхсот",
+            "четырёхсот",
+            "пятисот",
+            "шестисот",
+            "семисот",
+            "восьмисот",
+            "девятисот",
+        ],
+        strict=True,
+    )
+)
+_MONTH = [
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+]
 # Greedy runs keep dotted versions, IPv4, times and slash-separated identifiers
 # together so a prefix is not accidentally pronounced as a decimal fraction.
-_TOKEN = re.compile(r"(?P<label>№\s*)?(?P<sign>(?<![\w])[-+−])?"
-                    r"(?P<n>(?:[1-9]\d{0,2}(?: \d{3}(?!\d))+|\d+)(?:[.,:/\-–−]\d+)*)(?P<pct>\s*%)?")
-_SEPS = {".": "точка", ",": "запятая", ":": "двоеточие", "/": "дробь",
-         "-": "тире", "–": "тире", "−": "минус"}
+_TOKEN = re.compile(
+    r"(?P<label>№\s*)?(?P<sign>(?<![\w])[-+−])?"
+    r"(?P<n>(?:[1-9]\d{0,2}(?: \d{3}(?!\d))+|\d+)(?:[.,:/\-–−]\d+)*)(?P<pct>\s*%)?"
+)
+_SEPS = {
+    ".": "точка",
+    ",": "запятая",
+    ":": "двоеточие",
+    "/": "дробь",
+    "-": "тире",
+    "–": "тире",
+    "−": "минус",
+}
 
 
 def _form(n, forms):
@@ -32,7 +135,7 @@ def _form(n, forms):
 
 
 def _integer(digits, female=False):
-    if len(digits) > 12 or len(digits) > 1 and digits[0] == "0":
+    if len(digits) > 12 or (len(digits) > 1 and digits[0] == "0"):
         return " ".join(_ONES[int(d)] for d in digits)
     n = int(digits)
     if not n:
@@ -50,7 +153,11 @@ def _integer(digits, female=False):
                 words.append(_TENS[rest // 10])
                 u = rest % 10
                 if u:
-                    words.append(("одна", "две")[u - 1] if u <= 2 and (level == 1 or female and not level) else _ONES[u])
+                    words.append(
+                        ("одна", "две")[u - 1]
+                        if u <= 2 and (level == 1 or (female and not level))
+                        else _ONES[u]
+                    )
             if level:
                 words.append(_form(g, _SCALES[level]))
             groups.append(" ".join(filter(None, words)))
@@ -60,7 +167,7 @@ def _integer(digits, female=False):
 
 def _ordinal(n, *, genitive=False):
     if n in (1000, 2000):
-        return ("тысячного" if n == 1000 else "двухтысячного")
+        return "тысячного" if n == 1000 else "двухтысячного"
     words = _integer(str(n)).split()
     if words[-1] == "три":
         words[-1] = "третьего" if genitive else "третье"
@@ -82,7 +189,7 @@ def _date(s):
         date(y, m, d)
     except ValueError:
         return None
-    return f"{_ordinal(d)} {_MONTH[m-1]} {_ordinal(y, genitive=True)} года"
+    return f"{_ordinal(d)} {_MONTH[m - 1]} {_ordinal(y, genitive=True)} года"
 
 
 def _value(s):
@@ -96,12 +203,20 @@ def _value(s):
         a, sep, b = parts
         if sep in (".", ",") and len(b) <= 3 and not (len(a) > 1 and a[0] == "0") and len(a) <= 12:
             fraction = int(b)
-            denom = ("десят", "сот", "тысячн")[len(b)-1]
-            return " ".join((_integer(a, female=True), _form(int(a), ("целая", "целых", "целых")),
-                            _integer(str(fraction), female=True), _form(fraction, (denom+"ая", denom+"ых", denom+"ых")))), True
+            denom = ("десят", "сот", "тысячн")[len(b) - 1]
+            return " ".join(
+                (
+                    _integer(a, female=True),
+                    _form(int(a), ("целая", "целых", "целых")),
+                    _integer(str(fraction), female=True),
+                    _form(fraction, (denom + "ая", denom + "ых", denom + "ых")),
+                )
+            ), True
         if sep == ":" and len(a) <= 2 and len(b) == 2 and int(a) < 24 and int(b) < 60:
             return f"{_integer(a)} {_integer(b)}", False
-    return " ".join(_integer(part) if i % 2 == 0 else _SEPS[part] for i, part in enumerate(parts)), False
+    return " ".join(
+        _integer(part) if i % 2 == 0 else _SEPS[part] for i, part in enumerate(parts)
+    ), False
 
 
 def expand_ru_numbers(text, *, max_length):
@@ -118,10 +233,16 @@ def expand_ru_numbers(text, *, max_length):
         if m["sign"]:
             word = ("плюс " if m["sign"] == "+" else "минус ") + word
         if m["pct"]:
-            unit = _form(int(n[-2:]), ("процент", "процента", "процентов")) if n.isdecimal() else "процента" if fractional else "процентов"
+            unit = (
+                _form(int(n[-2:]), ("процент", "процента", "процентов"))
+                if n.isdecimal()
+                else "процента"
+                if fractional
+                else "процентов"
+            )
             word += " " + unit
-        prefix = text[end:m.start()]
-        if m.start() and text[m.start()-1].isalnum():
+        prefix = text[end : m.start()]
+        if m.start() and text[m.start() - 1].isalnum():
             prefix += " "
         if m.end() < len(text) and text[m.end()].isalnum():
             word += " "

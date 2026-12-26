@@ -4,12 +4,13 @@ All trusted identifiers/digests come from the installed application, never from
 files in the kit. The optional marker only disables network fallback. Copied,
 validated bytes in private staging are used for installation.
 """
+
 from __future__ import annotations
 
 import hashlib
 import os
-from pathlib import Path
 import stat
+from pathlib import Path
 
 
 class OfflineKitError(ValueError):
@@ -25,25 +26,28 @@ def _invalid():
 
 
 def _local_drive(path):
-    if str(path).startswith(("//",chr(92)*2)):
+    if str(path).startswith(("//", chr(92) * 2)):
         return False
     if os.name == "nt":
         import ctypes
+
         # Reject UNC, mapped network drives, unsupported or unidentified mounts.
-        return ctypes.windll.kernel32.GetDriveTypeW(str(path.anchor)) in (2,3,5,6)
+        return ctypes.windll.kernel32.GetDriveTypeW(str(path.anchor)) in (2, 3, 5, 6)
     return True
 
 
 def _safe_info(st):
     # Reject all reparse points (including junctions/cloud placeholders) and
     # offline/recall files. No retrieval of missing cloud content for this kit.
-    return (not stat.S_ISLNK(st.st_mode)
-            and not getattr(st,"st_file_attributes",0) & (0x400|0x1000|0x40000|0x400000))
+    return not stat.S_ISLNK(st.st_mode) and not getattr(st, "st_file_attributes", 0) & (
+        0x400 | 0x1000 | 0x40000 | 0x400000
+    )
 
 
 def bundled_v56_kit(paths=None):
     if paths is None:
         from lindoma.user_paths import current
+
         paths = current()
     if not paths.portable:
         return None
@@ -87,16 +91,26 @@ def copy_verified(source, dest, digest, size, limit, check, report=None):
     check()
     try:
         _check_path(source)
-        fd = os.open(source,os.O_RDONLY|getattr(os,"O_BINARY",0)|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0))
-        with os.fdopen(fd,"rb") as reader:
+        fd = os.open(
+            source,
+            os.O_RDONLY
+            | getattr(os, "O_BINARY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0),
+        )
+        with os.fdopen(fd, "rb") as reader:
             st = os.fstat(reader.fileno())
-            if (not _safe_info(st) or not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= limit
-                    or size is not None and size != st.st_size):
+            if (
+                not _safe_info(st)
+                or not stat.S_ISREG(st.st_mode)
+                or not 0 < st.st_size <= limit
+                or (size is not None and size != st.st_size)
+            ):
                 raise _invalid()
             hasher = hashlib.sha256()
             count = 0
             with Path(dest).open("xb") as writer:
-                while chunk := reader.read(1024*1024):
+                while chunk := reader.read(1024 * 1024):
                     check()
                     count += len(chunk)
                     if count > st.st_size:
@@ -114,27 +128,54 @@ def copy_verified(source, dest, digest, size, limit, check, report=None):
     check()
 
 
-def stage_kit(kit, tmp, model_stage, lock, *, model_name, model_digest, model_size,
-              model_limit, check, component):
+def stage_kit(
+    kit,
+    tmp,
+    model_stage,
+    lock,
+    *,
+    model_name,
+    model_digest,
+    model_size,
+    model_limit,
+    check,
+    component,
+):
     """Validate all 13 required components *before* extracting CPython or running pip."""
-    kit=Path(kit).absolute()
-    private=Path(tmp)/"offline-inputs"
+    kit = Path(kit).absolute()
+    private = Path(tmp) / "offline-inputs"
     private.mkdir(mode=0o700)
+
     def stage(part, src, dest, sha, size, cap):
-        component("verify",part)
-        copy_verified(src,dest,sha,size,cap,check)
-    stage(model_name,kit/model_name,model_stage,model_digest,model_size,model_limit)
-    python=lock["python"]
-    archive=private/"python.tar.gz"
-    stage("CPython",kit/"python.tar.gz",archive,python["sha256"],python.get("size"),60*1024**2)
-    result={python["url"]:archive}
+        component("verify", part)
+        copy_verified(src, dest, sha, size, cap, check)
+
+    stage(model_name, kit / model_name, model_stage, model_digest, model_size, model_limit)
+    python = lock["python"]
+    archive = private / "python.tar.gz"
+    stage(
+        "CPython",
+        kit / "python.tar.gz",
+        archive,
+        python["sha256"],
+        python.get("size"),
+        60 * 1024**2,
+    )
+    result = {python["url"]: archive}
     for wheel in lock["wheels"]:
-        if wheel["platform"] not in ("windows","any"):
+        if wheel["platform"] not in ("windows", "any"):
             continue
-        name=wheel["name"]
+        name = wheel["name"]
         if Path(name).name != name or not name.endswith(".whl") or "/" in name or chr(92) in name:
             raise _invalid()
-        dest=private/name
-        stage(name.split("-")[0],kit/"wheels"/name,dest,wheel["sha256"],wheel.get("size"),500*1024**2)
-        result[wheel["url"]]=dest
+        dest = private / name
+        stage(
+            name.split("-")[0],
+            kit / "wheels" / name,
+            dest,
+            wheel["sha256"],
+            wheel.get("size"),
+            500 * 1024**2,
+        )
+        result[wheel["url"]] = dest
     return result

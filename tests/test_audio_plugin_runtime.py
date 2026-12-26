@@ -1,4 +1,5 @@
 """Desktop audio stage: actual controller worker, fake synth and audio output."""
+
 import asyncio
 import threading
 import time
@@ -13,7 +14,9 @@ class PluginRuntimeTests(unittest.IsolatedAsyncioTestCase):
         player = Mock()
         statuses = []
         controller = SimpleModeController(
-            engines={"piper": object()}, player=player, live_audio_processor=process,
+            engines={"piper": object()},
+            player=player,
+            live_audio_processor=process,
             on_status=lambda text, kind: statuses.append(text),
         )
         controller._synthesize = Mock(return_value=(b"base", False))
@@ -57,10 +60,11 @@ class PluginRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stale_after_conversion_is_dropped(self):
         def slow(wav, **kwargs):
-            time.sleep(.15)
+            time.sleep(0.15)
             return b"converted"
+
         ctl, queue, player, _ = self.controller(slow)
-        ctl._filter.settings.max_message_age_s = .1
+        ctl._filter.settings.max_message_age_s = 0.1
         self.assertEqual(await ctl._worker(queue, DEFAULT_VOICE, asyncio.Event()), 0)
         player.assert_not_called()
         self.assertEqual(ctl._dropped_by_reason["stale"], 2)
@@ -69,6 +73,7 @@ class PluginRuntimeTests(unittest.IsolatedAsyncioTestCase):
         def bypass(wav, *, on_fallback, **kwargs):
             on_fallback("sensitive-data")
             return wav
+
         ctl, queue, player, statuses = self.controller(bypass)
         self.assertEqual(await ctl._worker(queue, DEFAULT_VOICE, asyncio.Event()), 2)
         self.assertIn("RVC", " ".join(statuses))

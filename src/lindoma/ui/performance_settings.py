@@ -1,21 +1,36 @@
 """Per-engine hardware choices. Detection is local, off the UI thread, and never installs software."""
-from threading import Event, Thread
+
 import platform
 import sys
+from threading import Event, Thread
 from time import monotonic
 
 from PyQt6.QtCore import QSignalBlocker, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
-                             QSpinBox, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
 
 from lindoma.hardware import performance
 from lindoma.ui.i18n import tr
 from lindoma.ui.safe_text import plain
 
-
-_NAMES = (("silero", "Silero v5.6 RU"), ("silero_cis", "Silero CIS Base"),
-          ("kokoro", "Kokoro / Kokoro RU"), ("piper", "Piper"),
-          ("edge", "Edge TTS"), ("rvc", "RVC"))
+_NAMES = (
+    ("silero", "Silero v5.6 RU"),
+    ("silero_cis", "Silero CIS Base"),
+    ("kokoro", "Kokoro / Kokoro RU"),
+    ("piper", "Piper"),
+    ("edge", "Edge TTS"),
+    ("rvc", "RVC"),
+)
 _ONNX = {"piper", "kokoro"}
 
 
@@ -27,15 +42,19 @@ def _local_check():
         pass
     try:
         from lindoma.hardware.onnx_backend import available_devices
+
         devices = tuple(x for x in available_devices() if x in ("cpu", "cuda", "directml"))
     except Exception:
         devices = ()
     runtimes = {"onnx": devices, "silero": ("cpu",), "silero_cis": ("cpu",)}
     try:
         from lindoma.tts.silero_engine import CIS_VOICE_IDS, SileroEngine
+
         engine = SileroEngine()
         for key, voice in (("silero", None), ("silero_cis", CIS_VOICE_IDS[0])):
-            runtimes[key] = tuple(d for d in engine.supported_devices(voice) if d in ("cpu", "cuda"))
+            runtimes[key] = tuple(
+                d for d in engine.supported_devices(voice) if d in ("cpu", "cuda")
+            )
     except Exception:
         pass
     return hardware, runtimes
@@ -58,7 +77,10 @@ class PerformanceSettingsPanel(QScrollArea):
             result.setWordWrap(True)
             layout.addWidget(result)
             return result
-        label(tr("Устройство и потоки для синтеза", "Speech synthesis device and threads")).setProperty("role", "heading")
+
+        label(
+            tr("Устройство и потоки для синтеза", "Speech synthesis device and threads")
+        ).setProperty("role", "heading")
         self.hardware = label(tr("Оборудование не проверено.", "Hardware has not been checked."))
         self.probe = QPushButton(tr("Проверить оборудование", "Check hardware"))
         self.probe.setObjectName("performance-probe")
@@ -68,7 +90,9 @@ class PerformanceSettingsPanel(QScrollArea):
         self.accelerator_install.setObjectName("silero-cuda-install")
         self.accelerator_install.clicked.connect(self._install_cuda)
         layout.addWidget(self.accelerator_install)
-        self.accelerator_cancel = QPushButton(tr("Отменить установку CUDA", "Cancel CUDA installation"))
+        self.accelerator_cancel = QPushButton(
+            tr("Отменить установку CUDA", "Cancel CUDA installation")
+        )
         self.accelerator_cancel.clicked.connect(self._cancel_cuda)
         layout.addWidget(self.accelerator_cancel)
         form = QFormLayout()
@@ -89,13 +113,18 @@ class PerformanceSettingsPanel(QScrollArea):
         self.threads.setRange(0, 16)
         self.threads.setSpecialValueText(tr("Автоматически", "Automatic"))
         self.recommendation = label()
-        self.note = label(tr("Обнаружение адаптера не доказывает поддержку GPU моделью. Настройка не переключает уже работающую сессию. После сохранения начните новую сессию; для уже загруженного движка перезапустите Lindoma.",
-                             "A detected adapter does not prove a model supports GPU execution. Saving does not change an active session. Start a new session; restart Lindoma for an already loaded engine."))
+        self.note = label(
+            tr(
+                "Обнаружение адаптера не доказывает поддержку GPU моделью. Настройка не переключает уже работающую сессию. После сохранения начните новую сессию; для уже загруженного движка перезапустите Lindoma.",
+                "A detected adapter does not prove a model supports GPU execution. Saving does not change an active session. Start a new session; restart Lindoma for an already loaded engine.",
+            )
+        )
         self.save = QPushButton(tr("Сохранить для движка", "Save for this engine"))
         self.save.setObjectName("performance-save")
         layout.addWidget(self.save)
         self.status = label()
         from lindoma.core.stream_buffer import StreamOptions
+
         options = StreamOptions.load()
         label(tr("Озвучка трансляции", "Live speech")).setProperty("role", "heading")
         advanced = QFormLayout()
@@ -113,8 +142,15 @@ class PerformanceSettingsPanel(QScrollArea):
         self.flags = {}
         for key, title in (
             ("prewarm", tr("Прогревать Silero при выборе", "Warm Silero on selection")),
-            ("retain", tr("Оставлять Silero в памяти после остановки", "Keep Silero loaded after stop")),
-            ("recover", tr("Повторять запрос один раз при сбое Silero", "Retry once on Silero failure"))):
+            (
+                "retain",
+                tr("Оставлять Silero в памяти после остановки", "Keep Silero loaded after stop"),
+            ),
+            (
+                "recover",
+                tr("Повторять запрос один раз при сбое Silero", "Retry once on Silero failure"),
+            ),
+        ):
             box = QCheckBox(title)
             box.setChecked(getattr(options, key))
             layout.addWidget(box)
@@ -128,8 +164,12 @@ class PerformanceSettingsPanel(QScrollArea):
         self.unload.clicked.connect(lambda: self._maintain(True))
         layout.addWidget(self.restart)
         layout.addWidget(self.unload)
-        self.stream_status = label(tr("Буфер работает с локальными голосами. После выгрузки следующий запрос загрузит модель заново.",
-                                      "Only local voices use the buffer. After unload the next request will reload the model."))
+        self.stream_status = label(
+            tr(
+                "Буфер работает с локальными голосами. После выгрузки следующий запрос загрузит модель заново.",
+                "Only local voices use the buffer. After unload the next request will reload the model.",
+            )
+        )
         layout.addStretch()
         self._hardware = None
         self._devices = ()
@@ -158,13 +198,17 @@ class PerformanceSettingsPanel(QScrollArea):
             return
         self._busy = True
         self.probe.setEnabled(False)
-        self.hardware.setText(tr("Проверяем оборудование на этом компьютере…", "Checking this computer’s hardware…"))
+        self.hardware.setText(
+            tr("Проверяем оборудование на этом компьютере…", "Checking this computer’s hardware…")
+        )
+
         def run():
             hw, modes = _local_check()
             try:
                 self.checked.emit(hw, modes)
             except RuntimeError:
                 pass  # The settings window was destroyed.
+
         Thread(target=run, daemon=True).start()
 
     def _receive(self, hw, devices):
@@ -174,21 +218,38 @@ class PerformanceSettingsPanel(QScrollArea):
         self._silero = {k: tuple(devices[k]) for k in ("silero", "silero_cis")}
         self.probe.setEnabled(True)
         if hw is None:
-            self.hardware.setText(tr("Не удалось определить оборудование.", "Hardware information unavailable."))
+            self.hardware.setText(
+                tr("Не удалось определить оборудование.", "Hardware information unavailable.")
+            )
         else:
             unknown = tr("не определено", "unknown")
+
             def gib(value):
                 return unknown if value is None else f"{value:.1f} GiB"
+
             self.hardware.setText(
-                f"CPU: {getattr(hw, 'cpu_label', None) or unknown} · " +
-                tr("ядер: {0}, логических потоков: {1}", "cores: {0}, logical threads: {1}").format(hw.physical or unknown, hw.logical) +
-                f"\nRAM: {gib(hw.ram_gib)}\nGPU: {hw.gpu_label or unknown} · VRAM: {gib(hw.vram_gib)}")
+                f"CPU: {getattr(hw, 'cpu_label', None) or unknown} · "
+                + tr(
+                    "ядер: {0}, логических потоков: {1}", "cores: {0}, logical threads: {1}"
+                ).format(hw.physical or unknown, hw.logical)
+                + f"\nRAM: {gib(hw.ram_gib)}\nGPU: {hw.gpu_label or unknown} · VRAM: {gib(hw.vram_gib)}"
+            )
             adapters = tuple(getattr(hw, "display_adapters", ()) or ())
             driver = getattr(hw, "driver_version", None)
             if adapters:
-                self.hardware.setText(self.hardware.text() + "\n" + tr("Видеоадаптеры Windows: ", "Windows display adapters: ") + ", ".join(adapters))
+                self.hardware.setText(
+                    self.hardware.text()
+                    + "\n"
+                    + tr("Видеоадаптеры Windows: ", "Windows display adapters: ")
+                    + ", ".join(adapters)
+                )
             if driver:
-                self.hardware.setText(self.hardware.text() + "\n" + tr("Драйвер NVIDIA: ", "NVIDIA driver: ") + str(driver))
+                self.hardware.setText(
+                    self.hardware.text()
+                    + "\n"
+                    + tr("Драйвер NVIDIA: ", "NVIDIA driver: ")
+                    + str(driver)
+                )
         self._engine_changed()
 
     def _engine_changed(self, *_):
@@ -197,12 +258,22 @@ class PerformanceSettingsPanel(QScrollArea):
         with QSignalBlocker(self.mode), QSignalBlocker(self.threads):
             self.mode.clear()
             if external:
-                self.mode.addItem(tr("Облако Microsoft", "Microsoft cloud") if engine == "edge" else tr("Внешний сервер", "External server"), engine)
+                self.mode.addItem(
+                    tr("Облако Microsoft", "Microsoft cloud")
+                    if engine == "edge"
+                    else tr("Внешний сервер", "External server"),
+                    engine,
+                )
                 self.threads.setValue(0)
             else:
                 pref = performance.get_preference(engine)
                 saved_mode, threads = self._drafts.get(engine, (pref.mode, pref.threads))
-                choices = (("auto", tr("Автоматически", "Automatic")), ("cpu", "CPU"), ("cuda", "CUDA"), ("directml", "DirectML"))
+                choices = (
+                    ("auto", tr("Автоматически", "Automatic")),
+                    ("cpu", "CPU"),
+                    ("cuda", "CUDA"),
+                    ("directml", "DirectML"),
+                )
                 for key, name in choices:
                     enabled = self._available(engine, key)
                     text = name if enabled else name + tr(" · недоступно", " · unavailable")
@@ -213,7 +284,9 @@ class PerformanceSettingsPanel(QScrollArea):
                 index = self.mode.findData(saved_mode)
                 self.mode.setCurrentIndex(index)
                 self.threads.setValue(threads)
-        self.threads.setSpecialValueText(tr("Не применяется", "Not applicable") if external else tr("Автоматически", "Automatic"))
+        self.threads.setSpecialValueText(
+            tr("Не применяется", "Not applicable") if external else tr("Автоматически", "Automatic")
+        )
         self.mode.setEnabled(not external)
         self._update()
 
@@ -236,64 +309,136 @@ class PerformanceSettingsPanel(QScrollArea):
         installing = self._install_event is not None
         self.accelerator_install.setVisible(is_silero and not installing)
         self.accelerator_cancel.setVisible(installing)
-        self.accelerator_install.setText(tr("Установить CUDA для {0}…", "Install CUDA for {0}…").format(self.engine.currentText()))
+        self.accelerator_install.setText(
+            tr("Установить CUDA для {0}…", "Install CUDA for {0}…").format(
+                self.engine.currentText()
+            )
+        )
         target = sys.platform == "win32" and platform.machine().lower() in ("amd64", "x86_64")
-        self.accelerator_install.setEnabled(is_silero and target and self._complete and not self._busy and
-                                           "cuda" not in self._silero.get(engine, ()))
-        self.accelerator_install.setToolTip(tr("Необязательная среда NVIDIA для Windows x64, отдельная от комплектного CPU.", "Optional NVIDIA runtime for Windows x64; separate from the bundled CPU runtime."))
+        self.accelerator_install.setEnabled(
+            is_silero
+            and target
+            and self._complete
+            and not self._busy
+            and "cuda" not in self._silero.get(engine, ())
+        )
+        self.accelerator_install.setToolTip(
+            tr(
+                "Необязательная среда NVIDIA для Windows x64, отдельная от комплектного CPU.",
+                "Optional NVIDIA runtime for Windows x64; separate from the bundled CPU runtime.",
+            )
+        )
         self.mode.setEnabled(not installing and not external)
         self.threads.setEnabled(not installing and not external and mode in ("auto", "cpu"))
         self.save.setEnabled(not installing and not external and self._available(engine, mode))
         if external:
-            self.runtime.setText(tr("Edge синтезирует речь в облаке Microsoft; локальный GPU и потоки CPU не выбираются.",
-                                    "Edge synthesizes speech in the Microsoft cloud; it has no local GPU or CPU thread setting.")
-                                 if engine == "edge" else tr("Устройство RVC выбирается на внешнем сервере, не в Lindoma.",
-                                                             "Configure the RVC device on the external server, not in Lindoma."))
+            self.runtime.setText(
+                tr(
+                    "Edge синтезирует речь в облаке Microsoft; локальный GPU и потоки CPU не выбираются.",
+                    "Edge synthesizes speech in the Microsoft cloud; it has no local GPU or CPU thread setting.",
+                )
+                if engine == "edge"
+                else tr(
+                    "Устройство RVC выбирается на внешнем сервере, не в Lindoma.",
+                    "Configure the RVC device on the external server, not in Lindoma.",
+                )
+            )
             self.recommendation.clear()
             return
         allowed = self._devices if engine in _ONNX else self._silero.get(engine, ("cpu",))
         if engine in _ONNX:
-            runtime = (" / ".join({"cpu":"CPU", "cuda":"CUDA", "directml":"DirectML"}[v] for v in allowed)
-                       or tr("не подтверждено", "not verified"))
-            self.runtime.setText(tr("ONNX Runtime: локальная проба — {0}. Конкретная модель может не поддерживать выбранное устройство.",
-                                    "ONNX Runtime local probe: {0}. A particular model may still not support that device.").format(runtime))
+            runtime = " / ".join(
+                {"cpu": "CPU", "cuda": "CUDA", "directml": "DirectML"}[v] for v in allowed
+            ) or tr("не подтверждено", "not verified")
+            self.runtime.setText(
+                tr(
+                    "ONNX Runtime: локальная проба — {0}. Конкретная модель может не поддерживать выбранное устройство.",
+                    "ONNX Runtime local probe: {0}. A particular model may still not support that device.",
+                ).format(runtime)
+            )
         else:
-            self.runtime.setText(tr("Комплектная среда: CPU. Отдельная среда CUDA для этого пакета прошла локальную проверку.",
-                                    "Bundled runtime: CPU. The separate CUDA runtime passed the local check for this pack.") if "cuda" in allowed else
-                                 tr("Комплектная среда: CPU. CUDA для этого пакета не подтверждена. Нужна отдельная установка на совместимой Windows x64.",
-                                    "Bundled runtime: CPU. CUDA is not verified for this pack. A separate install on compatible Windows x64 is required."))
+            self.runtime.setText(
+                tr(
+                    "Комплектная среда: CPU. Отдельная среда CUDA для этого пакета прошла локальную проверку.",
+                    "Bundled runtime: CPU. The separate CUDA runtime passed the local check for this pack.",
+                )
+                if "cuda" in allowed
+                else tr(
+                    "Комплектная среда: CPU. CUDA для этого пакета не подтверждена. Нужна отдельная установка на совместимой Windows x64.",
+                    "Bundled runtime: CPU. CUDA is not verified for this pack. A separate install on compatible Windows x64 is required.",
+                )
+            )
         if mode not in ("auto", "cpu") and not self._available(engine, mode):
-            self.runtime.setText(self.runtime.text() + tr(" Сохранённое устройство не подтверждено и не заменено автоматически. Выберите CPU или «Автоматически», если хотите изменить настройку.",
-                                                         " The saved device is unverified and has not been silently replaced. Choose CPU or Automatic to change it."))
+            self.runtime.setText(
+                self.runtime.text()
+                + tr(
+                    " Сохранённое устройство не подтверждено и не заменено автоматически. Выберите CPU или «Автоматически», если хотите изменить настройку.",
+                    " The saved device is unverified and has not been silently replaced. Choose CPU or Automatic to change it.",
+                )
+            )
         if self._hardware is None:
-            self.recommendation.setText(tr("Рекомендация появится после проверки оборудования.", "Check hardware to see the recommendation."))
+            self.recommendation.setText(
+                tr(
+                    "Рекомендация появится после проверки оборудования.",
+                    "Check hardware to see the recommendation.",
+                )
+            )
         else:
             try:
                 # A blank settings snapshot asks for the automatic policy, not the saved manual preference.
-                plan = performance.resolve(engine, available=allowed, hardware=self._hardware, settings={})
-                text = tr("Рекомендация в режиме «Авто»: {0}", "Automatic recommendation: {0}").format(plan.device.upper())
+                plan = performance.resolve(
+                    engine, available=allowed, hardware=self._hardware, settings={}
+                )
+                text = tr(
+                    "Рекомендация в режиме «Авто»: {0}", "Automatic recommendation: {0}"
+                ).format(plan.device.upper())
                 if plan.device == "cpu":
                     text += tr(", потоков: {0}", ", threads: {0}").format(plan.threads)
                 self.recommendation.setText(text)
             except (ValueError, RuntimeError):
-                self.recommendation.setText(tr("Рекомендация недоступна.", "Recommendation unavailable."))
+                self.recommendation.setText(
+                    tr("Рекомендация недоступна.", "Recommendation unavailable.")
+                )
 
     def _install_cuda(self):
         engine = self.engine.currentData()
-        if self._install_event is not None or not self.accelerator_install.isEnabled() or engine not in ("silero", "silero_cis"):
+        if (
+            self._install_event is not None
+            or not self.accelerator_install.isEnabled()
+            or engine not in ("silero", "silero_cis")
+        ):
             return
         from lindoma.core.privacy import offline_enabled
+
         if offline_enabled():
-            self.status.setText(tr("Автономный режим: загрузка CUDA отключена.", "Offline mode: CUDA downloads are disabled."))
+            self.status.setText(
+                tr(
+                    "Автономный режим: загрузка CUDA отключена.",
+                    "Offline mode: CUDA downloads are disabled.",
+                )
+            )
             return
         terms = "CC BY-NC-SA 4.0" if engine == "silero" else "MIT"
-        consent = tr("Для {0} будет установлена отдельная CUDA-среда. Один файл PyTorch занимает 2,11 ГБ; если CPU-среда или модель отсутствует, потребуются дополнительные загрузки. Оставьте минимум 10 ГиБ свободного места. Нужны Windows x64, совместимая NVIDIA и драйвер R580 или новее. Возможность выбора CUDA появится только после проверки файлов и пробного синтеза. Лицензия модели: {1}.",
-                     "Install a separate CUDA runtime for {0}? The PyTorch file alone is 2.11 GB; missing CPU runtime or model files require additional downloads. Allow at least 10 GiB of free space. Requires Windows x64, a compatible NVIDIA GPU and R580 or newer driver. CUDA is selectable only after verification and a synthesis probe. Model license: {1}.").format(self.engine.currentText(), terms)
+        consent = tr(
+            "Для {0} будет установлена отдельная CUDA-среда. Один файл PyTorch занимает 2,11 ГБ; если CPU-среда или модель отсутствует, потребуются дополнительные загрузки. Оставьте минимум 10 ГиБ свободного места. Нужны Windows x64, совместимая NVIDIA и драйвер R580 или новее. Возможность выбора CUDA появится только после проверки файлов и пробного синтеза. Лицензия модели: {1}.",
+            "Install a separate CUDA runtime for {0}? The PyTorch file alone is 2.11 GB; missing CPU runtime or model files require additional downloads. Allow at least 10 GiB of free space. Requires Windows x64, a compatible NVIDIA GPU and R580 or newer driver. CUDA is selectable only after verification and a synthesis probe. Model license: {1}.",
+        ).format(self.engine.currentText(), terms)
         if engine == "silero":
-            consent += tr(" Только некоммерческое использование; монетизация может потребовать отдельного разрешения.", " Noncommercial use only; monetization may require separate permission.")
+            consent += tr(
+                " Только некоммерческое использование; монетизация может потребовать отдельного разрешения.",
+                " Noncommercial use only; monetization may require separate permission.",
+            )
         consent += tr(" Принять условия и установить?", " Accept and install?")
-        if QMessageBox.question(self, tr("Установка CUDA", "CUDA installation"), consent,
-                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+        if (
+            QMessageBox.question(
+                self,
+                tr("Установка CUDA", "CUDA installation"),
+                consent,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         stop = self._install_event = Event()
         self.destroyed.connect(lambda _, event=stop: event.set())
@@ -306,27 +451,52 @@ class PerformanceSettingsPanel(QScrollArea):
         def run():
             last = 0.0
             phase = ""
+
             def check_cancelled():
                 if stop.is_set():
-                    raise InterruptedError()
+                    raise InterruptedError
+
             def progress(percent, *_):
                 nonlocal last
                 check_cancelled()
                 now = monotonic()
-                if now - last >= .25:
+                if now - last >= 0.25:
                     self.install_progress.emit(max(0, min(100, int(percent))), phase)
                     last = now
+
             def stage(code, *_):
                 nonlocal phase
-                phase = code if code in ("verify", "model", "runtime", "unpack", "install", "wheel", "probe", "publish") else ""
+                phase = (
+                    code
+                    if code
+                    in (
+                        "verify",
+                        "model",
+                        "runtime",
+                        "unpack",
+                        "install",
+                        "wheel",
+                        "probe",
+                        "publish",
+                    )
+                    else ""
+                )
+
             result = "error"
             try:
-                from lindoma.tts.silero_engine import CIS_VOICE_IDS
                 from lindoma.tts.silero_assets import install_cuda
+                from lindoma.tts.silero_engine import CIS_VOICE_IDS
                 from lindoma.user_paths import silero_cache_for
+
                 voice = CIS_VOICE_IDS[0] if engine == "silero_cis" else None
-                install_cuda(silero_cache_for(voice), voice_id=voice, accept_license=True,
-                             on_progress=progress, check_cancelled=check_cancelled, on_stage=stage)
+                install_cuda(
+                    silero_cache_for(voice),
+                    voice_id=voice,
+                    accept_license=True,
+                    on_progress=progress,
+                    check_cancelled=check_cancelled,
+                    on_stage=stage,
+                )
                 result = "ok"
             except InterruptedError:
                 result = "cancelled"
@@ -336,16 +506,25 @@ class PerformanceSettingsPanel(QScrollArea):
                 self.install_done.emit(result)
             except RuntimeError:
                 pass
+
         Thread(target=run, daemon=True).start()
 
     def _progress(self, percent, stage):
         if self._install_event is None or self._install_event.is_set():
             return
-        stages = {"verify": ("проверка", "verifying"), "model": ("модель", "model"),
-                  "runtime": ("среда", "runtime"), "unpack": ("распаковка", "unpacking"),
-                  "wheel": ("зависимости", "dependencies"), "probe": ("пробный синтез", "synthesis probe"),
-                  "publish": ("сохранение", "saving"), "install": ("установка", "installing")}
-        self.status.setText(f"CUDA: {percent}%" + (" · " + tr(*stages[stage]) if stage in stages else ""))
+        stages = {
+            "verify": ("проверка", "verifying"),
+            "model": ("модель", "model"),
+            "runtime": ("среда", "runtime"),
+            "unpack": ("распаковка", "unpacking"),
+            "wheel": ("зависимости", "dependencies"),
+            "probe": ("пробный синтез", "synthesis probe"),
+            "publish": ("сохранение", "saving"),
+            "install": ("установка", "installing"),
+        }
+        self.status.setText(
+            f"CUDA: {percent}%" + (" · " + tr(*stages[stage]) if stage in stages else "")
+        )
 
     def _cancel_cuda(self):
         if self._install_event is not None:
@@ -357,21 +536,37 @@ class PerformanceSettingsPanel(QScrollArea):
         self._install_event = None
         self.engine.setEnabled(True)
         self.probe.setEnabled(True)
-        self.status.setText(tr("Установка завершена; проверяем доступность CUDA.", "Installation finished; checking CUDA availability.") if result == "ok" else
-                            tr("Установка CUDA отменена.", "CUDA installation cancelled.") if result == "cancelled" else
-                            tr("CUDA не активирована. Проверьте драйвер, свободное место и доступ к сети. CPU остаётся доступен.", "CUDA not activated. Check the driver, free space and connectivity. CPU remains available."))
+        self.status.setText(
+            tr(
+                "Установка завершена; проверяем доступность CUDA.",
+                "Installation finished; checking CUDA availability.",
+            )
+            if result == "ok"
+            else tr("Установка CUDA отменена.", "CUDA installation cancelled.")
+            if result == "cancelled"
+            else tr(
+                "CUDA не активирована. Проверьте драйвер, свободное место и доступ к сети. CPU остаётся доступен.",
+                "CUDA not activated. Check the driver, free space and connectivity. CPU remains available.",
+            )
+        )
         self._update()
         self.check()
 
     def _save_stream(self):
         from lindoma.core.stream_buffer import StreamOptions
         from lindoma.ui.preview_controller import preview_controller
-        options = StreamOptions(self.depth.value(), self.gap.value(),
-                                **{k: box.isChecked() for k, box in self.flags.items()})
+
+        options = StreamOptions(
+            self.depth.value(),
+            self.gap.value(),
+            **{k: box.isChecked() for k, box in self.flags.items()},
+        )
         try:
             options.save()
         except OSError:
-            self.stream_status.setText(tr("Не удалось сохранить настройки.", "Could not save settings."))
+            self.stream_status.setText(
+                tr("Не удалось сохранить настройки.", "Could not save settings.")
+            )
             return
         window = preview_controller().workspace()
         if window:
@@ -381,20 +576,36 @@ class PerformanceSettingsPanel(QScrollArea):
 
     def _maintain(self, unload):
         from lindoma.ui.preview_controller import preview_controller
+
         preview = preview_controller()
         window = preview.workspace()
         if not window or preview.busy:
-            self.stream_status.setText(tr("Дождитесь окончания предпрослушивания.", "Wait for preview to finish."))
+            self.stream_status.setText(
+                tr("Дождитесь окончания предпрослушивания.", "Wait for preview to finish.")
+            )
             return
         c = window.controller
         voice = c._voice_id if c.running else window._selected_voice_id()
         accepted = c.warm_voice(voice, restart=not unload, unload=unload)
-        self.stream_status.setText(tr("Команда принята. Подключение чата сохранится.", "Command accepted. Chat stays connected.")
-            if accepted else tr("Выберите голос Silero и дождитесь окончания прогрева.", "Select Silero and wait for warm-up to finish."))
+        self.stream_status.setText(
+            tr(
+                "Команда принята. Подключение чата сохранится.",
+                "Command accepted. Chat stays connected.",
+            )
+            if accepted
+            else tr(
+                "Выберите голос Silero и дождитесь окончания прогрева.",
+                "Select Silero and wait for warm-up to finish.",
+            )
+        )
 
     def _save(self):
         engine, mode = self.engine.currentData(), self.mode.currentData()
-        if self._install_event is not None or engine in ("edge", "rvc") or not self._available(engine, mode):
+        if (
+            self._install_event is not None
+            or engine in ("edge", "rvc")
+            or not self._available(engine, mode)
+        ):
             return
         try:
             performance.save_preference(engine, mode, threads=self.threads.value())
@@ -402,4 +613,8 @@ class PerformanceSettingsPanel(QScrollArea):
             self.status.setText(tr("Не удалось сохранить выбор.", "Could not save your selection."))
         else:
             self._drafts.pop(engine, None)
-            self.status.setText(tr("Настройки сохранены для {0}.", "Settings saved for {0}.").format(self.engine.currentText()))
+            self.status.setText(
+                tr("Настройки сохранены для {0}.", "Settings saved for {0}.").format(
+                    self.engine.currentText()
+                )
+            )

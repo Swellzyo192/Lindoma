@@ -1,15 +1,30 @@
 """Per-engine Russian stress settings. Loading the page never installs components."""
+
 import threading
+
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import (QComboBox, QFormLayout, QLabel, QMessageBox, QPlainTextEdit,
-                             QPushButton, QScrollArea, QWidget, QVBoxLayout)
+from PyQt6.QtWidgets import (
+    QComboBox,
+    QFormLayout,
+    QLabel,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
 from lindoma.tts import accent_config as config
 from lindoma.ui.i18n import tr
 
 LABELS = {
-    "auto": ("Автоматически", "Automatic"), "ruaccent": ("RUAccent · пословный", "RUAccent · word-level"),
-    "silero_stress": ("Silero Stress", "Silero Stress"), "espeak": ("eSpeak (совместимость)", "eSpeak (compatibility)"),
-    "manual": ("Только ручная разметка", "Manual marks only"), "dictionary": ("Словарь и ручная разметка", "Dictionary and manual marks"),
+    "auto": ("Автоматически", "Automatic"),
+    "ruaccent": ("RUAccent · пословный", "RUAccent · word-level"),
+    "silero_stress": ("Silero Stress", "Silero Stress"),
+    "espeak": ("eSpeak (совместимость)", "eSpeak (compatibility)"),
+    "manual": ("Только ручная разметка", "Manual marks only"),
+    "dictionary": ("Словарь и ручная разметка", "Dictionary and manual marks"),
 }
 
 
@@ -54,8 +69,12 @@ class AccentSettings(QScrollArea):
         form.addRow(tr("Движок", "Engine"), self.profile)
         form.addRow(tr("Расстановка ударений", "Stress frontend"), self.mode)
         box.addLayout(form)
-        note = QLabel(tr("Обычный Silero v5.6 использует собственные ударения. Явная разметка имеет приоритет. Если выбранный компонент недоступен, подмена не выполняется.",
-                         "Standard Silero v5.6 uses its own stress handling. Explicit marks take priority. Unavailable frontends are not silently replaced."))
+        note = QLabel(
+            tr(
+                "Обычный Silero v5.6 использует собственные ударения. Явная разметка имеет приоритет. Если выбранный компонент недоступен, подмена не выполняется.",
+                "Standard Silero v5.6 uses its own stress handling. Explicit marks take priority. Unavailable frontends are not silently replaced.",
+            )
+        )
         note.setWordWrap(True)
         box.addWidget(note)
         self.state = QLabel()
@@ -64,22 +83,33 @@ class AccentSettings(QScrollArea):
         self.apply = QPushButton(tr("Сохранить режим", "Save mode"))
         self.apply.clicked.connect(self._save)
         box.addWidget(self.apply)
-        self.install = QPushButton(tr("Установить / восстановить компонент", "Install / repair component"))
+        self.install = QPushButton(
+            tr("Установить / восстановить компонент", "Install / repair component")
+        )
         self.install.clicked.connect(self._install)
         box.addWidget(self.install)
-        self.cancel_install = QPushButton(tr("Отменить установку RUAccent", "Cancel RUAccent installation"))
+        self.cancel_install = QPushButton(
+            tr("Отменить установку RUAccent", "Cancel RUAccent installation")
+        )
         self.cancel_install.clicked.connect(self._cancel_install)
         self.cancel_install.hide()
         box.addWidget(self.cancel_install)
         self.words = QPlainTextEdit()
         self.words.setAccessibleName(tr("Словарь ударений", "Stress dictionary"))
         self.words.setPlaceholderText("молоко=молок+о")
-        instructions = QLabel(tr("Общий словарь: слово=разметка, по одному на строку", "Shared dictionary: word=marked word, one entry per line"))
+        instructions = QLabel(
+            tr(
+                "Общий словарь: слово=разметка, по одному на строку",
+                "Shared dictionary: word=marked word, one entry per line",
+            )
+        )
         instructions.setWordWrap(True)
         box.addWidget(instructions)
         box.addWidget(self.words)
         try:
-            self.words.setPlainText("\n".join(f"{k}={v}" for k, v in config.get_dictionary().items()))
+            self.words.setPlainText(
+                "\n".join(f"{k}={v}" for k, v in config.get_dictionary().items())
+            )
         except (ValueError, OSError):
             self.words.setReadOnly(True)
         save = QPushButton(tr("Сохранить словарь", "Save dictionary"))
@@ -120,11 +150,15 @@ class AccentSettings(QScrollArea):
         self.state.setText(tr("Выбранный обработчик: ", "Selected frontend: ") + tr(*LABELS[mode]))
         self.install.setEnabled(not self._busy and mode in ("silero_stress", "ruaccent"))
         if mode == "ruaccent":
-            self.state.setText(self.state.text() + tr(" · проверка локальных файлов…", " · checking local files…"))
+            self.state.setText(
+                self.state.text() + tr(" · проверка локальных файлов…", " · checking local files…")
+            )
             epoch = self._epoch
+
             def check():
                 try:
                     from lindoma.tts.ruaccent_local import is_ready
+
                     ready = bool(is_ready())
                 except Exception:
                     ready = False
@@ -132,9 +166,16 @@ class AccentSettings(QScrollArea):
                     self.checked.emit(epoch, ready)
                 except RuntimeError:
                     pass  # The window was closed.
+
             threading.Thread(target=check, daemon=True).start()
         if mode == "silero_stress":
-            self.state.setText(self.state.text() + tr(" · установка и статус в каталоге CIS Base", " · installation and status in the CIS Base catalog"))
+            self.state.setText(
+                self.state.text()
+                + tr(
+                    " · установка и статус в каталоге CIS Base",
+                    " · installation and status in the CIS Base catalog",
+                )
+            )
 
     def _save(self):
         try:
@@ -150,7 +191,12 @@ class AccentSettings(QScrollArea):
                 raise ValueError("not_loaded")
             config.set_dictionary(parse_dictionary(self.words.toPlainText()))
         except (ValueError, OSError):
-            self.status.setText(tr("Словарь не сохранён. Проверьте каждую пару: одно слово, один знак ударения.", "Dictionary not saved. Check each pair: one word and one stress mark."))
+            self.status.setText(
+                tr(
+                    "Словарь не сохранён. Проверьте каждую пару: одно слово, один знак ударения.",
+                    "Dictionary not saved. Check each pair: one word and one stress mark.",
+                )
+            )
         else:
             self.status.setText(tr("Словарь сохранён.", "Dictionary saved."))
 
@@ -162,20 +208,35 @@ class AccentSettings(QScrollArea):
 
     def _checked(self, epoch, ready):
         if epoch == self._epoch and self._effective() == "ruaccent":
-            self.state.setText("RUAccent · " + (tr("локально готов", "locally ready") if ready else
-                               tr("не готов, установите или восстановите", "not ready; install or repair")))
+            self.state.setText(
+                "RUAccent · "
+                + (
+                    tr("локально готов", "locally ready")
+                    if ready
+                    else tr("не готов, установите или восстановите", "not ready; install or repair")
+                )
+            )
 
     def _install_ruaccent(self):
         if self._busy:
             return
         from lindoma.core.privacy import offline_enabled
+
         if offline_enabled():
-            self.status.setText(tr("Автономный режим: загрузка запрещена.", "Offline mode: downloads are blocked."))
+            self.status.setText(
+                tr("Автономный режим: загрузка запрещена.", "Offline mode: downloads are blocked.")
+            )
             return
-        answer = QMessageBox.question(self, tr("Установка RUAccent", "Install RUAccent"),
-            tr("Скачать пословную модель RUAccent (0,8 МБ)? Контекстные омографы не различаются. Текст сообщений не отправляется. Для синтеза сеть не используется.",
-               "Download the word-level RUAccent model (0.8 MB)? It does not disambiguate homographs in context. Chat text is not sent. Synthesis does not use the network."),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        answer = QMessageBox.question(
+            self,
+            tr("Установка RUAccent", "Install RUAccent"),
+            tr(
+                "Скачать пословную модель RUAccent (0,8 МБ)? Контекстные омографы не различаются. Текст сообщений не отправляется. Для синтеза сеть не используется.",
+                "Download the word-level RUAccent model (0.8 MB)? It does not disambiguate homographs in context. Chat text is not sent. Synthesis does not use the network.",
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
         if answer != QMessageBox.StandardButton.Yes:
             return
         self._busy = True
@@ -184,9 +245,11 @@ class AccentSettings(QScrollArea):
         self.cancel_install.show()
         self.install.setEnabled(False)
         self.status.setText(tr("Подготовка локального RUAccent…", "Preparing local RUAccent…"))
+
         def run():
             try:
                 from lindoma.tts import ruaccent_local
+
                 ruaccent_local.install(cancel_event=self._cancel)
                 ok = bool(ruaccent_local.is_ready())
             except Exception:
@@ -195,18 +258,28 @@ class AccentSettings(QScrollArea):
                 self.installed.emit(ok)
             except RuntimeError:
                 pass
+
         threading.Thread(target=run, daemon=True).start()
 
     def _cancel_install(self):
         if self._busy:
             self._cancel.set()
             self.cancel_install.setEnabled(False)
-            self.status.setText(tr("Отмена установки RUAccent…", "Cancelling RUAccent installation…"))
+            self.status.setText(
+                tr("Отмена установки RUAccent…", "Cancelling RUAccent installation…")
+            )
 
     def _installed(self, ready):
         self._busy = False
         self.cancel_install.hide()
-        self.status.setText(tr("RUAccent готов.", "RUAccent ready.") if ready else
-                            tr("Установка RUAccent отменена.", "RUAccent installation cancelled.") if self._cancel.is_set() else
-                            tr("RUAccent не установлен. Проверьте сеть и место на диске.", "RUAccent installation failed. Check connectivity and free space."))
+        self.status.setText(
+            tr("RUAccent готов.", "RUAccent ready.")
+            if ready
+            else tr("Установка RUAccent отменена.", "RUAccent installation cancelled.")
+            if self._cancel.is_set()
+            else tr(
+                "RUAccent не установлен. Проверьте сеть и место на диске.",
+                "RUAccent installation failed. Check connectivity and free space.",
+            )
+        )
         self._mode()

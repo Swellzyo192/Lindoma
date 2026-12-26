@@ -1,7 +1,8 @@
 """Desktop Skip: only the displayed playing utterance can be interrupted."""
+
 import os
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
@@ -13,14 +14,21 @@ except ImportError:
 
 
 def message(mid):
-    return SimpleNamespace(message_id=mid, user="viewer", message="same text",
-                           platform="twitch", is_subscriber=False, is_vip=False, is_mod=False)
+    return SimpleNamespace(
+        message_id=mid,
+        user="viewer",
+        message="same text",
+        platform="twitch",
+        is_subscriber=False,
+        is_vip=False,
+        is_mod=False,
+    )
 
 
 class Playback:
     running = True
     paused = False
-    volume = .0001
+    volume = 0.0001
 
     def __init__(self):
         self.items = [message("a"), message("b")]
@@ -50,6 +58,7 @@ class QueueSkipUi(unittest.TestCase):
 
     def setUp(self):
         from lindoma.ui.queue_panel import QueuePanel
+
         self.ctrl = Playback()
         self.panel = QueuePanel(None, self.ctrl)
         self.panel.show()
@@ -133,6 +142,7 @@ class QueueSkipUi(unittest.TestCase):
         import threading
         import time
         from unittest.mock import Mock
+
         from lindoma.core.message_filters import FilterSettings
         from lindoma.core.runtime import SimpleModeController
         from lindoma.core.stream_buffer import StreamOptions
@@ -152,12 +162,16 @@ class QueueSkipUi(unittest.TestCase):
                     return
             completed.append(wav)
 
-        c = SimpleModeController(engines={"piper": object()}, player=play,
-                                 filter_settings=FilterSettings(cooldown_seconds=0))
+        c = SimpleModeController(
+            engines={"piper": object()},
+            player=play,
+            filter_settings=FilterSettings(cooldown_seconds=0),
+        )
         c._log = Mock()
         c.options = StreamOptions(depth=1)
         c._voice_id, c._engine_name = "test", "piper"
         c._synthesize = lambda text, voice: (text.encode(), False)
+
         async def drive():
             q = asyncio.Queue()
             feed = c._make_handler(q)
@@ -165,18 +179,22 @@ class QueueSkipUi(unittest.TestCase):
                 feed(SimpleNamespace(user="test", message=value))
             q.put_nowait(None)
             await c._worker(q, c._voice_id, asyncio.Event())
+
         def worker():
             try:
                 asyncio.run(drive())
             except Exception as exc:
                 errors.append(exc)
+
         worker_thread = threading.Thread(target=worker, daemon=True)
         c._thread = worker_thread
         p = QueuePanel(None, c)
         h = SpokenHistory(c)
         self.addCleanup(p.close)
         self.addCleanup(h.close)
-        with patch("lindoma.core.runtime.get_voice_tuning", return_value=SimpleNamespace(volume=.0001)):
+        with patch(
+            "lindoma.core.runtime.get_voice_tuning", return_value=SimpleNamespace(volume=0.0001)
+        ):
             worker_thread.start()
             self.assertTrue(entered.wait(2))
             p.sync_playback_state("", "playing")

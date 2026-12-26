@@ -152,18 +152,17 @@ def is_voice_installed(voice_id: str, cache_dir: Path | None = None) -> bool:
         pin = PINNED_VOICES.get(voice_id)
         if voice_id.casefold().startswith("userpiper-"):
             from lindoma.core.community_voices import installed_pin
+
             pin = installed_pin(onnx.parent, voice_id)
             if pin is None:
                 return False
         if pin is not None:
-            return (_matches_pin(config, pin[2], pin[3])
-                    and _matches_pin(onnx, pin[0], pin[1]))
+            return _matches_pin(config, pin[2], pin[3]) and _matches_pin(onnx, pin[0], pin[1])
         # A well-formed *Piper-shaped* local pair (non-empty model, small
         # config) counts as installed, e.g. one published by download_voice
         # for an unpinned id. Randomly-named stray files ("v1.onnx") do not.
         if _PIPER_ID_RE.fullmatch(voice_id):
-            return (onnx.stat().st_size > 0
-                    and 0 < config.stat().st_size <= _MAX_CONFIG_BYTES)
+            return onnx.stat().st_size > 0 and 0 < config.stat().st_size <= _MAX_CONFIG_BYTES
         return False  # Unregistered legacy files are never implicitly trusted.
     except (OSError, ValueError):
         return False

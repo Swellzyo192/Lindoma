@@ -20,7 +20,6 @@ from typing import Optional
 import edge_tts
 import soundfile
 
-
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
@@ -109,7 +108,9 @@ class EdgeTTSEngine(BaseEngine):
     def _fetch_raw_voices(self) -> list[dict]:
         """Bound the request; this synchronous API belongs off the GUI thread."""
         from lindoma.core.privacy import require_network
+
         require_network()
+
         async def fetch() -> list[dict]:
             return await asyncio.wait_for(edge_tts.list_voices(), timeout=8.0)
 
@@ -206,6 +207,7 @@ class EdgeTTSEngine(BaseEngine):
         (libsndfile) so downstream volume/play code sees plain PCM WAV.
         """
         from lindoma.core.privacy import require_network
+
         require_network()
         text = text.strip()
         if not text:
@@ -239,7 +241,7 @@ class EdgeTTSEngine(BaseEngine):
         """Decode MP3 to 16-bit PCM WAV via soundfile (libsndfile >= 1.1)."""
         try:
             data, sample_rate = soundfile.read(io.BytesIO(mp3_bytes))
-        except Exception as exc:  # noqa: BLE001 — libsndfile raises various types
+        except Exception as exc:
             raise RuntimeError(f"Failed to decode Edge TTS MP3: {exc}") from exc
         buf = io.BytesIO()
         soundfile.write(buf, data, sample_rate, format="WAV", subtype="PCM_16")

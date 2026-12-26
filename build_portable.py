@@ -206,14 +206,42 @@ def bundle_source_code():
         shutil.copy2(ROOT / "docs" / "silero.md", BUILD_DIR / "docs" / "silero.md")
         shutil.copy2(ROOT / "docs" / "silero-supply.md", BUILD_DIR / "docs" / "silero-supply.md")
         shutil.copy2(ROOT / "docs" / "gui-controls.md", BUILD_DIR / "docs" / "gui-controls.md")
-        shutil.copy2(ROOT / "docs" / "community-voices.md", BUILD_DIR / "docs" / "community-voices.md")
+        shutil.copy2(
+            ROOT / "docs" / "community-voices.md", BUILD_DIR / "docs" / "community-voices.md"
+        )
         shutil.copy2(ROOT / "docs" / "test-chat.md", BUILD_DIR / "docs" / "test-chat.md")
         shutil.copy2(ROOT / "docs" / "catalog-demos.md", BUILD_DIR / "docs" / "catalog-demos.md")
-        shutil.copy2(ROOT / "docs" / "VOICE-CATALOG-TEST-CHAT.md", BUILD_DIR / "docs" / "VOICE-CATALOG-TEST-CHAT.md")
-        shutil.copy2(ROOT / "docs" / "interface-language.md", BUILD_DIR / "docs" / "interface-language.md")
-        shutil.copy2(ROOT / "docs" / "voice-catalog-languages.md", BUILD_DIR / "docs" / "voice-catalog-languages.md")
-        shutil.copy2(ROOT / "docs" / "multi-engine-import.md", BUILD_DIR / "docs" / "multi-engine-import.md")
-        for name in ("kokoro-integrity.md", "model-downloads.md", "obs-security.md", "security-hardening.md", "SECURITY-REVIEW-FIXES.md", "CIS-ACCENTS.md", "CURATED-RU-SOURCES.md", "SILERO-VOICE-RESEARCH.md", "KOKORO-RU.md", "RVC-PLUGIN.md", "PLUGIN-READINESS.md", "PACKAGE-CATALOG-FIX.md", "TWITCH-UX.md", "DOWNLOAD-RECOVERY.md", "STREAM-WORD-FILTERS.md"):
+        shutil.copy2(
+            ROOT / "docs" / "VOICE-CATALOG-TEST-CHAT.md",
+            BUILD_DIR / "docs" / "VOICE-CATALOG-TEST-CHAT.md",
+        )
+        shutil.copy2(
+            ROOT / "docs" / "interface-language.md", BUILD_DIR / "docs" / "interface-language.md"
+        )
+        shutil.copy2(
+            ROOT / "docs" / "voice-catalog-languages.md",
+            BUILD_DIR / "docs" / "voice-catalog-languages.md",
+        )
+        shutil.copy2(
+            ROOT / "docs" / "multi-engine-import.md", BUILD_DIR / "docs" / "multi-engine-import.md"
+        )
+        for name in (
+            "kokoro-integrity.md",
+            "model-downloads.md",
+            "obs-security.md",
+            "security-hardening.md",
+            "SECURITY-REVIEW-FIXES.md",
+            "CIS-ACCENTS.md",
+            "CURATED-RU-SOURCES.md",
+            "SILERO-VOICE-RESEARCH.md",
+            "KOKORO-RU.md",
+            "RVC-PLUGIN.md",
+            "PLUGIN-READINESS.md",
+            "PACKAGE-CATALOG-FIX.md",
+            "TWITCH-UX.md",
+            "DOWNLOAD-RECOVERY.md",
+            "STREAM-WORD-FILTERS.md",
+        ):
             shutil.copy2(ROOT / "docs" / name, BUILD_DIR / "docs" / name)
         (BUILD_DIR / "scripts").mkdir(exist_ok=True)
         shutil.copy2(
@@ -370,7 +398,8 @@ def bundle_embedded_python():
     pth_file = pth_files[0]
     stdlib_zip = pth_file.name[: -len("._pth")] + ".zip"  # python314.zip
     pth_file.write_text(
-        f"{stdlib_zip}\n.\n..\\vendor\\site-packages\n..\\src\nimport site\n",        encoding="utf-8",
+        f"{stdlib_zip}\n.\n..\\vendor\\site-packages\n..\\src\nimport site\n",
+        encoding="utf-8",
     )
     print(f"  rewrote {pth_file.name}: site on, +src +vendor/site-packages")
 
@@ -531,7 +560,9 @@ def main():
         return 1
 
     if args.with_models or args.core_only:
-        parser.error("Only the complete locked bundle is supported; unlocked models are not shipped")
+        parser.error(
+            "Only the complete locked bundle is supported; unlocked models are not shipped"
+        )
     if not supports_build_host():
         parser.error(f"Build requires standard Windows x64 CPython {EMBEDDED_PYTHON_VERSION}")
     validated_lock(PORTABLE_LOCK)

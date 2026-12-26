@@ -460,9 +460,11 @@ def test_real_picker_and_catalog_cannot_claim_output_together(mock_registry, mon
 
 
 def test_rate_buttons_are_explicit_keyboard_usable_and_reach_synthesis(mock_registry, monkeypatch):
-    from PyQt6.QtCore import QEvent, Qt as CoreQt
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtCore import Qt as CoreQt
     from PyQt6.QtGui import QKeyEvent
     from PyQt6.QtWidgets import QToolButton
+
     from lindoma.ui.voice_picker import VoicePicker
 
     def press_key(target, key):
@@ -489,9 +491,9 @@ def test_rate_buttons_are_explicit_keyboard_usable_and_reach_synthesis(mock_regi
         assert picker.preview_speed.value() == 1.1
         press_key(slower, CoreQt.Key.Key_Space)
         assert picker.preview_speed.value() == 1.0
-        picker.preview_speed.setValue(.5)
+        picker.preview_speed.setValue(0.5)
         assert not slower.isEnabled() and faster.isEnabled()
-        picker.preview_speed.setValue(2.)
+        picker.preview_speed.setValue(2.0)
         assert not faster.isEnabled() and slower.isEnabled()
         press_key(picker.preview_speed, CoreQt.Key.Key_Down)
         assert picker.preview_speed.value() == 1.9

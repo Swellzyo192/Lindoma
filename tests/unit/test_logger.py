@@ -228,7 +228,7 @@ def test_debug_logging_requires_literal_json_true(paths, monkeypatch, nested, va
     evt.get_logger("test", paths=paths).chat_message_received(
         platform="twitch", channel="c", user="u", text=marker, queue_size=1
     )
-    event, = read_lines(paths)
+    (event,) = read_lines(paths)
     assert "text_hash" not in event
     if value is True:
         assert event["text"] == marker and event["text_full"] is True
@@ -467,6 +467,10 @@ def test_nested_metadata_keeps_only_safe_content(paths: UserDataPaths):
     }
     log.log("test_event", extra=extra)
     entry = read_lines(paths)[0]["extra"]["items"][0]
-    assert entry == {"authorization": evt.REDACTED, "url": evt.REDACTED,
-                     "message": evt.REDACTED, "count": 2}
+    assert entry == {
+        "authorization": evt.REDACTED,
+        "url": evt.REDACTED,
+        "message": evt.REDACTED,
+        "count": 2,
+    }
     assert extra["items"][0]["authorization"] == "fake-secret"

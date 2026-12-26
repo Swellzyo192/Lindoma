@@ -19,10 +19,40 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 SPEAKERS = ("aidar", "baya", "kseniya", "xenia", "eugene")
-CIS_SPEAKERS = tuple("ru_" + name for name in (
-    "aigul albina alexandr alfia alfia2 bogdan dmitriy ekaterina vika gamat igor karina "
-    "kejilgan kermen marat miyau nurgul oksana onaoy ramilia roman safarhuja saida sibday "
-    "zara zhadyra zhazira zinaida eduard").split())
+CIS_SPEAKERS = tuple(
+    "ru_" + name
+    for name in [
+        "aigul",
+        "albina",
+        "alexandr",
+        "alfia",
+        "alfia2",
+        "bogdan",
+        "dmitriy",
+        "ekaterina",
+        "vika",
+        "gamat",
+        "igor",
+        "karina",
+        "kejilgan",
+        "kermen",
+        "marat",
+        "miyau",
+        "nurgul",
+        "oksana",
+        "onaoy",
+        "ramilia",
+        "roman",
+        "safarhuja",
+        "saida",
+        "sibday",
+        "zara",
+        "zhadyra",
+        "zhazira",
+        "zinaida",
+        "eduard",
+    ]
+)
 CIS_SHA256 = "0405777e332906f0644e08a680f7cfdc2137ea864090079c1fdd30a43c1b8761"
 CIS_BYTES = 91685438
 SAMPLE_RATE = 24000
@@ -33,8 +63,15 @@ MAX_WAV = 16 * 1024 * 1024
 
 
 # Error frames carry no payload. Numeric codes are an allowlist, not exception text.
-STAGE_BY_STATUS = {5: "request", 6: "normalization", 7: "accent",
-                   8: "model_input", 9: "model_system", 10: "audio", 11: "protocol"}
+STAGE_BY_STATUS = {
+    5: "request",
+    6: "normalization",
+    7: "accent",
+    8: "model_input",
+    9: "model_system",
+    10: "audio",
+    11: "protocol",
+}
 
 
 class _RecoveredAudio(bytes):
@@ -70,10 +107,17 @@ def write_all(stream, payload):
 def _accent_text(text, accentor):
     # Preserve authored/dictionary stress. Other spans retain contextual accenting.
     import re
-    parts = re.split(r"(https?://[^\s]+|www\.[^\s]+|[@#][\w.+-]+|"
-                     r"[А-Яа-яЁё]*\+[АЕЁИОУЫЭЮЯаеёиоуыэюя][А-Яа-яЁё]*)", text, flags=re.I)
-    result = "".join(accentor(part) if i % 2 == 0 and re.search("[А-Яа-яЁё]", part)
-                     else part for i, part in enumerate(parts))
+
+    parts = re.split(
+        r"(https?://[^\s]+|www\.[^\s]+|[@#][\w.+-]+|"
+        r"[А-Яа-яЁё]*\+[АЕЁИОУЫЭЮЯаеёиоуыэюя][А-Яа-яЁё]*)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    result = "".join(
+        accentor(part) if i % 2 == 0 and re.search("[А-Яа-яЁё]", part) else part
+        for i, part in enumerate(parts)
+    )
     if not result.strip() or len(result) > 3 * MAX_TEXT:
         raise ValueError("invalid processed text")
     return result
@@ -85,9 +129,16 @@ def _synthesize(model, torch, request, allowed_speakers=SPEAKERS, accentor=None)
     speaker = request["speaker"]
     text = request["text"]
     rate = request["speed"]
-    if not (speaker in allowed_speakers and isinstance(text, str) and 0 < len(text) <= (MAX_CIS_PROCESSED if speaker in CIS_SPEAKERS else MAX_TEXT)
-            and text.strip() and isinstance(rate, (int, float))
-            and not isinstance(rate, bool) and math.isfinite(rate) and 0.5 <= rate <= 2):
+    if not (
+        speaker in allowed_speakers
+        and isinstance(text, str)
+        and 0 < len(text) <= (MAX_CIS_PROCESSED if speaker in CIS_SPEAKERS else MAX_TEXT)
+        and text.strip()
+        and isinstance(rate, (int, float))
+        and not isinstance(rate, bool)
+        and math.isfinite(rate)
+        and 0.5 <= rate <= 2
+    ):
         raise _Stage(5)
     if speaker in CIS_SPEAKERS:
         mode = request.get("accent_mode", "auto")
@@ -104,10 +155,11 @@ def _synthesize(model, torch, request, allowed_speakers=SPEAKERS, accentor=None)
         raise _Stage(5)
     # Chat is always data; don't allow untrusted users to supply SSML tags.
     # Upstream documents five named rate presets, not numeric percentages.
-    named = min(((0.5, "x-slow"), (0.8, "slow"), (1.0, "medium"),
-                 (1.35, "fast"), (2.0, "x-fast")), key=lambda p: abs(p[0] - rate))[1]
-    markup = {"ssml_text": f'<speak><prosody rate="{named}">'
-              + escape(text) + "</prosody></speak>"}
+    named = min(
+        ((0.5, "x-slow"), (0.8, "slow"), (1.0, "medium"), (1.35, "fast"), (2.0, "x-fast")),
+        key=lambda p: abs(p[0] - rate),
+    )[1]
+    markup = {"ssml_text": f'<speak><prosody rate="{named}">' + escape(text) + "</prosody></speak>"}
     # Nearest preset determines actual speed, including 0.94 -> medium.
     # Only for medium may we exchange the plain/escaped-SSML representation
     # without changing requested prosody. Never strip words or process user XML.
@@ -120,11 +172,18 @@ def _synthesize(model, torch, request, allowed_speakers=SPEAKERS, accentor=None)
             retry = markup
             if named != "medium":
                 alt = request.get("alternative")
-                if (speaker in CIS_SPEAKERS or not isinstance(alt, str)
-                        or not 0 < len(alt) <= MAX_TEXT or alt == text):
+                if (
+                    speaker in CIS_SPEAKERS
+                    or not isinstance(alt, str)
+                    or not 0 < len(alt) <= MAX_TEXT
+                    or alt == text
+                ):
                     raise _Stage(8) from None
-                retry = {"ssml_text": f'<speak><prosody rate="{named}">'
-                         + escape(alt) + "</prosody></speak>"}
+                retry = {
+                    "ssml_text": f'<speak><prosody rate="{named}">'
+                    + escape(alt)
+                    + "</prosody></speak>"
+                }
             try:
                 audio = model.apply_tts(**retry, speaker=speaker, sample_rate=SAMPLE_RATE)
                 repaired = True
@@ -145,7 +204,7 @@ def _encode_audio(audio, torch):
     samples_float = audio.detach().to(device="cpu", dtype=torch.float32)
     if not samples_float.isfinite().all().item():
         raise ValueError("nonfinite audio")
-    pcm = (samples_float.clamp_(-1, 1).mul_(32767).round_().to(torch.int16).contiguous())
+    pcm = samples_float.clamp_(-1, 1).mul_(32767).round_().to(torch.int16).contiguous()
     import ctypes
 
     data = ctypes.string_at(pcm.data_ptr(), 2 * pcm.numel())
@@ -171,13 +230,13 @@ OFFICIAL_SHA256 = "04cc9b1d08ce38bcaa9d02c488d80d3e6806d17f7eaa7c95982f36a3cbf50
 def _cpu_threads():
     # The host constructs this private child environment explicitly. Probe mode
     # (installer) has no host plan and uses the old conservative upper bound.
-    count = (getattr(os, "process_cpu_count", os.cpu_count)() or 1)
+    count = getattr(os, "process_cpu_count", os.cpu_count)() or 1
     raw = os.environ.get("LINDOMA_SILERO_CPU_THREADS")
     if raw is None:
-        return min(4,count)
-    if raw not in {str(n) for n in range(1,17)}:
+        return min(4, count)
+    if raw not in {str(n) for n in range(1, 17)}:
         raise ValueError("Invalid Silero CPU thread setting")
-    return min(int(raw),count)
+    return min(int(raw), count)
 
 
 def _load(path, digest, size, max_size=500 * 1024 * 1024, *, device="cpu"):
@@ -189,11 +248,14 @@ def _load(path, digest, size, max_size=500 * 1024 * 1024, *, device="cpu"):
 
     if not digest or len(digest) != 64 or size < 0 or max_size <= 0:
         raise ValueError("missing trusted model fingerprint")
-    if device not in ("cpu","cuda"):
+    if device not in ("cpu", "cuda"):
         raise ValueError("Invalid compute device")
     if device == "cuda":
-        if (str(torch.__version__) != "2.15.0+cu132" or torch.version.cuda != "13.2"
-                or not torch.cuda.is_available()):
+        if (
+            str(torch.__version__) != "2.15.0+cu132"
+            or torch.version.cuda != "13.2"
+            or not torch.cuda.is_available()
+        ):
             raise RuntimeError("CUDA runtime or device unavailable")
         torch.cuda.set_device(0)
     torch.set_num_threads(_cpu_threads())
@@ -230,21 +292,43 @@ def _cuda_sample(model, torch, speaker, allowed, accentor):
     """
     from torch.utils._python_dispatch import TorchDispatchMode
     from torch.utils._pytree import tree_leaves
+
     observed = False
+
     class DeviceCheck(TorchDispatchMode):
         def __torch_dispatch__(self, func, types, args=(), kwargs=None):
             nonlocal observed
             kwargs = kwargs or {}
-            name=func._schema.name
+            name = func._schema.name
             # Copy, allocation and final tensor-to-CPU are not inference evidence.
-            if (not observed and name.startswith(("aten::convolution","aten::_convolution",
-                    "aten::cudnn_convolution","aten::mm","aten::bmm","aten::addmm","aten::linear",
-                    "aten::matmul","aten::embedding","aten::native_layer_norm","aten::_scaled_dot_product"))
-                    and any(isinstance(v,torch.Tensor) and v.is_cuda for v in tree_leaves((args,kwargs)))):
-                observed=True
+            if (
+                not observed
+                and name.startswith(
+                    (
+                        "aten::convolution",
+                        "aten::_convolution",
+                        "aten::cudnn_convolution",
+                        "aten::mm",
+                        "aten::bmm",
+                        "aten::addmm",
+                        "aten::linear",
+                        "aten::matmul",
+                        "aten::embedding",
+                        "aten::native_layer_norm",
+                        "aten::_scaled_dot_product",
+                    )
+                )
+                and any(
+                    isinstance(v, torch.Tensor) and v.is_cuda for v in tree_leaves((args, kwargs))
+                )
+            ):
+                observed = True
             return func(*args, **kwargs)
+
     with DeviceCheck():
-        probe=_synthesize(model,torch,{"speaker":speaker,"speed":1.0,"text":"Проверка."},allowed,accentor)
+        probe = _synthesize(
+            model, torch, {"speaker": speaker, "speed": 1.0, "text": "Проверка."}, allowed, accentor
+        )
     torch.cuda.synchronize()
     with wave.open(io.BytesIO(probe)) as output:
         if not observed or not any(output.readframes(output.getnframes())):
@@ -257,12 +341,15 @@ def main():
     allowed = CIS_SPEAKERS if cis else SPEAKERS
     accentor = None
     mode = sys.argv[5:6]
-    device = "cuda" if mode in (["--probe-cuda"],["--worker-cuda"]) else "cpu"
-    if mode in (["--probe"],["--probe-cuda"]):
-        model, torch, handle = _load(sys.argv[1],sys.argv[2],int(sys.argv[3]),int(sys.argv[4]),device=device)
+    device = "cuda" if mode in (["--probe-cuda"], ["--worker-cuda"]) else "cpu"
+    if mode in (["--probe"], ["--probe-cuda"]):
+        model, torch, handle = _load(
+            sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), device=device
+        )
         with handle:
             if cis:
                 from silero_stress import load_accentor
+
                 accentor = load_accentor()
                 if not set(CIS_SPEAKERS).issubset(model.speakers):
                     raise ValueError("CIS speaker manifest differs")
@@ -270,9 +357,15 @@ def main():
                 if speaker not in allowed:
                     raise ValueError("unapproved speaker")
                 if device == "cuda":
-                    _cuda_sample(model,torch,speaker,allowed,accentor)
+                    _cuda_sample(model, torch, speaker, allowed, accentor)
                     continue
-                probe = _synthesize(model, torch, {"speaker": speaker, "speed": 1.0, "text": "Проверка."}, allowed, accentor)
+                probe = _synthesize(
+                    model,
+                    torch,
+                    {"speaker": speaker, "speed": 1.0, "text": "Проверка."},
+                    allowed,
+                    accentor,
+                )
                 with wave.open(io.BytesIO(probe)) as wav:
                     if not any(wav.readframes(wav.getnframes())):
                         raise ValueError("silent Silero probe")
@@ -289,18 +382,21 @@ def main():
         model = None
         load_started = time.monotonic()
         if device == "cuda":
-            speaker = sys.argv[6] if len(sys.argv)==7 else ""
+            speaker = sys.argv[6] if len(sys.argv) == 7 else ""
             if speaker not in allowed:
                 return 2
-            model,torch,_model_file=_load(sys.argv[1],sys.argv[2],int(sys.argv[3]),int(sys.argv[4]),device="cuda")
-            loaded_ms = int(1000*(time.monotonic()-load_started))
+            model, torch, _model_file = _load(
+                sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), device="cuda"
+            )
+            loaded_ms = int(1000 * (time.monotonic() - load_started))
             if cis:
                 from silero_stress import load_accentor
-                accentor=load_accentor()
+
+                accentor = load_accentor()
                 if not set(CIS_SPEAKERS).issubset(model.speakers):
                     raise ValueError("CIS speaker manifest differs")
-            _cuda_sample(model,torch,speaker,allowed,accentor)
-            write_all(response,b"SCG1")
+            _cuda_sample(model, torch, speaker, allowed, accentor)
+            write_all(response, b"SCG1")
             response.flush()
         while True:
             try:
@@ -314,14 +410,22 @@ def main():
                     return 1
                 if model is None:
                     load_started = time.monotonic()
-                    model, torch, _model_file = _load(sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
-                    loaded_ms = int(1000*(time.monotonic()-load_started))
+                    model, torch, _model_file = _load(
+                        sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+                    )
+                    loaded_ms = int(1000 * (time.monotonic() - load_started))
                 if loaded_ms is not None:
                     write_all(response, struct.pack(">BI", 3, loaded_ms))
                     loaded_ms = None
-                if cis and isinstance(request, dict) and request.get("accent_mode", "auto") == "auto" and accentor is None:
+                if (
+                    cis
+                    and isinstance(request, dict)
+                    and request.get("accent_mode", "auto") == "auto"
+                    and accentor is None
+                ):
                     try:
                         from silero_stress import load_accentor
+
                         accentor = load_accentor()
                     except Exception:
                         write_all(response, struct.pack(">BI", 7, 0))
@@ -338,7 +442,12 @@ def main():
                     # CUDA/runtime, memory and pipe failures remain fatal.
                     write_all(response, struct.pack(">BI", 2, 0))
                     continue
-                write_all(response, struct.pack(">BI", 12 if isinstance(payload, _RecoveredAudio) else 0, len(payload)))
+                write_all(
+                    response,
+                    struct.pack(
+                        ">BI", 12 if isinstance(payload, _RecoveredAudio) else 0, len(payload)
+                    ),
+                )
                 write_all(response, payload)
             except EOFError:
                 return 0

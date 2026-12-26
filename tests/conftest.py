@@ -53,6 +53,7 @@ def _stable_gui_language(monkeypatch, request):
     except ImportError:
         return
     from lindoma.ui import i18n
+
     monkeypatch.setattr(i18n, "system_language", lambda: "ru")
     monkeypatch.setattr(i18n, "_active", "ru")
     monkeypatch.setattr(i18n, "_choice", "system")

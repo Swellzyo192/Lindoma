@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from threading import Event
-from lindoma.ui.i18n import tr
+
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QApplication
+
+from lindoma.ui.i18n import tr
 
 _UNBOUND = object()
 
@@ -90,13 +92,25 @@ class PreviewController(QObject):
         if desired:
             index = audio_devices.resolve_device_index(desired, audio_devices.list_output_devices())
             if index is None:
-                raise RuntimeError(tr("Выбранный аудиовыход недоступен. Выберите другой выход.", "The selected audio output is unavailable. Choose another device."))
+                raise RuntimeError(
+                    tr(
+                        "Выбранный аудиовыход недоступен. Выберите другой выход.",
+                        "The selected audio output is unavailable. Choose another device.",
+                    )
+                )
         self._playback.set()
         try:
             if not cancel.is_set():
                 timing = {"on_first_write": on_first_write} if on_first_write is not None else {}
-                runtime.play_wav(audio, volume=1.0, device=index, cancel=cancel,
-                                 strict_device=bool(desired), live_volume=lambda: self._gain * gain_scale, **timing)
+                runtime.play_wav(
+                    audio,
+                    volume=1.0,
+                    device=index,
+                    cancel=cancel,
+                    strict_device=bool(desired),
+                    live_volume=lambda: self._gain * gain_scale,
+                    **timing,
+                )
         finally:
             self._playback.clear()
 

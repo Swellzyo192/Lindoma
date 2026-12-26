@@ -30,8 +30,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lindoma.core.filter_presets import enabled_ids, match_spans
-from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, text_limit
 from lindoma.core.settings_store import read_settings, update_settings
+from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, text_limit
 from lindoma.user_paths import UserDataPaths
 
 # Profile-mode default via the user-data paths object; portable mode overrides
@@ -122,13 +122,18 @@ class FilterDecision:
 def _manual_spans(text, words):
     # Literal case-insensitive substrings, including overlapping occurrences.
     for word in words[:MAX_FILTER_WORDS]:
-        if isinstance(word,str) and 0 < len(word) <= MAX_FILTER_WORD_LENGTH:
+        if isinstance(word, str) and 0 < len(word) <= MAX_FILTER_WORD_LENGTH:
             pattern = re.compile(r"(?=(" + re.escape(word) + r"))", re.IGNORECASE)
             yield from (match.span(1) for match in pattern.finditer(text))
 
 
 def _valid_phrase(value):
-    return isinstance(value,str) and 0 < len(value) <= MAX_REPLACEMENT_LENGTH and value.isprintable() and bool(value.strip())
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= MAX_REPLACEMENT_LENGTH
+        and value.isprintable()
+        and bool(value.strip())
+    )
 
 
 def validate_replacement(settings):
@@ -137,8 +142,12 @@ def validate_replacement(settings):
         raise ValueError("Invalid replacement phrase")
     phrase = phrase.strip()
     if settings.swear_mode == SWEAR_MODE_REPLACE and (
-        next(_manual_spans(phrase,settings.swear_words),None) is not None
-        or any(next(match_spans(phrase,settings.preset_ids,p),None) is not None for p in ("twitch","youtube"))):
+        next(_manual_spans(phrase, settings.swear_words), None) is not None
+        or any(
+            next(match_spans(phrase, settings.preset_ids, p), None) is not None
+            for p in ("twitch", "youtube")
+        )
+    ):
         raise ValueError("Replacement phrase matches an enabled filter")
     return phrase
 
@@ -181,9 +190,13 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
     settings.preset_ids = list(enabled_ids(raw.get("preset_ids")))
     sw = raw.get("swear_words", [])
     if isinstance(sw, list):
-        settings.swear_words = [w.strip() for w in sw[:MAX_FILTER_WORDS] if isinstance(w, str)
-                                and 0 < len(w.strip()) <= MAX_FILTER_WORD_LENGTH
-                                and w.strip().isprintable()]
+        settings.swear_words = [
+            w.strip()
+            for w in sw[:MAX_FILTER_WORDS]
+            if isinstance(w, str)
+            and 0 < len(w.strip()) <= MAX_FILTER_WORD_LENGTH
+            and w.strip().isprintable()
+        ]
 
     sm = str(raw.get("swear_mode", SWEAR_MODE_SKIP)).strip().lower()
     if sm in (SWEAR_MODE_SKIP, SWEAR_MODE_REPLACE):
@@ -199,9 +212,17 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
 def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> None:
     """Persist filter settings under ``filters`` (merged; other keys preserved)."""
     words = settings.swear_words
-    if (not isinstance(words,list) or len(words)>MAX_FILTER_WORDS or
-            any(not isinstance(w,str) or not w.strip() or len(w)>MAX_FILTER_WORD_LENGTH or not w.isprintable()
-                for w in words)):
+    if (
+        not isinstance(words, list)
+        or len(words) > MAX_FILTER_WORDS
+        or any(
+            not isinstance(w, str)
+            or not w.strip()
+            or len(w) > MAX_FILTER_WORD_LENGTH
+            or not w.isprintable()
+            for w in words
+        )
+    ):
         raise ValueError("Invalid manual filter list")
     for limit in (settings.stream_text_limit, settings.test_text_limit):
         if type(limit) is not int or limit != text_limit(limit):
@@ -217,9 +238,11 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
         "preset_ids": list(enabled_ids(settings.preset_ids)),
         "swear_replacement": validate_replacement(settings),
     }
+
     def merge(data):
         existing = data.get("filters")
         data["filters"] = {**(existing if isinstance(existing, dict) else {}), **filters}
+
     update_settings(path or SETTINGS_PATH, merge)
 
 
@@ -277,42 +300,44 @@ class MessageFilter:
 
         # Match the original text, then insert the user's phrase as plain data.
         # Neither the source word nor arbitrary regex replacement syntax is spoken.
-        preset_hits = match_spans(text,s.preset_ids,platform)
-        manual_hits = _manual_spans(text,s.swear_words)
+        preset_hits = match_spans(text, s.preset_ids, platform)
+        manual_hits = _manual_spans(text, s.swear_words)
         if s.swear_mode != SWEAR_MODE_REPLACE:
-            if next(preset_hits,None) is not None:
+            if next(preset_hits, None) is not None:
                 return FilterDecision("skip", "", "словарь платформы")
-            if next(manual_hits,None) is not None:
+            if next(manual_hits, None) is not None:
                 return FilterDecision("skip", "", "мат")
-            return FilterDecision("keep",text,"")
+            return FilterDecision("keep", text, "")
         hits = list(preset_hits)
         reason = "словарь платформы" if hits else "мат"
         hits.extend(manual_hits)
         if not hits:
-            return FilterDecision("keep",text,"")
+            return FilterDecision("keep", text, "")
         try:
             replacement = validate_replacement(s)
         except ValueError:
-            return FilterDecision("skip","",reason,"replacement_invalid")
+            return FilterDecision("skip", "", reason, "replacement_invalid")
         merged = []
-        for left,right in sorted(hits):
+        for left, right in sorted(hits):
             if merged and left < merged[-1][1]:
-                merged[-1] = (merged[-1][0],max(right,merged[-1][1]))
+                merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
             else:
-                merged.append((left,right))
-        if len(text) + sum(len(replacement)-(r-l) for l,r in merged) > _MAX_REPLACED_MESSAGE:
-            return FilterDecision("skip","",reason,"replacement_invalid")
+                merged.append((left, right))
+        if len(text) + sum(len(replacement) - (r - l) for l, r in merged) > _MAX_REPLACED_MESSAGE:
+            return FilterDecision("skip", "", reason, "replacement_invalid")
         parts, start = [], 0
-        for left,right in merged:
-            parts.extend((text[start:left],replacement))
+        for left, right in merged:
+            parts.extend((text[start:left], replacement))
             start = right
         output = "".join(parts) + text[start:]
         # Adjacent untouched words may form a newly blocked phrase with the
         # replacement. Do not iterate replacements or fall back to the original.
-        if (next(_manual_spans(output,s.swear_words),None) is not None or
-            next(match_spans(output,s.preset_ids,platform),None) is not None):
-            return FilterDecision("skip","",reason,"replacement_invalid")
-        return FilterDecision("keep",output,"")
+        if (
+            next(_manual_spans(output, s.swear_words), None) is not None
+            or next(match_spans(output, s.preset_ids, platform), None) is not None
+        ):
+            return FilterDecision("skip", "", reason, "replacement_invalid")
+        return FilterDecision("keep", output, "")
 
     def mark_seen(self, user: str) -> None:
         """Record that ``user``'s message was accepted now (starts the cooldown)."""

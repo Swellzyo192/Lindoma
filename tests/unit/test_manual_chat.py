@@ -1,4 +1,5 @@
 """Offscreen desktop entry point for typed speech; no physical/network output."""
+
 import io
 import threading
 import time
@@ -11,8 +12,8 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets")
 from PyQt6.QtWidgets import QApplication
 
-from lindoma.ui.manual_chat import MAX_HISTORY, MAX_TEXT
 from lindoma.ui.main_window import MainWindow
+from lindoma.ui.manual_chat import MAX_HISTORY, MAX_TEXT
 
 
 def _wait(app, predicate, timeout=4):
@@ -41,16 +42,21 @@ def _wav():
 def desktop(monkeypatch, tmp_path):
     from lindoma.core import audio_devices, runtime
 
-    monkeypatch.setattr(audio_devices, "list_output_devices", lambda: [
-        audio_devices.OutputDevice(3, "QA-only (no playback)")])
+    monkeypatch.setattr(
+        audio_devices,
+        "list_output_devices",
+        lambda: [audio_devices.OutputDevice(3, "QA-only (no playback)")],
+    )
     app = QApplication.instance() or QApplication([])
     reg = MagicMock()
     reg.languages = []
     reg.available_sources = []
     reg.filter_voices.return_value = []
     reg.get_all_voices.return_value = [
-        _voice("my_local_voice", "piper", True), _voice("cold", "kokoro", False),
-        _voice("cloud", "edge", False)]
+        _voice("my_local_voice", "piper", True),
+        _voice("cold", "kokoro", False),
+        _voice("cloud", "edge", False),
+    ]
     reg._get_engine.return_value.speak.return_value = _wav()
     played = []
     monkeypatch.setattr(runtime, "play_wav", lambda data, **kw: played.append((data, kw)))
@@ -167,9 +173,10 @@ def test_busy_live_and_input_bounds(desktop):
 
 def test_missing_device_is_not_rerouted(desktop, monkeypatch):
     from lindoma.core import audio_devices
+
     app, _, chat, _, played = desktop
     chat.device.setCurrentIndex(1)
-    monkeypatch.setattr(audio_devices, "list_output_devices", lambda: [])
+    monkeypatch.setattr(audio_devices, "list_output_devices", list)
     chat.input.setText("Проверка")
     chat.send.click()
     _wait(app, lambda: not chat.output.busy)
@@ -178,6 +185,7 @@ def test_missing_device_is_not_rerouted(desktop, monkeypatch):
 
 def test_stop_interrupts_active_playback(desktop, monkeypatch):
     from lindoma.core import runtime
+
     app, _, chat, _, _ = desktop
     active, interrupted = threading.Event(), threading.Event()
 
@@ -211,6 +219,7 @@ def test_import_signal_refreshes_voice_and_selects_exact_id(desktop):
 
 def test_audio_processor_receives_test_scope_before_gain(desktop, monkeypatch):
     from lindoma.ui import manual_chat
+
     app, _, chat, reg, played = desktop
     processor = MagicMock(return_value=b"converted")
     monkeypatch.setattr(manual_chat, "process_audio", processor)
@@ -225,6 +234,7 @@ def test_audio_processor_receives_test_scope_before_gain(desktop, monkeypatch):
 
 def test_stop_during_plugin_discards_late_result(desktop, monkeypatch):
     from lindoma.ui import manual_chat
+
     app, _, chat, _, played = desktop
     started = threading.Event()
 
@@ -244,13 +254,16 @@ def test_stop_during_plugin_discards_late_result(desktop, monkeypatch):
 
 def test_installed_silero_preparation_does_not_play_or_use_user_text(desktop):
     from lindoma.tts.silero_engine import SILERO_VOICE_IDS
+
     app, window, chat, reg, played = desktop
     vid = SILERO_VOICE_IDS[0]
     entered, finish = threading.Event(), threading.Event()
+
     def prepare(voice, *, cancel_event):
         assert voice == vid
         entered.set()
         return finish.wait(3) and not cancel_event.is_set()
+
     engine = reg._get_engine.return_value
     engine.prepare.side_effect = prepare
     reg.get_all_voices.return_value = [_voice(vid, "silero", True)]
@@ -267,14 +280,17 @@ def test_installed_silero_preparation_does_not_play_or_use_user_text(desktop):
 
 def test_leaving_chat_cooperatively_cancels_warmup(desktop):
     from lindoma.tts.silero_engine import SILERO_VOICE_IDS
+
     app, window, chat, reg, played = desktop
     vid = SILERO_VOICE_IDS[0]
     entered, cancelled = threading.Event(), threading.Event()
+
     def prepare(voice, *, cancel_event):
         entered.set()
         if cancel_event.wait(3):
             cancelled.set()
         return False
+
     engine = reg._get_engine.return_value
     engine.prepare.side_effect = prepare
     reg.get_all_voices.return_value = [_voice(vid, "silero", True)]

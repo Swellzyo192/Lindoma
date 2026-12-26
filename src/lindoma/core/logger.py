@@ -399,11 +399,22 @@ class EventLogger:
     # -- named events ------------------------------------------------------
 
     def chat_message_received(
-        self, platform: str, channel: str, user: str, text: str, queue_size: int,
-        message_id: str | None = None, *, text_length: int | None = None,    ) -> None:
+        self,
+        platform: str,
+        channel: str,
+        user: str,
+        text: str,
+        queue_size: int,
+        message_id: str | None = None,
+        *,
+        text_length: int | None = None,
+    ) -> None:
         # Metadata-only capture trace: even DEBUG cannot expose prefilter input.
-        content = ({"text_length": text_length} if type(text_length) is int and text_length >= 0
-                   else {"text": text})
+        content = (
+            {"text_length": text_length}
+            if type(text_length) is int and text_length >= 0
+            else {"text": text}
+        )
         self.log(
             "chat_message_received",
             platform=platform,

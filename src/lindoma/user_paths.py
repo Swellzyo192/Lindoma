@@ -57,8 +57,11 @@ def silero_cache_for(voice_id=None, *, paths=None) -> Path:
     arbitrary model ids. Engine and installer validate exact IDs and hashes.
     """
     if voice_id is None or voice_id in (
-        "silero_ru_aidar", "silero_ru_baya", "silero_ru_kseniya",
-        "silero_ru_xenia", "silero_ru_eugene",
+        "silero_ru_aidar",
+        "silero_ru_baya",
+        "silero_ru_kseniya",
+        "silero_ru_xenia",
+        "silero_ru_eugene",
     ):
         return _home() / ".cache" / "lindoma" / "silero"
     if isinstance(voice_id, str) and voice_id.startswith("silero_cis_ru_"):

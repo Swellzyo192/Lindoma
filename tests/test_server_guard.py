@@ -78,8 +78,11 @@ def test_local_peer_with_proxy_headers_is_refused(client):
 
 
 def test_same_origin_local_json_is_accepted(client):
-    response = client.post("/api/speak", json={"text": "evening", "voice": "ru_RU-irina-medium"},
-                           headers={"Origin": "http://127.0.0.1:8080"})
+    response = client.post(
+        "/api/speak",
+        json={"text": "evening", "voice": "ru_RU-irina-medium"},
+        headers={"Origin": "http://127.0.0.1:8080"},
+    )
     assert response.status_code == 200
 
 
@@ -104,8 +107,13 @@ def test_ordinary_over_limit_json_never_enters_queue(client, monkeypatch):
 def test_queue_metadata_only_and_expiry(client, monkeypatch):
     now = [0.0]
     monkeypatch.setattr(server.time, "monotonic", lambda: now[0])
-    assert client.post("/api/speak", json={"text": "ordinary note", "voice": "ru_RU-irina-medium"}).status_code == 200
-    first, = client.get("/api/queue").json()
+    assert (
+        client.post(
+            "/api/speak", json={"text": "ordinary note", "voice": "ru_RU-irina-medium"}
+        ).status_code
+        == 200
+    )
+    (first,) = client.get("/api/queue").json()
     assert first["text_length"] == len("ordinary note")
     assert "text" not in first
     now[0] = server._QUEUE_SECONDS + 1

@@ -5,8 +5,8 @@ streaming ``download_voice`` (with a fake URL opener, no network) and the
 best-effort ``ensure_voice_index_copy`` seed.
 """
 
-from pathlib import Path
 import hashlib
+from pathlib import Path
 
 import pytest
 
@@ -47,11 +47,18 @@ def _fixture_assets_are_not_upstream_models(monkeypatch):
 
 
 def _fixture_pin(model, config):
-    return len(model), hashlib.sha256(model).hexdigest(), len(config), hashlib.sha256(config).hexdigest()
+    return (
+        len(model),
+        hashlib.sha256(model).hexdigest(),
+        len(config),
+        hashlib.sha256(config).hexdigest(),
+    )
+
 
 def _fake_opener(onnx_bytes: bytes = b"MODEL", config_bytes: bytes = _TEST_CONFIG):
     """Return a url_opener that serves onnx/config payloads by URL suffix."""
     vd.PINNED_VOICES["ru_RU-irina-medium"] = _fixture_pin(onnx_bytes, config_bytes)
+
     def opener(url: str) -> _FakeResponse:
         if url.endswith(".onnx.json") or ".onnx.json?" in url:
             return _FakeResponse(config_bytes)
@@ -230,6 +237,7 @@ class TestDownloadVoice:
 
     def test_transport_error_raises(self, tmp_path):
         vd.PINNED_VOICES["ru_RU-irina-medium"] = _fixture_pin(b"MODEL", _TEST_CONFIG)
+
         def boom(url):
             raise OSError("network down")
 
@@ -402,7 +410,13 @@ class TestG3ModelValidation:
         model.write_bytes(b"fixture")
         config.write_bytes(_TEST_CONFIG)
 
-        with patch("piper_tts.config.PiperConfig.from_dict",return_value=object()), patch("lindoma.hardware.onnx_backend.create_session",side_effect=RuntimeError("model initialization failed")) as init_session:
+        with (
+            patch("piper_tts.config.PiperConfig.from_dict", return_value=object()),
+            patch(
+                "lindoma.hardware.onnx_backend.create_session",
+                side_effect=RuntimeError("model initialization failed"),
+            ) as init_session,
+        ):
             with pytest.raises(RuntimeError, match="model initialization failed"):
                 eng._load_voice(voice_id)
             init_session.assert_called_once()
@@ -430,7 +444,12 @@ class TestG3ModelValidation:
                 raise RuntimeError("synthesis text error")
 
         import piper_tts.voice as pv
-        with patch.object(pv, "PiperVoice",return_value=_FakeVoice()), patch("piper_tts.config.PiperConfig.from_dict",return_value=object()), patch("lindoma.hardware.onnx_backend.create_session",return_value=object()):
+
+        with (
+            patch.object(pv, "PiperVoice", return_value=_FakeVoice()),
+            patch("piper_tts.config.PiperConfig.from_dict", return_value=object()),
+            patch("lindoma.hardware.onnx_backend.create_session", return_value=object()),
+        ):
             with pytest.raises(RuntimeError):
                 eng.speak("привет", voice_id)
 

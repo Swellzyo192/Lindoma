@@ -130,7 +130,9 @@ class TestSileroSupply(unittest.TestCase):
         lock = {"lock": "fixture"}
         exe = tmp_path / "test.bin"
         exe.write_bytes(b"good")
-        (tmp_path.parent / (tmp_path.name + ".sha256")).write_text(assets._tree_hash(tmp_path, lock, lambda: None))
+        (tmp_path.parent / (tmp_path.name + ".sha256")).write_text(
+            assets._tree_hash(tmp_path, lock, lambda: None)
+        )
         assert assets._intact(tmp_path, lock, lambda: None)
         assert not assets._intact(tmp_path, {"lock": "future"}, lambda: None)
         exe.write_bytes(b"gone")

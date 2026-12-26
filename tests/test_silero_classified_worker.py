@@ -1,16 +1,17 @@
 """Public engine entry point -> real -I Python child -> shipped worker loop.
 Only trusted model loading/inference kernels are fakes; no network or device.
 """
+
 import io
 import struct
-import sys
 import subprocess
-import wave
+import sys
 import unittest
+import wave
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
-from threading import Event
 
 from lindoma.tts import silero_worker as worker
 from lindoma.tts.silero_engine import SileroEngine, SileroTextError, SileroWorkerError
@@ -56,86 +57,140 @@ w._load=lambda *a:(Model(),Torch(),None)
 sys.exit(w.main())
 """
 
+
 class FramedSynthesis(unittest.TestCase):
     def setUp(self):
-        self.engine=SileroEngine()
+        self.engine = SileroEngine()
         self.addCleanup(self.engine.close)
-        self.enterContext(patch.object(self.engine,"ensure_voice",return_value=SimpleNamespace(device="cpu",threads=2)))
-        self.events=self.enterContext(patch("lindoma.core.logger.get_event_logger")).return_value.log
-        self.cmd=self.enterContext(patch.object(self.engine,"_command",return_value=[
-            sys.executable,"-I","-u","-c",CHILD,str(Path(worker.__file__).parent),"unused","fake","1","2"]))
-        self.voice="silero_ru_aidar"
+        self.enterContext(
+            patch.object(
+                self.engine, "ensure_voice", return_value=SimpleNamespace(device="cpu", threads=2)
+            )
+        )
+        self.events = self.enterContext(
+            patch("lindoma.core.logger.get_event_logger")
+        ).return_value.log
+        self.cmd = self.enterContext(
+            patch.object(
+                self.engine,
+                "_command",
+                return_value=[
+                    sys.executable,
+                    "-I",
+                    "-u",
+                    "-c",
+                    CHILD,
+                    str(Path(worker.__file__).parent),
+                    "unused",
+                    "fake",
+                    "1",
+                    "2",
+                ],
+            )
+        )
+        self.voice = "silero_ru_aidar"
 
     def test_dense_mixed_messages_keep_voice_and_process(self):
         self.assertTrue(self.engine.prepare(self.voice))
-        initial=self.engine._session.process
+        initial = self.engine._session.process
         for _ in range(66):
-            for text,speed in [("mediumplain",.94),("escapedonly <break/> & текст",1),("fastproof",1.35)]:
-                self.assertEqual(self.engine.speak(text,self.voice,speed)[44:46], bytes([123,0]))
+            for text, speed in [
+                ("mediumplain", 0.94),
+                ("escapedonly <break/> & текст", 1),
+                ("fastproof", 1.35),
+            ]:
+                self.assertEqual(self.engine.speak(text, self.voice, speed)[44:46], bytes([123, 0]))
             with self.assertRaises(SileroTextError) as err:
-                self.engine.speak("reject",self.voice)
-            self.assertEqual(err.exception.stage_code,"model_input")
+                self.engine.speak("reject", self.voice)
+            self.assertEqual(err.exception.stage_code, "model_input")
             self.assertFalse(err.exception.retryable)
-        recovered=[args for args in self.events.call_args_list if args.args[0]=="silero_frontend_recovered"]
-        self.assertEqual(len(recovered),66)
-        self.assertIs(initial,self.engine._session.process)
+        recovered = [
+            args
+            for args in self.events.call_args_list
+            if args.args[0] == "silero_frontend_recovered"
+        ]
+        self.assertEqual(len(recovered), 66)
+        self.assertIs(initial, self.engine._session.process)
         self.cmd.assert_called_once()
 
     def test_other_speed_needs_explicit_prechecked_typography(self):
         with self.assertRaises(SileroTextError):
             self.engine.speak("«типографика»", self.voice, 1.35)
-        self.assertTrue(self.engine.speak("«типографика»", self.voice, 1.35,
-                                         allow_typographic_retry=True).startswith(b"RIFF"))
+        self.assertTrue(
+            self.engine.speak(
+                "«типографика»", self.voice, 1.35, allow_typographic_retry=True
+            ).startswith(b"RIFF")
+        )
 
     def test_system_and_invalid_pcm_do_not_turn_into_bad_text(self):
-        for text,stage in [("systemfailure","model_system"),("badpcm","audio"),("silent","audio"),("nonfinite","audio")]:
+        for text, stage in [
+            ("systemfailure", "model_system"),
+            ("badpcm", "audio"),
+            ("silent", "audio"),
+            ("nonfinite", "audio"),
+        ]:
             with self.assertRaises(SileroWorkerError) as exc:
-                self.engine.speak(text,self.voice)
-            self.assertEqual(exc.exception.stage_code,stage)
-            self.assertNotIsInstance(exc.exception,SileroTextError)
+                self.engine.speak(text, self.voice)
+            self.assertEqual(exc.exception.stage_code, stage)
+            self.assertNotIsInstance(exc.exception, SileroTextError)
             self.assertFalse(exc.exception.retryable)
             self.assertIsNone(self.engine._session.process)
-            self.assertTrue(self.engine.speak("снова",self.voice).startswith(b"RIFF"))
+            self.assertTrue(self.engine.speak("снова", self.voice).startswith(b"RIFF"))
 
     def test_worker_malformed_frame_no_raw_input_and_no_payload(self):
-        cmd = [sys.executable, "-I", "-u", "-c", CHILD, str(Path(worker.__file__).parent),
-               "unused", "fake", "1", "2"]
+        cmd = [
+            sys.executable,
+            "-I",
+            "-u",
+            "-c",
+            CHILD,
+            str(Path(worker.__file__).parent),
+            "unused",
+            "fake",
+            "1",
+            "2",
+        ]
         garbage = b'{"a": private-message}'
-        proc = subprocess.run(cmd, input=struct.pack(">I",len(garbage))+garbage,
-                              capture_output=True, timeout=5)
-        self.assertEqual(proc.stdout, struct.pack(">BI",11,0))
-        self.assertNotEqual(proc.returncode,0)
+        proc = subprocess.run(
+            cmd, input=struct.pack(">I", len(garbage)) + garbage, capture_output=True, timeout=5
+        )
+        self.assertEqual(proc.stdout, struct.pack(">BI", 11, 0))
+        self.assertNotEqual(proc.returncode, 0)
 
     def test_wav_validation_rejects_all_zero_but_accepts_quiet_clip(self):
-        for sample in (bytes([0,0]), bytes([1,0])):
-            out=io.BytesIO()
-            with wave.open(out,"wb") as w:
-                w.setparams((1,2,24000,0,"NONE","not compressed"))
-                w.writeframes(bytes(480)+sample)
-            data=out.getvalue()
-            p=SimpleNamespace(stdin=io.BytesIO(),stdout=io.BytesIO(struct.pack(">BI",0,len(data))+data))
+        for sample in (bytes([0, 0]), bytes([1, 0])):
+            out = io.BytesIO()
+            with wave.open(out, "wb") as w:
+                w.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+                w.writeframes(bytes(480) + sample)
+            data = out.getvalue()
+            p = SimpleNamespace(
+                stdin=io.BytesIO(), stdout=io.BytesIO(struct.pack(">BI", 0, len(data)) + data)
+            )
             if sample[0]:
-                self.assertEqual(self.engine._exchange(p,b"{}"),data)
+                self.assertEqual(self.engine._exchange(p, b"{}"), data)
             else:
                 with self.assertRaises(SileroWorkerError) as err:
-                    self.engine._exchange(p,b"{}")
-                self.assertEqual(err.exception.stage_code,"audio")
+                    self.engine._exchange(p, b"{}")
+                self.assertEqual(err.exception.stage_code, "audio")
 
     def test_invalid_framing_has_no_dynamic_payload(self):
-        for status,n in [(255,0),(8,321),(4,1024),(0,0)]:
-            p=SimpleNamespace(stdin=io.BytesIO(),stdout=io.BytesIO(struct.pack(">BI",status,n)))
+        for status, n in [(255, 0), (8, 321), (4, 1024), (0, 0)]:
+            p = SimpleNamespace(
+                stdin=io.BytesIO(), stdout=io.BytesIO(struct.pack(">BI", status, n))
+            )
             with self.assertRaises(SileroWorkerError) as err:
-                self.engine._exchange(p,b"{}")
-            self.assertEqual(err.exception.stage_code,"protocol")
+                self.engine._exchange(p, b"{}")
+            self.assertEqual(err.exception.stage_code, "protocol")
             self.assertFalse(err.exception.retryable)
 
     def test_no_speech_and_preset_cancel(self):
         with self.assertRaises(SileroTextError) as err:
-            self.engine.speak("🥳",self.voice)
-        self.assertEqual(err.exception.stage_code,"normalization")
-        ev=Event()
+            self.engine.speak("🥳", self.voice)
+        self.assertEqual(err.exception.stage_code, "normalization")
+        ev = Event()
         ev.set()
         with self.assertRaises(SileroWorkerError) as err:
-            self.engine.speak("тест",self.voice,cancel_event=ev)
-        self.assertEqual(err.exception.stage_code,"cancel")
+            self.engine.speak("тест", self.voice, cancel_event=ev)
+        self.assertEqual(err.exception.stage_code, "cancel")
         self.cmd.assert_not_called()

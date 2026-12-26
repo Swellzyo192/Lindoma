@@ -1,15 +1,28 @@
 """Language facets shared by the stream, voice library and catalog."""
-from PyQt6.QtCore import Qt, QPoint, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLineEdit,
-    QMenu, QPushButton, QScrollArea, QVBoxLayout, QWidget, QWidgetAction)
+
+from PyQt6.QtCore import QPoint, Qt, pyqtSignal
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QLineEdit,
+    QMenu,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+    QWidgetAction,
+)
+
 from lindoma.ui.i18n import tr
 from lindoma.ui.languages import language_label
 
 # Microsoft Speech, "Adjust speaking languages". Only exact Edge IDs with
 # advertised Russian and English auto-detection, not every 'Multilingual' ID.
 # https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-synthesis-markup-voice
-UNIVERSAL = frozenset("en-US-" + name + "MultilingualNeural"
-                      for name in ("Andrew", "Ava", "Brian", "Emma"))
+UNIVERSAL = frozenset(
+    "en-US-" + name + "MultilingualNeural" for name in ("Andrew", "Ava", "Brian", "Emma")
+)
 PRIORITY = ("en", "ru", "universal")
 
 
@@ -22,8 +35,11 @@ def universal(voice_id, engine):
 
 
 def accepts(selected, language, voice_id, engine):
-    return (not selected or code(language) in selected or
-            ("universal" in selected and universal(voice_id, engine)))
+    return (
+        not selected
+        or code(language) in selected
+        or ("universal" in selected and universal(voice_id, engine))
+    )
 
 
 def label(key):
@@ -32,6 +48,7 @@ def label(key):
 
 class LanguageFilter(QComboBox):
     """The popup stays open while checking items. Empty selection means all."""
+
     changed = pyqtSignal()
 
     def __init__(self, all_label=None):
@@ -76,10 +93,14 @@ class LanguageFilter(QComboBox):
         self.selected = selected
         tags = [label(k) for k in self.keys if k in selected]
         full = ", ".join(tags) or self.all_label
-        short = full if len(tags) <= 2 and len(full) <= 12 else tr("Языков: ", "Languages: ") + str(len(tags))
+        short = (
+            full
+            if len(tags) <= 2 and len(full) <= 12
+            else tr("Языков: ", "Languages: ") + str(len(tags))
+        )
         old = self.blockSignals(True)
         self.setItemText(0, short if len(tags) > 1 else self.all_label)
-        super().setCurrentIndex(self.findData(next(iter(selected))) if len(tags)==1 else 0)
+        super().setCurrentIndex(self.findData(next(iter(selected))) if len(tags) == 1 else 0)
         self.blockSignals(old)
         self.setToolTip(full)
         self.setAccessibleDescription(full)
@@ -109,27 +130,32 @@ class LanguageFilter(QComboBox):
         stack.setSpacing(6)
         boxes = {}
         for key in self.keys:
-            text = {"en":tr("ENG · Английский","ENG · English"),
-                    "ru":tr("RU · Русский","RU · Russian"),
-                    "universal":"Universal · ENG + RU"}.get(key, label(key))
+            text = {
+                "en": tr("ENG · Английский", "ENG · English"),
+                "ru": tr("RU · Русский", "RU · Russian"),
+                "universal": "Universal · ENG + RU",
+            }.get(key, label(key))
             box = boxes[key] = QCheckBox(text)
             box.setChecked(key in self.selected)
-            box.toggled.connect(lambda _: self._set(k for k,b in boxes.items() if b.isChecked()))
+            box.toggled.connect(lambda _: self._set(k for k, b in boxes.items() if b.isChecked()))
             stack.addWidget(box)
         stack.addStretch()
         scroll.setWidget(rows)
-        height = min(320, max(80, rows.sizeHint().height()+8))
+        height = min(320, max(80, rows.sizeHint().height() + 8))
         scroll.setFixedHeight(height)
-        scroll.setMinimumWidth(max(224, rows.sizeHint().width()+35))
+        scroll.setMinimumWidth(max(224, rows.sizeHint().width() + 35))
         layout.addWidget(scroll)
+
         def narrow(value):
-            for key,box in boxes.items():
-                box.setVisible(value.strip().casefold() in (key+" "+box.text()).casefold())
+            for key, box in boxes.items():
+                box.setVisible(value.strip().casefold() in (key + " " + box.text()).casefold())
+
         search.textChanged.connect(narrow)
         buttons = QHBoxLayout()
-        reset = QPushButton(tr("Все языки","All languages"))
-        done = QPushButton(tr("Готово","Done"))
-        done.setProperty("role","accent")
+        reset = QPushButton(tr("Все языки", "All languages"))
+        done = QPushButton(tr("Готово", "Done"))
+        done.setProperty("role", "accent")
+
         def clear():
             for box in boxes.values():
                 box.blockSignals(True)
@@ -137,6 +163,7 @@ class LanguageFilter(QComboBox):
                 box.blockSignals(False)
             search.clear()
             self.reset_languages()
+
         reset.clicked.connect(clear)
         done.clicked.connect(menu.close)
         buttons.addWidget(reset)
@@ -145,8 +172,8 @@ class LanguageFilter(QComboBox):
         action = QWidgetAction(menu)
         action.setDefaultWidget(panel)
         menu.addAction(action)
-        menu.popup(self.mapToGlobal(QPoint(0,self.height())))
-        (search if len(self.keys)>10 else next(iter(boxes.values()),done)).setFocus()
+        menu.popup(self.mapToGlobal(QPoint(0, self.height())))
+        (search if len(self.keys) > 10 else next(iter(boxes.values()), done)).setFocus()
 
     def _closed(self):
         menu, self._menu = self._menu, None
@@ -158,8 +185,14 @@ class LanguageFilter(QComboBox):
         event.ignore()
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter,
-                           Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_F4):
+        if event.key() in (
+            Qt.Key.Key_Space,
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+            Qt.Key.Key_Down,
+            Qt.Key.Key_Up,
+            Qt.Key.Key_F4,
+        ):
             self.showPopup()
         else:
             super().keyPressEvent(event)

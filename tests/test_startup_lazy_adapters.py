@@ -1,9 +1,10 @@
 """Fresh interpreter regression: pure utilities must not initialize audio runtimes."""
+
 import os
-from pathlib import Path
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 
 class StartupImportsTest(unittest.TestCase):
@@ -20,4 +21,9 @@ assert audio_utils.apply_volume is t._apply_volume
 assert 'InstanceManager' in t.__all__
 assert not any(m in sys.modules for m in ['numpy','soundfile','fastapi','uvicorn','lindoma.tts.instance','lindoma.tts.edge_engine'])
 """
-        subprocess.run([sys.executable, "-c", code], env={**os.environ,"PYTHONPATH":src}, check=True, timeout=10)
+        subprocess.run(
+            [sys.executable, "-c", code],
+            env={**os.environ, "PYTHONPATH": src},
+            check=True,
+            timeout=10,
+        )

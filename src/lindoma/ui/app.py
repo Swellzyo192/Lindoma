@@ -26,8 +26,12 @@ class LindomaApp(MainWindow):
         missing = [d.name for d in deps if d.status.value == "missing"]
         if missing:
             configure(profile.settings_file)
-            raise GuiStartupError(tr("Не хватает обязательных компонентов: {}. Проверьте установку командой --check-deps.",
-                                     "Missing required components: {}. Run --check-deps to check the installation.").format(", ".join(missing)))
+            raise GuiStartupError(
+                tr(
+                    "Не хватает обязательных компонентов: {}. Проверьте установку командой --check-deps.",
+                    "Missing required components: {}. Run --check-deps to check the installation.",
+                ).format(", ".join(missing))
+            )
         profile.ensure_dirs()
         super().__init__(VoiceRegistry(user_paths=profile), settings_path=profile.settings_file)
         self._paths = resolved

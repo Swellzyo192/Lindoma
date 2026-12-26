@@ -3,19 +3,37 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+
 from lindoma.core.message_filters import FilterSettings, load_filter_settings, save_filter_settings
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 
 class ChatFilterSettingsTest(unittest.TestCase):
     def test_partial_invalid_and_merge(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
-            path.write_text(json.dumps({"other": 12, "filters":{"unknown": True, "cooldown_seconds":0, "max_message_age_s":"Infinity", "swear_words":[12,"word","x"*65]}}))
+            path.write_text(
+                json.dumps(
+                    {
+                        "other": 12,
+                        "filters": {
+                            "unknown": True,
+                            "cooldown_seconds": 0,
+                            "max_message_age_s": "Infinity",
+                            "swear_words": [12, "word", "x" * 65],
+                        },
+                    }
+                )
+            )
             loaded = load_filter_settings(path)
-            self.assertEqual((loaded.cooldown_seconds, loaded.max_message_age_s, loaded.swear_words), (0,20,["word"]))
+            self.assertEqual(
+                (loaded.cooldown_seconds, loaded.max_message_age_s, loaded.swear_words),
+                (0, 20, ["word"]),
+            )
             save_filter_settings(loaded, path)
             out = json.loads(path.read_text())
-            self.assertEqual(out["other"],12)
+            self.assertEqual(out["other"], 12)
             self.assertTrue(out["filters"]["unknown"])
 
     def test_actual_save_control(self):
@@ -24,17 +42,21 @@ class ChatFilterSettingsTest(unittest.TestCase):
         except ImportError:
             self.skipTest("PyQt6 unavailable")
         from lindoma.ui.chat_filter_settings import ChatFilterSettingsPanel
+
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
             panel = ChatFilterSettingsPanel(settings_path=path)
             panel.cooldown.setValue(0)
-            panel.words.setPlainText("x"*65)
+            panel.words.setPlainText("x" * 65)
             panel.save.click()
             self.assertFalse(path.exists())
             panel.words.setPlainText("one\ntwo")
             panel.save.click()
-            self.assertEqual(load_filter_settings(path), FilterSettings(cooldown_seconds=0, swear_words=["one","two"]))
+            self.assertEqual(
+                load_filter_settings(path),
+                FilterSettings(cooldown_seconds=0, swear_words=["one", "two"]),
+            )
 
     def test_platform_buttons_preserve_manual_list(self):
         try:
@@ -42,6 +64,7 @@ class ChatFilterSettingsTest(unittest.TestCase):
         except ImportError:
             self.skipTest("PyQt6 unavailable")
         from lindoma.ui.chat_filter_settings import ChatFilterSettingsPanel
+
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
@@ -50,7 +73,11 @@ class ChatFilterSettingsTest(unittest.TestCase):
             panel.words.setPlainText("sample phrase")
             panel.platform_buttons["twitch"].click()
             self.assertFalse(path.exists())
-            self.assertTrue(all(c.isChecked() == k.startswith("twitch_") for k,c in panel.preset_checks.items()))
+            self.assertTrue(
+                all(
+                    c.isChecked() == k.startswith("twitch_") for k, c in panel.preset_checks.items()
+                )
+            )
             panel.platform_buttons["youtube"].click()
             panel.platform_buttons["twitch"].click()
             panel.save.click()
@@ -70,6 +97,7 @@ class ChatFilterSettingsTest(unittest.TestCase):
         except ImportError:
             self.skipTest("PyQt6 unavailable")
         from lindoma.ui.chat_filter_settings import ChatFilterSettingsPanel
+
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"

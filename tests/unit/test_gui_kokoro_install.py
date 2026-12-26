@@ -1,4 +1,5 @@
 """Offline regression fixtures: no native inference, speakers or remote assets."""
+
 import tempfile
 import threading
 import time
@@ -33,12 +34,15 @@ class InstallTests(unittest.TestCase):
                 with self.assertRaises(k.KokoroModelNotReady):
                     engine.speak("test", "af_heart")
             from tests.kokoro_fixture import pair, pins
+
             model, styles = pair()
             assets = {k.MODEL_URL: model, k.VOICES_URL: styles}
             stop = threading.Event()
             events = []
 
-            def transfer(url, path, *, expected_size, expected_sha256, origins, on_progress, check_cancelled):
+            def transfer(
+                url, path, *, expected_size, expected_sha256, origins, on_progress, check_cancelled
+            ):
                 self.assertEqual(origins, k.KOKORO_ORIGINS)
                 check_cancelled()
                 path.write_bytes(assets[url])
@@ -49,7 +53,10 @@ class InstallTests(unittest.TestCase):
                 if stop.is_set():
                     raise InterruptedError
 
-            with patch.multiple(k, **pins(model, styles)), patch.object(k, 'stream_artifact', transfer):
+            with (
+                patch.multiple(k, **pins(model, styles)),
+                patch.object(k, "stream_artifact", transfer),
+            ):
                 with self.assertRaises(InterruptedError):
                     engine.ensure_model(on_progress=lambda *_: stop.set(), check_cancelled=check)
                 self.assertEqual(list(Path(root).iterdir()), [])

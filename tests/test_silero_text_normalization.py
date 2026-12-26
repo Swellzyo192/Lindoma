@@ -1,11 +1,19 @@
 import unittest
 
-from lindoma.tts.silero_text import SileroInputError, normalize_silero_text as norm, silero_fallback_text as alt
+from lindoma.tts.silero_text import SileroInputError
+from lindoma.tts.silero_text import normalize_silero_text as norm
+from lindoma.tts.silero_text import silero_fallback_text as alt
 
 
 class SileroTextTests(unittest.TestCase):
     def test_plain(self):
-        for text in ("+ёлка, Ёж и ruChat42: 20%!", "молок+о", "за́мок", "<speak>A&B</speak>", "CPU 5 GHz, № 24"):
+        for text in (
+            "+ёлка, Ёж и ruChat42: 20%!",
+            "молок+о",
+            "за́мок",
+            "<speak>A&B</speak>",
+            "CPU 5 GHz, № 24",
+        ):
             self.assertEqual(norm(text), text)
 
     def test_boundaries(self):

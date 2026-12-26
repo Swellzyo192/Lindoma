@@ -63,21 +63,28 @@ def test_explicit_kokoro_timeout_never_switches_to_piper():
 
 def test_russian_adaptation_rejects_mismatched_routes(client, monkeypatch):
     from lindoma.tts import kokoro_ru
+
     download = Mock(side_effect=AssertionError("API must never install"))
     monkeypatch.setattr(kokoro_ru, "install", download)
     for source in ("edge", "piper", "silero"):
-        r = client.post("/instances/speak", json={
-            "source": source, "voice": "kokoro_ru_sveta", "text": "Привет"})
+        r = client.post(
+            "/instances/speak",
+            json={"source": source, "voice": "kokoro_ru_sveta", "text": "Привет"},
+        )
         assert r.status_code == 422
-    r = client.post("/instances/create", json={
-        "name": "unknown", "source": "kokoro", "voice_id": "kokoro_ru_unknown"})
+    r = client.post(
+        "/instances/create",
+        json={"name": "unknown", "source": "kokoro", "voice_id": "kokoro_ru_unknown"},
+    )
     assert r.status_code == 422
     download.assert_not_called()
 
 
 def test_runtime_ru_id_is_not_piper():
     import pytest
+
     from lindoma.core.runtime import resolve_engine_name
+
     assert resolve_engine_name("kokoro_ru_sveta") == "kokoro"
     with pytest.raises(ValueError):
         resolve_engine_name("kokoro_ru_fake")

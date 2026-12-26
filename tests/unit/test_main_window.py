@@ -384,6 +384,7 @@ def test_close_waits_for_active_native_preview(main_window, mock_app, monkeypatc
         preview.finish(owner)
         main_window.close()
 
+
 def test_short_window_keeps_test_composer_without_stream_connections(main_window, mock_app):
     main_window.resize(480, 460)
     main_window.show()

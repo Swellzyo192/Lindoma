@@ -38,8 +38,11 @@ class Engine:
 class CorpusTest(unittest.TestCase):
     def probe(self, engine, event=None):
         logs = []
-        res = run_check(event or threading.Event(), engine_factory=lambda **kw: engine,
-                        record=lambda key, **kw: logs.append((key, kw)))
+        res = run_check(
+            event or threading.Event(),
+            engine_factory=lambda **kw: engine,
+            record=lambda key, **kw: logs.append((key, kw)),
+        )
         return res, logs
 
     def test_speeds_audio_and_metadata_only(self):
@@ -51,7 +54,9 @@ class CorpusTest(unittest.TestCase):
         self.assertEqual({key for key, _ in logs}, {"silero_selfcheck"})
         for i, (_, fields) in enumerate(logs, 1):
             self.assertEqual(set(fields), {"case", "stage", "engine", "duration_ms", "outcome"})
-            self.assertEqual((fields["case"], fields["stage"], fields["outcome"]), (i, "audio", "ok"))
+            self.assertEqual(
+                (fields["case"], fields["stage"], fields["outcome"]), (i, "audio", "ok")
+            )
 
     def test_missing_and_cancellation(self):
         engine = Engine()
@@ -87,11 +92,13 @@ class PanelTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PyQt6.QtWidgets import QApplication
+
         cls.app = QApplication.instance() or QApplication([])
 
     def test_real_button_and_exclusion_cancel_resume(self):
         from lindoma.ui.diagnostics_panel import DiagnosticsPanel
         from lindoma.ui.preview_controller import preview_controller
+
         output = preview_controller()
         panel = DiagnosticsPanel()
         panel.show()
@@ -114,7 +121,7 @@ class PanelTest(unittest.TestCase):
             deadline = time.monotonic() + 3
             while not callback() and time.monotonic() < deadline:
                 self.app.processEvents()
-                time.sleep(.005)
+                time.sleep(0.005)
             self.assertTrue(callback())
 
         with patch("lindoma.tts.silero_selfcheck.run_check", side_effect=run):

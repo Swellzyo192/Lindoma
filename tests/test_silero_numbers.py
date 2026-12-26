@@ -1,9 +1,12 @@
 """Public chat and worker paths for Russian numerals; no real chat or speakers."""
+
 import unittest
-from lindoma.tts.silero_text import prepare_silero_speech as prepare, SileroInputError
+
 from lindoma.core.message_filters import FilterSettings
-from tests import test_silero_failure_runtime as runtime_tests
+from lindoma.tts.silero_text import SileroInputError
+from lindoma.tts.silero_text import prepare_silero_speech as prepare
 from tests import test_silero_classified_worker as worker_tests
+from tests import test_silero_failure_runtime as runtime_tests
 from tests.test_skip_current_pipeline import wait_for
 
 
@@ -38,15 +41,33 @@ class Numbers(unittest.TestCase):
         for other in ("silero_cis_uz_example", "edge-test", "kokoro-test"):
             self.assertEqual(prepare("42", other), "42")
         with self.assertRaises(SileroInputError) as err:
-            prepare("7"*500, "silero_ru_baya")
+            prepare("7" * 500, "silero_ru_baya")
         self.assertEqual(err.exception.code, "expanded_length")
-        self.assertEqual(prepare("код 0123456789012", "silero_ru_baya").split()[1:],
-                         "ноль один два три четыре пять шесть семь восемь девять ноль один два".split())
+        self.assertEqual(
+            prepare("код 0123456789012", "silero_ru_baya").split()[1:],
+            [
+                "ноль",
+                "один",
+                "два",
+                "три",
+                "четыре",
+                "пять",
+                "шесть",
+                "семь",
+                "восемь",
+                "девять",
+                "ноль",
+                "один",
+                "два",
+            ],
+        )
 
     def test_real_chat_pipeline_checks_generated_words_and_keeps_following_message(self):
         c, listener, heard, engine = runtime_tests.SileroFailureRuntime.controller(
-            self, None, settings=FilterSettings(cooldown_seconds=0, max_message_age_s=0,
-                                                 swear_words=["сорок"]))
+            self,
+            None,
+            settings=FilterSettings(cooldown_seconds=0, max_message_age_s=0, swear_words=["сорок"]),
+        )
         del c._synthesize
         engine.has_warm_worker = True
         engine.speak.side_effect = lambda text, *_a, **_kw: text.encode()
@@ -59,7 +80,8 @@ class Numbers(unittest.TestCase):
 
     def test_numeric_suffix_after_old_200_character_limit_is_spoken(self):
         c, listener, heard, engine = runtime_tests.SileroFailureRuntime.controller(
-            self, None, settings=FilterSettings(cooldown_seconds=0, max_message_age_s=0))
+            self, None, settings=FilterSettings(cooldown_seconds=0, max_message_age_s=0)
+        )
         del c._synthesize
         engine.has_warm_worker = True
         engine.speak.side_effect = lambda text, *_a, **_kw: text.encode()
@@ -72,6 +94,7 @@ class Numbers(unittest.TestCase):
 class ActualWorker(unittest.TestCase):
     def test_expansion_overflow_fails_before_child_starts(self):
         from lindoma.tts.silero_engine import SileroExpandedLengthError
+
         worker_tests.FramedSynthesis.setUp(self)
         with self.assertRaises(SileroExpandedLengthError):
             self.engine.speak("7" * 500, self.voice)
@@ -84,9 +107,13 @@ class ActualWorker(unittest.TestCase):
         cmd = self.cmd.return_value.copy()
         needle = '        if text=="systemfailure":'
         self.assertIn(needle, cmd[4])
-        cmd[4] = cmd[4].replace(needle, '''        if text != "сорок два":
+        cmd[4] = cmd[4].replace(
+            needle,
+            """        if text != "сорок два":
             raise ValueError("unexpanded or changed number")
-''' + needle)
+"""
+            + needle,
+        )
         self.cmd.return_value = cmd
-        for speed in [1.0, .94, 1.35]:
+        for speed in [1.0, 0.94, 1.35]:
             self.assertTrue(self.engine.speak("42", self.voice, speed).startswith(b"RIFF"))

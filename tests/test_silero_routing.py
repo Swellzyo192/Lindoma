@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from lindoma.core import runtime
-from lindoma.tts.silero_engine import SILERO_VOICE_IDS, CIS_VOICE_IDS, SileroEngine
+from lindoma.tts.silero_engine import CIS_VOICE_IDS, SILERO_VOICE_IDS, SileroEngine
 from lindoma.voices.index import filter_voices
 
 
@@ -22,8 +22,12 @@ def _wav():
 
 def test_index_is_complete_and_local_only():
     rows = filter_voices(engine="silero")
-    assert {v.voice_id for v in rows} == set(SILERO_VOICE_IDS+CIS_VOICE_IDS)
-    assert all(v.language == "ru" and v.license == ("MIT" if v.voice_id in CIS_VOICE_IDS else "CC-BY-NC-SA-4.0") for v in rows)
+    assert {v.voice_id for v in rows} == set(SILERO_VOICE_IDS + CIS_VOICE_IDS)
+    assert all(
+        v.language == "ru"
+        and v.license == ("MIT" if v.voice_id in CIS_VOICE_IDS else "CC-BY-NC-SA-4.0")
+        for v in rows
+    )
     # No per-card URL for a PyTorch package. Only the pinned installer may fetch it.
     assert all(v.download_url is None for v in rows)
 
@@ -33,9 +37,11 @@ def test_simple_mode_only_offers_installed_pack(monkeypatch):
     monkeypatch.setattr(SileroEngine, "is_ready", lambda self, *args: False)
     assert not any(v.engine == "silero" for v in controller.list_voices())
     monkeypatch.setattr(SileroEngine, "is_ready", lambda self, *args: True)
-    assert {v.id for v in controller.list_voices() if v.engine == "silero"} == set(SILERO_VOICE_IDS+CIS_VOICE_IDS)
+    assert {v.id for v in controller.list_voices() if v.engine == "silero"} == set(
+        SILERO_VOICE_IDS + CIS_VOICE_IDS
+    )
     assert runtime.resolve_engine_name(runtime.DEFAULT_VOICE) == "piper"
-    for voice_id in SILERO_VOICE_IDS+CIS_VOICE_IDS:
+    for voice_id in SILERO_VOICE_IDS + CIS_VOICE_IDS:
         assert controller._resolve_engine(voice_id) == "silero"
     with pytest.raises(ValueError):
         controller._resolve_engine("silero_ru_no_such_speaker")

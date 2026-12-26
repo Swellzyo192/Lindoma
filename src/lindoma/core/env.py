@@ -102,8 +102,11 @@ def read_private_env_text(path: Path, *, preserve_format=False) -> str:
         fd = os.open(path, flags)
     except FileNotFoundError:
         return ""
-    with os.fdopen(fd, encoding="utf-8" if preserve_format else "utf-8-sig",
-                   newline="" if preserve_format else None) as file:
+    with os.fdopen(
+        fd,
+        encoding="utf-8" if preserve_format else "utf-8-sig",
+        newline="" if preserve_format else None,
+    ) as file:
         info = os.fstat(file.fileno())
         if hasattr(os, "getuid"):
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
@@ -118,8 +121,11 @@ def _filled(env: dict) -> list[str]:
 
 
 def manual_environment():
-    env = {key: os.environ[key] for key in TWITCH_KEYS
-           if key not in _LOADED_KEYS and os.environ.get(key, "").strip()}
+    env = {
+        key: os.environ[key]
+        for key in TWITCH_KEYS
+        if key not in _LOADED_KEYS and os.environ.get(key, "").strip()
+    }
     if len(env) == len(TWITCH_KEYS):
         return ResolveResult("environment", None, env[TWITCH_KEYS[0]], env[TWITCH_KEYS[1]], (), env)
     return None
@@ -146,8 +152,9 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
         # file. The legacy file may only be read by explicit migration.
         saved = credential_store.read_windows(new_path)
         if saved:
-            return ResolveResult("windows_vault", new_path, saved[TWITCH_KEYS[0]],
-                                 saved[TWITCH_KEYS[1]], (), saved)
+            return ResolveResult(
+                "windows_vault", new_path, saved[TWITCH_KEYS[0]], saved[TWITCH_KEYS[1]], (), saved
+            )
         if current().portable:
             # Portable mode: the vault is authoritative; plaintext is ignored
             # until an explicit migration.

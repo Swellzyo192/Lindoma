@@ -1,12 +1,13 @@
 """Language preference is scoped to the current profile, not to the OS or engine."""
+
 import json
 from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")
-from lindoma.ui import i18n
 from lindoma.core.settings_store import SettingsFormatError
+from lindoma.ui import i18n
 
 
 @pytest.fixture(autouse=True)
@@ -15,9 +16,16 @@ def isolated_language(monkeypatch):
         monkeypatch.setattr(i18n, name, getattr(i18n, name))
 
 
-@pytest.mark.parametrize(("tags", "expected"), [
-    (["ru-Cyrl-RU", "en-US"], "ru"), (["en-GB", "ru"], "en"),
-    (["de-DE", "ru"], "en"), (["RU_ru"], "ru"), ([], "en")])
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        (["ru-Cyrl-RU", "en-US"], "ru"),
+        (["en-GB", "ru"], "en"),
+        (["de-DE", "ru"], "en"),
+        (["RU_ru"], "ru"),
+        ([], "en"),
+    ],
+)
 def test_system_uses_preferred_ui_language(monkeypatch, tags, expected):
     locale = SimpleNamespace(uiLanguages=lambda: tags, name=lambda: "C")
     monkeypatch.setattr(i18n, "QLocale", SimpleNamespace(system=lambda: locale))
@@ -38,7 +46,10 @@ def test_preference_deferred_and_profile_specific(tmp_path, monkeypatch):
     i18n.save_preference("system")
     assert i18n.configure(p) == "ru"
     assert json.loads(p.read_bytes()) == {
-        "engine": "piper", "appearance": {"mode": "dark"}, "interface_language": "system"}
+        "engine": "piper",
+        "appearance": {"mode": "dark"},
+        "interface_language": "system",
+    }
 
 
 def test_damaged_profile_not_overwritten(tmp_path, monkeypatch):
@@ -53,8 +64,10 @@ def test_damaged_profile_not_overwritten(tmp_path, monkeypatch):
 
 def test_language_control_persists_without_restarting_window(tmp_path, monkeypatch):
     from PyQt6.QtWidgets import QApplication
+
     from lindoma.ui.appearance import AppearanceDialog
     from lindoma.ui.theme import theme_manager
+
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(i18n, "system_language", lambda: "en")
     settings = tmp_path / "settings.json"

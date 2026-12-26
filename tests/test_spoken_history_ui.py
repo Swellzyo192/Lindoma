@@ -1,7 +1,8 @@
 """Desktop spoken-history view: bounded, literal, current run only, not a queue."""
+
 import os
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
@@ -12,8 +13,13 @@ except ImportError:
 
 
 def entry(i):
-    return SimpleNamespace(message_id=f"sid-{i}", completed_at=1_700_000_000 + i,
-                           platform="twitch", user="<viewer>", message=f"<b>{i}</b> & 🎤")
+    return SimpleNamespace(
+        message_id=f"sid-{i}",
+        completed_at=1_700_000_000 + i,
+        platform="twitch",
+        user="<viewer>",
+        message=f"<b>{i}</b> & 🎤",
+    )
 
 
 class HistoryController:
@@ -39,6 +45,7 @@ class SpokenHistoryUi(unittest.TestCase):
 
     def setUp(self):
         from lindoma.ui.spoken_history import SpokenHistory
+
         self.c = HistoryController()
         self.tabs = QTabWidget()
         self.tabs.addTab(QWidget(), "Stream")
@@ -57,8 +64,10 @@ class SpokenHistoryUi(unittest.TestCase):
         self.assertEqual(self.h.items.item(0).data(Qt.ItemDataRole.UserRole), "sid-109")
         self.assertEqual(self.h.items.item(99).data(Qt.ItemDataRole.UserRole), "sid-10")
         self.assertIn("<viewer>\n<b>109</b> & 🎤", self.h.items.item(0).text())
-        self.assertEqual(self.h.items.item(0).data(Qt.ItemDataRole.AccessibleTextRole),
-                         self.h.items.item(0).text())
+        self.assertEqual(
+            self.h.items.item(0).data(Qt.ItemDataRole.AccessibleTextRole),
+            self.h.items.item(0).text(),
+        )
         self.assertEqual(self.h.items.horizontalScrollBar().maximum(), 0)
         self.assertTrue(self.h.clear.isEnabled())
 

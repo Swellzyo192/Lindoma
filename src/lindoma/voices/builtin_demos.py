@@ -3,6 +3,7 @@
 Only entries in the packaged manifest can select an origin or digest. Remote
 audio is fetched after an explicit preview click; opening the catalog is offline.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -43,8 +44,13 @@ def _index() -> dict[tuple[str, str], Demo]:
         for row in index["recordings"]:
             voice, engine = row["voice_id"], row["engine"]
             mode, digest, size = row["mode"], row["sha256"], row["bytes"]
-            if not (_SAFE_ID.fullmatch(voice) and engine in {"kokoro", "piper", "silero"}
-                    and _DIGEST.fullmatch(digest) and type(size) is int and 44 <= size <= MAX_BYTES):
+            if not (
+                _SAFE_ID.fullmatch(voice)
+                and engine in {"kokoro", "piper", "silero"}
+                and _DIGEST.fullmatch(digest)
+                and type(size) is int
+                and 44 <= size <= MAX_BYTES
+            ):
                 continue
             url = row["source"]
             if mode == "bundled":
@@ -81,17 +87,22 @@ def _pcm(data: bytes) -> bytes:
     """Decode bounded blocks, not an untrusted entire compressed stream."""
     import numpy as np
     import soundfile as sf
+
     with sf.SoundFile(io.BytesIO(data)) as src:
         rate, channels = src.samplerate, src.channels
-        if not (8000 <= rate <= 48000 and channels in (1, 2)
-                and src.format in ("WAV", "WAVEX", "MP3", "MPEG") and src.frames > 0):
+        if not (
+            8000 <= rate <= 48000
+            and channels in (1, 2)
+            and src.format in ("WAV", "WAVEX", "MP3", "MPEG")
+            and src.frames > 0
+        ):
             raise ValueError("Неподдерживаемый формат демозаписи")
         arr = src.read(min(src.frames, MAX_SECONDS * rate), dtype="int16", always_2d=True)
         if not len(arr):
             raise ValueError("Демозапись пуста")
         if src.frames > len(arr):
             n = min(len(arr), rate // 32)
-            arr[-n:] = (arr[-n:] * np.linspace(1., 0., n)[:, None]).astype("int16")
+            arr[-n:] = (arr[-n:] * np.linspace(1.0, 0.0, n)[:, None]).astype("int16")
     out = io.BytesIO()
     with wave.open(out, "wb") as w:
         w.setparams((channels, 2, rate, 0, "NONE", "not compressed"))
@@ -117,9 +128,15 @@ def read_demo(demo: Demo, cache_dir: Path, cancel=None) -> bytes:
     cache_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".demo-", dir=cache_dir) as stage:
         part = Path(stage) / "download"
-        stream_artifact(demo.source, part, origins=_ALLOWED, max_bytes=MAX_BYTES,
-                        expected_size=demo.size, expected_sha256=demo.sha256,
-                        check_cancelled=lambda: _check(cancel))
+        stream_artifact(
+            demo.source,
+            part,
+            origins=_ALLOWED,
+            max_bytes=MAX_BYTES,
+            expected_size=demo.size,
+            expected_sha256=demo.sha256,
+            check_cancelled=lambda: _check(cancel),
+        )
         data = part.read_bytes()
         audio = _pcm(data)
         _check(cancel)

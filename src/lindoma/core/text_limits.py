@@ -1,4 +1,5 @@
 """Safe character budgets, measured in Unicode code points before synthesis."""
+
 DEFAULT_TEXT_LIMIT = 500
 MAX_TEXT_LIMIT = 1000
 # Never retain or run regex filters on arbitrarily large SDK input.

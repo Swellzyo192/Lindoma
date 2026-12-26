@@ -1,4 +1,5 @@
 """Explicit, offline v5.6 synthesis probe. Never opens an audio device."""
+
 from __future__ import annotations
 
 import io
@@ -28,7 +29,12 @@ def _valid_pcm(audio):
     try:
         with wave.open(io.BytesIO(audio), "rb") as wav:
             n = wav.getnframes()
-            if (wav.getnchannels(), wav.getsampwidth(), wav.getcomptype(), wav.getframerate()) != (1, 2, "NONE", 24000):
+            if (wav.getnchannels(), wav.getsampwidth(), wav.getcomptype(), wav.getframerate()) != (
+                1,
+                2,
+                "NONE",
+                24000,
+            ):
                 return False
             if not (8000 <= wav.getframerate() <= 96000 and 0 < n <= len(audio) // 2):
                 return False
@@ -42,11 +48,13 @@ def run_check(cancel, *, paths=None, progress=lambda *_: None, engine_factory=No
     """Owns its worker; does not borrow, download, repair or play anything."""
     from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
     from lindoma.tts.silero_worker import STAGE_BY_STATUS
+
     engine = None
     passed = attempted = 0
     first_error = ""
     if record is None:
         from lindoma.core.logger import get_event_logger
+
         record = get_event_logger("tts", paths=paths).log
     try:
         for index, (text, speed) in enumerate(CASES, 1):
@@ -62,7 +70,9 @@ def run_check(cancel, *, paths=None, progress=lambda *_: None, engine_factory=No
                         stage = "not_ready"
                     else:
                         attempted += 1
-                        data = engine.speak(text, VOICE_ID, speed, cancel_event=cancel, allow_typographic_retry=True)
+                        data = engine.speak(
+                            text, VOICE_ID, speed, cancel_event=cancel, allow_typographic_retry=True
+                        )
                         stage = "audio"
                         if _valid_pcm(data):
                             outcome = "ok"
@@ -72,15 +82,23 @@ def run_check(cancel, *, paths=None, progress=lambda *_: None, engine_factory=No
                 stage = "timeout"
             except Exception as exc:
                 code = getattr(exc, "stage_code", None)
-                stage = code if code in (*STAGE_BY_STATUS.values(), "timeout", "cancel") else "protocol"
+                stage = (
+                    code if code in (*STAGE_BY_STATUS.values(), "timeout", "cancel") else "protocol"
+                )
             if cancel.is_set() or stage == "cancel":
                 outcome, stage = "cancelled", "cancel"
             if outcome == "ok":
                 passed += 1
             elif not first_error:
                 first_error = stage
-            record("silero_selfcheck", engine="silero", case=index, stage=stage, outcome=outcome,
-                   duration_ms=int(1000 * (time.monotonic() - t0)))
+            record(
+                "silero_selfcheck",
+                engine="silero",
+                case=index,
+                stage=stage,
+                outcome=outcome,
+                duration_ms=int(1000 * (time.monotonic() - t0)),
+            )
             progress(passed, index)
             if stage in ("not_ready", "cancel", "timeout", "model_system", "protocol"):
                 return Result(passed, attempted, stage)

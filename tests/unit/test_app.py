@@ -35,8 +35,9 @@ def test_missing_dependency_is_not_an_empty_window(qapp, tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from lindoma.portable import DependencyChecker
-    from lindoma.ui.app import LindomaApp, GuiStartupError
+    from lindoma.ui.app import GuiStartupError, LindomaApp
     from lindoma.user_paths import UserDataPaths
+
     missing = SimpleNamespace(name="PyQt6", status=SimpleNamespace(value="missing"))
     monkeypatch.setattr(DependencyChecker, "check_python_packages", lambda *a, **k: [missing])
     with pytest.raises(GuiStartupError, match="PyQt6"):

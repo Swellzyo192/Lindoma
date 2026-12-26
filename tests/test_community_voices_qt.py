@@ -1,4 +1,5 @@
 """Public Qt entry points for the source manager; no site or audio hardware needed."""
+
 import json
 import time
 
@@ -25,6 +26,7 @@ def wait_for(app, predicate):
 def test_manager_import_and_metadata_then_install(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     from lindoma.core import voice_downloader
+
     monkeypatch.setattr(voice_downloader, "ensure_voice_index_copy", lambda: None)
     root = tmp_path / "cache"
     wnd = VoiceCatalogWindow(entries=[], cache_dir=root, player=lambda *_: None)
@@ -44,14 +46,27 @@ def test_manager_import_and_metadata_then_install(tmp_path, monkeypatch):
 
         source = "https://voices.example.org/voices.json"
         audio_model = model(b"another")
-        sample = {"name": "Борис", "language": "ru", "model": {
-            "url": "bob.onnx", "bytes": len(audio_model), "sha256": sha(audio_model),
-        }, "config": {"url": "bob.onnx.json", "bytes": len(CFG), "sha256": sha(CFG)}}
+        sample = {
+            "name": "Борис",
+            "language": "ru",
+            "model": {
+                "url": "bob.onnx",
+                "bytes": len(audio_model),
+                "sha256": sha(audio_model),
+            },
+            "config": {"url": "bob.onnx.json", "bytes": len(CFG), "sha256": sha(CFG)},
+        }
         requests = []
+
         def stream(url, write, **kwargs):
             requests.append(url)
-            write(json.dumps({"format": cv.TAG, "voices": [sample]}).encode()
-                  if url == source else CFG if url.endswith(".json") else audio_model)
+            write(
+                json.dumps({"format": cv.TAG, "voices": [sample]}).encode()
+                if url == source
+                else CFG
+                if url.endswith(".json")
+                else audio_model
+            )
             return url
 
         monkeypatch.setattr(cv, "transfer", stream)
@@ -62,7 +77,7 @@ def test_manager_import_and_metadata_then_install(tmp_path, monkeypatch):
         assert requests == [source]
         dlg.reject()
         wnd._origin_combo.setCurrentIndex(wnd._origin_combo.findData("voices.example.org"))
-        card, = wnd.cards()
+        (card,) = wnd.cards()
         assert card.voice.name == "Борис" and not card.voice.is_local
         card._download_btn.click()
         wait_for(app, lambda: card.voice.is_local)

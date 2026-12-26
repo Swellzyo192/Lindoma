@@ -1,13 +1,18 @@
 """Explicit, keyboard-accessible speed controls for the desktop UI."""
-from __future__ import annotations
 
-from lindoma.ui.i18n import tr
+from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QAbstractSpinBox, QDoubleSpinBox, QHBoxLayout, QToolButton, QWidget
 
+from lindoma.ui.i18n import tr
+
+
 def _speed_hint():
-    return tr('Темп: от 0,50× до 2,00×; 1,00× — обычная скорость. Silero использует ближайший поддерживаемый темп.', 'Rate: 0.50× to 2.00×; 1.00× is normal. Silero uses the nearest supported rate.')
+    return tr(
+        "Темп: от 0,50× до 2,00×; 1,00× — обычная скорость. Silero использует ближайший поддерживаемый темп.",
+        "Rate: 0.50× to 2.00×; 1.00× is normal. Silero uses the nearest supported rate.",
+    )
 
 
 def speed_row(editor, *, percent_slider=False, accessible_name=None, parent=None):
@@ -23,17 +28,25 @@ def speed_row(editor, *, percent_slider=False, accessible_name=None, parent=None
     layout.setSpacing(4)
     minus, plus = QToolButton(row), QToolButton(row)
     delta = 10 if percent_slider else 0.1
-    for button, symbol, verb, sign in ((minus, "−", tr('Медленнее', 'Slower'), -1), (plus, "+", tr('Быстрее', 'Faster'), 1)):
+    for button, symbol, verb, sign in (
+        (minus, "−", tr("Медленнее", "Slower"), -1),
+        (plus, "+", tr("Быстрее", "Faster"), 1),
+    ):
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         button.setText(symbol)
         button.setObjectName("speed_slower" if sign == -1 else "speed_faster")
         button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         button.setAccessibleName(f"{accessible_name}: {verb.lower()}")
-        help_text = tr('{v0} на 0,10× (10 процентных пунктов).', '{v0} by 0.10× (10 percentage points).').format(v0=verb)
+        help_text = tr(
+            "{v0} на 0,10× (10 процентных пунктов).", "{v0} by 0.10× (10 percentage points)."
+        ).format(v0=verb)
         button.setToolTip(help_text)
         button.setAccessibleDescription(help_text)
-        button.clicked.connect(lambda _checked=False, direction=sign:
-                               editor.setValue(editor.value() + direction * delta))
+        button.clicked.connect(
+            lambda _checked=False, direction=sign: editor.setValue(
+                editor.value() + direction * delta
+            )
+        )
     editor.setAccessibleName(accessible_name)
     editor.setAccessibleDescription(_speed_hint())
     editor.setToolTip(_speed_hint())
@@ -53,6 +66,7 @@ def speed_row(editor, *, percent_slider=False, accessible_name=None, parent=None
 
 class SpeedControl(QWidget):
     """Editable multiplier with explicit −/+ actions, for preview and test chat."""
+
     valueChanged = pyqtSignal(float)
 
     def __init__(self, parent=None, *, accessible_name=None):

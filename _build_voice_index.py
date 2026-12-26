@@ -148,7 +148,8 @@ async def main() -> None:
             tags=["kokoro", "local", v.language, "high", v.gender.value],
             created_at=CREATED_AT,
         )
-        for v in KOKORO_VOICES    ]
+        for v in KOKORO_VOICES
+    ]
     local.extend(
         dict(
             voice_id=f"silero_ru_{s}",
@@ -184,6 +185,7 @@ async def main() -> None:
         for s in CIS_SPEAKERS
     )
     from lindoma.voices.kokoro_ru_catalog import index_entries
+
     local.extend(index_entries(CREATED_AT))
     all_voices = piper + edge + local
     print(f"PIPER={len(piper)} EDGE={len(edge)} OTHER_LOCAL={len(local)} TOTAL={len(all_voices)}")

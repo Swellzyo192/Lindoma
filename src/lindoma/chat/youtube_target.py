@@ -1,4 +1,5 @@
 """Normalize user-entered stream links without visiting the pasted URL."""
+
 import re
 from urllib.parse import parse_qs, urlsplit
 

@@ -78,7 +78,10 @@ class VoiceRegistry:
                 self._engines["piper"] = PiperEngine(piper_dir)
             elif name == "silero":
                 from lindoma.tts.silero_engine import SileroEngine
-                self._engines["silero"] = SileroEngine(user_paths=self._user_paths) if self._inject else SileroEngine()
+
+                self._engines["silero"] = (
+                    SileroEngine(user_paths=self._user_paths) if self._inject else SileroEngine()
+                )
             elif name == "kokoro":
                 from lindoma.tts.kokoro_engine import KokoroEngine
 

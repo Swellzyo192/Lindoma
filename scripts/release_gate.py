@@ -233,6 +233,7 @@ def scenario_c(zip_path: Path, version: str) -> bool:
     import zipfile
 
     from pack_portable import source_digest, verify_bundle_manifest
+
     if os.name != "nt":
         print("Scenario C requires Windows.")
         return False

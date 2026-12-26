@@ -1,4 +1,5 @@
 """Non-Qt lifecycle and latest-only progress for a single background install."""
+
 from threading import Event, Lock, Thread
 
 
@@ -7,7 +8,7 @@ class DownloadMailbox:
         self._stop = Event()
         self._done = Event()
         self._lock = Lock()
-        self._progress = (0., 0., 0.)
+        self._progress = (0.0, 0.0, 0.0)
         self._stage = None
         self.error = None
         self._worker = Thread(target=self._entry, name="lindoma-model-transfer", daemon=True)
@@ -34,12 +35,12 @@ class DownloadMailbox:
 
     def _on_progress(self, percent, downloaded, total):
         with self._lock:
-            self._progress = (float(percent),float(downloaded),float(total))
+            self._progress = (float(percent), float(downloaded), float(total))
 
     def _on_stage(self, stage, component):
         with self._lock:
-            self._stage = (stage,component)
-            self._progress = (self._progress[0],0.,0.)
+            self._stage = (stage, component)
+            self._progress = (self._progress[0], 0.0, 0.0)
 
     def snapshot(self):
         with self._lock:

@@ -1,4 +1,5 @@
 """Desktop UI language. Changing the saved choice never interrupts a live session."""
+
 from PyQt6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QTranslator
 
 from lindoma.core.settings_store import read_settings, update_settings
