@@ -1,6 +1,17 @@
 """A bounded, in-memory speech scratchpad; never joins a chat platform."""
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from threading import Event
+from typing import TYPE_CHECKING, Protocol, NotRequired, TypedDict, cast
+from PyQt6.QtCore import QSize
+
+if TYPE_CHECKING:
+    from lindoma.ui.preview_controller import PreviewController
+    from lindoma.voices.registry import VoiceRegistry
+    from lindoma.voices.model import Voice
+
 from threading import Thread
 from time import perf_counter
 from contextlib import contextmanager
@@ -32,7 +43,7 @@ MAX_HISTORY = 40
 _ENGINES = {"piper", "kokoro", "silero", "edge"}
 
 
-def _metric(engine, stage, started, outcome="ok", *, finished=None):
+def _metric(engine: str, stage: str, started: float, outcome: str="ok", *, finished: float | None=None) -> None:
     try:
         from lindoma.core.logger import get_event_logger
         get_event_logger("manual_chat").log("manual_tts_stage", engine=engine, stage=stage,
@@ -42,7 +53,7 @@ def _metric(engine, stage, started, outcome="ok", *, finished=None):
 
 
 @contextmanager
-def _timed(source, stage, event):
+def _timed(source: str, stage: str, event: Event) -> Iterator[None]:
     start = perf_counter()
     try:
         yield
@@ -53,6 +64,20 @@ def _timed(source, stage, event):
         _metric(source, stage, start, "cancelled" if event.is_set() else "ok")
 
 
+class _PlaybackOptions(TypedDict):
+    gain_scale: float
+    on_first_write: Callable[[], None]
+    device_name: NotRequired[str | None]
+
+
+class _SpeechEngine(Protocol):
+    def speak(self, text: str, voice_id: str, *, speed: float, **options: bool | Event) -> bytes: ...
+
+
+class _CancellableSpeechEngine(_SpeechEngine, Protocol):
+    def cancel(self) -> None: ...
+
+
 class _SpeechJob(QObject):
     """Cancel/finish one audition under the application's existing audio lease."""
 
@@ -61,15 +86,15 @@ class _SpeechJob(QObject):
     playing = pyqtSignal()
     _result = pyqtSignal(str, bool)
 
-    def __init__(self, output):
+    def __init__(self, output: PreviewController) -> None:
         super().__init__(output)
         self.output = output
-        self.cancel_event = None
-        self._engine = None
+        self.cancel_event: Event | None = None
+        self._engine: _CancellableSpeechEngine | None = None
         self._disposed = False
         self._result.connect(self._finish)
 
-    def start(self, engine_factory, source, voice_id, text, speed, trim, device, *, allow_retry=False):
+    def start(self, engine_factory: Callable[[str], object], source: str, voice_id: str, text: str, speed: float, trim: float, device: str | None, *, allow_retry: bool=False) -> bool:
         if self.cancel_event is not None:
             return False
         cancel = self.output.begin(self, self._interrupt)
@@ -78,10 +103,10 @@ class _SpeechJob(QObject):
         self.cancel_event = cancel
         request_start = perf_counter()
 
-        def run():
+        def run() -> None:
             played = False
             status = tr('Фраза озвучена.', 'Phrase played.')
-            def fallback(_code):
+            def fallback(_code: str) -> None:
                 nonlocal status
                 status = tr("Фраза озвучена исходным голосом: RVC недоступен.", "Phrase played with the original voice: RVC unavailable.")
 
@@ -98,12 +123,12 @@ class _SpeechJob(QObject):
                             status = tr("Выбранный аудиовыход недоступен. Выберите другой выход.", "The selected audio output is unavailable. Choose another device.")
                             return
                     with _timed(source, "engine_ready", cancel):
-                        engine = engine_factory(source)
+                        engine = cast(_SpeechEngine, engine_factory(source))
                     # Piper.speak only accepts already-installed models. Never
                     # call Piper.ensure_voice or Kokoro.ensure_model here.
-                    self._engine = engine if source == "silero" else None
+                    self._engine = cast(_CancellableSpeechEngine, engine) if source == "silero" else None
                     if not cancel.is_set():
-                        opts = {"cancel_event": cancel} if source == "silero" else {}
+                        opts: dict[str, bool | Event] = {"cancel_event": cancel} if source == "silero" else {}
                         # Only use a spelling already approved by this request’s policy.
                         if allow_retry and source == "silero" and isinstance(engine, SileroEngine):
                             opts["allow_typographic_retry"] = True
@@ -115,12 +140,12 @@ class _SpeechJob(QObject):
                         if not cancel.is_set():
                             _metric(source, "request_to_play", request_start)
                             first_accepted = None
-                            def first_write():
+                            def first_write() -> None:
                                 nonlocal first_accepted
                                 first_accepted = perf_counter()
                                 self.playing.emit()
                             try:
-                                kw = {"gain_scale": trim, "on_first_write": first_write}
+                                kw: _PlaybackOptions = {"gain_scale": trim, "on_first_write": first_write}
                                 kw["device_name"] = device
                                 with _timed(source, "playback_return", cancel):
                                     self.output.play(audio, cancel, **kw)
@@ -160,24 +185,24 @@ class _SpeechJob(QObject):
             return False
         return True
 
-    def _interrupt(self):
+    def _interrupt(self) -> None:
         # Silero owns a cancellable child process. For other engines discard
         # any eventual result and never start playback after Stop.
         engine = self._engine
         if engine is not None:
             engine.cancel()
 
-    def stop(self):
+    def stop(self) -> None:
         self.output.cancel(self)
 
-    def dispose(self):
+    def dispose(self) -> None:
         self._disposed = True
         if self.cancel_event is None:
             self.deleteLater()
         else:
             self.stop()
 
-    def _finish(self, message, played=False):
+    def _finish(self, message: str, played: bool=False) -> None:
         self.cancel_event = None
         self.output.finish(self)
         self.completed.emit(message, played)
@@ -186,13 +211,13 @@ class _SpeechJob(QObject):
 
 
 class _History(QPlainTextEdit):
-    def sizeHint(self):
+    def sizeHint(self) -> QSize:
         hint = super().sizeHint()
         hint.setHeight(90)
         return hint
 
 
-def _warm_family(voice_id):
+def _warm_family(voice_id: str | None) -> str | None:
     """Silero voices in the same model share one verified worker."""
     if voice_id in SILERO_VOICE_IDS:
         return "v56"
@@ -208,7 +233,7 @@ class ManualChat(QWidget):
     _prepared = pyqtSignal(object, str, bool)
     open_catalog = pyqtSignal()
 
-    def __init__(self, registry, parent=None, *, settings_path=None):
+    def __init__(self, registry: VoiceRegistry, parent: QWidget | None=None, *, settings_path: Path | None=None) -> None:
         super().__init__(parent)
         self.registry = registry
         self.output = preview_controller()
@@ -217,23 +242,23 @@ class ManualChat(QWidget):
         self.job.completed.connect(self._done)
         self.job.missing_output.connect(self._mark_unavailable)
         self.job.playing.connect(self._playing)
-        self._wanted = None
+        self._wanted: str | None = None
         self._scanning = self._rescan = self._scan_failed = False
         self._active_tab = False
-        self._available_devices = set()
-        self._saved_device = None
-        self._submitted = None
-        self._warm = None
+        self._available_devices: set[str] = set()
+        self._saved_device: str | None = None
+        self._submitted: tuple[str, str, str, bool] | None = None
+        self._warm: tuple[object, Event, str] | None = None
         self._warm_suppressed = False
         self._prepared.connect(self._finish_prepare)
         self._settings_path = settings_path
         self._text_limit = load_filter_settings(settings_path).test_text_limit
-        self._choices = {}
+        self._choices: dict[str, Voice] = {}
         self._build()
         self._scanned.connect(self._receive_scan)
         self.output.changed.connect(self._sync)
 
-    def _build(self):
+    def _build(self) -> None:
         outer = QVBoxLayout(self)
         scroller = QScrollArea()
         scroller.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -354,7 +379,7 @@ class ManualChat(QWidget):
         self.device.currentIndexChanged.connect(self._sync)
         self._sync()
 
-    def activate(self, active):
+    def activate(self, active: bool) -> None:
         self._active_tab = bool(active)
         if active:
             self._warm_suppressed = False
@@ -362,7 +387,7 @@ class ManualChat(QWidget):
         else:
             self.stop()
 
-    def refresh(self):
+    def refresh(self) -> None:
         """Hash/scan model readiness and enumerate devices off the GUI thread."""
         if not self._active_tab:
             return
@@ -372,7 +397,7 @@ class ManualChat(QWidget):
         self._scanning = True
         self._sync()
 
-        def run():
+        def run() -> None:
             try:
                 voices = [v for v in self.registry.get_all_voices() if str(v.source) in _ENGINES]
             except Exception:
@@ -394,10 +419,10 @@ class ManualChat(QWidget):
 
         Thread(target=run, daemon=True, name="lindoma-manual-catalog").start()
 
-    def _receive_scan(self, voices, devices, saved=None):
+    def _receive_scan(self, voices: list[Voice] | None, devices: list[str], saved: str | None=None) -> None:
         self._scanning = False
         self._scan_failed = voices is None
-        if self._scan_failed:
+        if voices is None:
             # Keep the draft and last known choices for context, not for speech.
             self._sync()
             if self._rescan:
@@ -447,7 +472,7 @@ class ManualChat(QWidget):
             self._rescan = False
             self.refresh()
 
-    def select_voice(self, voice_id):
+    def select_voice(self, voice_id: str) -> None:
         self._warm_suppressed = False
         self._wanted = voice_id
         index = self.voice.findData(voice_id)
@@ -459,13 +484,13 @@ class ManualChat(QWidget):
             if self._active_tab:
                 self.refresh()
 
-    def _explicit_voice(self, *_):
+    def _explicit_voice(self, *_: object) -> None:
         if self._warm_suppressed:
             self._warm_suppressed = False
             self._maybe_prepare()
             self._sync()
 
-    def _voice_changed(self):
+    def _voice_changed(self) -> None:
         self._wanted = self.voice.currentData()
         voice = self._choices.get(self.voice.currentData())
         cloud = voice is not None and str(voice.source) == "edge"
@@ -487,12 +512,12 @@ class ManualChat(QWidget):
         self._maybe_prepare()
         self._sync()
 
-    def cancel_prepare(self):
+    def cancel_prepare(self) -> None:
         self._warm_suppressed = True
         if self._warm:
             self._warm[1].set()
 
-    def _maybe_prepare(self):
+    def _maybe_prepare(self) -> None:
         voice = self._choices.get(self.voice.currentData())
         from lindoma.core.stream_buffer import StreamOptions
         if not StreamOptions.load().prewarm:
@@ -508,12 +533,12 @@ class ManualChat(QWidget):
         vid = voice.id
         self._warm = (owner, event, vid)
         output = self.output
-        def run():
+        def run() -> None:
             ok = False
             started = perf_counter()
             try:
                 if not event.is_set():
-                    ok = bool(self.registry._get_engine("silero").prepare(vid, cancel_event=event))
+                    ok = bool(cast(SileroEngine, self.registry._get_engine("silero")).prepare(vid, cancel_event=event))
             except Exception:
                 pass  # No native messages, filenames or user text in the UI.
             finally:
@@ -529,7 +554,7 @@ class ManualChat(QWidget):
             output.finish(owner)
             self._finish_prepare(owner, vid, False)
 
-    def _finish_prepare(self, owner, vid, ok):
+    def _finish_prepare(self, owner: object, vid: str, ok: bool) -> None:
         if not self._warm or self._warm[0] is not owner:
             return
         cancelled = self._warm[1].is_set()
@@ -545,20 +570,20 @@ class ManualChat(QWidget):
             self.status.setText(tr('Подготовка отменена.', 'Warm-up cancelled.'))
         self._sync()
 
-    def _mark_unavailable(self, device):
+    def _mark_unavailable(self, device: str) -> None:
         self._available_devices.discard(device)
         self._sync()
 
-    def _effective_device(self):
+    def _effective_device(self) -> str | None:
         selected = self.device.currentData()
         return self.output.inherited_device(self._saved_device) if selected is None else selected
 
-    def set_text_limit(self, value):
+    def set_text_limit(self, value: int) -> None:
         self._text_limit = text_limit(value)
         self.input.setPlaceholderText(tr("Текст для озвучки (до {0} символов)", "Text for speech (up to {0} characters)").format(self._text_limit))
         self._sync()
 
-    def _sync(self, *_):
+    def _sync(self, *_: object) -> None:
         count = len(self.input.text())
         within_budget = count <= self._text_limit
         self.length_label.setText((tr("Символов: {0}/{1}", "Characters: {0}/{1}") if within_budget
@@ -618,10 +643,10 @@ class ManualChat(QWidget):
                     text = tr('Готово к озвучке.', 'Ready to speak.') if ready else tr('Выберите голос и введите фразу.', 'Choose a voice and enter a phrase.')
                 self.status.setText(text)
 
-    def _draft_edited(self, *_):
+    def _draft_edited(self, *_: object) -> None:
         self._edited_during_playback = True
 
-    def speak(self):
+    def speak(self) -> None:
         # Privacy may have changed in Settings while this tab was visible.
         self._sync()
         if not self.send.isEnabled():
@@ -663,11 +688,11 @@ class ManualChat(QWidget):
             self.status.setText(tr('Готовлю фразу…', 'Preparing phrase…'))
         self._sync()
 
-    def _playing(self):
+    def _playing(self) -> None:
         if self.job.cancel_event is not None and not self.job.cancel_event.is_set():
             self.status.setText(tr('Воспроизведение…', 'Playing…'))
 
-    def stop(self):
+    def stop(self) -> None:
         self.cancel_prepare()
         self._sync()
         if self.job.cancel_event is not None:
@@ -675,7 +700,7 @@ class ManualChat(QWidget):
             self.status.setText(tr('Останавливаю. Незавершённая фраза не будет воспроизведена.', 'Stopping. The unfinished phrase will not play.'))
             self._sync()
 
-    def _done(self, message, played=False):
+    def _done(self, message: str, played: bool=False) -> None:
         submitted, self._submitted = self._submitted, None
         if played and submitted:
             draft, name, spoken, replaced = submitted
