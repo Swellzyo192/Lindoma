@@ -111,8 +111,13 @@ PRESETS = (
 PRESET_IDS = tuple(preset.id for preset in PRESETS)
 
 
+def allow_stress(pattern: str) -> str:
+    """Accept a stressed vowel in the Silero notation: "прив+ет"."""
+    return re.sub("([аеёиоуыэюя])", r"\\+?\1", pattern, flags=re.IGNORECASE)
+
+
 def _term_pattern(term: str) -> str:
-    any_yo = re.sub("[её]", "[её]", term)
+    any_yo = re.sub("[её]", "[её]", allow_stress(term))
     return any_yo.replace(" ", r"\s+")
 
 

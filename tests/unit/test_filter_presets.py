@@ -57,6 +57,7 @@ def test_preset_applies_only_when_enabled_and_on_its_platform(preset: FilterPres
         "ублюдочный мразью мудаковатый",
         "текст_хуй хуй123",
         "you are. worthless",
+        "страх+уй",
     ],
 )
 def test_ordinary_and_unlisted_words_pass(text: str) -> None:
@@ -71,12 +72,25 @@ def test_ordinary_and_unlisted_words_pass(text: str) -> None:
         "е\u0308баные",
         "ты позо\u0301рище",
         "ху\u200bй",
+        "пизд+ец",
+        "+Ёбаный",
+        "ты позор+ище",
         "f\u00aduck",
         "what\u00a0the   FUCK",
     ],
 )
 def test_spelling_variants_are_caught(text: str) -> None:
     assert presets(text).reason_code == "blocked_preset"
+
+
+def test_stressed_word_is_replaced_and_other_plus_signs_stay() -> None:
+    text = "(+ОКНО) пров+ерка сл+ово, C++ 2+3"
+    assert replaced(text, "скрыто", "окно", "проверка").text == "(скрыто) скрыто сл+ово, C++ 2+3"
+    assert replaced("C++ а+б пров+ерка", "x", "C++", "а+б", "пров+ерка").text == "x x x"
+
+
+def test_phrase_with_a_stressed_blocked_word_is_refused() -> None:
+    assert replaced("крол", "кр+ол", "крол").reason_code == "replacement_invalid"
 
 
 @pytest.mark.parametrize("phrase", ["сигнал", r"\1", r"\g<0>", "$1"])
@@ -113,7 +127,7 @@ def test_worst_case_matching_is_fast() -> None:
     words = [f"слово{number}" for number in range(MAX_SWEAR_WORDS)]
     settings = FilterSettings(swear_words=words, preset_ids=ALL_TWITCH)
     check("прогрев", settings)
-    for unit in ("слово", "fuc ", "what the ", "а", "what" + " " * 100):
+    for unit in ("слово", "fuc ", "what the ", "а", "+а", "+", "what" + " " * 100):
         text = (unit * 4096)[:4096]
         started = time.process_time()
         check(text, settings)

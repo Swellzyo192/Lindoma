@@ -32,7 +32,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
-from lindoma.core.filter_presets import PRESET_IDS, preset_pattern
+from lindoma.core.filter_presets import PRESET_IDS, allow_stress, preset_pattern
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.core.text_limits import (
     DEFAULT_TEXT_LIMIT,
@@ -153,7 +153,8 @@ def _words_pattern(words: tuple[str, ...]) -> re.Pattern[str] | None:
     longest_first = sorted((word for word in plain if word), key=len, reverse=True)
     if not longest_first:
         return None
-    return re.compile("|".join(re.escape(word) for word in longest_first), re.IGNORECASE)
+    patterns = (allow_stress(re.escape(word)) for word in longest_first)
+    return re.compile("|".join(patterns), re.IGNORECASE)
 
 
 def _word_patterns(settings: FilterSettings, platform: str | None) -> dict[str, re.Pattern[str]]:
