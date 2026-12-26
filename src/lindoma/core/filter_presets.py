@@ -6,9 +6,11 @@ updates, user bans, platform moderation actions or changes to the source chat.
 """
 from __future__ import annotations
 
+import unicodedata
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-import unicodedata
+from typing import cast
 
 
 @dataclass(frozen=True)
@@ -51,15 +53,15 @@ PRESETS = tuple(
 _BY_ID = {p.id:p for p in PRESETS}
 
 
-def enabled_ids(raw) -> tuple[str,...]:
+def enabled_ids(raw: object) -> tuple[str, ...]:
     """Opaque exact IDs only. Malformed profile data must not enable anything."""
     if type(raw) not in (list, tuple):
         return ()
-    known = {value for value in raw[:32] if type(value) is str and value in _BY_ID}
+    known = {value for value in cast(Sequence[object], raw)[:32] if type(value) is str and value in _BY_ID}
     return tuple(p.id for p in PRESETS if p.id in known)
 
 
-def _fold(word):
+def _fold(word: str) -> str:
     # Normalize individual tokens and keep offsets in the original message.
     text = unicodedata.normalize("NFKC",word).casefold().replace("ё","е")
     return "".join(ch for idx,ch in enumerate(text)
@@ -67,14 +69,14 @@ def _fold(word):
 
 
 @lru_cache(maxsize=32)
-def _terms(ids,platform):
+def _terms(ids: tuple[str, ...], platform: str | None) -> tuple[tuple[int, set[tuple[str, ...]]], ...]:
     """Fixed word tuples keyed by length; match longest phrase first."""
     terms = {tuple(_fold(w) for w in term.split())
              for pid in ids if (platform == TEST_CHAT_SCOPE or _BY_ID[pid].platform == platform) for term in _BY_ID[pid].terms}
     return tuple((n,{t for t in terms if len(t)==n}) for n in sorted({len(t) for t in terms},reverse=True))
 
 
-def _tokens(text):
+def _tokens(text: str) -> Iterator[tuple[int, int, str]]:
     start = None
     for pos,ch in enumerate(text):
         # Marks stay part of their word (e.g. decomposed ё). Identifiers such
@@ -89,7 +91,7 @@ def _tokens(text):
         yield start,len(text),_fold(text[start:])
 
 
-def match_spans(text, ids, platform):
+def match_spans(text: str, ids: object, platform: str | None) -> Iterator[tuple[int, int]]:
     """Yield disjoint original-text spans; phrases may span whitespace, not punctuation."""
     if platform not in ("twitch", "youtube", TEST_CHAT_SCOPE):
         return
