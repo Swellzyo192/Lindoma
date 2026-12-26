@@ -297,6 +297,8 @@ class QueuePanel(QWidget):
             card = self._queue_list.itemWidget(item)
             if isinstance(card, QueueCard):
                 item.setSizeHint(QSize(0, card.row_height(width)))
+        # An unchanged height does not make Qt resize the embedded widget.
+        self._queue_list.scheduleDelayedItemsLayout()
 
     # -- Controller binding (slice 1) ----------------------------------------
 

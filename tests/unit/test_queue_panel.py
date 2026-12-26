@@ -528,3 +528,36 @@ class TestQueuePanelControllerBinding:
         mock_queue_panel._toggle_pause()
         assert mock_queue_panel._is_playing is True
         assert mock_queue_panel._controller is None
+
+
+@pytest.mark.parametrize("body", ["ok", "Ordinary message with wrapping. " * 3, "Long wrapped message. " * 15],
+                         ids=["short", "wraps-at-narrow-width", "long"])
+def test_visible_cards_follow_the_viewport_on_width_only_resize(mock_app, body):
+    """The same card must fit after shrinking without receiving another message."""
+    from time import monotonic
+    from PyQt6.QtTest import QTest
+    from lindoma.ui.queue_panel import QueuePanel
+
+    panel = QueuePanel(None)
+    try:
+        panel.resize(700, 400)
+        panel.show()
+        mock_app.processEvents()
+        panel.add_message(FakeMessage(message=body))
+        rows = panel._queue_list
+        item = rows.item(0)
+        card = rows.itemWidget(item)
+        for width in (700, 520, 360, 700):
+            panel.resize(width, 400)
+            deadline = monotonic() + 1
+            while monotonic() < deadline:
+                mock_app.processEvents()
+                width_now = rows.viewport().width()
+                if card.width() == width_now and item.sizeHint().height() == card.row_height(width_now):
+                    break
+                QTest.qWait(5)
+            assert card.width() == rows.viewport().width()
+            assert item.sizeHint().height() == card.row_height(rows.viewport().width())
+            assert rows.itemWidget(item) is card
+    finally:
+        panel.close()
