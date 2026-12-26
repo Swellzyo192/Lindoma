@@ -20,9 +20,9 @@ from urllib.request import HTTPRedirectHandler, build_opener
 MAX_MODEL_BYTES = 500 * 1024 * 1024
 READ_TIMEOUT = 15
 FILE_DEADLINE = 180
-_PIPER_MIN_BYTES_PER_SECOND = 128 * 1024
-_PIPER_MAX_SECONDS = 3600
-_PIPER_RETRY_DELAYS = (1.0, 3.0)
+_CATALOG_MIN_BYTES_PER_SECOND = 128 * 1024
+_CATALOG_MAX_SECONDS = 3600
+_CATALOG_RETRY_DELAYS = (1.0, 3.0)
 CHUNK_SIZE = 64 * 1024
 _PUBLISH_LOCK = threading.RLock()
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -187,6 +187,26 @@ def _pause_for_retry(seconds, deadline, check):
         time.sleep(min(.05,until-now,deadline-now))
 
 
+def _is_catalog_asset(url, origins, size, digest):
+    """Match only exact built-in catalog pins, never user-supplied repositories."""
+    if type(size) is not int or size <= 0 or not digest:
+        return False
+    if origins == PIPER_ORIGINS:
+        from lindoma.core.piper_assets import is_catalog_asset
+        if is_catalog_asset(url, size, digest):
+            return True
+        if url.startswith("https://huggingface.co/zaakirio/kokoro-ru/resolve/"):
+            from lindoma.tts import kokoro_ru
+            return kokoro_ru.is_catalog_asset(url, size, digest)
+    elif origins == KOKORO_ORIGINS and url.startswith(
+            "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"):
+        from lindoma.tts import kokoro_engine as stock
+        return (url, size, digest) in (
+            (stock.MODEL_URL, stock.MODEL_BYTES, stock.MODEL_SHA256),
+            (stock.VOICES_URL, stock.VOICES_BYTES, stock.VOICES_SHA256))
+    return False
+
+
 def stream_artifact(
     url: str,
     destination: Path,
@@ -228,12 +248,11 @@ def stream_artifact(
     if pinned_runtime_transfer:
         seconds = max(FILE_DEADLINE, min(14400 if large_cuda else 3600,
                                          (expected_size or max_bytes) / (48 * 1024) + 60))
-    elif pinned and expected_size is not None and origins == PIPER_ORIGINS:
-        from lindoma.core.piper_assets import is_catalog_asset
-        if is_catalog_asset(url, expected_size, expected_sha256):
-            seconds = min(_PIPER_MAX_SECONDS,
-                          FILE_DEADLINE + expected_size / _PIPER_MIN_BYTES_PER_SECOND)
-            retry_delays = _PIPER_RETRY_DELAYS
+    elif pinned and expected_size is not None and _is_catalog_asset(
+            url, origins, expected_size, expected_sha256):
+        seconds = min(_CATALOG_MAX_SECONDS,
+                      FILE_DEADLINE + expected_size / _CATALOG_MIN_BYTES_PER_SECOND)
+        retry_delays = _CATALOG_RETRY_DELAYS
     deadline = time.monotonic() + seconds
     # A retry starts at byte zero in the same exclusively opened staging file.
     from contextlib import ExitStack

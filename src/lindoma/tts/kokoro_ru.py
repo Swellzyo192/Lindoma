@@ -17,6 +17,21 @@ _LOCK=threading.Lock()
 _FRONTEND_LOCK=threading.Lock()
 STYLE_SIZE=510*256*4
 
+# Exact LFS byte counts previously recorded in RC4's core/voice_pins.py.
+GRAPH_BYTES = {"onnx/model_quantized.onnx": 138_285_043,
+               "onnx/model_dima_quantized.onnx": 138_285_044}
+
+
+def _asset_size(remote):
+    return STYLE_SIZE if remote.endswith(".bin") else GRAPH_BYTES[remote]
+
+
+def is_catalog_asset(url, size, digest):
+    """Authorize the larger transfer budget only for an exact managed asset."""
+    return any((url, size, digest) == (BASE + remote, _asset_size(remote), pin)
+               for voice_id in VOICE_IDS for remote, pin in _assets(voice_id))
+
+
 def _assets(voice_id):
     if voice_id not in VOICE_IDS: raise ValueError('Unknown Kokoro-RU voice')
     n=voice_id.rsplit('_',1)[1]
@@ -77,7 +92,7 @@ def _install_assets(directory, assets, *, on_progress=None, check_cancelled=None
                     if on_progress: on_progress(100.0*(idx+p/100)/total,done,size)
                 stream_artifact(BASE+remote,tmp,origins=PIPER_ORIGINS,
                                 max_bytes=STYLE_SIZE if style else 150*1024**2,
-                                expected_size=STYLE_SIZE if style else None,
+                                expected_size=_asset_size(remote),
                                 expected_sha256=sha,on_progress=report if on_progress else None,
                                 check_cancelled=check_cancelled)
                 if not _ok(tmp,sha):
