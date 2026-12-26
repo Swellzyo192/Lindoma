@@ -74,7 +74,7 @@ def catalog_error(text: str) -> str:
     return text
 
 
-def install_failure_text(code, stage=None, host=None):
+def install_failure_text(code: str, stage: str | None=None, host: str | None=None) -> str:
     """Fixed UI strings, independent of OS, transport and model metadata."""
     from lindoma.core.install_failure import CODES, HOSTS, STAGES
     labels = {"verify": ("Проверка файлов", "Verifying files"), "model": ("Файл модели", "Model file"),

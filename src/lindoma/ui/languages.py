@@ -84,7 +84,7 @@ NAMES = {
     "zu": "Зулу",
 }
 
-def language_name(code):
+def language_name(code: str) -> str:
     if language() == "ru":
         return NAMES.get(code, code.upper())
     kind = QLocale.codeToLanguage(code)

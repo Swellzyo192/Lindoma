@@ -1,8 +1,13 @@
 """Initial sizes are Qt logical pixels, bounded to the owner's current work area."""
+
+from __future__ import annotations
+
+from PyQt6.QtWidgets import QWidget
+
 from PyQt6.QtWidgets import QApplication
 
 
-def fit_initial(window, width, height):
+def fit_initial(window: QWidget, width: int, height: int) -> None:
     owner = window.parentWidget()
     screen = owner.screen() if owner is not None else window.screen()
     if screen is None:

@@ -13,7 +13,7 @@ from lindoma.ui.number_stepper import add_number_row
 class PluginSettingsPanel(QWidget):
     settings_changed = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None=None) -> None:
         super().__init__(parent)
         outer = QVBoxLayout(self)
         scroll = QScrollArea(self)
@@ -86,7 +86,7 @@ class PluginSettingsPanel(QWidget):
         self.apply.clicked.connect(self._save)
         self.disable.clicked.connect(self._disable)
 
-    def reload(self):
+    def reload(self) -> None:
         self.status.clear()
         valid = True
         try:
@@ -103,7 +103,7 @@ class PluginSettingsPanel(QWidget):
         self.host.setCurrentText(cfg.host)
         self.model.setText(cfg.model_id)
 
-    def _summary(self, cfg, valid=True):
+    def _summary(self, cfg: AudioPluginSettings, valid: bool=True) -> None:
         self._saved = cfg
         self.disable.setEnabled(not valid or cfg.enabled)
         if not valid:
@@ -115,7 +115,7 @@ class PluginSettingsPanel(QWidget):
         self.state.setText(mode + " · " + tr("Настройки корректны; сервер не проверен.",
                                              "Valid settings; server not checked."))
 
-    def _disable(self):
+    def _disable(self) -> None:
         try:
             cfg = replace(self._saved, enabled=False, live_enabled=False, fallback_original=False)
             save_plugin_settings(cfg)
@@ -132,11 +132,11 @@ class PluginSettingsPanel(QWidget):
         self.status.setText(tr("RVC выключен.", "RVC disabled."))
         self.settings_changed.emit()
 
-    def _controls(self, enabled):
+    def _controls(self, enabled: bool) -> None:
         for control in (self.live, self.fallback, self.host, self.port, self.model):
             control.setEnabled(enabled)
 
-    def _save(self):
+    def _save(self) -> None:
         enabled = self.enabled.isChecked()
         model = self.model.text().strip()
         if enabled and not model:

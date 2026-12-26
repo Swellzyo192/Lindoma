@@ -1,4 +1,13 @@
 """Endpoint-scoped RVC voice bookmarks (separate from TTS models)."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+from PyQt6.QtGui import QCloseEvent
+
+if TYPE_CHECKING:
+    from lindoma.plugins.audio import RvcVoiceModel
+
 from threading import Event, Thread
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (QFormLayout, QLabel, QLineEdit, QListWidget, QPushButton,
@@ -8,7 +17,7 @@ from lindoma.plugins.voice_library import RvcVoiceProfile, delete_profile, list_
 from lindoma.ui.i18n import tr
 
 
-def _discover_models(host, port, cancel):
+def _discover_models(host: str, port: int, cancel: Event) -> list[RvcVoiceModel]:
     from lindoma.plugins.audio import list_models
     return list_models(host, port, cancel=cancel)
 
@@ -18,7 +27,7 @@ class RvcVoiceLibrary(QScrollArea):
     test_chat = pyqtSignal()
     _discovery_done = pyqtSignal(int, object, object)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None=None) -> None:
         super().__init__(parent)
         self.setWidgetResizable(True)
         self._generation = 0
@@ -90,10 +99,10 @@ class RvcVoiceLibrary(QScrollArea):
         self._selection(-1)
         self._sync_save()
 
-    def _sync_save(self):
+    def _sync_save(self) -> None:
         self.save_button.setEnabled(self._endpoint is not None and bool(self.name.text().strip()))
 
-    def _selection(self, row):
+    def _selection(self, row: int) -> None:
         has_bookmarks = bool(self.rows)
         self.listing.setVisible(has_bookmarks)
         self.bookmarks_caption.setText(tr("Сохранённые закладки", "Saved bookmarks") if has_bookmarks
@@ -107,7 +116,7 @@ class RvcVoiceLibrary(QScrollArea):
             self.name.setText(profile.name)
             self.model.setText(profile.model_id)
 
-    def refresh(self):
+    def refresh(self) -> None:
         self._invalidate_discovery()
         old_endpoint = self._endpoint
         self._endpoint = None
@@ -131,7 +140,7 @@ class RvcVoiceLibrary(QScrollArea):
         self.listing.addItems([f"{p.name}  ·  {p.model_id}" for p in self.rows])
         self._selection(-1)
 
-    def _invalidate_discovery(self):
+    def _invalidate_discovery(self) -> None:
         self._generation += 1
         if self._discovery_cancel is not None:
             self._discovery_cancel.set()
@@ -143,7 +152,7 @@ class RvcVoiceLibrary(QScrollArea):
         self.fill_discovered.hide()
         self.fill_discovered.setEnabled(False)
 
-    def _discover(self):
+    def _discover(self) -> None:
         # No discovery at startup or on edits; only an explicit user click.
         self._invalidate_discovery()
         try:
@@ -164,7 +173,7 @@ class RvcVoiceLibrary(QScrollArea):
         self.discover.setEnabled(False)
         self.status.setText(tr("Проверяем локальный сервер…", "Checking the local server…"))
 
-        def worker():
+        def worker() -> None:
             try:
                 models = _discover_models(*endpoint, stop)
             except Exception:
@@ -176,7 +185,7 @@ class RvcVoiceLibrary(QScrollArea):
 
         Thread(target=worker, daemon=True, name="lindoma-rvc-model-list").start()
 
-    def _receive_models(self, generation, endpoint, models):
+    def _receive_models(self, generation: int, endpoint: tuple[str, int], models: list[RvcVoiceModel] | None) -> None:
         if generation != self._generation or endpoint != self._endpoint:
             return
         self._discovery_cancel = None
@@ -203,7 +212,7 @@ class RvcVoiceLibrary(QScrollArea):
             self.status.setText(tr("Сервер не вернул ни одной модели. Проверьте модели на сервере или введите ID вручную.",
                                    "The server returned no models. Check the server or enter a model ID manually."))
 
-    def _fill_found(self):
+    def _fill_found(self) -> None:
         row = self.discovered.currentRow()
         if not 0 <= row < len(self._found):
             return
@@ -219,11 +228,11 @@ class RvcVoiceLibrary(QScrollArea):
         self.name.setText(model.name)
         self.model.setText(model.model_id)
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent | None) -> None:
         self._invalidate_discovery()
         super().closeEvent(event)
 
-    def run(self, cmd):
+    def run(self, cmd: str) -> None:
         try:
             if cmd == "test":
                 self.test_chat.emit()

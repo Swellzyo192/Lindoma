@@ -22,7 +22,7 @@ _ERRORS = {
     "unexpected": ("Операция Twitch не завершена. Закройте окно и повторите.", "The Twitch operation did not finish. Close this window and retry."),
 }
 
-def safe_error(code):
+def safe_error(code: object) -> str:
     from lindoma.ui.i18n import tr
     return tr(*_ERRORS.get(code if isinstance(code, str) else "", _ERRORS["unexpected"]))
 
@@ -32,7 +32,7 @@ _events = queue.Queue(maxsize=32)
 _lock = threading.Lock()
 _worker = None
 
-def event_fields(action, outcome, error_code=None):
+def event_fields(action: object, outcome: object, error_code: object=None) -> dict[str, str] | None:
     if not isinstance(action, str) or action not in {"authorize", "verify", "logout"}:
         return None
     if not isinstance(outcome, str) or outcome not in {"started", "ok", "error", "cancelled"}:
@@ -42,7 +42,7 @@ def event_fields(action, outcome, error_code=None):
         fields["error_code"] = error_code if isinstance(error_code, str) and error_code in _ERRORS else "unexpected"
     return fields
 
-def _drain():
+def _drain() -> None:
     from lindoma.core.logger import get_logger
     while True:
         paths, fields = _events.get()
@@ -53,7 +53,7 @@ def _drain():
         finally:
             _events.task_done()
 
-def log_account_action(action, outcome, error_code=None):
+def log_account_action(action: object, outcome: object, error_code: object=None) -> None:
     global _worker
     from lindoma.user_paths import current
     fields = event_fields(action, outcome, error_code)

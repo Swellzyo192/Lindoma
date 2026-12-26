@@ -1,4 +1,9 @@
 """Desktop UI language. Changing the saved choice never interrupts a live session."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
 from PyQt6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QTranslator
 from PyQt6 import sip
 
@@ -10,13 +15,13 @@ _translator = None
 _path = None
 
 
-def system_language():
+def system_language() -> str:
     tags = QLocale.system().uiLanguages()
     tag = tags[0] if tags else QLocale.system().name()
     return "ru" if tag.lower().replace("_", "-").split("-")[0] == "ru" else "en"
 
 
-def language():
+def language() -> str:
     return _active or system_language()
 
 
@@ -24,11 +29,11 @@ def tr(ru: str, en: str) -> str:
     return ru if language() == "ru" else en
 
 
-def preference():
+def preference() -> str:
     return _choice
 
 
-def configure(settings_path=None):
+def configure(settings_path: Path | None=None) -> str:
     global _active, _choice, _path, _translator
     _path = settings_path
     data = read_settings(settings_path) if settings_path is not None else {}
@@ -49,7 +54,7 @@ def configure(settings_path=None):
     return _active
 
 
-def save_preference(choice):
+def save_preference(choice: str) -> None:
     global _choice
     if choice not in ("system", "en", "ru"):
         raise ValueError("Invalid UI language")

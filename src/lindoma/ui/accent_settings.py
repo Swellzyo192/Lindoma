@@ -13,7 +13,7 @@ LABELS = {
 }
 
 
-def parse_dictionary(text):
+def parse_dictionary(text: str) -> dict[str, str]:
     if len(text) > 65536:
         raise ValueError("dictionary_too_long")
     pairs = {}
@@ -34,7 +34,7 @@ class AccentSettings(QScrollArea):
     checked = pyqtSignal(int, bool)
     installed = pyqtSignal(bool)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QWidget | None=None) -> None:
         super().__init__(parent)
         body = QWidget()
         self.setWidget(body)
@@ -96,7 +96,7 @@ class AccentSettings(QScrollArea):
         self.mode.currentIndexChanged.connect(self._mode)
         self._profile()
 
-    def _profile(self):
+    def _profile(self) -> None:
         profile = self.profile.currentData()
         self.mode.blockSignals(True)
         try:
@@ -108,13 +108,13 @@ class AccentSettings(QScrollArea):
             self.mode.blockSignals(False)
         self._mode()
 
-    def _effective(self):
+    def _effective(self) -> str:
         mode = self.mode.currentData()
         if mode == "auto":
             return "silero_stress" if self.profile.currentData() == "silero_cis" else "ruaccent"
         return mode
 
-    def _mode(self):
+    def _mode(self) -> None:
         self._epoch += 1
         mode = self._effective()
         self.install.setText(tr("Открыть каталог CIS Base", "Open CIS Base catalog") if mode == "silero_stress"
@@ -129,7 +129,7 @@ class AccentSettings(QScrollArea):
         if mode == "ruaccent":
             self.state.setText(self.state.text() + tr(" · проверка локальных файлов…", " · checking local files…"))
             epoch = self._epoch
-            def check():
+            def check() -> None:
                 try:
                     from lindoma.tts.ruaccent_local import is_ready
                     ready = bool(is_ready())
@@ -143,7 +143,7 @@ class AccentSettings(QScrollArea):
         if mode == "silero_stress":
             self.state.setText(self.state.text() + tr(" · установка и статус в каталоге CIS Base", " · installation and status in the CIS Base catalog"))
 
-    def _save(self):
+    def _save(self) -> None:
         try:
             config.set_mode(self.profile.currentData(), self.mode.currentData())
         except (OSError, ValueError):
@@ -151,7 +151,7 @@ class AccentSettings(QScrollArea):
         else:
             self.status.setText(tr("Режим сохранён.", "Mode saved."))
 
-    def _save_words(self):
+    def _save_words(self) -> None:
         try:
             if self.words.isReadOnly():
                 raise ValueError("not_loaded")
@@ -161,18 +161,18 @@ class AccentSettings(QScrollArea):
         else:
             self.status.setText(tr("Словарь сохранён.", "Dictionary saved."))
 
-    def _install(self):
+    def _install(self) -> None:
         if self._effective() == "silero_stress":
             self.catalog_requested.emit()
             return
         self._install_ruaccent()
 
-    def _checked(self, epoch, ready):
+    def _checked(self, epoch: int, ready: bool) -> None:
         if epoch == self._epoch and self._effective() == "ruaccent":
             self.state.setText("RUAccent · " + (tr("локально готов", "locally ready") if ready else
                                tr("не готов, установите или восстановите", "not ready; install or repair")))
 
-    def _install_ruaccent(self):
+    def _install_ruaccent(self) -> None:
         if self._busy:
             return
         from lindoma.core.privacy import offline_enabled
@@ -191,7 +191,7 @@ class AccentSettings(QScrollArea):
         self.cancel_install.show()
         self.install.setEnabled(False)
         self.status.setText(tr("Подготовка локального RUAccent…", "Preparing local RUAccent…"))
-        def run():
+        def run() -> None:
             try:
                 from lindoma.tts import ruaccent_local
                 ruaccent_local.install(cancel_event=self._cancel)
@@ -204,13 +204,13 @@ class AccentSettings(QScrollArea):
                 pass
         threading.Thread(target=run, daemon=True).start()
 
-    def _cancel_install(self):
+    def _cancel_install(self) -> None:
         if self._busy:
             self._cancel.set()
             self.cancel_install.setEnabled(False)
             self.status.setText(tr("Отмена установки RUAccent…", "Cancelling RUAccent installation…"))
 
-    def _installed(self, ready):
+    def _installed(self, ready: bool) -> None:
         self._busy = False
         self.cancel_install.hide()
         self.status.setText(tr("RUAccent готов.", "RUAccent ready.") if ready else
