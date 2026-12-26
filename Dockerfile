@@ -1,18 +1,32 @@
-# Build an ordinary wheel and its dependencies; no editable install crosses
-# stages. Keep the base Python/OS identical for binary dependency wheels.
-FROM python:3.12-slim AS builder
+# Keep the interpreter and OS identical across stages for binary wheels.
+FROM python:3.12-slim AS wheelhouse
 WORKDIR /build
-COPY pyproject.toml README.md LICENSE ./
+# Only the project manifest invalidates these downloads, not src/ or README.
+COPY pyproject.toml ./
+RUN python -c "import tomllib; print(*tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies'], sep='\n')" > runtime.txt \
+    && python -c "import tomllib; print(*tomllib.load(open('pyproject.toml', 'rb'))['build-system']['requires'], sep='\n')" > backend.txt \
+    && python -m pip wheel --no-cache-dir --wheel-dir /wheels -r runtime.txt \
+    && python -m pip wheel --no-cache-dir --wheel-dir /backend-wheels -r backend.txt
+
+FROM wheelhouse AS builder
+COPY README.md LICENSE ./
 COPY src/ src/
-RUN python -m pip wheel --no-cache-dir --wheel-dir /wheels .
+# Build just the application offline, preserving PEP 517 build isolation.
+RUN --network=none python -m pip wheel --no-cache-dir --no-index \
+    --find-links=/backend-wheels --no-deps --wheel-dir /app .
 
 FROM python:3.12-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends libportaudio2 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --shell /usr/sbin/nologin lindoma \
     && install -d -o lindoma -g lindoma /var/lib/lindoma
-RUN --mount=type=bind,from=builder,source=/wheels,target=/wheels \
-    python -m pip install --no-cache-dir --no-index --find-links=/wheels lindoma
+# Install the dependency layer independently of the application wheel. The
+# second install still checks the wheel's Requires-Dist; do not use --no-deps.
+RUN --network=none --mount=type=bind,from=wheelhouse,source=/wheels,target=/wheels \
+    --mount=type=bind,from=wheelhouse,source=/build/runtime.txt,target=/runtime.txt \
+    python -m pip install --no-cache-dir --no-index --find-links=/wheels -r /runtime.txt
+RUN --network=none --mount=type=bind,from=builder,source=/app,target=/app \
+    python -m pip install --no-cache-dir --no-index /app/*.whl && python -m pip check
 
 ENV PYTHONUNBUFFERED=1
 USER lindoma
