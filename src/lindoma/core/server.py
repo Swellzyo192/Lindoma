@@ -9,22 +9,29 @@ OBS and deck connections, so treat them as work in progress.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 import ipaddress
 import re
 import time
 import uuid
-from typing import Optional
+from typing import NoReturn, Optional, TYPE_CHECKING, TypedDict
 from urllib.parse import urlparse
 
 import logging
 logger = logging.getLogger(__name__)
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
+
+if TYPE_CHECKING:
+    from threading import Thread
+    from uvicorn import Config
+    from lindoma.voices.registry import VoiceRegistry
 
 from lindoma import __version__
 from lindoma.hardware.performance import PerformanceUnavailable
@@ -114,11 +121,11 @@ def _origin_trusted(origin: str, host_header: str) -> bool:
 class _LocalAPI:
     """Defense in depth for the unauthenticated, direct-loopback-only API."""
 
-    def __init__(self, app):
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
         self._active = 0
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return
@@ -128,7 +135,7 @@ class _LocalAPI:
 
         response_started = False
 
-        async def send_private(message):
+        async def send_private(message: Message) -> None:
             nonlocal response_started
             if message["type"] == "http.response.start":
                 response_started = True
@@ -139,7 +146,7 @@ class _LocalAPI:
                 message = {**message, "headers": fields}
             await send(message)
 
-        async def reject(status, detail):
+        async def reject(status: int, detail: str) -> None:
             await JSONResponse({"detail": detail}, status_code=status)(scope, receive, send_private)
 
         peer = scope.get("client")
@@ -159,7 +166,7 @@ class _LocalAPI:
             await reject(403, "Same-origin requests only")
             return
 
-        async def dispatch(forward):
+        async def dispatch(forward: Receive) -> None:
             try:
                 async with asyncio.timeout(_ROUTE_SECONDS):
                     await self.app(scope, forward, send_private)
@@ -212,7 +219,7 @@ class _LocalAPI:
 
                 sent_body = False
 
-                async def replay():
+                async def replay() -> Message:
                     nonlocal sent_body
                     if not sent_body:
                         sent_body = True
@@ -226,7 +233,7 @@ class _LocalAPI:
             self._active -= 1
 
 
-def local_uvicorn_config(app, host: str, port: int, *, log_level: str = "warning"):
+def local_uvicorn_config(app: ASGIApp, host: str, port: int, *, log_level: str = "warning") -> Config:
     require_loopback_bind(host)
     import uvicorn
 
@@ -349,13 +356,36 @@ class TriggerRequest(BaseModel):
 # Server state
 # ============================================
 
+class _OBSConfig(TypedDict, total=False):
+    host: str
+    port: int
+    password: str
+    auto_triggers: bool
+    api_host: str
+    api_port: int
+
+
+class _DeckConfig(TypedDict, total=False):
+    host: str
+    port: int
+    layout: str
+    auto_start: bool
+
+
+class _APISettings(TypedDict):
+    default_volume: float
+    default_language: str | None
+    default_source: str | None
+
+
 class APIServer:
     """HTTP API server for OBS/Stream Deck."""
 
-    def __init__(self, registry, obs_config: dict = None, deck_config: dict = None):
+    def __init__(self, registry: VoiceRegistry, obs_config: _OBSConfig | None = None,
+                 deck_config: _DeckConfig | None = None) -> None:
         self.registry = registry
-        self.obs_config = obs_config or {}
-        self.deck_config = deck_config or {}
+        self.obs_config: _OBSConfig = obs_config or {}
+        self.deck_config: _DeckConfig = deck_config or {}
         self.obs = OBSConnection(
             host=self.obs_config.get("host", "127.0.0.1"),
             port=self.obs_config.get("port", 4455),
@@ -375,7 +405,7 @@ class APIServer:
             self._setup_streamdeck()
 
         @asynccontextmanager
-        async def lifespan(_app):
+        async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             try:
                 yield
             finally:
@@ -394,7 +424,7 @@ class APIServer:
         self.app.add_middleware(_LocalAPI)
 
         @self.app.exception_handler(RequestValidationError)
-        async def invalid_request(_request, _error):
+        async def invalid_request(_request: Request, _error: RequestValidationError) -> JSONResponse:
             # Pydantic's default errors include input values; never echo text.
             return JSONResponse({"detail": "Invalid request"}, status_code=422)
 
@@ -405,25 +435,25 @@ class APIServer:
         self._deck_flash_ready = 0.0
         self._api_queue_limit = 50
         self._queue_expiry: dict[str, float] = {}
-        self._synthesis: set[asyncio.Task] = set()
-        self._settings = {
+        self._synthesis: set[asyncio.Task[bytes | None]] = set()
+        self._settings: _APISettings = {
             "default_volume": 1.0,
             "default_language": None,
             "default_source": None,
         }
-        self._obs_status_cache: dict = {"connected": False}
+        self._obs_status_cache: dict[str, object] = {"connected": False}
 
         # ─── TTS Instance Manager ─────────────────────────────────
         self.instance_manager = InstanceManager()
 
-    def _setup_default_triggers(self):
+    def _setup_default_triggers(self) -> None:
         """Initialize default triggers if OBS connection is configured."""
         if self.obs_config.get("auto_triggers", True):
             engine = create_default_triggers(self.obs, self.obs_config)
             for t in engine.triggers.values():
                 self.trigger_engine.add_trigger(t)
 
-    async def _update_obs_status(self):
+    async def _update_obs_status(self) -> None:
         """Update cached OBS status (non-blocking)."""
         if not self.obs._connected:
             return
@@ -433,7 +463,7 @@ class APIServer:
         except Exception:
             pass
 
-    def _setup_streamdeck(self):
+    def _setup_streamdeck(self) -> None:
         """Initialize the Stream Deck action handler."""
         if self._deck_handler:
             return
@@ -447,7 +477,7 @@ class APIServer:
         )
         logger.info("Stream Deck action handler initialized")
 
-    def _prune_queue(self):
+    def _prune_queue(self) -> None:
         now = time.monotonic()
         self._queue[:] = [item for item in self._queue if self._queue_expiry[item.request_id] > now]
         self._queue_expiry = {item.request_id: self._queue_expiry[item.request_id] for item in self._queue}
@@ -475,22 +505,24 @@ class APIServer:
         return item
 
     @staticmethod
-    def _public_instance(status: dict) -> dict:
+    def _public_instance(status: Mapping[str, object]) -> dict[str, object]:
         return {key: value for key, value in status.items() if key != "current_text"}
 
-    def _finish_synthesis(self, job: asyncio.Task):
+    def _finish_synthesis(self, job: asyncio.Task[bytes | None]) -> None:
         self._synthesis.discard(job)
         if not job.cancelled():
             job.exception()  # A timed-out client no longer awaits the exception.
 
-    def _setup_routes(self):
-        @self.app.get("/api/health")
-        async def health():
+    def _setup_routes(self) -> None:
+        # Return annotations are static contracts. Keep formerly unconstrained
+        # response models disabled explicitly to preserve the existing HTTP API.
+        @self.app.get("/api/health", response_model=None)
+        async def health() -> dict[str, str | int]:
             self._prune_queue()
             return {"status": "ok", "version": __version__, "queue_size": len(self._queue)}
 
         @self.app.get("/api/voices", response_model=list[VoiceResponse])
-        async def list_voices():
+        async def list_voices() -> list[VoiceResponse]:
             try:
                 voices = self.registry.filter_voices(None)
                 return [VoiceResponse(
@@ -504,7 +536,7 @@ class APIServer:
                 raise HTTPException(status_code=500, detail="Voice catalog unavailable") from None
 
         @self.app.get("/api/voices/{language}", response_model=list[VoiceResponse])
-        async def list_voices_by_language(language: str):
+        async def list_voices_by_language(language: str) -> list[VoiceResponse]:
             try:
                 voices = self.registry.get_voices_by_language(language)
                 return [VoiceResponse(
@@ -517,7 +549,7 @@ class APIServer:
                 raise HTTPException(status_code=500, detail="Voice catalog unavailable") from None
 
         @self.app.post("/api/speak", response_model=SpeakResponse)
-        async def speak(req: SpeakRequest):
+        async def speak(req: SpeakRequest) -> SpeakResponse:
             item = self._queue_summary(req)
             request_id = item.request_id
             return SpeakResponse(
@@ -527,32 +559,32 @@ class APIServer:
             )
 
         @self.app.get("/api/queue", response_model=list[QueueItem])
-        async def get_queue():
+        async def get_queue() -> list[QueueItem]:
             self._prune_queue()
             return self._queue
 
         @self.app.get("/api/queue/current", response_model=Optional[QueueItem])
-        async def get_current():
+        async def get_current() -> QueueItem | None:
             return self._current
 
-        @self.app.post("/api/queue/pause")
-        async def pause_queue():
+        @self.app.post("/api/queue/pause", response_model=None)
+        async def pause_queue() -> dict[str, str]:
             self._queue_paused = True
             return {"status": "paused", "message": "Experimental API queue marked paused; desktop playback is unchanged."}
 
-        @self.app.post("/api/queue/resume")
-        async def resume_queue():
+        @self.app.post("/api/queue/resume", response_model=None)
+        async def resume_queue() -> dict[str, str]:
             self._queue_paused = False
             return {"status": "resumed", "message": "Experimental API queue marked resumed; desktop playback is unchanged."}
 
-        @self.app.post("/api/queue/clear")
-        async def clear_queue():
+        @self.app.post("/api/queue/clear", response_model=None)
+        async def clear_queue() -> dict[str, str]:
             self._queue.clear()
             self._queue_expiry.clear()
             return {"status": "cleared", "message": "Queue cleared"}
 
-        @self.app.post("/api/queue/skip")
-        async def skip_queue():
+        @self.app.post("/api/queue/skip", response_model=None)
+        async def skip_queue() -> dict[str, str]:
             if self._current:
                 return {"status": "unsupported", "message": "The API cannot interrupt current playback."}
             self._prune_queue()
@@ -562,12 +594,12 @@ class APIServer:
                 return {"status": "skipped", "message": "Next item removed"}
             return {"status": "idle", "message": "Nothing to skip"}
 
-        @self.app.get("/api/settings")
-        async def get_settings():
+        @self.app.get("/api/settings", response_model=None)
+        async def get_settings() -> _APISettings:
             return self._settings
 
         @self.app.post("/api/settings", response_model=dict)
-        async def update_settings(req: SettingsRequest):
+        async def update_settings(req: SettingsRequest) -> _APISettings:
             if req.default_volume is not None:
                 self._settings["default_volume"] = req.default_volume
             if req.language is not None:
@@ -576,8 +608,8 @@ class APIServer:
                 self._settings["default_source"] = req.source
             return self._settings
 
-        @self.app.post("/api/preview")
-        async def preview_voice(req: SpeakRequest):
+        @self.app.post("/api/preview", response_model=None)
+        async def preview_voice(req: SpeakRequest) -> dict[str, str | int]:
             """Preview a voice without queuing."""
             self._validate_metadata_voice(req)
             return {
@@ -586,8 +618,8 @@ class APIServer:
                 "text_length": len(req.text),
             }
 
-        @self.app.get("/api/stats")
-        async def get_stats():
+        @self.app.get("/api/stats", response_model=None)
+        async def get_stats() -> dict[str, object]:
             self._prune_queue()
             return {
                 "queue_size": len(self._queue),
@@ -601,7 +633,7 @@ class APIServer:
         # ─── OBS endpoints ────────────────────────────────────────
 
         @self.app.get("/obs/status", response_class=HTMLResponse)
-        async def obs_status():
+        async def obs_status() -> HTMLResponse:
             """Browser Source HTML — shows queue + current speaking."""
             return HTMLResponse(
                 content=BROWSER_SOURCE_HTML,
@@ -611,7 +643,7 @@ class APIServer:
         # ─── Mobile Panel ─────────────────────────────────────────
 
         @self.app.get("/mobile/panel", response_class=HTMLResponse)
-        async def mobile_panel():
+        async def mobile_panel() -> HTMLResponse:
             """Mobile-friendly queue control panel."""
             from pathlib import Path
             panel_path = Path(__file__).resolve().parents[1] / "ui" / "static" / "mobile-panel.html"
@@ -620,8 +652,8 @@ class APIServer:
                 "Referrer-Policy": "no-referrer",
             })
 
-        @self.app.get("/obs/status/json")
-        async def obs_status_json():
+        @self.app.get("/obs/status/json", response_model=None)
+        async def obs_status_json() -> dict[str, object]:
             """Return current OBS status (cached + live)."""
             await self._update_obs_status()
             return {
@@ -633,22 +665,22 @@ class APIServer:
                 "virtualcam": self._obs_status_cache.get("virtualcam", False),
             }
 
-        @self.app.post("/obs/connect")
-        async def obs_connect():
+        @self.app.post("/obs/connect", response_model=None)
+        async def obs_connect() -> dict[str, bool | str | int]:
             """Connect to OBS WebSocket."""
             connected = await self.obs.connect()
             if connected:
                 await self._update_obs_status()
             return {"connected": connected, "host": self.obs.host, "port": self.obs.port}
 
-        @self.app.post("/obs/disconnect")
-        async def obs_disconnect():
+        @self.app.post("/obs/disconnect", response_model=None)
+        async def obs_disconnect() -> dict[str, bool]:
             await self.obs.disconnect()
             self._obs_status_cache = {"connected": False}
             return {"connected": False}
 
         @self.app.post("/obs/speak", response_model=SpeakResponse)
-        async def obs_speak(req: SpeakRequest):
+        async def obs_speak(req: SpeakRequest) -> SpeakResponse:
             """Speak from OBS browser source or Stream Deck."""
             item = self._queue_summary(req)
             request_id = item.request_id
@@ -658,8 +690,8 @@ class APIServer:
                 message="OBS speak queued in the experimental API queue; desktop playback is not connected.",
             )
 
-        @self.app.post("/obs/hotkey")
-        async def obs_hotkey(req: dict):
+        @self.app.post("/obs/hotkey", response_model=None)
+        async def obs_hotkey(req: dict[str, object]) -> dict[str, object]:
             """Trigger an OBS hotkey by name."""
             hotkey = req.get("hotkey", "")
             if not hotkey:
@@ -669,16 +701,16 @@ class APIServer:
             result = await self.obs.trigger_hotkey(hotkey)
             return {"status": "triggered" if result else "failed", "hotkey": hotkey}
 
-        @self.app.get("/obs/scene/current")
-        async def obs_scene_current():
+        @self.app.get("/obs/scene/current", response_model=None)
+        async def obs_scene_current() -> dict[str, str | bool | None]:
             """Get current OBS scene name (if connected)."""
             if not self.obs._connected:
                 return {"scene": None, "connected": False}
             scene = await self.obs.get_current_scene()
             return {"scene": scene, "connected": True}
 
-        @self.app.post("/obs/scene")
-        async def obs_scene(req: dict):
+        @self.app.post("/obs/scene", response_model=None)
+        async def obs_scene(req: dict[str, object]) -> dict[str, object]:
             """Switch OBS scene."""
             scene = req.get("scene", "")
             if not scene:
@@ -688,40 +720,40 @@ class APIServer:
             result = await self.obs.switch_scene(scene)
             return {"status": "switched" if result else "failed", "scene": scene}
 
-        @self.app.get("/obs/scenes")
-        async def obs_scenes():
+        @self.app.get("/obs/scenes", response_model=None)
+        async def obs_scenes() -> dict[str, object]:
             """List all scenes."""
             if not self.obs._connected:
                 return {"scenes": []}
             scenes = await self.obs.get_scenes()
             return {"scenes": [s.get("name") for s in scenes]}
 
-        @self.app.get("/obs/hotkeys")
-        async def obs_hotkeys():
+        @self.app.get("/obs/hotkeys", response_model=None)
+        async def obs_hotkeys() -> dict[str, object]:
             """List all OBS hotkeys."""
             if not self.obs._connected:
                 return {"hotkeys": []}
             hotkeys = await self.obs.get_all_hotkeys()
             return {"hotkeys": hotkeys}
 
-        @self.app.get("/obs/transitions")
-        async def obs_transitions():
+        @self.app.get("/obs/transitions", response_model=None)
+        async def obs_transitions() -> dict[str, object]:
             """List available transitions."""
             if not self.obs._connected:
                 return {"transitions": []}
             transitions = await self.obs.get_transitions()
             return {"transitions": transitions}
 
-        @self.app.get("/obs/media-sources")
-        async def obs_media_sources():
+        @self.app.get("/obs/media-sources", response_model=None)
+        async def obs_media_sources() -> dict[str, object]:
             """List media sources in all scenes."""
             if not self.obs._connected:
                 return {"media_sources": []}
             sources = await self.obs.get_media_sources()
             return {"media_sources": sources}
 
-        @self.app.post("/obs/media/play")
-        async def obs_media_play(req: dict):
+        @self.app.post("/obs/media/play", response_model=None)
+        async def obs_media_play(req: dict[str, object]) -> dict[str, object]:
             """Start a media source."""
             source = req.get("source", "")
             if not source:
@@ -731,8 +763,8 @@ class APIServer:
             result = await self.obs.media_play(source)
             return {"status": "started" if result else "failed", "source": source}
 
-        @self.app.post("/obs/media/pause")
-        async def obs_media_pause(req: dict):
+        @self.app.post("/obs/media/pause", response_model=None)
+        async def obs_media_pause(req: dict[str, object]) -> dict[str, object]:
             """Pause a media source."""
             source = req.get("source", "")
             if not source:
@@ -742,8 +774,8 @@ class APIServer:
             result = await self.obs.media_pause(source)
             return {"status": "paused" if result else "failed", "source": source}
 
-        @self.app.post("/obs/media/stop")
-        async def obs_media_stop(req: dict):
+        @self.app.post("/obs/media/stop", response_model=None)
+        async def obs_media_stop(req: dict[str, object]) -> dict[str, object]:
             """Stop a media source."""
             source = req.get("source", "")
             if not source:
@@ -753,8 +785,8 @@ class APIServer:
             result = await self.obs.media_stop(source)
             return {"status": "stopped" if result else "failed", "source": source}
 
-        @self.app.post("/obs/media/volume")
-        async def obs_media_volume(req: dict):
+        @self.app.post("/obs/media/volume", response_model=None)
+        async def obs_media_volume(req: dict[str, object]) -> dict[str, object]:
             """Set media source volume (0.0-1.0)."""
             source = req.get("source", "")
             volume = req.get("volume", 1.0)
@@ -765,13 +797,13 @@ class APIServer:
             result = await self.obs.set_media_volume(source, volume)
             return {"status": "set" if result else "failed", "source": source, "volume": volume}
 
-        @self.app.post("/obs/trigger-hotkey")
-        async def obs_trigger_hotkey(req: dict):
+        @self.app.post("/obs/trigger-hotkey", response_model=None)
+        async def obs_trigger_hotkey(req: dict[str, object]) -> dict[str, object]:
             """Trigger an OBS hotkey by name."""
             return await obs_hotkey(req)
 
-        @self.app.get("/obs/trigger-list")
-        async def obs_trigger_list():
+        @self.app.get("/obs/trigger-list", response_model=None)
+        async def obs_trigger_list() -> dict[str, list[dict[str, object]]]:
             """List trigger metadata without echoing action inputs."""
             return {"triggers": [
                 {"id": trigger.id, "name": trigger.name, "event": trigger.event.value,
@@ -780,8 +812,8 @@ class APIServer:
                 for trigger in self.trigger_engine.triggers.values()
             ]}
 
-        @self.app.post("/obs/trigger/add")
-        async def obs_trigger_add(req: TriggerRequest):
+        @self.app.post("/obs/trigger/add", response_model=None)
+        async def obs_trigger_add(req: TriggerRequest) -> dict[str, bool]:
             """Add a bounded trigger definition."""
             if req.id in self.trigger_engine.triggers:
                 raise HTTPException(status_code=409, detail="A trigger with this ID already exists")
@@ -794,8 +826,8 @@ class APIServer:
             )
             return {"ok": self.trigger_engine.add_trigger(trigger)}
 
-        @self.app.post("/obs/trigger/remove")
-        async def obs_trigger_remove(req: dict):
+        @self.app.post("/obs/trigger/remove", response_model=None)
+        async def obs_trigger_remove(req: dict[str, object]) -> dict[str, bool]:
             """Remove a trigger."""
             tid = req.get("id", "")
             if not tid:
@@ -806,19 +838,19 @@ class APIServer:
         # ─── Instance Management endpoints ────────────────────────
 
         @self.app.get("/instances", response_model=list[dict])
-        async def list_instances():
+        async def list_instances() -> list[dict[str, object]]:
             """List all TTS instances and their status."""
             return [self._public_instance(status) for status in self.instance_manager.get_all_statuses()]
 
-        @self.app.get("/instances/available")
-        async def available_instances():
+        @self.app.get("/instances/available", response_model=None)
+        async def available_instances() -> dict[str, object]:
             """List instances that can speak (idle)."""
             available = [self._public_instance(s) for s in self.instance_manager.get_all_statuses()
                          if s["enabled"] and s["state"] == "idle"]
             return {"count": len(available), "instances": available}
 
         @self.app.post("/instances/create", response_model=dict)
-        async def create_instance(req: InstanceCreateRequest):
+        async def create_instance(req: InstanceCreateRequest) -> dict[str, object]:
             """Create a new TTS instance."""
             source_map = {
                 "edge": VoiceSource.EDGE,
@@ -847,7 +879,7 @@ class APIServer:
                 raise HTTPException(status_code=409, detail=str(e))
 
         @self.app.get("/instances/{instance_id}", response_model=dict)
-        async def get_instance(instance_id: str):
+        async def get_instance(instance_id: str) -> dict[str, object]:
             """Get details for a specific TTS instance."""
             inst = self.instance_manager.get_instance(instance_id)
             if not inst:
@@ -855,7 +887,7 @@ class APIServer:
             return self._public_instance(inst.get_status())
 
         @self.app.put("/instances/{instance_id}", response_model=dict)
-        async def update_instance(instance_id: str, req: InstanceUpdateRequest):
+        async def update_instance(instance_id: str, req: InstanceUpdateRequest) -> dict[str, object]:
             """Update an existing TTS instance's configuration."""
             inst = self.instance_manager.get_instance(instance_id)
             if not inst:
@@ -875,7 +907,7 @@ class APIServer:
             return self._public_instance(inst.get_status())
 
         @self.app.delete("/instances/{instance_id}", response_model=dict)
-        async def delete_instance(instance_id: str):
+        async def delete_instance(instance_id: str) -> dict[str, bool | str]:
             """Remove a TTS instance."""
             ok = self.instance_manager.remove_instance(instance_id)
             if not ok:
@@ -886,7 +918,7 @@ class APIServer:
             "/instances/speak", response_class=Response,
             responses={200: {"content": {"audio/wav": {}}, "description": "Synthesized WAV"}},
         )
-        async def speak_with_instance(req: SpeakRequest):
+        async def speak_with_instance(req: SpeakRequest) -> Response:
             """Synthesize and return audio. Does not play it on the desktop."""
             request_id = str(uuid.uuid4())[:8]
             source_map = {
@@ -952,8 +984,8 @@ class APIServer:
 
         # ─── Stream Deck endpoints ────────────────────────────────
 
-        @self.app.get("/deck/status")
-        async def deck_status():
+        @self.app.get("/deck/status", response_model=None)
+        async def deck_status() -> dict[str, object]:
             """Return Stream Deck device status."""
             return {
                 "connected": self.deck.connected,
@@ -963,24 +995,24 @@ class APIServer:
                 },
             }
 
-        @self.app.post("/deck/connect")
-        async def deck_connect():
+        @self.app.post("/deck/connect", response_model=None)
+        async def deck_connect() -> dict[str, bool]:
             """Connect to Stream Deck device."""
             ok = await self.deck.connect()
             if ok:
                 self._setup_streamdeck()
             return {"connected": ok}
 
-        @self.app.post("/deck/disconnect")
-        async def deck_disconnect():
+        @self.app.post("/deck/disconnect", response_model=None)
+        async def deck_disconnect() -> dict[str, bool]:
             """Disconnect from Stream Deck."""
             await self.deck.disconnect()
             if self._deck_handler:
                 self._deck_handler = None
             return {"connected": False}
 
-        @self.app.get("/deck/layout")
-        async def deck_layout():
+        @self.app.get("/deck/layout", response_model=None)
+        async def deck_layout() -> dict[str, object]:
             """Get current key layout."""
             return {
                 "layout": self.deck._layout.value,
@@ -990,8 +1022,8 @@ class APIServer:
                 ],
             }
 
-        @self.app.post("/deck/layout/switch")
-        async def deck_layout_switch(req: dict):
+        @self.app.post("/deck/layout/switch", response_model=None)
+        async def deck_layout_switch(req: dict[str, object]) -> dict[str, str | int]:
             """Switch to a different key layout (obs_control | tts_queue | mixed)."""
             layout_name = req.get("layout", "mixed")
             try:
@@ -1001,8 +1033,8 @@ class APIServer:
             except ValueError:
                 raise HTTPException(status_code=400, detail=f"Unknown layout: {layout_name}")
 
-        @self.app.post("/deck/flash")
-        async def deck_flash(req: DeckFlashRequest):
+        @self.app.post("/deck/flash", response_model=None)
+        async def deck_flash(req: DeckFlashRequest) -> dict[str, bool]:
             """Flash a key for feedback, without overlapping HTTP jobs."""
             if req.key >= len(self.deck.key_states):
                 raise HTTPException(status_code=422, detail="Unknown key")
@@ -1014,19 +1046,19 @@ class APIServer:
                 self._deck_flash_ready = now + 0.4 * req.times
             return {"ok": ok}
 
-        @self.app.post("/deck/key-image", include_in_schema=False)
-        async def deck_key_image():
+        @self.app.post("/deck/key-image", include_in_schema=False, response_model=None)
+        async def deck_key_image() -> NoReturn:
             raise HTTPException(status_code=501, detail="Setting key images over HTTP is unavailable")
 
-        @self.app.post("/deck/key-label")
-        async def deck_key_label(req: DeckLabelRequest):
+        @self.app.post("/deck/key-label", response_model=None)
+        async def deck_key_label(req: DeckLabelRequest) -> dict[str, str | bool | int]:
             if req.key >= len(self.deck.key_states):
                 raise HTTPException(status_code=422, detail="Unknown key")
             self.deck.set_key_label(req.key, req.label)
             return {"ok": True, "key": req.key, "label": req.label}
 
-        @self.app.get("/deck/keys")
-        async def deck_keys():
+        @self.app.get("/deck/keys", response_model=None)
+        async def deck_keys() -> dict[str, object]:
             """Get all key states."""
             return {
                 "keys": [
@@ -1041,19 +1073,19 @@ class APIServer:
                 ]
             }
 
-    async def run(self, host: str = "127.0.0.1", port: int = 8080):
+    async def run(self, host: str = "127.0.0.1", port: int = 8080) -> None:
         """Run the API server (blocking)."""
         import uvicorn
         config = local_uvicorn_config(self.app, host, port)
         server = uvicorn.Server(config)
         await server.serve()
 
-    def run_sync(self, host: str = "127.0.0.1", port: int = 8080):
+    def run_sync(self, host: str = "127.0.0.1", port: int = 8080) -> Thread:
         """Run the API server (non-blocking via thread)."""
         import threading
         require_loopback_bind(host)
 
-        async def _run():
+        async def _run() -> None:
             await self.run(host, port)
 
         thread = threading.Thread(target=lambda: asyncio.run(_run()), daemon=True)
