@@ -633,8 +633,8 @@ class ManualChat(QWidget):
         try:
             settings = load_filter_settings(self._settings_path, strict=True)
         except (OSError, ValueError):
-            self.status.setText(tr("Не удалось прочитать настройки фильтра. Озвучка отменена.",
-                                   "Could not read the speech filter settings. Nothing was sent."))
+            self.status.setText(tr("Настройки фильтра не прочитаны. Исправьте или восстановите settings.json. Озвучка отменена.",
+                                   "Could not read the chat filters. Repair or restore settings.json. Nothing was sent."))
             return
         checker = MessageFilter(settings)
         decision = checker.check_content(text, platform=TEST_CHAT_SCOPE)

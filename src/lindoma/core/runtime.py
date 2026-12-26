@@ -954,6 +954,10 @@ class SimpleModeController:
             channel = youtube_video_id(channel)
         else:
             raise ValueError("Unsupported chat platform")
+        # Read one strict policy snapshot before opening a listener, audio or
+        # an engine. The run keeps this snapshot until the next connection.
+        self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
+        self._filter.require_valid_policy()
         self._platform = selected_platform
         self._stop_requested = False
         self._last_compute_device = None
@@ -1410,8 +1414,7 @@ class SimpleModeController:
         self._asyncio_stop = stop
         queue: asyncio.Queue = asyncio.Queue(maxsize=self._queue_size)
         self._queue = queue
-        # Fresh filter per run so the per-user cooldown starts empty.
-        self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
+        self._filter.require_valid_policy()
 
         listener = (
             self._listener_factory()

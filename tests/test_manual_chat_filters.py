@@ -131,3 +131,77 @@ def test_active_presets_in_manual_and_platform_scoped_in_live(form, platform, ot
             assert registry._get_engine.return_value.speak.call_count == 2  # no viewer cooldown
     finally:
         filter_presets._terms.cache_clear()
+
+
+@pytest.mark.parametrize("voice", ["cloud", SILERO])
+def test_bad_policy_is_not_an_empty_policy(form, voice):
+    import json
+    from PyQt6.QtWidgets import QPushButton
+
+    chat, registry, path = form
+    path.write_text(json.dumps({"filters": {"swear_words": MARK}}), encoding="utf-8")
+    original = path.read_bytes()
+    # Do not let the settings editor wipe a profile it could not interpret.
+    panel = ChatFilterSettingsPanel(settings_path=path)
+    assert not hasattr(panel, "save")
+    assert "settings.json" in panel.status.text()
+    enter(chat, MARK, voice)
+    registry._get_engine.assert_not_called()
+    assert chat.input.text() == MARK and not chat.history.toPlainText()
+    assert path.read_bytes() == original
+    # After an external repair the same panel and the same draft work again.
+    path.write_text(json.dumps({"filters": {"swear_words": [MARK]}}), encoding="utf-8")
+    panel.findChild(QPushButton, "filterPolicyReload").click()
+    assert panel.words.toPlainText() == MARK
+    enter(chat, MARK, voice)
+    registry._get_engine.assert_not_called()
+    panel.close()
+
+
+@pytest.mark.parametrize("platform,target", [("twitch", "fixture"), ("youtube", "abcdefghijk")])
+def test_bad_live_policy_stops_before_listener_or_engine(form, monkeypatch, platform, target):
+    import json
+    from lindoma.core import message_filters
+    from lindoma.core.message_filters import FilterPolicyError
+
+    _, _, path = form
+    monkeypatch.setattr(message_filters, "SETTINGS_PATH", path)
+    path.write_text(json.dumps({"filters": {"preset_ids": ["unknown"]}}), encoding="utf-8")
+    listen = Mock()
+    ctrl = SimpleModeController(platform=platform, listener_factory=listen)
+    assert ctrl._filter.check("u", MARK, platform=platform).action == "skip"
+    engine = Mock()
+    monkeypatch.setattr("lindoma.core.runtime._default_engine", engine)
+    with pytest.raises(FilterPolicyError):
+        ctrl.start(target)
+    listen.assert_not_called()
+    engine.assert_not_called()
+    assert not ctrl.running
+
+
+def test_editor_does_not_replace_an_invalid_policy_changed_on_disk(form):
+    import json
+    _, _, path = form
+    panel = ChatFilterSettingsPanel(settings_path=path)
+    panel.words.setPlainText(MARK)
+    path.write_text(json.dumps({"filters": {"preset_ids": ["unknown"]}}), encoding="utf-8")
+    original = path.read_bytes()
+    panel.save.click()
+    assert path.read_bytes() == original and "settings.json" in panel.status.text()
+    panel.close()
+
+
+def test_legacy_filter_in_real_editor_blocks_the_last_rule(form):
+    import json
+    chat, registry, path = form
+    last = "z" * 100
+    words = [f"entry{i:04d}" for i in range(999)] + [last]
+    path.write_text(json.dumps({"filters": {"swear_words": words}}), encoding="utf-8")
+    panel = ChatFilterSettingsPanel(settings_path=path)
+    assert panel.words.toPlainText().splitlines() == words
+    panel.save.click()
+    assert json.loads(path.read_text(encoding="utf-8"))["filters"]["swear_words"] == words
+    enter(chat, last, "cloud")
+    registry._get_engine.assert_not_called()
+    assert not chat.history.toPlainText()
+    panel.close()

@@ -31,7 +31,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
-from lindoma.core.filter_presets import TEST_CHAT_SCOPE, enabled_ids, match_spans
+from lindoma.core import filter_presets
+from lindoma.core.filter_presets import TEST_CHAT_SCOPE, match_spans
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, text_limit
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
@@ -43,8 +44,9 @@ SETTINGS_PATH = UserDataPaths().settings_file
 DEFAULT_COOLDOWN_SECONDS = 5.0
 DEFAULT_MAX_MESSAGE_AGE_S = 20.0
 MAX_FILTER_SECONDS = 3600.0
-MAX_FILTER_WORDS = 128
-MAX_FILTER_WORD_LENGTH = 64
+# Match the RC4 on-disk contract; never ignore the tail of a saved policy.
+MAX_FILTER_WORDS = 1000
+MAX_FILTER_WORD_LENGTH = 100
 LINK_MODE_SKIP = "skip"
 LINK_MODE_REPLACE = "replace"
 LINK_REPLACEMENT = "ссылка"
@@ -160,19 +162,21 @@ def _source_spans(matches, spans):
             yield spans[left][0], spans[right - 1][1]
 
 
-@lru_cache(maxsize=256)
-def _literal_pattern(word):
-    plain, _ = _matching_copy(word)
-    return re.compile(r"(?=(" + re.escape(plain) + r"))", re.IGNORECASE) if plain else None
+@lru_cache(maxsize=4)
+def _literal_pattern(words: tuple[str, ...]):
+    # Longest first: shorter hits at the same offset cannot extend the union
+    # of covered spans. A lookahead retains intersections at DIFFERENT offsets.
+    # This yields at most one hit per input character, even with 1000 rules.
+    terms = {_matching_copy(word)[0] for word in words}
+    terms.discard("")
+    alternatives = "|".join(re.escape(term) for term in sorted(terms, key=lambda x: (-len(x), x)))
+    return re.compile(r"(?=(" + alternatives + r"))", re.IGNORECASE) if alternatives else None
 
 
 def _manual_spans(text, words):
-    # Literal case-insensitive substrings, including overlapping occurrences.
-    for word in words[:MAX_FILTER_WORDS]:
-        if isinstance(word, str) and 0 < len(word) <= MAX_FILTER_WORD_LENGTH:
-            pattern = _literal_pattern(word)
-            if pattern is not None:
-                yield from (match.span(1) for match in pattern.finditer(text))
+    pattern = _literal_pattern(tuple(words))
+    if pattern is not None:
+        yield from (match.span(1) for match in pattern.finditer(text))
 
 
 def _word_hits(text, settings, platform):
@@ -226,16 +230,50 @@ def validate_replacement(settings):
     return phrase
 
 
-def load_filter_settings(path: Path | None = None, *, strict: bool = False) -> FilterSettings:
-    """Read filter settings from settings.json, falling back to defaults.
+class FilterPolicyError(ValueError):
+    """The configured policy cannot be honored; never include profile contents."""
 
-    Unknown / malformed values fall back to the documented defaults so a bad
-    config never crashes the controller.
-    """
-    raw = read_settings(path or SETTINGS_PATH, strict=strict).get("filters", {})
+
+def _validate_rule_lists(words, presets):
+    if (not isinstance(words, list) or len(words) > MAX_FILTER_WORDS
+            or any(not isinstance(w, str) or not w.strip() or len(w) > MAX_FILTER_WORD_LENGTH
+                   or not w.isprintable() or not w.replace("\u0301", "").strip() for w in words)):
+        raise FilterPolicyError("Invalid personal filter list")
+    if (not isinstance(presets, list) or len(presets) > 32
+            or any(not isinstance(p, str) for p in presets)
+            or set(presets) != set(filter_presets.enabled_ids(presets))):
+        raise FilterPolicyError("Invalid filter preset list")
+
+
+def _validate_policy(raw):
     if not isinstance(raw, dict):
+        raise FilterPolicyError("Invalid filter settings")
+    _validate_rule_lists(raw.get("swear_words", []), raw.get("preset_ids", []))
+    for key in ("link_mode", "swear_mode"):
+        mode = raw.get(key, "skip")
+        if not isinstance(mode, str) or mode.strip().lower() not in ("skip", "replace"):
+            raise FilterPolicyError("Invalid filter mode")
+
+
+def load_filter_settings(path: Path | None = None, *, strict: bool = False) -> FilterSettings:
+    """Read a local snapshot. Speech and settings editing require strict policy.
+
+    Tolerant reads remain available for non-policy values such as display limits.
+    Missing fields are defaults; explicitly malformed speech rules are not.
+    """
+    try:
+        raw = read_settings(path or SETTINGS_PATH, strict=strict).get("filters", {})
+    except (OSError, ValueError, RecursionError):
         if strict:
-            raise ValueError("Invalid filter settings")
+            raise FilterPolicyError("Cannot read filter settings") from None
+        raw = {}
+    return _parse_filter_settings(raw, strict=strict)
+
+
+def _parse_filter_settings(raw, *, strict):
+    if strict:
+        _validate_policy(raw)
+    if not isinstance(raw, dict):
         raw = {}
     settings = FilterSettings()
 
@@ -259,7 +297,7 @@ def load_filter_settings(path: Path | None = None, *, strict: bool = False) -> F
     if lm in (LINK_MODE_SKIP, LINK_MODE_REPLACE):
         settings.link_mode = lm
 
-    settings.preset_ids = list(enabled_ids(raw.get("preset_ids")))
+    settings.preset_ids = list(filter_presets.enabled_ids(raw.get("preset_ids")))
     sw = raw.get("swear_words", [])
     if isinstance(sw, list):
         settings.swear_words = [w.strip() for w in sw[:MAX_FILTER_WORDS] if isinstance(w, str)
@@ -274,16 +312,17 @@ def load_filter_settings(path: Path | None = None, *, strict: bool = False) -> F
     # Malformed explicit values are never silently sent to speech. Empty is a
     # fail-closed marker; the user can repair the phrase in Settings.
     settings.swear_replacement = phrase.strip() if _valid_phrase(phrase) else ""
+    if strict and settings.swear_mode == SWEAR_MODE_REPLACE:
+        try:
+            validate_replacement(settings)
+        except ValueError:
+            raise FilterPolicyError("Invalid filter replacement") from None
     return settings
 
 
 def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> None:
     """Persist filter settings under ``filters`` (merged; other keys preserved)."""
-    words = settings.swear_words
-    if (not isinstance(words,list) or len(words)>MAX_FILTER_WORDS or
-            any(not isinstance(w,str) or not w.strip() or len(w)>MAX_FILTER_WORD_LENGTH or not w.isprintable()
-                for w in words)):
-        raise ValueError("Invalid manual filter list")
+    _validate_policy(vars(settings))
     for limit in (settings.stream_text_limit, settings.test_text_limit):
         if type(limit) is not int or limit != text_limit(limit):
             raise ValueError("Invalid text limit")
@@ -295,11 +334,14 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
         "link_mode": settings.link_mode,
         "swear_words": list(settings.swear_words),
         "swear_mode": settings.swear_mode,
-        "preset_ids": list(enabled_ids(settings.preset_ids)),
+        "preset_ids": list(filter_presets.enabled_ids(settings.preset_ids)),
         "swear_replacement": validate_replacement(settings),
     }
     def merge(data):
         existing = data.get("filters")
+        if "filters" in data:
+            # Settings might have changed after the panel opened.
+            _parse_filter_settings(existing, strict=True)
         data["filters"] = {**(existing if isinstance(existing, dict) else {}), **filters}
     update_settings(path or SETTINGS_PATH, merge)
 
@@ -326,13 +368,28 @@ class MessageFilter:
         clock: Callable[[], float] | None = None,
         path: Path | None = None,
     ):
-        self._settings = settings if settings is not None else load_filter_settings(path)
+        self._policy_invalid = False
+        try:
+            if settings is None:
+                self._settings = load_filter_settings(path, strict=True)
+            else:
+                _validate_policy(vars(settings))
+                self._settings = settings
+        except FilterPolicyError:
+            # A controller is also constructed while opening the GUI. Keep
+            # that possible, but do not treat an unreadable policy as empty.
+            self._settings = FilterSettings()
+            self._policy_invalid = True
         self._clock = clock if clock is not None else time.monotonic
         self._last_seen: dict[str, float] = {}
 
     @property
     def settings(self) -> FilterSettings:
         return self._settings
+
+    def require_valid_policy(self) -> None:
+        if self._policy_invalid:
+            raise FilterPolicyError("Repair or restore filter settings before starting chat")
 
     def check(self, user: str, text: str, *, platform: str | None = None) -> FilterDecision:
         """Run ``text`` through the filters; return the decision (no state change).
@@ -348,6 +405,8 @@ class MessageFilter:
         return self._check_content(text, platform=platform, user=None)
 
     def _check_content(self, text, *, platform, user):
+        if self._policy_invalid:
+            return FilterDecision("skip", "", "filter settings unavailable", "invalid_policy")
         s = self._settings
         if platform != TEST_CHAT_SCOPE and not any(ch.isalnum() for ch in text):
             return FilterDecision("skip", "", "нет букв/цифр")

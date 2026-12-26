@@ -10,9 +10,17 @@ class ChatFilterSettingsTest(unittest.TestCase):
     def test_partial_invalid_and_merge(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
-            path.write_text(json.dumps({"other": 12, "filters":{"unknown": True, "cooldown_seconds":0, "max_message_age_s":"Infinity", "swear_words":[12,"word","x"*65]}}))
+            path.write_text(json.dumps({"other": 12, "filters":{"unknown": True, "cooldown_seconds":0, "max_message_age_s":"Infinity", "swear_words":[12,"word","x"*101]}}))
             loaded = load_filter_settings(path)
             self.assertEqual((loaded.cooldown_seconds, loaded.max_message_age_s, loaded.swear_words), (0,20,["word"]))
+            original = path.read_bytes()
+            with self.assertRaises(ValueError):
+                save_filter_settings(loaded, path)
+            self.assertEqual(path.read_bytes(), original)
+            # Restore the invalid personal list explicitly before editing it.
+            raw = json.loads(original)
+            raw["filters"]["swear_words"] = ["word"]
+            path.write_text(json.dumps(raw))
             save_filter_settings(loaded, path)
             out = json.loads(path.read_text())
             self.assertEqual(out["other"],12)
@@ -29,7 +37,7 @@ class ChatFilterSettingsTest(unittest.TestCase):
             path = Path(tmp) / "settings.json"
             panel = ChatFilterSettingsPanel(settings_path=path)
             panel.cooldown.setValue(0)
-            panel.words.setPlainText("x"*65)
+            panel.words.setPlainText("x"*101)
             panel.save.click()
             self.assertFalse(path.exists())
             panel.words.setPlainText("one\ntwo")
