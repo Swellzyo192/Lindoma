@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Single entry point for every quality gate: people, any AI agent, git hooks and CI.
 
-python scripts/quality.py                 check everything (default)
-python scripts/quality.py fix             format, apply safe fixes, drop fixed debt
+python scripts/quality.py                 check the whole project (default), as CI does
+python scripts/quality.py fix             format, apply safe fixes, drop fixed debt, then check
+python scripts/quality.py staged          check style and secrets of the staged files
 python scripts/quality.py audit           look for known vulnerabilities (needs network)
 python scripts/quality.py install-hooks   enable the git hooks of this clone
 python scripts/quality.py accept          HUMANS ONLY: accept current findings as debt
@@ -99,15 +100,21 @@ def tracked(*patterns: str) -> list[str]:
     return sorted({name for name in listing.split("\0") if name and (ROOT / name).is_file()})
 
 
+def staged() -> list[str]:
+    """List the files of the next commit."""
+    command = ("git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
+    return [name for name in run(*command).stdout.split("\0") if (ROOT / name).is_file()]
+
+
 def relative(path: str) -> str:
     """Convert a tool's path to a repository path with forward slashes."""
     full = (ROOT / path).resolve()
     return full.relative_to(ROOT).as_posix()
 
 
-def check_ruff() -> list[Finding]:
+def check_ruff(*paths: str) -> list[Finding]:
     """Lint."""
-    output = run("ruff", "check", ".", "--output-format", "json", ok=(0, 1)).stdout
+    output = run("ruff", "check", *(paths or ["."]), "--output-format", "json", ok=(0, 1)).stdout
     return [
         Finding(
             relative(item["filename"]),
@@ -119,9 +126,9 @@ def check_ruff() -> list[Finding]:
     ]
 
 
-def check_format() -> list[Finding]:
+def check_format(*paths: str) -> list[Finding]:
     """Find unformatted files."""
-    output = run("ruff", "format", "--check", ".", ok=(0, 1)).stdout
+    output = run("ruff", "format", "--check", *(paths or ["."]), ok=(0, 1)).stdout
     prefix = "Would reformat: "
     names = [line[len(prefix) :] for line in output.splitlines() if line.startswith(prefix)]
     return [Finding(relative(name), 0, "format", "file is not formatted") for name in names]
@@ -168,10 +175,10 @@ def check_dead_code() -> list[Finding]:
     return [Finding(relative(m[1]), int(m[2]), "dead-code", m[3]) for m in matches]
 
 
-def check_suppressions() -> list[Finding]:
+def check_suppressions(*paths: str) -> list[Finding]:
     """Report every comment that silences a checker."""
     findings: list[Finding] = []
-    for name in tracked("*.py"):
+    for name in paths or tracked("*.py"):
         source = (ROOT / name).read_text(encoding="utf-8")
         try:
             tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
@@ -184,13 +191,22 @@ def check_suppressions() -> list[Finding]:
     return findings
 
 
-def check_secrets() -> list[Finding]:
+def update_secrets() -> list[Finding]:
+    """Look for new secrets; the baseline gets the new line numbers of the known ones."""
+    return scan_secrets(SECRETS, tracked())
+
+
+def check_secrets(*paths: str) -> list[Finding]:
     """Look for new secrets without touching the committed baseline."""
     with tempfile.TemporaryDirectory() as folder:
-        copy = Path(shutil.copy(SECRETS, folder))
-        files = [name for name in tracked() if name != SECRETS.name]
-        command = ("detect-secrets-hook", "--json", "--baseline", str(copy), *files)
-        result = run(*command, ok=(0, 1, SECRETS_MOVED))
+        return scan_secrets(Path(shutil.copy(SECRETS, folder)), paths)
+
+
+def scan_secrets(baseline: Path, paths: Iterable[str]) -> list[Finding]:
+    """Report secrets that the baseline does not list."""
+    files = [name for name in paths if name != SECRETS.name]
+    command = ("detect-secrets-hook", "--json", "--baseline", str(baseline), *files)
+    result = run(*command, ok=(0, 1, SECRETS_MOVED))
     if result.returncode != 1:
         return []
     report = json.loads(result.stdout)
@@ -201,6 +217,7 @@ def check_secrets() -> list[Finding]:
     ]
 
 
+# Without secrets: CI scans them in a separate workflow.
 CHECKS: dict[str, Callable[[], list[Finding]]] = {
     "ruff": check_ruff,
     "format": check_format,
@@ -208,15 +225,14 @@ CHECKS: dict[str, Callable[[], list[Finding]]] = {
     "security": check_security,
     "dead-code": check_dead_code,
     "suppressions": check_suppressions,
-    "secrets": check_secrets,
 }
 NEVER_ACCEPTED = {"invalid-syntax", "syntax", "secret", "format"}
 
 
-def collect() -> list[Finding]:
+def collect(*extra: Callable[[], list[Finding]]) -> list[Finding]:
     """Run every check in parallel."""
     with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(check) for check in CHECKS.values()]
+        futures = [pool.submit(check) for check in (*extra, *CHECKS.values())]
         return [finding for future in futures for finding in future.result()]
 
 
@@ -292,14 +308,25 @@ def command_check() -> int:
     return 0
 
 
+def command_staged() -> int:
+    """Check only the files of the next commit; the pull request checks everything."""
+    files = staged()
+    python = [name for name in files if name.endswith(".py")]
+    findings = check_secrets(*files)
+    if python:
+        for check in (check_ruff, check_format, check_suppressions):
+            findings += check(*python)
+    new, _ = compare(findings)
+    if new:
+        report(new)
+    return int(bool(new))
+
+
 def command_fix() -> int:
     """Format, apply safe fixes and shrink the baseline; it never grows here."""
     run("ruff", "check", ".", "--fix", "--quiet", ok=(0, 1))
     run("ruff", "format", ".", "--quiet")
-    files = [name for name in tracked() if name != SECRETS.name]
-    hook = ("detect-secrets-hook", "--baseline", SECRETS.name, *files)
-    run(*hook, ok=(0, 1, SECRETS_MOVED))
-    new, remaining = compare(collect())
+    new, remaining = compare(collect(update_secrets))
     save(remaining)
     if new:
         report(new)
@@ -346,6 +373,7 @@ def command_install_hooks() -> int:
 COMMANDS: dict[str, Callable[[], int]] = {
     "check": command_check,
     "fix": command_fix,
+    "staged": command_staged,
     "audit": command_audit,
     "accept": command_accept,
     "install-hooks": command_install_hooks,

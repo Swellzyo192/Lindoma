@@ -62,3 +62,22 @@ def test_gate_file_is_stable_json(quality: dict[str, Any], tmp_path: Path) -> No
     quality["save"]({"b.py": {"E2:y": 1}, "a.py": {"E1:x": 1}})
     text = (tmp_path / BASELINE).read_text(encoding="utf-8")
     assert list(json.loads(text)) == ["a.py", "b.py"]
+
+
+def test_staged_files_are_checked_without_the_rest(
+    quality: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quality["run"]("git", "init", "-q")
+    quality["run"]("git", "add", "a.py")
+    (tmp_path / "later.py").write_text("x = 1  # noqa\n", encoding="utf-8")
+    command = quality["command_staged"]
+
+    def found_nothing(*_paths: str) -> list[object]:
+        return []
+
+    for name in ("check_ruff", "check_format", "check_secrets"):
+        monkeypatch.setitem(command.__globals__, name, found_nothing)
+
+    assert command() == 0
+    (tmp_path / "a.py").write_text("x = 1  # noqa\n", encoding="utf-8")
+    assert command() == 1

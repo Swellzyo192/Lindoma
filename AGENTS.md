@@ -10,9 +10,11 @@ On Windows use `.venv\Scripts\` instead of `.venv/bin/`.
 
 Before you say that a task is done:
 
-1. `python scripts/quality.py fix` formats, applies safe fixes and reports the rest.
-2. `python scripts/quality.py` must print `OK`.
-3. `pytest tests/ -q` must not fail in more tests than before your change.
+1. `python scripts/quality.py fix` formats, applies safe fixes, checks and must print `OK`.
+2. The tests of the changed modules must pass.
+
+The commit hook checks only the style and secrets of the staged files. The pull request
+runs the full checks and all tests once; do not repeat them locally.
 
 When a check fails, fix the code. Do not:
 
