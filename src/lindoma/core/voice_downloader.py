@@ -27,12 +27,12 @@ import tempfile
 import time
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Callable, Optional
 
 from lindoma.core.logger import get_logger
 from lindoma.core.model_transport import (
     DownloadError, MAX_MODEL_BYTES, PIPER_ORIGINS, checked_cache_path,
-    publish_pair, stream_artifact,
+    publish_pair, stream_artifact, UrlOpener,
 )
 from lindoma.core.piper_assets import (
     PINNED_VOICES,
@@ -140,7 +140,7 @@ def download_voice(
     cache_dir: Optional[Path] = None,
     download_url: Optional[str] = None,
     on_progress: Optional[ProgressCallback] = None,
-    url_opener: Optional[Callable[[str], Any]] = None,
+    url_opener: Optional[UrlOpener] = None,
     check_cancelled: Optional[Callable[[], None]] = None,
 ) -> Path:
     """Download a Piper voice (``.onnx`` + ``.onnx.json``) into the cache dir.

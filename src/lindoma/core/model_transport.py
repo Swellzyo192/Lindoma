@@ -1,6 +1,25 @@
 """Small bounded HTTPS transport and cache helpers for trusted model assets."""
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
+from typing import BinaryIO, ContextManager, IO, Protocol, TypeAlias, cast
+from urllib.request import Request
+from typing_extensions import override
+
+
+CancelCheck: TypeAlias = Callable[[], None]
+ProgressCallback: TypeAlias = Callable[[float, float, float], None]
+
+
+class TransferResponse(Protocol):
+    """Minimal readable response; test streams need not have HTTP headers."""
+
+    def read(self, size: int = -1, /) -> bytes: ...
+
+
+UrlOpener: TypeAlias = Callable[[str], AbstractContextManager[TransferResponse]]
+
 import hashlib
 import errno
 import http.client
@@ -49,7 +68,7 @@ class DownloadError(RuntimeError):
     """The upstream transfer or artifact did not pass validation."""
 
 
-    def __init__(self, message, *, code="download", host="", retryable=False, retry_after=0):
+    def __init__(self, message: str, *, code: str="download", host: str="", retryable: bool=False, retry_after: float=0) -> None:
         super().__init__(message)
         self.code = code
         self.host = host
@@ -58,7 +77,7 @@ class DownloadError(RuntimeError):
         self.retry_after = retry_after
 
 
-def _network_error(exc, host):
+def _network_error(exc: BaseException, host: str) -> DownloadError:
     """Classify transport exceptions without showing URLs, addresses, proxy credentials or OS text."""
     reason = exc.reason if isinstance(exc, URLError) else exc
     transient = False
@@ -132,25 +151,26 @@ class TrustedModelRedirect(HTTPRedirectHandler):
     max_redirections = 4
     max_repeats = 2
 
-    def __init__(self, origins: frozenset[str]):
+    def __init__(self, origins: frozenset[str]) -> None:
         self.origins = origins
         self.last_host = ""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    @override
+    def redirect_request(self, req: Request, fp: IO[bytes], code: int, msg: str, headers: http.client.HTTPMessage, newurl: str) -> Request | None:
         ensure_https_origin(newurl, self.origins)
-        self.last_host = urlsplit(newurl).hostname
+        self.last_host = cast(str, urlsplit(newurl).hostname)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def open_trusted(url: str, origins: frozenset[str]):
+def open_trusted(url: str, origins: frozenset[str]) -> ContextManager[TransferResponse]:
     """Open HTTPS with timeout, trusted redirects, and default cert verification."""
     ensure_https_origin(url,origins)
     redirects = TrustedModelRedirect(origins)
-    initial = urlsplit(url).hostname
+    initial = cast(str, urlsplit(url).hostname)
     try:
         # Keep urllib's existing OS/environment proxy and default verified HTTPS
         # context. No alternate proxy, forced direct retry or bundled CA override.
-        return build_opener(redirects).open(url, timeout=READ_TIMEOUT)
+        return cast(AbstractContextManager[TransferResponse], build_opener(redirects).open(url, timeout=READ_TIMEOUT))
     except HTTPError as exc:
         try:
             status = exc.code
@@ -174,7 +194,7 @@ def open_trusted(url: str, origins: frozenset[str]):
         raise _network_error(exc,redirects.last_host or initial) from None
 
 
-def _pause_for_retry(seconds, deadline, check):
+def _pause_for_retry(seconds: float, deadline: float, check: CancelCheck | None) -> None:
     until = time.monotonic() + seconds
     while True:
         if check:
@@ -187,7 +207,7 @@ def _pause_for_retry(seconds, deadline, check):
         time.sleep(min(.05,until-now,deadline-now))
 
 
-def _is_catalog_asset(url, origins, size, digest):
+def _is_catalog_asset(url: str, origins: frozenset[str], size: int | None, digest: str | None) -> bool:
     """Match only exact built-in catalog pins, never user-supplied repositories."""
     if type(size) is not int or size <= 0 or not digest:
         return False
@@ -215,10 +235,10 @@ def stream_artifact(
     max_bytes: int = MAX_MODEL_BYTES,
     expected_size: int | None = None,
     expected_sha256: str | None = None,
-    on_progress=None,
-    url_opener=None,
-    check_cancelled=None,
-    pinned_runtime_transfer=False,
+    on_progress: ProgressCallback | None=None,
+    url_opener: UrlOpener | None=None,
+    check_cancelled: CancelCheck | None=None,
+    pinned_runtime_transfer: bool=False,
 ) -> int:
     """Check length/deadline/digest before a private staged file may be published."""
     from lindoma.core.privacy import require_network
@@ -242,7 +262,7 @@ def stream_artifact(
             raise ValueError("Large runtime transfers require the exact pinned CUDA artifact")
     # All attempts for a file share one wall-clock budget. Socket read
     # timeouts, staging limits and content validation are independent of it.
-    seconds = FILE_DEADLINE
+    seconds: float = FILE_DEADLINE
     pinned = bool(re.fullmatch(r"[a-f0-9]{64}", expected_sha256 or ""))
     retry_delays = (0.5,) if pinned else ()
     if pinned_runtime_transfer:
@@ -256,11 +276,11 @@ def stream_artifact(
     deadline = time.monotonic() + seconds
     # A retry starts at byte zero in the same exclusively opened staging file.
     from contextlib import ExitStack
-    host = urlsplit(url).hostname
+    host = cast(str, urlsplit(url).hostname)
     with ExitStack() as stack:
-        handle = None
+        handle: BinaryIO | None = None
         complete = False
-        def cleanup(identity):
+        def cleanup(identity: os.stat_result) -> None:
             if complete:
                 return
             try:
@@ -276,10 +296,10 @@ def stream_artifact(
                     require_network()
                 opened = url_opener(url) if url_opener is not None else open_trusted(url, origins)
                 with opened as response:
-                    response_url = response.geturl() if hasattr(response,"geturl") else None
+                    response_url: object = getattr(response, "geturl")() if hasattr(response,"geturl") else None
                     if isinstance(response_url,str):
                         ensure_https_origin(response_url,origins)
-                        host = urlsplit(response_url).hostname
+                        host = cast(str, urlsplit(response_url).hostname)
                     if handle is None:
                         handle = destination.open("xb")
                         stack.callback(cleanup,os.fstat(handle.fileno()))
@@ -307,17 +327,19 @@ def stream_artifact(
                     pause_error.host = error.host
                     pause_error.attempts = attempt
                     raise
+        raise AssertionError("transfer attempt range is empty")
 
 
-def _receive(response, handle, host, deadline, expected_size, expected_sha256,
-             max_bytes, check_cancelled, on_progress):
+def _receive(response: TransferResponse, handle: BinaryIO, host: str, deadline: float, expected_size: int | None, expected_sha256: str | None,
+             max_bytes: int, check_cancelled: CancelCheck | None, on_progress: ProgressCallback | None) -> int:
     digest = hashlib.sha256() if expected_sha256 is not None else None
     written = 0
-    headers = getattr(response, "headers", {})
-    declared = headers.get("Content-Length")
-    if declared is not None:
+    headers = cast(Mapping[str, str], getattr(response, "headers", {}))
+    raw_length = headers.get("Content-Length")
+    declared: int | None = None
+    if raw_length is not None:
         try:
-            declared = int(declared)
+            declared = int(raw_length)
         except (TypeError, ValueError):
             raise DownloadError("Invalid model download length",code="size") from None
         if (not 0 < declared <= max_bytes
@@ -326,7 +348,7 @@ def _receive(response, handle, host, deadline, expected_size, expected_sha256,
     total = expected_size or declared
     # HTTPResponse.read1 returns after an underlying read instead of
     # waiting indefinitely for a whole chunk from a slow trickle.
-    read = getattr(response, "read1", None) or response.read
+    read = cast(Callable[[int], bytes], getattr(response, "read1", None) or response.read)
     while True:
         if time.monotonic() >= deadline:
             raise DownloadError("Model download deadline exceeded",code="deadline")
