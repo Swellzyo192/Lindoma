@@ -4,7 +4,7 @@ from lindoma.core.text_limits import MAX_TEXT_LIMIT
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QGroupBox, QScrollArea, QDoubleSpinBox, QFormLayout, QLabel, QLineEdit,
                              QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 from lindoma.core.message_filters import (
-    SWEAR_REPLACEMENT, FilterSettings, MAX_FILTER_SECONDS, MAX_FILTER_WORD_LENGTH, MAX_FILTER_WORDS,
+    SWEAR_REPLACEMENT, FilterPolicyError, FilterSettings, MAX_FILTER_SECONDS, MAX_FILTER_WORD_LENGTH, MAX_FILTER_WORDS,
     load_filter_settings, save_filter_settings,
 )
 from lindoma.core.filter_presets import PRESETS
@@ -19,8 +19,24 @@ class ChatFilterSettingsPanel(QWidget):
         super().__init__(parent)
         self._path = settings_path
         self.setProperty("role", "surface")
-        current = load_filter_settings(settings_path)
-        outer = QVBoxLayout(self)
+        self._outer = QVBoxLayout(self)
+        self._build()
+
+    def _build(self):
+        outer = self._outer
+        try:
+            current = load_filter_settings(self._path, strict=True)
+        except FilterPolicyError:
+            self.status = QLabel(tr(
+                "Фильтры не загружены. Исправьте или восстановите settings.json и нажмите «Перечитать». Исходный файл не изменён.",
+                "Filters could not be loaded. Repair or restore settings.json, then select Reload. The original file has not been changed."))
+            self.status.setWordWrap(True)
+            outer.addWidget(self.status)
+            retry = QPushButton(tr("Перечитать", "Reload"))
+            retry.setObjectName("filterPolicyReload")
+            retry.clicked.connect(self._retry)
+            outer.addWidget(retry)
+            return
         outer.setContentsMargins(0, 0, 0, 0)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -163,6 +179,14 @@ class ChatFilterSettingsPanel(QWidget):
         self.save.clicked.connect(self._save)
         outer.addWidget(self.save)
 
+    def _retry(self):
+        while self._outer.count():
+            widget = self._outer.takeAt(0).widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        self._build()
+
     def _toggle_platform(self, platform):
         members = self._platform_ids[platform]
         target = not all(self.preset_checks[key].isChecked() for key in members)
@@ -186,7 +210,7 @@ class ChatFilterSettingsPanel(QWidget):
     def _save(self):
         terms = [word.strip() for word in self.words.toPlainText().splitlines() if word.strip()]
         if len(terms) > MAX_FILTER_WORDS or any(len(w) > MAX_FILTER_WORD_LENGTH or not w.isprintable() for w in terms):
-            self.status.setText(tr("Не сохранено: до 128 строк, до 64 печатных символов в каждой.", "Not saved: use at most 128 entries of up to 64 printable characters each."))
+            self.status.setText(tr("Не сохранено: до {0} строк, до {1} печатных символов в каждой.", "Not saved: use at most {0} entries of up to {1} printable characters each.").format(MAX_FILTER_WORDS, MAX_FILTER_WORD_LENGTH))
             return
         try:
             replacement = self.replacement.text()
@@ -198,6 +222,10 @@ class ChatFilterSettingsPanel(QWidget):
             save_filter_settings(FilterSettings(stream_text_limit=self.stream_limit.value(), test_text_limit=self.test_limit.value(), cooldown_seconds=self.cooldown.value(), max_message_age_s=self.age.value(),
                                                 link_mode=self.links.currentData(), swear_mode=self.swears.currentData(),
                                                 swear_words=terms, swear_replacement=replacement, preset_ids=[key for key, box in self.preset_checks.items() if box.isChecked()]), self._path)
+        except FilterPolicyError:
+            self.status.setText(tr("Не сохранено. Проверьте личный список и наборы в settings.json.",
+                                   "Not saved. Check the personal rules and presets in settings.json."))
+            return
         except ValueError:
             self.status.setText(tr("Не сохранено. Укажите непустую фразу до 80 символов без запрещённых совпадений и управляющих символов. Чтобы изменить её, выберите режим замены.",
                                    "Not saved. Use a nonempty phrase of up to 80 characters without blocked matches or control characters. Select replacement mode to edit it."))

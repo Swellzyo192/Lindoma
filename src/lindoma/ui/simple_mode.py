@@ -1701,7 +1701,11 @@ class SimpleModeWindow(QMainWindow):
                 from lindoma.tts.silero_engine import SileroNotReadyError
 
                 from lindoma.hardware.performance import PerformanceUnavailable
-                if isinstance(exc, PerformanceUnavailable):
+                from lindoma.core.message_filters import FilterPolicyError
+                if isinstance(exc, FilterPolicyError):
+                    detail = tr("Проверьте настройки фильтров чата. Исправьте или восстановите settings.json и повторите.",
+                                "Check Chat Filters. Repair or restore settings.json and retry.")
+                elif isinstance(exc, PerformanceUnavailable):
                     detail = tr("Выбранное вычислительное устройство недоступно. Проверьте Настройки → Производительность.",
                                 "The selected compute device is unavailable. Check Settings → Performance.")
                 elif (isinstance(exc, (KokoroModelNotReady, PiperModelNotReady, SileroNotReadyError))

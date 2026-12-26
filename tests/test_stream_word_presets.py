@@ -53,6 +53,13 @@ class StreamWordPresets(unittest.TestCase):
                 "preset_ids":["youtube_insults","unknown","youtube_insults",{},1]}}))
             s=load_filter_settings(p)
             self.assertEqual(s.preset_ids,["youtube_insults"])
+            original = p.read_bytes()
+            with self.assertRaises(ValueError):
+                save_filter_settings(s,p)
+            self.assertEqual(p.read_bytes(),original)
+            data=json.loads(original)
+            data["filters"]["preset_ids"]=["youtube_insults"]
+            p.write_text(json.dumps(data))
             s.preset_ids=["twitch_profanity"]
             save_filter_settings(s,p)
             s.preset_ids=[]
@@ -61,7 +68,7 @@ class StreamWordPresets(unittest.TestCase):
             self.assertEqual(data["other"],1)
             self.assertEqual(data["filters"]["keep"],"yes")
             self.assertEqual((load_filter_settings(p).preset_ids,load_filter_settings(p).swear_words),([],["мой"]))
-            s.swear_words=["z"]*129
+            s.swear_words=["z"]*1001
             with self.assertRaises(ValueError): save_filter_settings(s,p)
             self.assertEqual(load_filter_settings(p).swear_words,["мой"])
             self.assertEqual(enabled_ids("youtube_insults"),())
