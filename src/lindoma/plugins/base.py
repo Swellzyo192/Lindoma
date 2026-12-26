@@ -112,7 +112,6 @@ class Plugin:
         self._error = error
         self.state = PluginState.ERROR
 
-    # ---- Status ----
 
     def get_status(self) -> PluginStatus:
         """Return the current status."""
@@ -124,7 +123,6 @@ class Plugin:
             return PluginStatus.INACTIVE
         return PluginStatus.UNKNOWN
 
-    # ---- String representation ----
 
     def __repr__(self) -> str:
         return f"<Plugin:{self.name} state={self.state.value}>"
