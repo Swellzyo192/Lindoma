@@ -50,12 +50,16 @@ class TestKokoroRu(unittest.TestCase):
         fixture_digest = digest(self.model)
         with patch.multiple(ru, GRAPHS={"shared": ("onnx/model_quantized.onnx", fixture_digest),
                                        "dima": ru.GRAPHS["dima"]},
+                            GRAPH_BYTES={**ru.GRAPH_BYTES, "onnx/model_quantized.onnx": len(self.model)},
                             STYLES={**ru.STYLES, "sveta": digest(self.style), "masha": digest(self.style)}), \
                 patch.object(standalone_onnx, "_KOKORO_RU_SHA256", frozenset({fixture_digest})):
             yield
     def transfer(self,url,out,**kw):
         data=self.model if url.endswith(".onnx") else self.style
-        self.assertEqual(digest(data),kw["expected_sha256"]);out.write_bytes(data);return len(data)
+        self.assertEqual(digest(data), kw["expected_sha256"])
+        self.assertEqual(len(data), kw["expected_size"])
+        out.write_bytes(data)
+        return len(data)
     def test_cold_and_unknown_fail_without_download(self):
         engine=KokoroEngine(self.path)
         with patch.object(ru,"stream_artifact",side_effect=AssertionError):
