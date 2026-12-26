@@ -199,8 +199,8 @@ class AppearanceDialog(QDialog):
         self.language_combo.addItem("English", "en")
         self.language_combo.setCurrentIndex(self.language_combo.findData(preference()))
         form.addRow(tr("&Язык интерфейса", "Interface &language"), self.language_combo)
-        from lindoma.core.privacy import _options
-        privacy = _options()
+        from lindoma.core.privacy import policy_options
+        privacy, policy_valid = policy_options()
         for key, label in (
             ("offline", tr("Автономный режим", "Offline mode")),
             ("refresh_edge_on_start", tr("Обновлять каталог Edge при запуске", "Refresh Edge catalog at startup")),
@@ -208,11 +208,15 @@ class AppearanceDialog(QDialog):
             box = QCheckBox(label)
             box.setObjectName(key)
             box.setChecked(privacy.get(key) is True)
+            box.setEnabled(policy_valid)
             box.toggled.connect(lambda checked, k=key, b=box: self._save_privacy(k, b, checked))
             form.addRow(box)
         root.addLayout(form)
         network_note = QLabel(tr("После изменения сети перезапустите приложение, чтобы закрыть активные соединения.",
                                 "Restart after changing network settings to close active connections."))
+        if not policy_valid:
+            network_note.setText(tr("Сеть отключена: исправьте или восстановите settings.json и откройте настройки снова.",
+                                    "Network disabled: repair or restore settings.json and reopen Settings."))
         network_note.setWordWrap(True)
         root.addWidget(network_note)
         restart = QLabel(tr("Язык изменится при следующем запуске Lindoma.",
