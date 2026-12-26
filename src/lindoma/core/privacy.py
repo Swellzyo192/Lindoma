@@ -5,9 +5,27 @@ from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import current
 
 
+def policy_options(settings_path=None):
+    """Return effective options and whether the saved network policy is readable.
+
+    A missing first-run profile uses the default network behavior; damaged or
+    explicitly malformed settings cannot silently revoke offline protection.
+    """
+    disabled = {"offline": True, "refresh_edge_on_start": False}
+    try:
+        value = read_settings(settings_path if settings_path is not None else current().settings_file,
+                              strict=True).get("privacy", {})
+    except (OSError, ValueError, RecursionError):
+        return disabled, False
+    if not isinstance(value, dict) or any(
+            key in value and type(value[key]) is not bool
+            for key in ("offline", "refresh_edge_on_start")):
+        return disabled, False
+    return value, True
+
+
 def _options(settings_path=None):
-    value = read_settings(settings_path if settings_path is not None else current().settings_file).get("privacy", {})
-    return value if isinstance(value, dict) else {}
+    return policy_options(settings_path)[0]
 
 
 def offline_enabled(settings_path=None):
@@ -25,7 +43,10 @@ def edge_refresh_enabled():
 
 
 def require_network():
-    if offline_enabled():
+    options, valid = policy_options()
+    if not valid:
+        raise PermissionError("Network disabled: repair or restore settings.json / Сеть отключена: исправьте или восстановите settings.json.")
+    if options.get("offline") is True:
         raise PermissionError("Offline mode / Автономный режим: сеть отключена в настройках.")
 
 
