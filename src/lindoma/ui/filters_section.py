@@ -32,6 +32,7 @@ from lindoma.core.message_filters import (
 )
 from lindoma.core.text_limits import MAX_TEXT_LIMIT
 from lindoma.ui.cards import Card, caption, label
+from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.style_state import set_style_state
 
@@ -62,6 +63,14 @@ def _length(value: int) -> QSpinBox:
     return editor
 
 
+def _saved_filters() -> tuple[FilterSettings, str]:
+    """Return the saved filters, or the defaults with the reason why they are shown."""
+    try:
+        return load_filter_settings(), ""
+    except OSError as exc:
+        return FilterSettings(), error_text(exc)
+
+
 def _invalid_text(field: str) -> str:
     """Explain the values that the editors of the section let through."""
     if field == "swear_words":
@@ -81,7 +90,7 @@ class FiltersSection(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        saved = load_filter_settings()
+        saved, problem = _saved_filters()
         self.cooldown = _seconds(saved.cooldown_seconds, tr("выключено", "off"))
         self.age = _seconds(saved.max_message_age_s, tr("без ограничения", "no limit"))
         self.stream_length = _length(saved.stream_text_limit)
@@ -100,10 +109,12 @@ class FiltersSection(QWidget):
         self.save_button = QPushButton(tr("Сохранить фильтры", "Save filters"))
         self.save_button.setProperty("role", "accent")
         self.save_button.clicked.connect(self.save)
-        self.status = label(
-            tr("Действуют со следующего запуска озвучки.", "Applied on the next start of speech."),
-            "muted",
+        # The defaults on the screen must not replace rules that could not be read.
+        self.save_button.setEnabled(not problem)
+        note = tr(
+            "Действуют со следующего запуска озвучки.", "Applied on the next start of speech."
         )
+        self.status = label(problem or note, "error" if problem else "muted")
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         rows: tuple[tuple[str, QWidget], ...] = (

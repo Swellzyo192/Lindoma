@@ -17,17 +17,34 @@ from typing import Any
 _LOCK = threading.RLock()
 
 
+class SettingsFormatError(OSError):
+    """Existing profile is not editable JSON. Keep its original bytes intact."""
+
+
+def _parse(raw: bytes) -> dict[str, Any]:
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except ValueError as exc:
+        raise SettingsFormatError("Файл настроек повреждён; оригинал сохранён.") from exc
+    if not isinstance(data, dict):
+        raise SettingsFormatError("Неверный формат файла настроек; оригинал сохранён.")
+    return data
+
+
+def load_settings(path: Path | str) -> dict[str, Any]:
+    """Read the settings, empty when there is no file; OSError when they are unreadable."""
+    try:
+        return _parse(Path(path).read_bytes())
+    except FileNotFoundError:
+        return {}
+
+
 def read_settings(path: Path | str) -> dict[str, Any]:
     """Read a complete settings snapshot, defaulting on malformed data."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
+        return load_settings(path)
+    except OSError:
         return {}
-    return data if isinstance(data, dict) else {}
-
-
-class SettingsFormatError(OSError):
-    """Existing profile is not editable JSON. Keep its original bytes intact."""
 
 
 def _read_for_update(path: Path) -> dict[str, Any]:
@@ -38,13 +55,7 @@ def _read_for_update(path: Path) -> dict[str, Any]:
             raw = stream.read()
     except FileNotFoundError:
         return {}
-    try:
-        data = json.loads(raw.decode("utf-8-sig"))
-    except ValueError as exc:
-        raise SettingsFormatError("Файл настроек повреждён; оригинал сохранён.") from exc
-    if not isinstance(data, dict):
-        raise SettingsFormatError("Неверный формат файла настроек; оригинал сохранён.")
-    return data
+    return _parse(raw)
 
 
 @contextmanager

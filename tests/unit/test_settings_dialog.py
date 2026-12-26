@@ -155,6 +155,15 @@ def test_damaged_settings_file_is_kept() -> None:
     assert path.read_text(encoding="utf-8") == "{broken"
 
 
+def test_unreadable_filters_are_reported_and_cannot_be_replaced() -> None:
+    path = current().settings_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"filters": {"swear_words": "слово"}}', encoding="utf-8")
+    section = FiltersSection()
+    assert "settings.json" in section.status.text()
+    assert not section.save_button.isEnabled()
+
+
 def test_report_never_replaces_a_file(tmp_path: Path) -> None:
     section = DiagnosticsSection()
     target = tmp_path / "report.jsonl"

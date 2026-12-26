@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import pytest
 from stream_session import SILERO_VOICE, VOICE, Session, wait_for
 
 from lindoma.chat.twitch_session import TwitchSessionError
 from lindoma.core.message_filters import FilterSettings
+from lindoma.core.runtime import SimpleModeController
+from lindoma.core.settings_store import SettingsFormatError
+from lindoma.user_paths import current
 
 
 @pytest.mark.parametrize(("voice", "spoken"), [(SILERO_VOICE, "сорок два"), (VOICE, "42 😀")])
@@ -85,3 +90,16 @@ def test_wrong_link_does_not_start_a_session(monkeypatch: pytest.MonkeyPatch) ->
     with pytest.raises(TwitchSessionError):
         session.controller.start("https://example.com/channel", session.voice)
     assert not session.controller.running
+
+
+def test_session_does_not_start_when_the_filters_are_unreadable() -> None:
+    path = current().settings_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"filters": {"swear_words": "слово"}}', encoding="utf-8")
+    chat, engine = Mock(), Mock()
+    controller = SimpleModeController(engines={"piper": engine}, listener_factory=chat)
+    with pytest.raises(SettingsFormatError):
+        controller.start("channel_one", VOICE)
+    assert not controller.running
+    chat.assert_not_called()
+    engine.speak.assert_not_called()

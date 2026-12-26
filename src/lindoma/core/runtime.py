@@ -204,8 +204,10 @@ class SimpleModeController:
         self._log = get_logger("runtime")
         self._run_started_at: float | None = None
         self._current_channel: str = ""
-        # Per-run message-hygiene filter (recreated in _run to reset cooldown).
-        self._filter = self._create_filter()
+        # start() replaces it with a filter of the saved settings.
+        self._filter = MessageFilter(
+            filter_settings or FilterSettings(), clock, platform=self._platform
+        )
 
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -388,6 +390,8 @@ class SimpleModeController:
         if platform is not None:
             self._platform = platform.lower()
         channel = _chat_target(channel, self._platform)
+        # A fresh filter also resets the cooldown of every viewer.
+        self._filter = MessageFilter(self._filter_settings, self._clock, platform=self._platform)
         self._stop_requested = False
         self._thread_stop.clear()
         self._error = None
@@ -444,9 +448,6 @@ class SimpleModeController:
         return self._error
 
     # -- internals ----------------------------------------------------------
-
-    def _create_filter(self) -> MessageFilter:
-        return MessageFilter(self._filter_settings, self._clock, platform=self._platform)
 
     def _emit(self, text: str, kind: str) -> None:
         callback = self.on_status
@@ -606,8 +607,6 @@ class SimpleModeController:
         self._asyncio_stop = stop
         queue: asyncio.Queue[QueueItem | None] = asyncio.Queue(maxsize=self._queue_settings.size)
         self._queue = queue
-        # Fresh filter per run so the per-user cooldown starts empty.
-        self._filter = self._create_filter()
 
         listener = (
             self._listener_factory()

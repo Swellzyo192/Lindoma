@@ -302,7 +302,6 @@ def test_settings_malformed_values_fall_back_to_defaults(tmp_path):
                 "filters": {
                     "cooldown_seconds": "не-число",
                     "link_mode": "какая-то-дыра",
-                    "swear_words": "не-список",
                     "swear_mode": 42,
                 }
             }

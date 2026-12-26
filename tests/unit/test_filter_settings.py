@@ -16,6 +16,7 @@ from lindoma.core.message_filters import (
     load_filter_settings,
     save_filter_settings,
 )
+from lindoma.core.settings_store import SettingsFormatError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -76,6 +77,31 @@ def test_unusable_seconds_become_the_default(tmp_path: Path, value: object) -> N
     path.write_text(json.dumps({"filters": saved}), encoding="utf-8")
     settings = load_filter_settings(path)
     assert (settings.cooldown_seconds, settings.max_message_age_s) == (5.0, 20.0)
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        "{broken",
+        "[]",
+        '{"filters": null}',
+        '{"filters": {"swear_words": "крол"}}',
+        '{"filters": {"preset_ids": "twitch_insults"}}',
+    ],
+)
+def test_unreadable_rules_are_not_an_empty_list(tmp_path: Path, saved: str) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(saved, encoding="utf-8")
+    with pytest.raises(SettingsFormatError):
+        load_filter_settings(path)
+
+
+def test_words_over_the_limits_still_block(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    words = [f"слово{number}" for number in range(MAX_SWEAR_WORDS)] + ["я" * 101]
+    path.write_text(json.dumps({"filters": {"swear_words": words}}), encoding="utf-8")
+    message_filter = MessageFilter(load_filter_settings(path))
+    assert message_filter.check("viewer", words[-1]).reason_code == "blocked_word"
 
 
 def test_unknown_presets_and_broken_phrase_do_not_enable_speech(tmp_path: Path) -> None:

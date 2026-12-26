@@ -14,6 +14,7 @@ from lindoma.chat.listeners import clamp_text
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.message_filters import SKIP_REASONS, MessageFilter, load_filter_settings
 from lindoma.core.speech_text import phrase_text
+from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT
 from lindoma.core.voice_effect import EffectError, apply_effect
 from lindoma.core.voice_options import find_engine_name
 from lindoma.core.voice_settings import get_voice_tuning
@@ -206,7 +207,11 @@ class PhrasePage(QWidget):
     @override
     def showEvent(self, a0: QShowEvent | None) -> None:
         super().showEvent(a0)
-        self.text.setMaxLength(load_filter_settings().test_text_limit)
+        try:
+            limit = load_filter_settings().test_text_limit
+        except OSError:
+            limit = DEFAULT_TEXT_LIMIT  # speak() explains the damaged file
+        self.text.setMaxLength(limit)
         voice = tr("Голос: {0}", "Voice: {0}")
         self.voice.setText(voice.format(self._session.voice.selected_name()))
         self.text.setFocus()
