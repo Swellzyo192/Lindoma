@@ -6,6 +6,9 @@ claim that an arbitrary native inference graph is safe: trust the publisher.
 """
 from __future__ import annotations
 
+from pathlib import Path
+from typing import NoReturn
+
 import hashlib
 import mmap
 
@@ -17,8 +20,8 @@ _KOKORO_RU_SHA256 = frozenset({
 })
 
 
-def validate(path, *, engine="piper", pinned_kokoro=False,
-             pinned_kokoro_ru_sha256=None):
+def validate(path: Path, *, engine: str="piper", pinned_kokoro: bool=False,
+             pinned_kokoro_ru_sha256: str | None=None) -> None:
     # ORT's bundled optimized operators may occur in the known release graph.
     # The stock option belongs ONLY to a caller that verified the release digest.
     # The RU exception additionally verifies the exact approved hash on the
@@ -31,7 +34,7 @@ def validate(path, *, engine="piper", pinned_kokoro=False,
     domains = (b"", b"ai.onnx", b"com.microsoft") if pinned_kokoro or pinned_ru else (b"", b"ai.onnx")
     if engine not in ("piper", "kokoro"):
         raise ValueError("Unsupported ONNX engine")
-    def invalid():
+    def invalid() -> NoReturn:
         raise ValueError("Нужна автономная ONNX-модель без внешних тензоров и пользовательских операций.")
 
     with path.open('rb') as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
@@ -39,8 +42,9 @@ def validate(path, *, engine="piper", pinned_kokoro=False,
                           or hashlib.sha256(data).hexdigest() != pinned_kokoro_ru_sha256):
             raise ValueError("Kokoro-RU graph fingerprint mismatch")
         budget = 1_000_000
-        inputs,outputs=set(),set()
-        def vi(pos, end):
+        inputs: set[bytes] = set()
+        outputs: set[bytes] = set()
+        def vi(pos: int, end: int) -> tuple[int, int]:
             val = 0
             for shift in range(0, 70, 7):
                 if pos >= end:
@@ -58,11 +62,11 @@ def validate(path, *, engine="piper", pinned_kokoro=False,
                  'node':{5:'attr'}, 'attr':{5:'tensor',6:'graph',10:'tensor',11:'graph',
                                             22:'sparse',23:'sparse'},
                  'sparse':{1:'tensor',2:'tensor'}}
-        def walk(kind, pos, end, depth):
+        def walk(kind: str, pos: int, end: int, depth: int) -> None:
             nonlocal budget
             if depth > 32:
                 invalid()
-            seen = set()
+            seen: set[int] = set()
             while pos < end:
                 budget -= 1
                 if budget < 0:
