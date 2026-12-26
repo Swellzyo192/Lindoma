@@ -17,12 +17,18 @@ from typing import Any
 _LOCK = threading.RLock()
 
 
-def read_settings(path: Path | str) -> dict[str, Any]:
-    """Read a complete settings snapshot, defaulting on malformed data."""
+def read_settings(path: Path | str, *, strict: bool = False) -> dict[str, Any]:
+    """Read one snapshot. Strict consumers must not silently disable a policy."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}  # First run: no user policy exists yet.
     except (OSError, ValueError):
+        if strict:
+            raise
         return {}
+    if strict and not isinstance(data, dict):
+        raise ValueError("Invalid settings")
     return data if isinstance(data, dict) else {}
 
 

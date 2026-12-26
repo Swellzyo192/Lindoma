@@ -23,7 +23,8 @@ from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.safe_text import plain
 from lindoma.ui.speed_control import SpeedControl
 
-from lindoma.core.message_filters import load_filter_settings
+from lindoma.core.filter_presets import TEST_CHAT_SCOPE
+from lindoma.core.message_filters import FilteredSynthesis, MessageFilter, load_filter_settings
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, MAX_RAW_CHAT, text_limit
 
 MAX_TEXT = DEFAULT_TEXT_LIMIT
@@ -68,7 +69,7 @@ class _SpeechJob(QObject):
         self._disposed = False
         self._result.connect(self._finish)
 
-    def start(self, engine_factory, source, voice_id, text, speed, trim, device):
+    def start(self, engine_factory, source, voice_id, text, speed, trim, device, *, allow_retry=False):
         if self.cancel_event is not None:
             return False
         cancel = self.output.begin(self, self._interrupt)
@@ -103,9 +104,8 @@ class _SpeechJob(QObject):
                     self._engine = engine if source == "silero" else None
                     if not cancel.is_set():
                         opts = {"cancel_event": cancel} if source == "silero" else {}
-                        # Explicit manual test text is not a filtered platform
-                        # transcript. Allow the same conservative local retry.
-                        if source == "silero" and isinstance(engine, SileroEngine):
+                        # Only use a spelling already approved by this request’s policy.
+                        if allow_retry and source == "silero" and isinstance(engine, SileroEngine):
                             opts["allow_typographic_retry"] = True
                         with _timed(source, "synthesis", cancel):
                             audio = engine.speak(text, voice_id, speed=speed, **opts)
@@ -226,6 +226,7 @@ class ManualChat(QWidget):
         self._warm = None
         self._warm_suppressed = False
         self._prepared.connect(self._finish_prepare)
+        self._settings_path = settings_path
         self._text_limit = load_filter_settings(settings_path).test_text_limit
         self._choices = {}
         self._build()
@@ -629,11 +630,35 @@ class ManualChat(QWidget):
         voice = self._choices.get(self.voice.currentData())
         if not voice or not text or len(self.input.text()) > self._text_limit:
             return
-        if self.job.start(self.registry._get_engine, str(voice.source), voice.id, text,
+        try:
+            settings = load_filter_settings(self._settings_path, strict=True)
+        except (OSError, ValueError):
+            self.status.setText(tr("Не удалось прочитать настройки фильтра. Озвучка отменена.",
+                                   "Could not read the speech filter settings. Nothing was sent."))
+            return
+        checker = MessageFilter(settings)
+        decision = checker.check_content(text, platform=TEST_CHAT_SCOPE)
+        replaced = decision.text != text
+        spoken = decision.text
+        allow_retry = False
+        try:
+            if decision.action == "skip":
+                raise FilteredSynthesis(decision.reason_code)
+            if str(voice.source) == "silero":
+                spoken, additional = checker.checked_silero_text(spoken, voice.id, platform=TEST_CHAT_SCOPE)
+                replaced = replaced or additional
+                allow_retry = checker.allows_silero_retry(spoken, voice.id, platform=TEST_CHAT_SCOPE)
+        except FilteredSynthesis:
+            self.status.setText(tr("Фраза скрыта фильтром озвучки.", "Phrase blocked by the speech filter."))
+            return
+        except SileroWorkerError as exc:
+            self.status.setText(silero_failure_message(exc))
+            return
+        if self.job.start(self.registry._get_engine, str(voice.source), voice.id, spoken,
                           self.speed.value(), self.volume.value() / 100.0,
-                          self._effective_device()):
+                          self._effective_device(), allow_retry=allow_retry):
             self._edited_during_playback = False
-            self._submitted = (self.input.text(), voice.name)
+            self._submitted = (self.input.text(), voice.name, spoken, replaced)
             self.input.selectAll()
             self.status.setText(tr('Готовлю фразу…', 'Preparing phrase…'))
         self._sync()
@@ -653,8 +678,10 @@ class ManualChat(QWidget):
     def _done(self, message, played=False):
         submitted, self._submitted = self._submitted, None
         if played and submitted:
-            draft, name = submitted
-            self.history.appendPlainText(f"{name}: {draft.strip()}")
+            draft, name, spoken, replaced = submitted
+            self.history.appendPlainText(f"{name}: {spoken if replaced else draft.strip()}")
+            if replaced:
+                message += " " + tr("Фильтр заменил текст.", "The speech filter replaced text.")
             if not self._edited_during_playback and self.input.text() == draft:
                 self.input.clear()
         self.status.setText(message)

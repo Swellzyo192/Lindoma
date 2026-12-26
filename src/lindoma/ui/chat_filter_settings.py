@@ -54,10 +54,10 @@ class ChatFilterSettingsPanel(QWidget):
         note(tr("Наборы Lindoma для озвучки чата", "Lindoma speech filters for chat")).setProperty("role", "heading")
         note(tr("Источник: встроенные русские и английские выражения, подобранные для Lindoma. "
                 "Это не официальные списки Twitch или YouTube и не защита от блокировки. "
-                "Фильтры меняют только озвучку: они не удаляют сообщения и не модерируют канал.",
+                "Фильтры меняют только озвучку. В тестовом чате действуют личный список и все включённые наборы; в эфире — личный список и наборы выбранной платформы.",
                 "Source: built-in Russian and English expressions curated for Lindoma. These are not "
                 "official Twitch or YouTube lists and do not guarantee protection from bans. "
-                "Filters affect speech only; they do not delete messages or moderate your channel."))
+                "Filters affect speech only. Test Chat uses your words and all enabled lists; live chat uses your words and the lists for its platform."))
         self.preset_checks = {}
         self.platform_buttons = {}
         self._platform_ids = {}
@@ -210,4 +210,4 @@ class ChatFilterSettingsPanel(QWidget):
         self.test_limit_saved.emit(self.test_limit.value())
         self._saved_replacement = replacement
         self.replacement.setText(replacement)
-        self.status.setText(tr("Сохранено. Лимит тестового чата уже действует. Для трансляции переподключитесь к чату.", "Saved. The test chat limit is active. Reconnect live chat to apply its settings."))
+        self.status.setText(tr("Сохранено. Фильтры и лимит уже действуют в тестовом чате. Для трансляции переподключитесь к чату.", "Saved. Test Chat now uses these filters and this limit. Reconnect live chat to apply its settings."))

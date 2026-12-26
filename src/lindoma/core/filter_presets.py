@@ -38,6 +38,7 @@ _INSULTS = (
     "dumbass", "dumbasses", "piece of shit", "you are worthless", "go fuck yourself",
 )
 
+TEST_CHAT_SCOPE = "test_chat"  # No source platform; combine only explicitly enabled presets.
 PRESET_VERSION = 1
 PRESETS = tuple(
     FilterPreset(f"{platform}_{kind}", platform, label_ru, label_en, terms)
@@ -69,7 +70,7 @@ def _fold(word):
 def _terms(ids,platform):
     """Fixed word tuples keyed by length; match longest phrase first."""
     terms = {tuple(_fold(w) for w in term.split())
-             for pid in ids if _BY_ID[pid].platform == platform for term in _BY_ID[pid].terms}
+             for pid in ids if (platform == TEST_CHAT_SCOPE or _BY_ID[pid].platform == platform) for term in _BY_ID[pid].terms}
     return tuple((n,{t for t in terms if len(t)==n}) for n in sorted({len(t) for t in terms},reverse=True))
 
 
@@ -90,7 +91,7 @@ def _tokens(text):
 
 def match_spans(text, ids, platform):
     """Yield disjoint original-text spans; phrases may span whitespace, not punctuation."""
-    if platform not in ("twitch","youtube"):
+    if platform not in ("twitch", "youtube", TEST_CHAT_SCOPE):
         return
     groups = _terms(enabled_ids(ids),platform)
     if not groups:
