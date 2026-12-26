@@ -243,9 +243,6 @@ def local_uvicorn_config(app: ASGIApp, host: str, port: int, *, log_level: str =
     )
 
 
-# ============================================
-# API Models
-# ============================================
 
 def _is_imported_voice(voice: str) -> bool:
     # Desktop-only: local user-supplied artifacts may have separate trust terms.
@@ -352,9 +349,6 @@ class TriggerRequest(BaseModel):
     condition: Optional[str] = Field(default=None, max_length=96)
 
 
-# ============================================
-# Server state
-# ============================================
 
 class _OBSConfig(TypedDict, total=False):
     host: str
@@ -394,7 +388,6 @@ class APIServer:
         self.trigger_engine = OBSTriggerEngine(self.obs, self.obs_config)
         self._setup_default_triggers()
 
-        # Stream Deck
         self.deck = StreamDeckManager(
             host=self.deck_config.get("host", "127.0.0.1"),
             port=self.deck_config.get("port", 5250),
@@ -443,7 +436,6 @@ class APIServer:
         }
         self._obs_status_cache: dict[str, object] = {"connected": False}
 
-        # ─── TTS Instance Manager ─────────────────────────────────
         self.instance_manager = InstanceManager()
 
     def _setup_default_triggers(self) -> None:
@@ -630,7 +622,6 @@ class APIServer:
                 "registered_voices": sum(not _is_imported_voice(v.id) for v in self.registry.get_all_voices()),
             }
 
-        # ─── OBS endpoints ────────────────────────────────────────
 
         @self.app.get("/obs/status", response_class=HTMLResponse)
         async def obs_status() -> HTMLResponse:
@@ -640,7 +631,6 @@ class APIServer:
                 media_type="text/html; charset=utf-8",
             )
 
-        # ─── Mobile Panel ─────────────────────────────────────────
 
         @self.app.get("/mobile/panel", response_class=HTMLResponse)
         async def mobile_panel() -> HTMLResponse:
@@ -835,7 +825,6 @@ class APIServer:
             ok = self.trigger_engine.remove_trigger(tid)
             return {"ok": ok}
 
-        # ─── Instance Management endpoints ────────────────────────
 
         @self.app.get("/instances", response_model=list[dict])
         async def list_instances() -> list[dict[str, object]]:
@@ -982,7 +971,6 @@ class APIServer:
                 "Cache-Control": "no-store",
             })
 
-        # ─── Stream Deck endpoints ────────────────────────────────
 
         @self.app.get("/deck/status", response_model=None)
         async def deck_status() -> dict[str, object]:

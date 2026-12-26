@@ -36,13 +36,11 @@ from lindoma.voices.registry import VoiceRegistry
 logger = logging.getLogger(__name__)
 
 
-# ─── OBS WebSocket constants ──────────────────────────────────
 
 OBS_DEFAULT_PORT = 4455
 OBS_PROTOCOL_VERSION = 5
 
 
-# ─── Browser Source HTML ──────────────────────────────────────
 
 # Treat chat and API fields as text; loopback does not make their contents trusted.
 BROWSER_SOURCE_HTML = """<!DOCTYPE html>
@@ -241,7 +239,6 @@ setInterval(update, REFRESH_MS);
 """
 
 
-# ─── OBS WebSocket Client ─────────────────────────────────────
 
 def _loopback_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     """Return a literal loopback address, without resolving any network name."""
@@ -301,7 +298,6 @@ class OBSConnection:
     auto_reconnect: bool = False
     reconnect_delay: float = 5.0
 
-    # Internal state
     _ws: ClientConnection | None = None
     _connected: bool = False
     _closed: bool = False
@@ -433,7 +429,6 @@ class OBSConnection:
             except Exception:
                 logger.exception("Error in OBS event handler: %s", event_type)
 
-    # ─── Subscription ─────────────────────────────────────────
 
     async def subscribe_all_events(self) -> bool:
         all_events = [e.value for e in OBSEvent]
@@ -456,7 +451,6 @@ class OBSConnection:
         if handler in handlers:
             handlers.remove(handler)
 
-    # ─── Request/response ─────────────────────────────────────
 
     async def send_request(self, request_type: str, data: dict | None = None) -> Optional[dict]:
         """Send a request and await the response. Returns None on error."""
@@ -497,7 +491,6 @@ class OBSConnection:
             async with self._request_lock:
                 self._request_futures.pop(request_id, None)
 
-    # ─── Scene management ─────────────────────────────────────
 
     async def get_current_scene(self) -> Optional[str]:
         """Get current program scene name."""
@@ -547,7 +540,6 @@ class OBSConnection:
         result = await self.send_request("CreateScene", {"sceneName": scene_name})
         return result is not None
 
-    # ─── Media source control ─────────────────────────────────
 
     async def get_media_sources(self) -> list[dict]:
         """Get all media input sources across all scenes."""
@@ -618,7 +610,6 @@ class OBSConnection:
             {"inputName": source_name, "inputMuted": not is_muted},
         ) is not None
 
-    # ─── Hotkey triggering ────────────────────────────────────
 
     async def trigger_hotkey(self, hotkey_name: str) -> bool:
         """Trigger an OBS hotkey by name (OBS 30+ protocol v5)."""
@@ -643,7 +634,6 @@ class OBSConnection:
         result = await self.send_request("GetHotkeyList")
         return result.get("hotkeys", []) if result else []
 
-    # ─── Transition control ───────────────────────────────────
 
     async def get_transitions(self) -> list[dict]:
         """List available transitions."""
@@ -663,7 +653,6 @@ class OBSConnection:
         )
         return result is not None
 
-    # ─── Output control ───────────────────────────────────────
 
     async def start_stream(self) -> bool:
         """Start streaming."""
@@ -715,7 +704,6 @@ class OBSConnection:
         result = await self.send_request("GetRecordingStatus")
         return result.get("recording", False) if result else False
 
-    # ─── Browser source management ────────────────────────────
 
     async def create_browser_source(
         self, scene_name: str, source_name: str, url: str,
@@ -751,7 +739,6 @@ class OBSConnection:
             },
         ) is not None
 
-    # ─── Source visibility ────────────────────────────────────
 
     async def get_source_visible(self, scene_name: str, source_name: str) -> Optional[bool]:
         """Check if a source is visible in a scene."""
@@ -769,7 +756,6 @@ class OBSConnection:
                 return await self.toggle_scene_item(scene_name, item["sceneItemId"], visible)
         return False
 
-    # ─── Connection state ─────────────────────────────────────
 
     @property
     def connected(self) -> bool:
@@ -811,7 +797,6 @@ class OBSConnection:
         return result
 
 
-# ─── OBS Event types ──────────────────────────────────────────
 
 class OBSEvent(str, Enum):
     """OBS WebSocket event types."""
@@ -896,7 +881,6 @@ class OBSTrigger:
         return True, ""
 
 
-# ─── Trigger Engine ────────────────────────────────────────────
 
 class OBSTriggerEngine:
     """Event-driven trigger engine for OBS events → Lindoma actions."""
@@ -1031,7 +1015,6 @@ class OBSTriggerEngine:
         self._enabled = False
 
 
-# ─── Default triggers ──────────────────────────────────────────
 
 def create_default_triggers(obs: OBSConnection, settings: Mapping[str, object] | None = None) -> OBSTriggerEngine:
     """Create sensible default triggers."""

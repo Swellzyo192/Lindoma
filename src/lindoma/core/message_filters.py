@@ -92,7 +92,7 @@ class FilterSettings:
     # Zero explicitly disables age expiry (the bounded queue limit still applies).
     max_message_age_s: float = DEFAULT_MAX_MESSAGE_AGE_S
     link_mode: str = LINK_MODE_SKIP  # "skip" | "replace"
-    swear_words: list[str] = field(default_factory=list)  # default empty
+    swear_words: list[str] = field(default_factory=list)
     swear_mode: str = SWEAR_MODE_SKIP  # "skip" | "replace"
     preset_ids: list[str] = field(default_factory=list)  # independently enabled by chat platform
     swear_replacement: str = SWEAR_REPLACEMENT
@@ -123,7 +123,6 @@ class FilterDecision:
         }.get(self.reason, "filter" if self.action == "skip" else "accepted")
 
 
-# -- settings storage (merge; other keys preserved) -------------------------
 
 
 _Span = tuple[int, int]
@@ -419,7 +418,6 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
     update_settings(path or SETTINGS_PATH, merge)
 
 
-# -- the filter --------------------------------------------------------------
 
 
 class FilteredSynthesis(Exception):

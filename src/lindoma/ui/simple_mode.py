@@ -368,7 +368,6 @@ class SimpleModeWindow(QMainWindow):
         """The controller driving playback (slice 1: the queue binds to it)."""
         return self._controller
 
-    # -- UI -----------------------------------------------------------------
 
     def _setup_ui(self) -> None:
         self.setWindowTitle(tr('Lindoma — простой режим', 'Lindoma — Simple mode'))
@@ -379,7 +378,6 @@ class SimpleModeWindow(QMainWindow):
         layout.setSpacing(10)
         layout.setContentsMargins(8, 8, 8, 8)
 
-        # 1. Channel field
         self._channel_edit = QLineEdit()
         self._channel_edit.setObjectName("channel")
         self._channel_edit.setPlaceholderText(tr('Канал Twitch', 'Twitch channel'))
@@ -387,7 +385,6 @@ class SimpleModeWindow(QMainWindow):
         self._channel_edit.setText(self._restore.channel)
         self._channel_edit.setToolTip(tooltip(tr('Логин канала или ссылка на канал Twitch', 'Channel login or Twitch channel link')))
 
-        # 1b. Platform switch + YouTube video id/URL field
         self._platform_combo = QComboBox()
         self._platform_combo.setObjectName("platform")
         self._platform_combo.addItem("Twitch", "twitch")
@@ -404,7 +401,6 @@ class SimpleModeWindow(QMainWindow):
         self._video_id_edit.setText(self._restore.video_id)
         self._platform_combo.currentIndexChanged.connect(self._on_platform_changed)
 
-        # 2. Voice list (dynamic: all Edge + installed Piper; curated fallback)
         self._voice_list = QListWidget()
         self._voice_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self._voice_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -441,7 +437,6 @@ class SimpleModeWindow(QMainWindow):
         # Selection drives which voice the tuning sliders edit.
         self._voice_list.currentRowChanged.connect(self._on_voice_selection_changed)
 
-        # 3. Volume slider
         self._volume_slider = QSlider(Qt.Orientation.Horizontal)
         self._volume_slider.setObjectName("volume")
         self._volume_slider.setRange(0, 100)
@@ -449,7 +444,6 @@ class SimpleModeWindow(QMainWindow):
         self._volume_slider.setToolTip(tooltip(tr('Громкость воспроизведения', 'Playback volume')))
         self._volume_slider.valueChanged.connect(self._on_volume_changed)
 
-        # 4. Output device dropdown (step A1 — stream audio routing)
         self._device_label = QLabel(tr('Устройство вывода', 'Output device'))
         self._device_label.setObjectName("device_label")
         self._device_combo = QComboBox()
@@ -467,20 +461,17 @@ class SimpleModeWindow(QMainWindow):
         self._device_combo.currentIndexChanged.connect(self._device_changed)
         preview_controller().set_device(self._selected_device())
 
-        # 5. Start/stop button
         self._start_button = QPushButton(tr('Старт', 'Start'))
         self._start_button.setObjectName("start_stop")
         self._start_button.setToolTip(tooltip(tr('Запустить/остановить озвучку чата', 'Start or stop reading chat aloud')))
         self._start_button.clicked.connect(self._on_start_stop)
 
-        # 6. Status line
         self._last_start_guidance = ""
         self._status_label = plain(QLabel())
         self._status_label.setObjectName("status")
         self._status_label.setWordWrap(True)
         self._status_label.setMaximumHeight(self._status_label.fontMetrics().lineSpacing()*3+10)
 
-        # 7. Recommendation line + calibrate button (step 8)
         self._rec_label = plain(QLabel(""))
         self._rec_label.setObjectName("recommendation")
         self._rec_label.setWordWrap(True)
@@ -893,7 +884,6 @@ class SimpleModeWindow(QMainWindow):
         data = self._device_combo.currentData()
         return str(data) if data else None
 
-    # -- recommendation / calibration (step 8) -------------------------------
 
     def _refresh_recommendation(self) -> None:
         """Show the stored (or default) engine recommendation."""
@@ -950,7 +940,6 @@ class SimpleModeWindow(QMainWindow):
         self._sync_controls()
         self._on_status(status_text, "info" if kind == "stopped" else kind)
 
-    # -- Twitch setup button (GUI device-code flow) ---------------------------
 
     def _show_control(self, control: QWidget) -> None:
         if self.isWindow():
@@ -1450,7 +1439,6 @@ class SimpleModeWindow(QMainWindow):
         self.twitch_connection_changed.emit(label)
         self._sync_controls()
 
-    # -- wiring ---------------------------------------------------------------
 
     def _selected_voice_id(self) -> str:
         item = self._voice_list.currentItem()
@@ -1476,7 +1464,6 @@ class SimpleModeWindow(QMainWindow):
         self._update_tuning_captions()
         self.master_volume_changed.emit(value)
 
-    # -- per-voice tuning (slice 1) -------------------------------------------
 
     def _queue_voice(self) -> None:
         item = self._voice_list.currentItem()
@@ -1824,7 +1811,6 @@ class SimpleModeWindow(QMainWindow):
         if kind == "stopped" and self._running:
             self._finish_after_stop(self._run_number)
 
-    # -- lifecycle ------------------------------------------------------------
 
     def showEvent(self, event: QShowEvent | None) -> None:
         super().showEvent(event)

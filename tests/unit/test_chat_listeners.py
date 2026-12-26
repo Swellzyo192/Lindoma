@@ -137,7 +137,6 @@ class TestTwitchListener:
         assert l._connected is False
         mock_client.close.assert_called_once()
 
-    # --- G5: connect-error classification + mid-stream revocation ---
 
     def _patch_twitchio(self, monkeypatch, mock_client):
         """Install a fake twitchio whose Client() returns mock_client."""

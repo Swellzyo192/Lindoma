@@ -88,9 +88,6 @@ GRID_COLUMNS = 3
 PAGE_SIZE = 18
 
 
-# ============================================
-# Cross-window signal
-# ============================================
 
 class _CatalogSignals(QObject):
     """Module-level signal bus so an open simple-mode window can react."""
@@ -102,9 +99,6 @@ class _CatalogSignals(QObject):
 catalog_signals = _CatalogSignals()
 
 
-# ============================================
-# Catalog entry model
-# ============================================
 
 @dataclass
 class CatalogVoice:
@@ -112,7 +106,7 @@ class CatalogVoice:
 
     id: str
     name: str
-    engine: str  # "piper" | "kokoro" | "edge"
+    engine: str
     language: str
     gender: str  # "male" | "female" | "neutral" | ""
     quality: str
@@ -253,9 +247,6 @@ def build_catalog_entries(*, check_installed: bool=True, cache_dir: Path | None=
     return entries
 
 
-# ============================================
-# Download worker thread
-# ============================================
 
 _KOKORO_PACK = "@kokoro-v1.0"
 
@@ -752,14 +743,11 @@ def _build_preview_engine(engine: str, cache_dir: Path | None) -> BaseEngine:
     raise ValueError(tr('неподдерживаемый движок: {0}', 'Unsupported engine: {0}').format(engine))
 
 
-# ============================================
-# Card
-# ============================================
 
 class VoiceCatalogCard(QFrame):
     """A single voice card: name, flags, preview, download/cloud, installed."""
 
-    voice_installed = pyqtSignal(str)  # voice_id — a Piper model finished downloading
+    voice_installed = pyqtSignal(str)
     voice_selected = pyqtSignal(str)  # voice_id — the Selected button was clicked
 
     def __init__(
@@ -806,14 +794,12 @@ class VoiceCatalogCard(QFrame):
             self._downloads.completed.connect(self._on_job_completed)
             self._restore_download()
 
-    # -- construction ------------------------------------------------------
 
     def _build(self) -> None:
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(6)
 
-        # Header: name + installed indicator.
         header = QHBoxLayout()
         self._name_label = plain(QLabel(self._voice.name))
         self._name_label.setObjectName("voice_card_name")
@@ -830,7 +816,6 @@ class VoiceCatalogCard(QFrame):
         header.addWidget(self._installed_label)
         layout.addLayout(header)
 
-        # Flags row: engine / language / gender / quality badges.
         flags = QHBoxLayout()
         flags.setSpacing(4)
         flags.addWidget(self._badge(self._voice.engine.upper(), ENGINE_COLORS.get(self._voice.engine, "#808080")))
@@ -867,14 +852,12 @@ class VoiceCatalogCard(QFrame):
         self._progress.hide()
         layout.addWidget(self._progress)
 
-        # Status line.
         self._status_label = plain(QLabel(""))
         self._status_label.setWordWrap(True)
         self._status_label.setObjectName("voice_card_status")
         self._status_label.setProperty("role", "muted")
         layout.addWidget(self._status_label)
 
-        # Actions: preview + download/cloud.
         actions = QHBoxLayout()
         actions.setSpacing(6)
         self._preview_btn = QPushButton(tr('Послушать', 'Listen'))
@@ -963,7 +946,6 @@ class VoiceCatalogCard(QFrame):
             label.setStyleSheet(f"border-left: 3px solid {color};")
         return label
 
-    # -- installed state ---------------------------------------------------
 
     @property
     def voice(self) -> CatalogVoice:
@@ -982,7 +964,6 @@ class VoiceCatalogCard(QFrame):
             if self._voice.engine in ("piper", "silero", "kokoro"):
                 self._download_btn.show()
 
-    # -- preview -----------------------------------------------------------
 
     def _engine_factory(self) -> Callable[[], object]:
         injected = {
@@ -1045,7 +1026,6 @@ class VoiceCatalogCard(QFrame):
         if self._voice.engine in ("piper", "kokoro", "silero") and self._downloads.snapshot(self._transfer_key) is not None:
             self._restore_download()
 
-    # -- download ----------------------------------------------------------
 
     def _download_key(self) -> tuple[Path, str]:
         if self._voice.id.startswith(("userkokoro-", "silero_custom_")):
@@ -1409,14 +1389,11 @@ class VoicePackageCard(VoiceCatalogCard):
             self._download_btn.setText(tr("Проверить и восстановить", "Verify and repair"))
 
 
-# ============================================
-# Window
-# ============================================
 
 class VoiceCatalogWindow(QMainWindow):
     """Filterable grid of every voice in the index."""
 
-    voice_installed = pyqtSignal(str)  # voice_id — a Piper model finished downloading
+    voice_installed = pyqtSignal(str)
     voice_selected = pyqtSignal(str)  # voice_id — the Selected button was clicked
 
     def __init__(
@@ -1487,7 +1464,6 @@ class VoiceCatalogWindow(QMainWindow):
         if error:
             self._count_label.setText(error)
 
-    # -- construction ------------------------------------------------------
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -1525,7 +1501,6 @@ class VoiceCatalogWindow(QMainWindow):
         layout.addWidget(self._source_info)
         layout.addLayout(self._build_filters())
 
-        # Count + scrollable grid.
         self._count_label = QLabel("")
         self._count_label.setProperty("role", "muted")
         self._count_label.setWordWrap(True)
@@ -1697,7 +1672,6 @@ class VoiceCatalogWindow(QMainWindow):
         for label, data in options:
             combo.addItem(label, data)
 
-    # -- filtering ---------------------------------------------------------
 
     def _matches(
         self,
@@ -1826,7 +1800,6 @@ class VoiceCatalogWindow(QMainWindow):
             row, col = divmod(index, cols)
             self._grid.addWidget(card, row, col)
 
-    # -- installed callback ------------------------------------------------
 
     def _on_catalog_download_completed(self, key: tuple[Path, str], error: str | None) -> None:
         if error is None and key == (_kokoro_pack_key()[0], _KOKORO_RU_SHARED_PACK):
@@ -1874,7 +1847,6 @@ class VoiceCatalogWindow(QMainWindow):
         catalog_signals.voice_selected.emit(voice_id)
         self.voice_selected.emit(voice_id)
 
-    # -- test helpers ------------------------------------------------------
 
     def card_count(self) -> int:
         return len(self._cards)

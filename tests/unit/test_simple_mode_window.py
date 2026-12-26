@@ -334,12 +334,11 @@ class TestSimpleModeWindow:
         controller = window._test_controller
         start = _widgets(window)["start_stop"]
         _widgets(window)["channel"].setText("testchan")
-        start.click()  # start
+        start.click()
         controller.stop.reset_mock()
         window.close()
         controller.stop.assert_called_once_with(timeout=0)
 
-    # -- per-voice tuning (slice 1) --
 
     def test_voice_tuning_sliders_have_expected_ranges(self, window):
         w = _widgets(window)

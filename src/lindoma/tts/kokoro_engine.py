@@ -217,9 +217,6 @@ class KokoroEngine(BaseEngine):
         self._custom_session: tuple[tuple[object, ...] | None, Kokoro | None] = (None, None)
         self._load_lock = threading.Lock()
 
-    # ------------------------------------------------------------------
-    # Engine metadata
-    # ------------------------------------------------------------------
     @property
     def id(self) -> str:
         return "kokoro"
@@ -240,9 +237,6 @@ class KokoroEngine(BaseEngine):
     def ram_impact_mb(self) -> int:
         return 800
 
-    # ------------------------------------------------------------------
-    # Cache / model files
-    # ------------------------------------------------------------------
     def _default_cache(self) -> Path:
         # Default Kokoro cache dir (via the active user-data paths object).
         from lindoma.user_paths import current
@@ -354,9 +348,6 @@ class KokoroEngine(BaseEngine):
             self._device_key = hw.key(plan)
             return self._engine
 
-    # ------------------------------------------------------------------
-    # Voices
-    # ------------------------------------------------------------------
     def list_voices(self) -> list[Voice]:
         """List the real Kokoro voices (54), flagged with model presence."""
         is_local = self._is_model_downloaded()
@@ -368,9 +359,6 @@ class KokoroEngine(BaseEngine):
                          is_local=kokoro_ru.ready(self._cache_dir,vid), tags=["OpenRAIL", "local", "experimental"])
                    for vid in kokoro_ru.VOICE_IDS] + list_custom_voices(self._cache_dir))
 
-    # ------------------------------------------------------------------
-    # Synthesis
-    # ------------------------------------------------------------------
     def _synthesize_wav(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
         """Run local Kokoro inference and wrap the PCM output in a WAV container."""
         if speed <= 0:

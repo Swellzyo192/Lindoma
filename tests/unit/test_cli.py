@@ -52,7 +52,7 @@ class TestMain:
             mock_checker.check_all.return_value = [mock_result_ok, mock_result_missing]
             from lindoma.cli import main
             result = main()
-            assert result == 1  # has missing
+            assert result == 1
             mock_checker.check_all.assert_called_once()
 
     @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
@@ -68,7 +68,7 @@ class TestMain:
             mock_checker.check_all.return_value = [mock_result, mock_result]
             from lindoma.cli import main
             result = main()
-            assert result == 0  # all ok
+            assert result == 0
 
     @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_gui_flag(self, mock_parse):
@@ -137,13 +137,11 @@ class TestPortabilityDetection:
             portable="auto", check_deps=False, gui=False,
             host="127.0.0.1", port=8080, version=False,
         )
-        # Create fake vendor dir next to the module
         vendor_dir = tmp_path / "vendor"
         vendor_dir.mkdir()
         app_root = tmp_path
 
         with patch("lindoma.cli.Path") as mock_Path_cls:
-            # Fake __file__ path
             fake_cli_py = MagicMock(spec=Path)
             fake_cli_py.resolve.return_value = fake_cli_py
             # parent.parent.parent = tmp_path

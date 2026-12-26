@@ -30,7 +30,6 @@ import soundfile
 from lindoma.voices.index import VoiceMetadata, load_voice_index
 from lindoma.user_paths import UserDataPaths
 
-# --- Preview settings --------------------------------------------------------
 #: Spoken once per voice; ~3-5 seconds of speech at a normal rate.
 SAMPLE_TEXT = "This is a short preview of how this voice sounds."
 TARGET_SAMPLE_RATE = 16000
@@ -87,7 +86,6 @@ def _mp3_to_wav(mp3_bytes: bytes) -> bytes:
     return buf.getvalue()
 
 
-# --- WAV normalisation ------------------------------------------------------
 
 def convert_to_target(wav_bytes: bytes) -> bytes:
     """Normalise arbitrary WAV bytes to 16 kHz / 16-bit / mono."""
@@ -107,7 +105,6 @@ def convert_to_target(wav_bytes: bytes) -> bytes:
     return buf.getvalue()
 
 
-# --- Per-voice generation ---------------------------------------------------
 
 def _generate_one(
     voice: VoiceMetadata,

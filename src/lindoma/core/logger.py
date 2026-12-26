@@ -82,9 +82,6 @@ class _LoggingState(TypedDict):
 _state: _LoggingState = {"paths": None, "handler": None, "path": None}
 
 
-# --------------------------------------------------------------------------
-# formatter
-# --------------------------------------------------------------------------
 
 
 SECRET_KEY_HINTS = (
@@ -161,9 +158,6 @@ def _now() -> str:
     )
 
 
-# --------------------------------------------------------------------------
-# secrets
-# --------------------------------------------------------------------------
 
 
 class TextHash(TypedDict):
@@ -206,9 +200,6 @@ def _settings_allow_full_text(paths: UserDataPaths) -> bool:
         return False
 
 
-# --------------------------------------------------------------------------
-# handler plumbing
-# --------------------------------------------------------------------------
 
 
 def _resolve_level() -> int:
@@ -330,9 +321,6 @@ def _build_logger(name: str) -> logging.Logger:
     return logger
 
 
-# --------------------------------------------------------------------------
-# the logger
-# --------------------------------------------------------------------------
 
 
 class EventLogger:
@@ -352,7 +340,6 @@ class EventLogger:
         self._logger: logging.Logger | None = None
         self._resolved_paths: UserDataPaths | None = None
 
-    # -- core --------------------------------------------------------------
 
     def _logger_for_call(self) -> tuple[logging.Logger | None, UserDataPaths]:
         """Resolve (and lazily build) the stdlib logger for this call.
@@ -414,7 +401,6 @@ class EventLogger:
         except Exception:  # noqa: BLE001 - logging must never break a stream
             pass
 
-    # -- named events ------------------------------------------------------
 
     def chat_message_received(
         self, platform: str, channel: str, user: str, text: str, queue_size: int,

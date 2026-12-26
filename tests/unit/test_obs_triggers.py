@@ -15,9 +15,6 @@ from lindoma.obs import (
 )
 
 
-# ============================================================
-# OBSEvent Enum
-# ============================================================
 
 class TestOBSEvent:
     """Tests for OBSEvent enum."""
@@ -81,9 +78,6 @@ class TestOBSEvent:
         assert OBSEvent.INPUT_VOLUME.value == "InputVolumeChanged"
 
 
-# ============================================================
-# TriggerAction Enum
-# ============================================================
 
 class TestTriggerAction:
     """Tests for TriggerAction enum."""
@@ -109,9 +103,6 @@ class TestTriggerAction:
         assert TriggerAction.FLASH_SCENE.value == "flash_scene"
 
 
-# ============================================================
-# OBSAction
-# ============================================================
 
 class TestOBSActionValidation:
     """Tests for OBSAction dataclass and validation."""
@@ -189,9 +180,6 @@ class TestOBSActionValidation:
             assert ok is True
 
 
-# ============================================================
-# OBSTrigger
-# ============================================================
 
 class TestOBSTrigger:
     """Tests for OBSTrigger dataclass."""
@@ -251,9 +239,6 @@ class TestOBSTrigger:
         assert len(t.actions) == 2
 
 
-# ============================================================
-# OBSTriggerEngine
-# ============================================================
 
 class TestOBSTriggerEngineBasic:
     """Tests for OBSTriggerEngine initialization and basic operations."""
@@ -354,7 +339,6 @@ class TestOBSTriggerEngineAddRemove:
             actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
         )
         engine.add_trigger(trigger)
-        # Verify on() was called with the event and a handler
         obs.on.assert_called_once()
         args = obs.on.call_args[0]
         assert args[0] == OBSEvent.STREAM_START
@@ -547,7 +531,6 @@ class TestOBSTriggerEngineCooldown:
         asyncio.run(engine._on_event(trigger, {}))
         assert fired is False
 
-        # Re-enable and it should work
         engine.enable_all()
         asyncio.run(engine._on_event(trigger, {}))
         assert fired is True
@@ -652,9 +635,6 @@ class TestOBSTriggerEngineCondition:
         obs.get_current_scene.assert_called_once()
 
 
-# ============================================================
-# Default Triggers
-# ============================================================
 
 class TestCreateDefaultTriggers:
     """Tests for create_default_triggers factory."""
@@ -735,9 +715,6 @@ class TestCreateDefaultTriggers:
         assert engine.settings == {"custom": True}
 
 
-# ============================================================
-# _execute_action (action dispatch)
-# ============================================================
 
 class TestExecuteActions:
     """Tests for _execute_action dispatch logic."""
@@ -787,9 +764,7 @@ class TestExecuteActions:
 
         with patch("lindoma.obs.logging.Logger.info") as mock_info:
             await engine._execute_action(trigger, action)
-            # Should have been called with expanded text
             mock_info.assert_called()
-            # Verify get_current_scene was called
             obs.get_current_scene.assert_called_once()
 
     @pytest.mark.asyncio
@@ -902,9 +877,6 @@ class TestExecuteActions:
             await engine._execute_action(trigger, action)
 
 
-# ============================================================
-# Integration: Default triggers fire correctly
-# ============================================================
 
 class TestDefaultTriggersIntegration:
     """Integration tests: default triggers fire correctly on events."""
@@ -961,7 +933,6 @@ class TestDefaultTriggersIntegration:
 
         engine.register_handler(TriggerAction.SPEAK_TEXT, handler)
 
-        # Fire the STREAM_START event
         stream_trigger = engine.get_trigger("stream_start_greeting")
         await engine._on_event(stream_trigger, {})
         assert fired is True
@@ -1001,7 +972,6 @@ class TestDefaultTriggersIntegration:
         engine.register_handler(TriggerAction.SPEAK_TEXT, handler)
 
         trigger = engine.get_trigger("stream_start_greeting")
-        # First fire
         await engine._on_event(trigger, {})
         assert fire_count == 1
 
@@ -1012,4 +982,4 @@ class TestDefaultTriggersIntegration:
         # Advance time past cooldown
         engine._last_fired[trigger.id] = time.time() - 31
         await engine._on_event(trigger, {})
-        assert fire_count == 2  # should fire again
+        assert fire_count == 2

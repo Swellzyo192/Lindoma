@@ -45,7 +45,6 @@ from lindoma.user_paths import UserDataPaths
 _MAX_DOWNLOAD_BYTES = MAX_MODEL_BYTES
 _MAX_CONFIG_BYTES = 1024 * 1024
 
-# --- canonical storage locations -------------------------------------------
 # Profile-mode defaults resolved through the user-data paths object; portable
 # mode re-points these module constants (see lindoma.cli).
 _user_paths = UserDataPaths()

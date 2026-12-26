@@ -18,7 +18,6 @@ from lindoma.core.audio_devices import OutputDevice
 from lindoma.core.runtime import play_wav
 
 
-# --- Fake query devices ------------------------------------------------------
 
 def _fake_query(devices):
     """Return a query callable that yields the given raw device dicts."""
@@ -33,7 +32,6 @@ RAW_MIXED = [
 ]
 
 
-# --- list_output_devices -----------------------------------------------------
 
 
 class TestListOutputDevices:
@@ -75,7 +73,6 @@ class TestListOutputDevices:
         assert [d.name for d in devices] == ["Speakers"]
 
 
-# --- save / load -------------------------------------------------------------
 
 
 class TestSaveLoad:
@@ -109,7 +106,6 @@ class TestSaveLoad:
         assert data["output_device"] == "CABLE Input"
 
 
-# --- resolve_device ----------------------------------------------------------
 
 
 class TestResolveDevice:
@@ -134,7 +130,6 @@ class TestResolveDevice:
         assert found is True
 
 
-# --- resolve_device_index ----------------------------------------------------
 
 
 class TestResolveDeviceIndex:
@@ -163,7 +158,6 @@ class TestResolveDeviceIndex:
         assert audio_devices.resolve_device_index("   ", devices) is None
 
 
-# --- resolve_playback_device -------------------------------------------------
 
 
 class TestResolvePlaybackDevice:
@@ -193,7 +187,6 @@ class TestResolvePlaybackDevice:
         assert audio_devices.resolve_playback_device() is None
 
 
-# --- Fake sounddevice for play_wav tests ------------------------------------
 
 
 def _fake_sounddevice(monkeypatch, fail_devices=()):
@@ -237,7 +230,6 @@ def _fake_sounddevice(monkeypatch, fail_devices=()):
     return opened
 
 
-# --- Step 10: the four spec-named audio-routing tests ------------------------
 
 
 class TestStep10AudioRouting:
@@ -272,7 +264,6 @@ class TestStep10AudioRouting:
         assert [device for device, _ in opened] == [None]
 
 
-# ── Pseudo-device filter (Sound Mapper) ────────────────────────────────────
 
 
 class TestPseudoDeviceFilter:
@@ -304,7 +295,6 @@ class TestPseudoDeviceFilter:
         assert [d.name for d in devices] == ["Speakers"]
 
 
-# ── Dedup by physical name, WASAPI preferred ───────────────────────────────
 
 
 class TestDedupByPhysicalName:
@@ -356,7 +346,6 @@ class TestDedupByPhysicalName:
         assert devices[0].hostapi == ""
 
 
-# ── resolve_device_index prefers the WASAPI endpoint ───────────────────────
 
 
 class TestResolveWasapiPreference:

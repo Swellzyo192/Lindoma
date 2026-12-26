@@ -6,7 +6,6 @@ import asyncio
 from unittest.mock import MagicMock, patch, AsyncMock
 
 
-# --- Fixtures ---
 
 FAKE_AUDIO = b'\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09'
 
@@ -48,9 +47,6 @@ def sample_config():
     )
 
 
-# ============================================
-# Enums
-# ============================================
 
 class TestInstancePriority:
 
@@ -84,9 +80,6 @@ class TestInstanceState:
         assert InstanceState("error") == InstanceState.ERROR
 
 
-# ============================================
-# InstanceConfig
-# ============================================
 
 class TestInstanceConfig:
 
@@ -113,9 +106,6 @@ class TestInstanceConfig:
         assert c.enabled is False
 
 
-# ============================================
-# TTSInstance — construction
-# ============================================
 
 class TestTTSInstanceInit:
 
@@ -154,7 +144,7 @@ class TestTTSInstanceInit:
         MockEdge.return_value = MagicMock()
         config = InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE)
         inst = TTSInstance(config)
-        assert len(inst.id) == 8  # uuid4()[:8]
+        assert len(inst.id) == 8
 
     def test_explicit_instance_id(self):
         from lindoma.tts.instance import TTSInstance, InstanceConfig
@@ -182,9 +172,6 @@ class TestTTSInstanceInit:
         assert inst.voice is None
 
 
-# ============================================
-# TTSInstance — properties
-# ============================================
 
 class TestTTSInstanceProperties:
 
@@ -267,9 +254,6 @@ class TestTTSInstanceProperties:
         assert inst.can_speak is False
 
 
-# ============================================
-# TTSInstance — speak
-# ============================================
 
 class TestTTSInstanceSpeak:
 
@@ -382,9 +366,6 @@ class TestTTSInstanceSpeak:
             asyncio.run(inst.speak("text"))
 
 
-# ============================================
-# TTSInstance — pause/resume/stop
-# ============================================
 
 class TestTTSInstanceLifecycle:
 
@@ -448,9 +429,6 @@ class TestTTSInstanceLifecycle:
         assert inst.state == InstanceState.IDLE
 
 
-# ============================================
-# TTSInstance — get_status
-# ============================================
 
 class TestTTSInstanceStatus:
 
@@ -491,9 +469,6 @@ class TestTTSInstanceStatus:
         assert status["speed"] == 1.0
 
 
-# ============================================
-# InstanceManager — construction
-# ============================================
 
 class TestInstanceManagerInit:
 
@@ -506,9 +481,6 @@ class TestInstanceManagerInit:
         assert mgr.speaking_count == 0
 
 
-# ============================================
-# InstanceManager — instance management
-# ============================================
 
 class TestInstanceManagerInstances:
 
@@ -571,9 +543,6 @@ class TestInstanceManagerInstances:
         assert mgr.get_instance("nope") is None
 
 
-# ============================================
-# InstanceManager — get_or_create
-# ============================================
 
 class TestInstanceManagerGetOrCreate:
 
@@ -595,9 +564,6 @@ class TestInstanceManagerGetOrCreate:
         assert inst.config.name == "new"
 
 
-# ============================================
-# InstanceManager — availability
-# ============================================
 
 class TestInstanceManagerAvailability:
 
@@ -626,9 +592,7 @@ class TestInstanceManagerAvailability:
         mgr = InstanceManager()
         for i in range(3):
             mgr.create_instance(f"name{i}", f"vid{i}", VoiceSource.EDGE)
-        # All idle
         assert mgr.active_count == 3
-        # Set one to error
         first = list(mgr._instances.values())[0]
         first.state = InstanceState.ERROR
         assert mgr.active_count == 2
@@ -645,9 +609,6 @@ class TestInstanceManagerAvailability:
         assert mgr.speaking_count == 2
 
 
-# ============================================
-# InstanceManager — max instances
-# ============================================
 
 class TestInstanceManagerLimits:
 
@@ -661,9 +622,6 @@ class TestInstanceManagerLimits:
             mgr.create_instance("overflow", "vid", VoiceSource.EDGE)
 
 
-# ============================================
-# InstanceManager — speak routing
-# ============================================
 
 class TestInstanceManagerSpeak:
 
@@ -700,9 +658,6 @@ class TestInstanceManagerSpeak:
         assert result == FAKE_AUDIO
 
 
-# ============================================
-# InstanceManager — status
-# ============================================
 
 class TestInstanceManagerStatus:
 

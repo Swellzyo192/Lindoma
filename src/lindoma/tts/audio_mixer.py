@@ -77,7 +77,6 @@ class AudioMixer:
         if not active:
             return AudioMixResult(mixed_audio=b"", active_count=0, failed=[])
 
-        # Apply ducking if needed
         has_high = any(s.priority == "high" for s in active)
 
         audio_streams: list[tuple[bytes, float]] = []

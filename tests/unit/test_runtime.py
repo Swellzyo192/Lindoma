@@ -34,7 +34,6 @@ from lindoma.core.voice_settings import VoiceTuning
 EDGE_VOICE = "ru-RU-SvetlanaNeural"
 
 
-# --- Fakes ------------------------------------------------------------------
 
 
 class FakeEngine:
@@ -191,7 +190,6 @@ def make_controller(**kwargs) -> tuple[SimpleModeController, list, list]:
     return controller, played, statuses
 
 
-# --- Curated voice list contract (item 2) -----------------------------------
 
 
 class TestBuildListener:
@@ -247,7 +245,6 @@ class TestCuratedVoices:
         assert resolve_engine_name("some-unknown-voice") == "piper"
 
 
-# --- synthesize_with_fallback (module-level function) ------------------------
 
 
 class TestSynthesizeWithFallback:
@@ -289,7 +286,6 @@ class TestSynthesizeWithFallback:
             synthesize_with_fallback(engine, engine, "привет", "v1")
 
 
-# --- Controller: start/stop, FIFO, volume ------------------------------------
 
 
 class TestControllerLifecycle:
@@ -315,7 +311,6 @@ class TestControllerLifecycle:
         texts = [text for text, _ in statuses]
         assert "stopped" in kinds
         assert any("Остановлено" in t for t in texts)
-        # item 3: ensure_voice status around the load
         assert any("Загрузка голоса" in t for t in texts)
         assert any("Голос готов" in t for t in texts)
 
@@ -421,7 +416,6 @@ class TestControllerLifecycle:
         assert any("Готово: озвучено 2" in t for t, _ in statuses)
 
 
-# --- Controller: fallback (item 2: Piper on network error) -------------------
 
 
 class TestControllerFallback:
@@ -487,7 +481,6 @@ class TestControllerFallback:
         assert any("Сбоев подряд: 3 из 3" in t for t, _ in statuses)
 
 
-# --- Controller: reconnect / fatal errors -------------------------------------
 
 
 class TestControllerReconnect:
@@ -607,7 +600,6 @@ class TestControllerReconnect:
         controller.stop()
 
 
-# --- Handler: clamp + drop-oldest (slice semantics) -------------------------
 
 
 class TestHandler:
@@ -658,7 +650,6 @@ class TestHandler:
         assert items == ["второе", "третье"]
 
 
-# --- Handler: message-hygiene filters (step A2) -----------------------------
 
 
 class _HandlerClock:
@@ -770,7 +761,6 @@ class TestHandlerFilters:
         assert any("отфильтровано" in t and "мат" in t for t, _ in statuses)
 
 
-# --- Output-device routing (step A1) ----------------------------------------
 
 
 def _device_controller(played, statuses=None, devices=None, **kwargs):
@@ -923,7 +913,6 @@ class TestPlayWavDevice:
         assert opened[0][0] is None, "без device -> None"
 
 
-# --- slice 1: real queue - pause/resume/skip/clear + visibility -------------
 
 
 class _BlockingPlayer:
@@ -1137,7 +1126,6 @@ class TestQueuePauseResumeSkip:
         controller.stop()
 
 
-# --- slice 1: per-voice volume/speed -----------------------------------------
 
 
 class TestPerVoiceSettings:
@@ -1206,7 +1194,6 @@ class TestPerVoiceSettings:
         assert "speed" not in piper.speak_kwargs[0], "дефолтная скорость не передаётся"
 
 
-# --- Stability ch.5: stale-skip policy + message_id -------------------------
 
 
 class TestStaleSkipPolicy:

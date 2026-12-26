@@ -59,7 +59,6 @@ def _assert_plain(label):
     )
 
 
-# ─── the helpers themselves ───────────────────────────────────────
 
 class TestSafeTextHelpers:
     def test_plain_pins_plaintext_format(self, qapp):
@@ -96,7 +95,6 @@ class TestSafeTextHelpers:
         assert escaped.count(">") == 0
 
 
-# ─── queue_panel ──────────────────────────────────────────────────
 
 class _FakeMsg:
     def __init__(self, message, user="viewer", platform="twitch"):
@@ -149,7 +147,6 @@ class TestQueuePanelPlainText:
         _assert_plain(panel.status_label)
 
 
-# ─── toast ────────────────────────────────────────────────────────
 
 def _toast(message, title="title"):
     from lindoma.ui.toast import ToastWidget
@@ -181,7 +178,6 @@ class TestToastPlainText:
             _assert_plain(lbl)
 
 
-# ─── voice_picker ─────────────────────────────────────────────────
 
 def _fake_voice(name):
     return SimpleNamespace(
@@ -214,7 +210,6 @@ class TestVoiceCardPlainText:
             _assert_plain(lbl)
 
 
-# ─── voice_catalog ────────────────────────────────────────────────
 
 class TestVoiceCatalogCardPlainText:
     def _card(self, name):
@@ -239,7 +234,6 @@ class TestVoiceCatalogCardPlainText:
         _assert_plain(card._status_label)
 
 
-# ─── simple_mode ──────────────────────────────────────────────────
 
 FAKE_OUTPUT_DEVICES = None  # built in-fixture from audio_devices.OutputDevice
 
@@ -281,7 +275,6 @@ class TestSimpleModePlainText:
         _assert_plain(lbl)
 
 
-# ─── main_window ──────────────────────────────────────────────────
 
 class TestMainWindowPlainText:
     @pytest.fixture

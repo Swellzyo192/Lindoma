@@ -43,7 +43,6 @@ def make_filter(**settings_kwargs) -> tuple[MessageFilter, FakeClock]:
     return MessageFilter(settings=settings, clock=clock), clock
 
 
-# --- 1. no letters/digits ---------------------------------------------------
 
 
 @pytest.mark.parametrize("text", ["(", ")))", "...", "!!!", "🙂", "😂😂", "—", "  "])
@@ -62,11 +61,10 @@ def test_no_alnum_kept(text):
     assert d.text == text
 
 
-# --- 2. links ---------------------------------------------------------------
 
 
 def test_link_skip_is_default():
-    f, _ = make_filter()  # default link_mode = skip
+    f, _ = make_filter()
     assert f.settings.link_mode == LINK_MODE_SKIP
     d = f.check("u", "смотри https://example.com")
     assert d.action == "skip"
@@ -99,7 +97,6 @@ def test_link_replace_case_insensitive():
     assert d.text == "ссылка"
 
 
-# --- 3. per-user cooldown (fake clock) --------------------------------------
 
 
 def test_cooldown_skips_repeat_within_window():
@@ -147,7 +144,6 @@ def test_cooldown_zero_disables():
     assert f.check("u", "второе").action == "keep"  # 0 s window -> never blocked
 
 
-# --- 4. swear ---------------------------------------------------------------
 
 
 def test_empty_swear_list_blocks_nothing():
@@ -191,7 +187,6 @@ def test_swear_word_with_regex_chars_is_literal():
     assert f.check("u", "аxb").action == "keep"
 
 
-# --- settings storage -------------------------------------------------------
 
 
 def test_settings_defaults_when_no_file(tmp_path):
@@ -263,10 +258,8 @@ def test_save_preserves_other_keys(tmp_path):
         p,
     )
     data = json.loads(p.read_text(encoding="utf-8"))
-    # foreign keys untouched
     assert data["output_device"] == "CABLE Input"
     assert data["theme"] == "dark"
-    # our keys written
     assert data["filters"]["cooldown_seconds"] == 7.5
     assert data["filters"]["link_mode"] == LINK_MODE_REPLACE
     assert data["filters"]["swear_words"] == ["крол"]

@@ -10,7 +10,6 @@ from lindoma.hardware.scanner import (
 )
 
 
-# ── HardwareProfile enum ────────────────────────────────────────────────────
 
 class TestHardwareProfileEnum:
     """HardwareProfile enum values."""
@@ -36,7 +35,6 @@ class TestHardwareProfileEnum:
         assert HardwareProfile.ULTRA in profiles
 
 
-# ── SystemInfo dataclass ────────────────────────────────────────────────────
 
 class TestSystemInfo:
     """SystemInfo dataclass fields and defaults."""
@@ -101,7 +99,6 @@ class TestSystemInfo:
         assert len(fields) == 13
 
 
-# ── recommend() logic ───────────────────────────────────────────────────────
 
 class TestRecommendEntry:
     """ENTRY: low RAM or no GPU with low RAM."""
@@ -221,7 +218,6 @@ class TestRecommendUltra:
         assert HardwareScanner.recommend(info) == HardwareProfile.MID
 
 
-# ── get_engine_recommendations() ────────────────────────────────────────────
 
 class TestGetEngineRecommendations:
     """Recommendations dict for each profile."""
@@ -289,7 +285,6 @@ class TestGetEngineRecommendations:
                 assert len(kokoro) == 0 or kokoro[0]["required"] is False
 
 
-# ── get_system_info_display() ───────────────────────────────────────────────
 
 class TestGetSystemInfoDisplay:
     """Formatted system info display string."""
@@ -344,7 +339,6 @@ class TestGetSystemInfoDisplay:
         assert len(display) > 0
 
 
-# ── scan() integration (mocked) ─────────────────────────────────────────────
 
 class TestScanMethod:
     """Full scan() with mocked subprocess and platform calls."""
@@ -401,7 +395,6 @@ class TestScanMethod:
                                                     assert profile == HardwareProfile.ULTRA
 
 
-# ── recommend edge cases ────────────────────────────────────────────────────
 
 class TestRecommendEdgeCases:
     """Boundary conditions for recommend()."""
@@ -483,7 +476,6 @@ class TestRecommendEdgeCases:
 
     def test_ultra_requires_all_three(self):
         """Missing any one of GPU/16GB/8cores → drops one level."""
-        # No GPU
         info = SystemInfo(
             cpu_name="CPU", cpu_cores=8, cpu_threads=16, cpu_mhz=3500.0,
             ram_total_gb=16.0, ram_available_gb=8.0,
@@ -501,7 +493,6 @@ class TestRecommendEdgeCases:
         )
         assert HardwareScanner.recommend(info) == HardwareProfile.MID
 
-        # 7 cores
         info = SystemInfo(
             cpu_name="CPU", cpu_cores=7, cpu_threads=14, cpu_mhz=3500.0,
             ram_total_gb=16.0, ram_available_gb=8.0,

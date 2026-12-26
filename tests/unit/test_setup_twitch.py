@@ -24,7 +24,6 @@ def mod():
     return _load_module()
 
 
-# --- resolve_client_id -------------------------------------------------
 
 
 def test_cli_value_wins(mod, monkeypatch):
@@ -61,7 +60,6 @@ def test_empty_prompt_exits(mod, monkeypatch):
         mod.resolve_client_id(None)
 
 
-# --- merge_env_text ----------------------------------------------------
 
 
 def test_merge_creates_missing_keys(mod):

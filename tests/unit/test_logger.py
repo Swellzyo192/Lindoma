@@ -43,9 +43,6 @@ def read_lines(paths: UserDataPaths) -> list[dict]:
     return out
 
 
-# --------------------------------------------------------------------------
-# format and schema
-# --------------------------------------------------------------------------
 
 
 def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
@@ -165,9 +162,6 @@ def test_event_schema(paths: UserDataPaths, emit, event, required):
         assert key in record
 
 
-# --------------------------------------------------------------------------
-# privacy
-# --------------------------------------------------------------------------
 
 
 def test_chat_text_never_appears_verbatim(paths: UserDataPaths):
@@ -235,9 +229,6 @@ def test_debug_logging_requires_literal_json_true(paths, monkeypatch, nested, va
         assert marker not in (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
 
 
-# --------------------------------------------------------------------------
-# rotation
-# --------------------------------------------------------------------------
 
 
 def test_rotation_splits_and_caps_backups(paths: UserDataPaths):
@@ -265,9 +256,6 @@ def test_rotation_splits_and_caps_backups(paths: UserDataPaths):
     assert all(b.stat().st_size <= 200 * 1024 for b in backups)
 
 
-# --------------------------------------------------------------------------
-# level / console
-# --------------------------------------------------------------------------
 
 
 def test_level_from_environment(paths: UserDataPaths, monkeypatch):
@@ -286,9 +274,6 @@ def test_console_handler_is_warning_only(paths: UserDataPaths):
     assert console.level == logging.WARNING
 
 
-# --------------------------------------------------------------------------
-# portable placement
-# --------------------------------------------------------------------------
 
 
 def test_portable_log_lives_inside_root(tmp_path: Path, monkeypatch):
@@ -321,9 +306,6 @@ def test_no_logger_is_silent_before_configuration(tmp_path: Path):
     assert not list(tmp_path.rglob(evt.LOG_FILENAME))
 
 
-# --------------------------------------------------------------------------
-# robustness (review defects 1 and 2)
-# --------------------------------------------------------------------------
 
 
 def test_non_serialisable_field_keeps_the_line(paths: UserDataPaths):
@@ -352,9 +334,6 @@ def test_broken_log_dir_degrades_to_console_only(tmp_path: Path):
     evt.reset_logging()
 
 
-# --------------------------------------------------------------------------
-# review round 2 (non-blocking notes, fixed proactively)
-# --------------------------------------------------------------------------
 
 
 def test_secret_looking_fields_are_redacted(paths: UserDataPaths):
@@ -388,7 +367,7 @@ def test_reset_logging_drops_the_cached_logger(paths: UserDataPaths):
 
     evt.reset_logging()
     log.session_started(channel="c", voice="v", platform="twitch")
-    assert len(read_lines(paths)) == 1  # nothing appended
+    assert len(read_lines(paths)) == 1
 
     # ...and reconfiguring brings it back.
     evt.configure_logging(paths)
@@ -396,7 +375,6 @@ def test_reset_logging_drops_the_cached_logger(paths: UserDataPaths):
     assert len(read_lines(paths)) == 2
 
 
-# --- part 3: D1/D2/R1 observation --------------------------------------------
 
 
 def test_synthesis_failed_logs_type_not_raw_detail(paths: UserDataPaths):
@@ -424,7 +402,7 @@ def test_message_dropped_hashes_text(paths: UserDataPaths):
     assert line["reason"] == "queue_full"
     assert "user" not in line
     assert line["text_length"] == len("привет мир")
-    assert "text" not in line  # plaintext never reaches the log
+    assert "text" not in line
 
 
 def test_system_health_reports_dropped_by_reason(paths: UserDataPaths):

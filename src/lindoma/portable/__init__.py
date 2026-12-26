@@ -20,7 +20,6 @@ from typing import Optional
 from lindoma.user_paths import UserDataPaths
 
 
-# ─── Portable directory layout ─────────────────────────────────
 
 class LindomaPaths:
     """Resolve bundle paths and editable user data without writing into a wheel."""
@@ -32,7 +31,7 @@ class LindomaPaths:
             user_paths = UserDataPaths(app_root, portable=app_root is not None)
         self.user_paths = user_paths
         self.app_root = app_root if app_root is not None else user_paths.root
-        self.python_bin = self.app_root / "python" / "python.exe"  # Windows
+        self.python_bin = self.app_root / "python" / "python.exe"
         self.vendor_dir = self.app_root / "vendor"
         self.bin_dir = self.app_root / "bin"  # piper, kokoro CLI binaries
         self.models_dir = (self.app_root if self.portable else user_paths.cache_dir) / "models"
@@ -58,28 +57,23 @@ class LindomaPaths:
         return self.models_dir / "manifest.json"
 
 
-# ─── Settings ──────────────────────────────────────────────────
 
 @dataclass
 class LindomaSettings:
     """Portable app settings stored as JSON."""
-    # TTS engines
     edge_tts_enabled: bool = True
     piper_enabled: bool = True
     kokoro_enabled: bool = True
     elevenlabs_enabled: bool = False
     azure_enabled: bool = False
 
-    # Paths
     models_dir: str = "models"
     cache_dir: str = "cache"
 
-    # Audio
     output_device: str = ""  # empty = default
     default_volume: float = 1.0
     default_speed: float = 1.0
 
-    # OBS integration
     obs_enabled: bool = False
     obs_host: str = "127.0.0.1"
     obs_port: int = 4455
@@ -87,7 +81,6 @@ class LindomaSettings:
     obs_browser_source: str = "Lindoma Queue"
     obs_scene: str = "Default"
 
-    # Queue
     max_queue_size: int = 50
     auto_play: bool = True
     pause_on_speak: bool = False
@@ -108,7 +101,6 @@ class LindomaSettings:
         update_settings(path, lambda data: data.update(asdict(self)))
 
 
-# ─── Model manager ─────────────────────────────────────────────
 
 class ModelType(Enum):
     PIPER_VOICE = "piper_voice"
@@ -209,11 +201,8 @@ class ModelManager:
         self._save_manifest()
 
 
-# ─── Predefined portable models ────────────────────────────────
 
-# Core models that come with the portable package
 CORE_MODELS = [
-    # Kokoro (required for local TTS)
     ModelInfo(
         id="kokoro-main",
         name="Kokoro-82M (main model)",
@@ -257,7 +246,6 @@ def register_core_models(manager: ModelManager) -> None:
         manager.register_model(model)
 
 
-# ─── Dependency checker ────────────────────────────────────────
 
 class DependencyStatus(Enum):
     OK = "ok"
@@ -357,7 +345,6 @@ class DependencyChecker:
         return results
 
 
-# ─── Portable server wrapper ───────────────────────────────────
 
 class PortableAPIServer:
     """HTTP server that runs in portable mode."""

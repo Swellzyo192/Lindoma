@@ -29,9 +29,6 @@ if str(REPO_ROOT) not in sys.path:
 import build_portable as bp  # noqa: E402
 
 
-# ---------------------------------------------------------------------------
-# .env secret guard
-# ---------------------------------------------------------------------------
 
 def test_build_aborts_when_env_present(tmp_path, monkeypatch):
     """The build must return non-zero while the secret .env is present."""
@@ -139,9 +136,6 @@ def test_invalid_launcher_fails_before_cleanup_or_download(build_preflight, monk
     assert sentinel.read_text(encoding="utf-8") == "existing staging data"
 
 
-# ---------------------------------------------------------------------------
-# lindoma.bat launcher
-# ---------------------------------------------------------------------------
 
 def test_launcher_runs_gui_with_portable(tmp_path, monkeypatch):
     """lindoma.bat must launch the chat-reader GUI with --portable."""
@@ -173,9 +167,6 @@ def test_launcher_works_from_path_with_spaces(tmp_path, monkeypatch):
     assert '--portable "%APP_ROOT%"' in bat
 
 
-# ---------------------------------------------------------------------------
-# setup_twitch.bat + bundled setup script
-# ---------------------------------------------------------------------------
 
 def test_setup_twitch_launcher_created(tmp_path, monkeypatch):
     """setup_twitch.bat is generated and runs the bundled setup script."""

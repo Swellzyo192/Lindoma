@@ -10,28 +10,22 @@ from typing import Callable
 
 class HookType(Enum):
     """Types of hooks Lindoma supports."""
-    # TTS lifecycle
     PRE_SPEAK = auto()
     POST_SPEAK = auto()
     INSTANCE_CREATED = auto()
     INSTANCE_DELETED = auto()
 
-    # Chat
     ON_CHAT_MESSAGE = auto()
     ON_SUBSCRIPTION = auto()
 
-    # Queue
     QUEUE_MODIFIED = auto()
     QUEUE_CLEARED = auto()
 
-    # Settings
     SETTINGS_CHANGED = auto()
 
-    # Custom
     CUSTOM = auto()
 
 
-# Type alias for hook callbacks
 HookCallback = Callable[["HookContext"], object]
 
 

@@ -7,7 +7,6 @@ from unittest.mock import MagicMock, patch
 Qt = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
 
-# --- Fixtures / helpers ---
 
 @pytest.fixture
 def mock_app():
@@ -43,9 +42,6 @@ def mock_queue_panel(mock_app, mock_registry):
     return panel
 
 
-# ============================================
-# QueueCard — badge colors & status icons
-# ============================================
 
 class TestQueueCard:
 
@@ -89,10 +85,8 @@ class TestQueueCard:
         from lindoma.ui.queue_panel import QueueCard
         msg = FakeMessage(is_subscriber=True)
         card = QueueCard(msg)
-        # Subscriber shows ★ with gold color
         for w in card.findChildren(type(card).__bases__[0].__bases__[0] if hasattr(type(card), '__bases__') else type(card).__bases__[0]):
             pass
-        # Just verify it renders
         assert card.width() > 0
 
     def test_vip_status_icon(self, mock_app):
@@ -111,7 +105,7 @@ class TestQueueCard:
         from lindoma.ui.queue_panel import QueueCard
         msg = FakeMessage(platform="unknown_platform")
         card = QueueCard(msg)
-        assert card is not None  # Should not crash
+        assert card is not None
 
     def test_card_youtube_badge_color(self, mock_app):
         from lindoma.ui.queue_panel import QueueCard
@@ -129,9 +123,6 @@ class TestQueueCard:
         assert card is not None
 
 
-# ============================================
-# QueuePanel — construction & layout
-# ============================================
 
 class TestQueuePanelInit:
 
@@ -179,9 +170,6 @@ class TestQueuePanelInit:
         assert slider.value() == 100
 
 
-# ============================================
-# QueuePanel — message management
-# ============================================
 
 class TestQueuePanelMessageManagement:
 
@@ -246,9 +234,6 @@ class TestQueuePanelMessageManagement:
         assert "Очередь пуста" in mock_queue_panel.status_label.text()
 
 
-# ============================================
-# QueuePanel — controls
-# ============================================
 
 class TestQueuePanelControls:
 
@@ -302,9 +287,6 @@ class TestQueuePanelControls:
         mock_queue_panel._clear_queue()  # Should not raise
 
 
-# ============================================
-# QueuePanel — status updates
-# ============================================
 
 class TestQueuePanelStatus:
 
@@ -340,9 +322,6 @@ class TestQueuePanelStatus:
         assert "1" in mock_queue_panel.status_label.text()
 
 
-# ============================================
-# QueuePanel — structural
-# ============================================
 
 class TestQueuePanelStructure:
 
@@ -367,9 +346,6 @@ class TestQueuePanelStructure:
         assert mock_queue_panel.volume_slider.orientation() == Qt.Orientation.Horizontal
 
 
-# ============================================
-# QueuePanel - controller binding (slice 1)
-# ============================================
 
 class FakeController:
     """Minimal stand-in for SimpleModeController for binding tests.
@@ -428,7 +404,6 @@ class TestQueuePanelControllerBinding:
         ctrl = FakeController(pending=[FakeMessage(user="a", message="x")])
         bound_panel.set_controller(ctrl)
         assert bound_panel._controller is ctrl
-        # set_controller syncs the list immediately.
         assert len(bound_panel._messages) == 1
         assert bound_panel._queue_list.count() == 1
 

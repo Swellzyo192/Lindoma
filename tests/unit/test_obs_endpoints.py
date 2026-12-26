@@ -27,7 +27,6 @@ def client(server):
     return TestClient(server.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 50000))
 
 
-# ─── /obs/status ───────────────────────────────────────────────
 
 
 class TestObsStatus:
@@ -55,7 +54,6 @@ class TestObsStatus:
         assert "REFRESH_MS" in resp.text
 
 
-# ─── /obs/speak ────────────────────────────────────────────────
 
 
 class TestObsSpeak:
@@ -90,7 +88,6 @@ class TestObsSpeak:
         assert resp.status_code == 200
 
 
-# ─── /obs/hotkey ───────────────────────────────────────────────
 
 
 class TestObsHotkey:
@@ -113,7 +110,6 @@ class TestObsHotkey:
         assert resp.status_code == 400
 
 
-# ─── /obs/scene ────────────────────────────────────────────────
 
 
 class TestObsScene:

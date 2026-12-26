@@ -26,9 +26,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable
 
-# --------------------------------------------------------------------------
-# reading
-# --------------------------------------------------------------------------
 
 
 def iter_log_files(target: Path) -> list[Path]:
@@ -78,9 +75,6 @@ def iter_events(files: Iterable[Path]) -> tuple[list[dict[str, Any]], int]:
     return events, bad
 
 
-# --------------------------------------------------------------------------
-# statistics
-# --------------------------------------------------------------------------
 
 
 def percentile(values: list[float], q: float) -> float | None:
@@ -339,9 +333,6 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
     }
 
 
-# --------------------------------------------------------------------------
-# rendering
-# --------------------------------------------------------------------------
 
 
 def _fmt(value: Any, unit: str = "") -> str:

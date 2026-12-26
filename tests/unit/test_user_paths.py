@@ -20,7 +20,6 @@ import pytest
 from lindoma.user_paths import UserDataPaths
 
 
-# -- portable mode ---------------------------------------------------------
 
 
 class TestPortableMode:
@@ -76,7 +75,6 @@ class TestPortableMode:
         assert up.settings_file.is_relative_to(tmp_path / "spaced root")
 
 
-# -- profile mode (previous behaviour, must not move) ----------------------
 
 
 class TestProfileMode:
@@ -84,7 +82,7 @@ class TestProfileMode:
         fake_home = tmp_path / "home"
         monkeypatch.setattr(Path, "home", lambda: fake_home)
 
-        up = UserDataPaths()  # no root, no portable
+        up = UserDataPaths()
         assert up.portable is False
         assert up.config_dir == fake_home / ".config" / "lindoma"
         assert up.cache_dir == fake_home / ".cache" / "lindoma"
@@ -114,7 +112,6 @@ class TestProfileMode:
         assert up.cache_dir == fake_home / ".cache" / "lindoma"
 
 
-# -- the module is the single source of truth ------------------------------
 
 
 class TestNoHomeBypass:

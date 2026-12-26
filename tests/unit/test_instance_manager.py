@@ -18,9 +18,6 @@ from lindoma.tts.instance import (
 from lindoma.voices.model import VoiceSource
 
 
-# ============================================
-# Audio utilities: _apply_volume
-# ============================================
 
 class TestApplyVolume:
     def test_identity_at_one(self):
@@ -42,16 +39,12 @@ class TestApplyVolume:
     def test_volume_reduces_amplitude(self):
         data = b"\xff\x7f" * 5  # large positive values
         result = _apply_volume(data, 0.5)
-        # All samples should be smaller than original
         for i in range(len(data) // 2):
             orig = int.from_bytes(data[i*2:(i+1)*2], 'little', signed=True)
             scaled = int.from_bytes(result[i*2:(i+1)*2], 'little', signed=True)
             assert abs(scaled) <= abs(orig) + 1  # floating-point tolerance
 
 
-# ============================================
-# Audio utilities: _mix_pcm_streams
-# ============================================
 
 class TestMixPCMStreams:
     def test_empty_streams(self):
@@ -63,11 +56,11 @@ class TestMixPCMStreams:
         assert len(result) == len(data)
 
     def test_mixed_streams_same_length(self):
-        s1 = b"\x00\x00" * 10  # silence
-        s2 = b"\x00\x00" * 10  # silence
+        s1 = b"\x00\x00" * 10
+        s2 = b"\x00\x00" * 10
         result = _mix_pcm_streams([(s1, 1.0), (s2, 1.0)])
         assert len(result) == len(s1)
-        assert result == s1  # silence + silence = silence
+        assert result == s1
 
     def test_mixed_streams_clamp(self):
         # Two max-amplitude signals → should clamp to int16 max
@@ -80,9 +73,6 @@ class TestMixPCMStreams:
             assert -32768 <= val <= 32767
 
 
-# ============================================
-# InstancePriority enum
-# ============================================
 
 class TestInstancePriority:
     def test_priority_order(self):
@@ -95,9 +85,6 @@ class TestInstancePriority:
         assert len(values) == 3
 
 
-# ============================================
-# AudioRoute dataclass
-# ============================================
 
 class TestAudioRoute:
     def test_defaults(self):
@@ -119,9 +106,6 @@ class TestAudioRoute:
         assert route.instance_id == "abc123"
 
 
-# ============================================
-# AudioMixResult dataclass
-# ============================================
 
 class TestAudioMixResult:
     def test_creation(self):
@@ -134,9 +118,6 @@ class TestAudioMixResult:
         assert result.failed == ["inst1"]
 
 
-# ============================================
-# InstanceManager: queue operations
-# ============================================
 
 class TestInstanceManagerQueue:
     def setup_method(self):
@@ -194,9 +175,6 @@ class TestInstanceManagerQueue:
         assert self.manager.dequeue() == r2
 
 
-# ============================================
-# InstanceManager: instance creation/deletion
-# ============================================
 
 class TestInstanceManagerBasics:
     def test_initial_state(self):
@@ -255,9 +233,6 @@ class TestInstanceManagerBasics:
         assert manager.get_available_instance() is None
 
 
-# ============================================
-# InstanceManager: get_available_instance_by_priority
-# ============================================
 
 class TestPriorityInstanceSelection:
     def test_returns_first_idle_high(self):
@@ -295,9 +270,6 @@ class TestPriorityInstanceSelection:
         assert manager.get_available_instance_by_priority() == inst
 
 
-# ============================================
-# InstanceManager: speak() routing
-# ============================================
 
 class TestSpeakRouting:
     @pytest.fixture
@@ -316,7 +288,6 @@ class TestSpeakRouting:
 
     @pytest.mark.network
     def test_speak_creates_new_when_no_idle(self, manager):
-        # Mark all as busy
         for inst in manager.instances.values():
             inst.state = InstanceState.SPEAKING
         # Max instances is 10, we have 2, so new instance should be created
@@ -369,6 +340,5 @@ class TestSpeakRouting:
         result = asyncio.run(
             manager.process_queue(max_processes=3)
         )
-        # Should process items
         assert isinstance(result, list)
         assert manager.queue_size == 0
