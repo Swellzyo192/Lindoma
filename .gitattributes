@@ -1,0 +1,19 @@
+# Default: LF in the repository and in the working tree on every OS.
+* text=auto eol=lf
+
+# Windows scripts that must keep CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.nsi text eol=crlf
+
+# Binary assets - never touched
+*.png binary
+*.ico binary
+*.jpg binary
+*.wav binary
+*.pt binary
+*.onnx binary
+*.zip binary
+*.tar.gz binary
+*.jsonl binary
+demos/*.wav binary

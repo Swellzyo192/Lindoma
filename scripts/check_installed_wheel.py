@@ -22,7 +22,25 @@ def main() -> None:
     index = load_voice_index()
     print("Bundled voice index entries:", len(index))
     assert len(index) >= 391
-    assert sum(v.engine == "silero" for v in index) == 5
+    silero_ids = {v.voice_id for v in index if v.engine == "silero"}
+    expected_v56 = {
+        "silero_ru_aidar",
+        "silero_ru_baya",
+        "silero_ru_kseniya",
+        "silero_ru_xenia",
+        "silero_ru_eugene",
+    }
+    cis_names = [
+        "aigul", "albina", "alexandr", "alfia", "alfia2", "bogdan",
+        "dmitriy", "eduard", "ekaterina", "gamat", "igor", "karina",
+        "kejilgan", "kermen", "marat", "miyau", "nurgul", "oksana",
+        "onaoy", "ramilia", "roman", "safarhuja", "saida", "sibday",
+        "vika", "zara", "zhadyra", "zhazira", "zinaida",
+    ]
+    expected_cis = {f"silero_cis_ru_{n}" for n in cis_names}
+    assert silero_ids == expected_v56 | expected_cis, sorted(
+        silero_ids ^ (expected_v56 | expected_cis)
+    )
     registry = VoiceRegistry(cache_dir=str(user_paths.current().registry_cache_dir))
     server = APIServer(registry=registry)
     with TestClient(
