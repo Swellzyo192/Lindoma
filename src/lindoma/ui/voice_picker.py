@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QCheckBox, QLineEdit, QComboBox, QLabel, QPushButton,
     QWidget as QtWidget,
 )
-from PyQt6.QtCore import Qt, QSize, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QSize, QTimer, pyqtSignal, pyqtSlot
 
 from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.speed_control import SpeedControl
@@ -175,13 +175,24 @@ class VoiceCard(QtWidget):
 # VoicePicker Widget
 # ============================================
 
-def _cancel_silero_preview(state):
-    job = state[0]
-    if job is not None:
-        engine, cancel = job
-        cancel.set()
-        if engine is not None:
-            engine.cancel()
+class _PickerJobs(QObject):
+    """Workers retain this bridge, never the picker or one of its signals."""
+
+    snapshot = pyqtSignal(object)
+    preview_finished = pyqtSignal(object)
+
+    def __init__(self):
+        super().__init__()  # deliberately not a child of the widget
+        self.preview = None
+
+    @pyqtSlot()
+    def cancel_preview(self):
+        job = self.preview
+        if job is not None:
+            engine, cancel = job
+            cancel.set()
+            if engine is not None:
+                engine.cancel()
 
 
 class VoicePicker(QWidget):
@@ -189,14 +200,14 @@ class VoicePicker(QWidget):
 
     selectionChanged = pyqtSignal(str)
     can_apply = pyqtSignal(bool)
-    _sileroFinished = pyqtSignal(object)
-    _voiceSnapshot = pyqtSignal(object)
 
     def __init__(self, registry):
         super().__init__()
         self._snapshot = [] if type(registry) is VoiceRegistry else None
         self._scan_busy = self._scan_dirty = self._scan_failed = False
-        self._voiceSnapshot.connect(self._finish_scan, Qt.ConnectionType.QueuedConnection)
+        self._jobs = _PickerJobs()
+        self._scan_closed = self._rescan_on_show = False
+        self._jobs.snapshot.connect(self._finish_scan, Qt.ConnectionType.QueuedConnection)
         self._registry = registry
         self._current_voice_id = None
         self._preview_busy = False
@@ -207,10 +218,8 @@ class VoicePicker(QWidget):
         from lindoma.ui.preview_controller import preview_controller
         self._output = preview_controller()
         self._lease = object()
-        self._silero_preview = [None]
-        self._sileroFinished.connect(self._silero_preview_done)
-        state = self._silero_preview
-        self.destroyed.connect(lambda _obj=None: _cancel_silero_preview(state))
+        self._jobs.preview_finished.connect(self._silero_preview_done, Qt.ConnectionType.QueuedConnection)
+        self.destroyed.connect(self._jobs.cancel_preview)
         QApplication.instance().aboutToQuit.connect(self._cancel_silero_preview)
         if type(registry) is VoiceRegistry:
             self.refresh_voices()
@@ -386,6 +395,9 @@ class VoicePicker(QWidget):
         self._filter_voices(reset_page=False)
 
     def refresh_voices(self):
+        if self._scan_closed:
+            self._rescan_on_show = True
+            return
         if self._scan_busy:
             self._scan_dirty = True
             return
@@ -394,20 +406,25 @@ class VoicePicker(QWidget):
         self._retry_scan.hide()
         if self._snapshot == []:
             self._filter_voices(reset_page=False)
+        registry, jobs = self._registry, self._jobs
         def scan():
             try:
-                from lindoma.voices.model import VoiceFilter
-                result = self._registry.filter_voices(VoiceFilter(sort="popularity"))
+                from lindoma.voices.model import Voice, VoiceFilter
+                # Materialize the complete result before handing it to the UI:
+                # a failed iterator must not replace the last usable snapshot.
+                result = list(registry.filter_voices(VoiceFilter(sort="popularity")))
+                if not all(isinstance(row, Voice) for row in result):
+                    result = None
             except Exception:
                 result = None
-            try:
-                self._voiceSnapshot.emit(result)
-            except RuntimeError:
-                pass
+            jobs.snapshot.emit(result)
         Thread(target=scan, name="lindoma-picker-voices", daemon=True).start()
 
+    @pyqtSlot(object)
     def _finish_scan(self, result):
         self._scan_busy = False
+        if self._scan_closed:
+            return
         if self._scan_dirty:
             self._scan_dirty = False
             self.refresh_voices()
@@ -605,19 +622,18 @@ class VoicePicker(QWidget):
         if self._preview_busy:
             return
         owner, output = self._lease, self._output
-        state = self._silero_preview
-        cancel = output.begin(owner, lambda: _cancel_silero_preview(state))
+        jobs = self._jobs
+        cancel = output.begin(owner, jobs.cancel_preview)
         if cancel is None:
             self._preview_status.setText(tr('Во время сессии предпрослушивание недоступно.', 'Preview is unavailable during a session.') if output.streaming
                                          else tr('Другое превью уже выполняется.', 'Another preview is playing.'))
             return
         silero = voice.source.value == "silero"
-        self._silero_preview[0] = None, cancel
+        jobs.preview = None, cancel
         self._preview_busy = True
         self.preview_btn.setEnabled(False)
         self._stop_preview.setEnabled(True)
         self._preview_status.setText(tr('Подготовка прослушивания…', 'Preparing preview…'))
-        finished = self._sileroFinished
 
         def run():
             engine = None
@@ -634,7 +650,9 @@ class VoicePicker(QWidget):
                     error = tr("Движок недоступен. Проверьте установку.", "Engine unavailable. Check the installation.")
                     return
                 if silero:
-                    state[0] = engine, cancel
+                    jobs.preview = engine, cancel
+                    if cancel.is_set():
+                        return
                     if not engine.is_ready(voice_id):
                         error = tr("Установите или восстановите выбранный пакет Silero в каталоге.",
                                    "Install or repair the selected Silero pack in the catalog.")
@@ -662,27 +680,41 @@ class VoicePicker(QWidget):
                         engine.close()
                 except Exception:
                     error = tr('Не удалось закрыть движок.', 'Could not close the engine.')
+                # Detach the finished engine before another owner can acquire
+                # the shared output (the GUI completion signal is queued).
+                jobs.preview = None
                 try:
                     output.released.emit(owner)
-                    finished.emit(tr('остановлено', 'stopped') if cancel.is_set() else error)
+                    jobs.preview_finished.emit(tr('остановлено', 'stopped') if cancel.is_set() else error)
                 except RuntimeError:
-                    pass  # picker was destroyed
+                    pass  # application output controller was destroyed during shutdown
 
         self._preview_worker = Thread(target=run, daemon=True, name="lindoma-picker-preview")
         self._preview_worker.start()
 
     def _cancel_silero_preview(self):
-        _cancel_silero_preview(self._silero_preview)
+        self._jobs.cancel_preview()
         if self._preview_busy:
             self._stop_preview.setEnabled(False)
             self._preview_status.setText(tr('Остановка прослушивания…', 'Stopping preview…'))
 
     def closeEvent(self, event):
+        self._scan_closed = True
+        if self._scan_busy:
+            self._rescan_on_show = True
+            self._scan_dirty = False
         self._cancel_silero_preview()
         super().closeEvent(event)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._scan_closed = False
+        if self._rescan_on_show:
+            self._rescan_on_show = False
+            self.refresh_voices()
+
+    @pyqtSlot(object)
     def _silero_preview_done(self, error):
-        self._silero_preview[0] = None
         self._preview_busy = False
         self._stop_preview.setEnabled(False)
         self._update_actions()

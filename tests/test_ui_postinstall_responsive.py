@@ -32,21 +32,20 @@ class SnapshotHeartbeat(unittest.TestCase):
             # Exercise the real picker, including its initial asynchronous scan
             # and any status controls shown while the scan is in progress.
             widget = VoicePicker(VoiceRegistry(cache_dir=tmp))
-            loop = QEventLoop()
             def received(_rows):
                 delivered.append(threading.get_ident())
-                if not widget._scan_busy:
-                    loop.quit()
             from PyQt6.QtCore import Qt
-            widget._voiceSnapshot.connect(received, Qt.ConnectionType.QueuedConnection)
+            widget._jobs.snapshot.connect(received, Qt.ConnectionType.QueuedConnection)
             beat = QTimer()
             beat.timeout.connect(lambda: progress.append(1))
             beat.start(10)
             try:
                 for _ in range(10):
                     widget.refresh_voices()
-                QTimer.singleShot(3000, loop.quit)
-                loop.exec()
+                deadline = time.monotonic() + 3
+                while len(delivered) < 2 and time.monotonic() < deadline:
+                    app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 25)
+                    time.sleep(.005)
                 self.assertEqual(len(calls), 2)
                 self.assertNotIn(main, calls)
                 self.assertEqual(delivered, [main, main])
