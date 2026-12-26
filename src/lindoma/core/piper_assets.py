@@ -4,6 +4,8 @@ Upstream: https://huggingface.co/rhasspy/piper-voices/tree/496a42ec36e99a5b544de
 Model SHA-256 from the pinned tree API's lfs.oid; config SHA-256 of the
 actual HTTPS-pinned config bytes. Sizes checked against the tree API.
 """
+import re
+
 PIPER_REVISION = "496a42ec36e99a5b544de784a102fbbb35b9967d"
 
 # model size, model SHA-256, config size, config SHA-256
@@ -77,3 +79,56 @@ PINNED_VOICES: dict[str, tuple[int, str, int, str]] = {
         6142, 'f525573fbc96f2f8c07cb4a1299496bd1aee3b807c81a27f408a6a282310491f',
     ),
 }
+
+
+URL_FORMAT = (
+    "https://huggingface.co/rhasspy/piper-voices/resolve/{revision}/"
+    "{lang_family}/{lang_code}/{voice_name}/{voice_quality}/"
+    "{lang_code}-{voice_name}-{voice_quality}{extension}?download=true"
+)
+_PIPER_PATTERN = re.compile(
+    r"(?P<family>[a-z]{2,3})_(?P<region>[A-Z]{2,3})-"
+    r"(?P<name>[A-Za-z0-9][A-Za-z0-9_-]{0,70})-(?P<quality>x_low|low|medium|high)"
+)
+
+
+def _parse_voice_id(voice_id: str) -> tuple[str, str, str, str] | None:
+    """Split a canonical Piper identifier into safe URL path segments."""
+    match = _PIPER_PATTERN.fullmatch(voice_id)
+    if match is None:
+        return None
+    family, region, name, quality = match.groups()
+    return family, f"{family}_{region}", name, quality
+
+
+def piper_urls(voice_id: str, download_url: str | None = None) -> tuple[str, str]:
+    """Build the pinned upstream URLs, never a caller-controlled download origin."""
+    parsed = _parse_voice_id(voice_id)
+    if parsed is None:
+        raise ValueError(f"Invalid Piper voice identifier: {voice_id!r}")
+    lang_family, lang_code, name, quality = parsed
+
+    def canonical(extension: str, revision: str) -> str:
+        return URL_FORMAT.format(
+            revision=revision, lang_family=lang_family, lang_code=lang_code,
+            voice_name=name, voice_quality=quality, extension=extension,
+        )
+
+    onnx_url = canonical(".onnx", PIPER_REVISION)
+    # The shipped index has a legacy /main/ URL; use the pinned equivalent.
+    # Do not silently allow other owners, paths or additional query parameters.
+    if download_url not in (None, onnx_url, canonical(".onnx", "main")):
+        raise ValueError("The Piper model must come from its canonical upstream path")
+    return onnx_url, canonical(".onnx.json", PIPER_REVISION)
+
+
+def is_catalog_asset(url: str, size: int | None, digest: str | None) -> bool:
+    """Only exact revision URLs and byte-for-byte catalog pins get the Piper budget."""
+    if type(size) is not int or size <= 0 or digest is None:
+        return False
+    for voice_id, pin in PINNED_VOICES.items():
+        if (size, digest) == pin[:2] and url == piper_urls(voice_id)[0]:
+            return True
+        if (size, digest) == pin[2:] and url == piper_urls(voice_id)[1]:
+            return True
+    return False
