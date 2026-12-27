@@ -155,6 +155,7 @@ class SimpleModeController:
     # Set by the GUI: no other output than the selected one, errors in its language.
     strict_device = False
     describe_error: Callable[[BaseException], str] = str
+    _sound_delay_s: float | None = None
 
     def __init__(
         self,
@@ -228,7 +229,7 @@ class SimpleModeController:
         # Messages skipped because synthesis/playback failed; reported by
         # system_health and reset per session.
         self._dropped = 0
-        # Per-reason drop counters (queue_full|filter|cooldown) - D1: every drop
+        # Per-reason drop counters - D1: every drop
         # is logged AND counted, so 'received' can be reconciled from the log.
         self._dropped_by_reason: dict[str, int] = {}
         # message_id: monotonic per-session counter, joined through every
@@ -284,6 +285,16 @@ class SimpleModeController:
     def spoken_history(self) -> list[SpokenMessage]:
         """Snapshot, the oldest first; it survives a restart of the session."""
         return self._history.snapshot()
+
+    @property
+    def drop_counts(self) -> dict[str, int]:
+        """Count the messages of this session that were not spoken, by reason."""
+        return dict(self._dropped_by_reason)
+
+    @property
+    def sound_delay_s(self) -> float | None:
+        """Time from the last spoken message to its sound, without pauses and voice loading."""
+        return self._sound_delay_s
 
     def clear_spoken_history(self) -> None:
         self._history.clear()
@@ -400,6 +411,8 @@ class SimpleModeController:
         self._consecutive_failures = 0
         self._played = 0
         self._dropped = 0
+        self._dropped_by_reason = {}
+        self._sound_delay_s = None
         self._pause_clock = PauseClock()
         self._queue_settings = load_queue_settings()
         self._effect = SessionEffect(self._report_effect)
@@ -496,11 +509,15 @@ class SimpleModeController:
     def _resolve_engine(self, voice_id: str) -> str:
         return find_engine_name(voice_id, self._live_edge_ids)
 
-    def _play_current(self, wav: bytes, cancel: threading.Event) -> None:
+    def _play_current(self, wav: bytes, cancel: threading.Event, received_at: float) -> None:
         """Play on the selected output, or through the injected player.
 
         An injected player takes ``(wav, volume)`` and optionally the device.
         """
+
+        def note_delay() -> None:
+            self._sound_delay_s = self._pause_clock.now() - received_at
+
         # Per-voice volume multiplies the master volume (slice 1).
         voice_gain = get_voice_tuning(self._voice_id).volume
         if self._thread_stop.is_set():
@@ -512,6 +529,7 @@ class SimpleModeController:
                 volume=lambda: self._volume,
                 cancel=cancel,
                 strict=self.strict_device,
+                started=note_delay,
             )
             play(wav, output, voice_gain)
             return
@@ -564,6 +582,7 @@ class SimpleModeController:
         self._consecutive_failures += 1
         # Counted by system_health as "processed but dropped"; reset per session.
         self._dropped += 1
+        self._count_drop("failed")
         limit = self._max_consecutive_failures
         if limit and self._consecutive_failures >= limit:
             self._error = exc
@@ -714,6 +733,9 @@ class SimpleModeController:
                     self._idle_emitted = True
                     self._log.chat_idle(self._current_channel or "?", silent)
 
+    def _count_drop(self, reason: str) -> None:
+        self._dropped_by_reason[reason] = self._dropped_by_reason.get(reason, 0) + 1
+
     def _note_drop(
         self,
         reason: str,
@@ -723,7 +745,7 @@ class SimpleModeController:
         message_id: str | None = None,
     ) -> None:
         """D1: count and log one dropped message. Never raises."""
-        self._dropped_by_reason[reason] = self._dropped_by_reason.get(reason, 0) + 1
+        self._count_drop(reason)
         try:
             self._log.message_dropped(
                 reason=reason,
@@ -775,7 +797,7 @@ class SimpleModeController:
             return None
         decision = self._filter.check(user, text)
         if decision.action == "skip":
-            self._note_drop("filter", user, text)
+            self._note_drop(decision.reason_code, user, text)
             self._emit(f"отфильтровано ({decision.reason}): {user}: {text}", "info")
             return None
         self._filter.mark_seen(user)
@@ -958,7 +980,7 @@ class SimpleModeController:
         self._emit(f"▶ {item.user}: {item.text}", "playing")
         try:
             self._prepare_next()
-            await self._play_to_end(speech.wav, cancel)
+            await self._play_to_end(speech.wav, cancel, item.received_at)
         except StageStoppedError:
             return False
         except Exception as exc:
@@ -984,9 +1006,11 @@ class SimpleModeController:
         self._consecutive_failures = 0
         return True
 
-    async def _play_to_end(self, wav: bytes, cancel: threading.Event) -> None:
+    async def _play_to_end(self, wav: bytes, cancel: threading.Event, received_at: float) -> None:
         """Play the clip; a cancelled session still waits, so two players never overlap."""
-        playback = asyncio.create_task(asyncio.to_thread(self._play_current, wav, cancel))
+        playback = asyncio.create_task(
+            asyncio.to_thread(self._play_current, wav, cancel, received_at)
+        )
         try:
             await asyncio.shield(playback)
         except asyncio.CancelledError:

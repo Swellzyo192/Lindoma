@@ -401,8 +401,11 @@ class FakeController:
     plus a paused flag, mirroring the attributes QueuePanel reads.
     """
 
+    sound_delay_s = None
+
     def __init__(self, pending=None, paused=False):
         self._pending = list(pending or [])
+        self.drop_counts: dict[str, int] = {}
         self._paused = paused
         self.pause_calls = 0
         self.resume_calls = 0

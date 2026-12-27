@@ -13,7 +13,9 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QLabel
 from stream_session import wait_for
 
+from lindoma.core.message_filters import SKIP_REASONS
 from lindoma.core.runtime import PendingMessage
+from lindoma.ui import i18n
 from lindoma.ui.queue_panel import QueueCard, QueuePanel
 
 if TYPE_CHECKING:
@@ -29,6 +31,8 @@ class FakeController:
     active_message_id: str | None = None
     paused: bool = False
     running: bool = True
+    drop_counts: dict[str, int] = field(default_factory=dict[str, int])
+    sound_delay_s: float | None = None
     volume: float = 1.0
 
 
@@ -84,6 +88,26 @@ def test_head_removal_keeps_the_other_cards(panel: QueuePanel, controller: FakeC
     del controller.pending_messages[0]
     sync(panel)
     assert cards(panel) == before[1:]
+
+
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_statistics_name_every_reason(
+    panel: QueuePanel, controller: FakeController, monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    monkeypatch.setattr(i18n, "language", lambda: language)
+    english = language == "en"
+    assert panel.stats.isHidden()
+    controller.sound_delay_s = 0.44
+    controller.drop_counts = {"stale": 1, "queue_full": 4, "skipped": 1, "failed": 1}
+    controller.drop_counts |= dict.fromkeys(SKIP_REASONS, 2)
+    sync(panel)
+    if english:
+        text = "From message to sound: 0.4 s · Not spoken: 27 (the queue is full: 4, "
+    else:
+        text = "От сообщения до звука: 0,4 с · Не озвучено: 27 (очередь переполнена: 4, "
+    assert panel.stats.text().startswith(text)
+    assert panel.stats.text().endswith(": 2, …)")
+    assert panel.stats.toolTip().count(": ") == len(controller.drop_counts) + 1
 
 
 def test_tail_append_keeps_the_existing_cards(

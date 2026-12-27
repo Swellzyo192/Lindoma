@@ -20,14 +20,14 @@ from typing_extensions import override
 
 from lindoma.chat.listeners import clamp_text
 from lindoma.core.bounded import StageStoppedError
-from lindoma.core.message_filters import SKIP_REASONS, MessageFilter, load_filter_settings
+from lindoma.core.message_filters import MessageFilter, load_filter_settings
 from lindoma.core.speech_text import phrase_text
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT
 from lindoma.core.voice_effect import EffectError, apply_effect
 from lindoma.core.voice_options import find_engine_name
 from lindoma.tts.silero_text import SileroInputError
 from lindoma.ui.cards import label, name_widget
-from lindoma.ui.error_text import error_text
+from lindoma.ui.error_text import error_text, skip_reason_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.phrase_settings import PhraseSettings
 from lindoma.ui.preview_controller import preview_controller
@@ -45,17 +45,6 @@ if TYPE_CHECKING:
 
 HISTORY_LINES = 40
 _HISTORY_HEIGHT = 110
-_REASONS_EN = {
-    "no_alphanumeric": "no letters or digits",
-    "link": "a link",
-    "blocked_word": "a blocked word",
-    "blocked_preset": "a word from a preset",
-    "replacement_invalid": "the replacement phrase cannot be used",
-    "no_speech": "nothing to say",
-    "unreadable": "no letters that this voice reads",
-    "input_length": "the message is too long",
-    "expanded_length": "too long after the numbers are spelled out",
-}
 
 
 class _Phrase(NamedTuple):
@@ -202,7 +191,7 @@ class PhrasePage(QWidget):
         except StageStoppedError:
             text_shown, role = tr("Остановлено.", "Stopped."), "muted"
         except SileroInputError as exc:
-            reason = tr(SKIP_REASONS[exc.code], _REASONS_EN[exc.code])
+            reason = skip_reason_text(exc.code)
             skipped = tr("Фильтр не пропустит сообщение: {0}.", "The filter skips this: {0}.")
             text_shown, role = skipped.format(reason), "warning"
         except EffectError as exc:

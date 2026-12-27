@@ -29,6 +29,10 @@ def _full_volume() -> float:
     return 1.0
 
 
+def _ignore() -> None:
+    return
+
+
 @dataclass(frozen=True)
 class Output:
     """Where and how a clip is played. ``volume`` is read before every block."""
@@ -38,6 +42,8 @@ class Output:
     cancel: threading.Event = field(default_factory=threading.Event)
     # Fail instead of playing on the system default when the device is unavailable.
     strict: bool = False
+    # Opening the device can take longer than the synthesis, so this comes after it.
+    started: Callable[[], None] = _ignore
 
 
 def play(wav: bytes, output: Output, gain: float = 1.0) -> None:
@@ -75,6 +81,7 @@ def _write(
         samplerate=sample_rate, channels=1, device=device, latency=PLAYBACK_LATENCY_S
     )
     with stream:
+        output.started()
         block = max(1, int(sample_rate * _BLOCK_S))
         for start in range(0, len(samples), block):
             if output.cancel.is_set():

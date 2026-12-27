@@ -79,6 +79,8 @@ class ChatAppearanceTests(unittest.TestCase):
             active_message_id="a",
             inflight_message=msg,
             pending_messages=[msg],
+            drop_counts={},
+            sound_delay_s=None,
         )
         queue = QueuePanel(None, source)
         self.addCleanup(queue.close)
