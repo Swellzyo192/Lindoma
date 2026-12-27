@@ -18,11 +18,10 @@ from PyQt6.QtWidgets import (
 )
 from typing_extensions import override
 
-from lindoma.chat.listeners import clamp_text
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.message_filters import MessageFilter, load_filter_settings, skip_reason
 from lindoma.core.speech_text import phrase_text
-from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT
+from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, MAX_RAW_CHAT
 from lindoma.core.voice_effect import EffectError, apply_effect
 from lindoma.core.voice_options import find_engine_name
 from lindoma.tts.silero_text import SileroInputError
@@ -45,6 +44,11 @@ if TYPE_CHECKING:
 
 HISTORY_LINES = 40
 _HISTORY_HEIGHT = 110
+
+
+def _check_stopped(cancel: Event) -> None:
+    if cancel.is_set():
+        raise StageStoppedError
 
 
 class _Phrase(NamedTuple):
@@ -85,6 +89,7 @@ class PhrasePage(QWidget):
         self.counter = label("", "muted")
         self.counter.setWordWrap(False)
         self.text = QLineEdit()
+        self._text_limit = DEFAULT_TEXT_LIMIT
         name_widget(self.text, "test-message")
         self.text.setAccessibleName(tr("Сообщение", "Message"))
         self.text.setPlaceholderText(tr("Напишите сообщение", "Type a message"))
@@ -111,6 +116,14 @@ class PhrasePage(QWidget):
         self._sync()
 
     def _setup_ui(self) -> None:
+        self.counter.setToolTip(
+            tr(
+                "Проверяется всё сообщение, число справа — предел озвучки.",
+                "The whole message is filtered; the number on the right is the speech limit.",
+            )
+        )
+        # Qt counts an emoji as two characters.
+        self.text.setMaxLength(2 * (MAX_RAW_CHAT + 1))
         note = tr(
             "Сообщение проходит те же фильтры, что и чат стрима. Подключаться к чату не нужно, "
             "настройки стрима не меняются.",
@@ -135,7 +148,7 @@ class PhrasePage(QWidget):
         free = not self._output.busy and not self._output.streaming
         self.speak_button.setEnabled(free and bool(self.text.text().strip()))
         self.stop_button.setEnabled(self.busy)
-        self.counter.setText(f"{len(self.text.text())} / {self.text.maxLength()}")
+        self.counter.setText(f"{len(self.text.text())} / {self._text_limit}")
         self.blocked.setVisible(self._output.streaming)
 
     def _show(self, text: str, role: str) -> None:
@@ -203,27 +216,36 @@ class PhrasePage(QWidget):
             self._finished.emit(text_shown, role)
 
     def _load(self, voice_id: str, cancel: Event) -> Speaker:
+        _check_stopped(cancel)
         speaker = self._speaker = self._session.controller.test_speaker(voice_id, cancel)
         speaker.wait_until_idle()
+        _check_stopped(cancel)
         if speaker.needs_loading:
             speaker.load()
+        _check_stopped(cancel)
         return speaker
 
     def _speak(self, phrase: _Phrase, cancel: Event) -> None:
         settings = load_filter_settings()
         spoken = phrase_text(
-            clamp_text(phrase.text, settings.test_text_limit),
+            phrase.text,
             find_engine_name(phrase.voice_id),
             phrase.voice_id,
             MessageFilter(settings, platform=phrase.platform),
+            limit=settings.test_text_limit,
         )
-        speech = self._load(phrase.voice_id, cancel).synthesize(spoken, phrase.speed)
+        _check_stopped(cancel)
+        speaker = self._load(phrase.voice_id, cancel)
+        speech = speaker.synthesize(spoken, phrase.speed)
+        _check_stopped(cancel)
         wav, failure = speech.wav, None
         try:
             wav = apply_effect(wav, cancel.is_set)
         except EffectError as exc:
             failure = exc
+        _check_stopped(cancel)
         self._output.play(wav, cancel, phrase.volume, phrase.output)
+        _check_stopped(cancel)
         self._spoken.emit(f"{phrase.voice_name}: {spoken}")
         if failure is not None:
             raise failure
@@ -240,7 +262,7 @@ class PhrasePage(QWidget):
             limit = load_filter_settings().test_text_limit
         except OSError:
             limit = DEFAULT_TEXT_LIMIT
-        self.text.setMaxLength(limit)
+        self._text_limit = limit
         self.settings.refresh()
         self._sync()
         self.text.setFocus()

@@ -41,7 +41,7 @@ class FakeEngine:
     def __init__(self, wav_bytes: bytes, fail: bool = False):
         self._wav = wav_bytes
         self.fail = fail
-        self.calls: list[tuple] = []
+        self.calls: list[tuple[str, str] | tuple[str, str, str, float]] = []
 
     def ensure_voice(self, voice_id: str) -> None:
         self.calls.append(("ensure", voice_id))
@@ -97,7 +97,7 @@ def test_calibrate_piper_only_measures_and_computes_metrics():
     assert m.rtf is not None and m.rtf > 0
     assert m.latency_ms == pytest.approx(m.wall_time_s * 1000.0)
     assert m.peak_rss_mb is not None and m.peak_rss_mb > 0
-    assert ("ensure", scanner.CALIBRATION_PIPER_VOICE) in eng.calls
+    assert ("ensure", scanner.CALIBRATION_PIPER_VOICE) not in eng.calls
     assert ("speak", scanner.CALIBRATION_PHRASE, scanner.CALIBRATION_PIPER_VOICE, 1.0) in eng.calls
 
 

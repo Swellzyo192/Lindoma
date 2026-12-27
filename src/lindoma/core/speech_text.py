@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from lindoma.chat.listeners import clamp_text
 from lindoma.core.stress import apply_stress
+from lindoma.core.text_limits import MAX_RAW_CHAT, MAX_TEXT_LIMIT
 from lindoma.tts.silero_text import (
     SileroInputError,
     normalize_silero_text,
@@ -23,9 +25,30 @@ def _allowed(text: str, message_filter: MessageFilter) -> str:
     return decision.text
 
 
-def phrase_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:
-    """Return what the stream would say for this message; SileroInputError when nothing."""
-    return spoken_text(_allowed(text, message_filter), engine, voice_id, message_filter)
+def checked_prefix(text: str, limit: int, message_filter: MessageFilter) -> str:
+    """Reject a clipped prefix if it would require another replacement."""
+    prefix = clamp_text(text, limit)
+    if prefix != text and _allowed(prefix, message_filter) != prefix:
+        code = "replacement_invalid"
+        raise SileroInputError(code)
+    return prefix
+
+
+def phrase_text(
+    text: str,
+    engine: str,
+    voice_id: str,
+    message_filter: MessageFilter,
+    *,
+    limit: int = MAX_TEXT_LIMIT,
+) -> str:
+    """Moderate the full message, then prepare only the approved prefix."""
+    if len(text) > MAX_RAW_CHAT:
+        code = "input_length"
+        raise SileroInputError(code)
+    allowed = _allowed(clamp_text(text, MAX_RAW_CHAT), message_filter)
+    prefix = checked_prefix(allowed, limit, message_filter)
+    return spoken_text(prefix, engine, voice_id, message_filter)
 
 
 def spoken_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:

@@ -2,6 +2,7 @@
 
 DEFAULT_TEXT_LIMIT = 500
 MAX_TEXT_LIMIT = 1000
+MAX_RAW_CHAT = 4096
 
 
 def is_text_limit(value: object) -> bool:

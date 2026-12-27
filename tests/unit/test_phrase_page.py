@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from threading import Event
+from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock
 
 import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 from rvc_server import MODEL_ID, RvcServer, make_wav
 from silero_process import FakeSilero
@@ -17,19 +20,24 @@ from stream_session import SILERO_VOICE, VOICE, Engine, Speakers, wait_for
 from lindoma.core import audio_devices
 from lindoma.core.message_filters import FilterSettings, save_filter_settings
 from lindoma.core.runtime import SimpleModeController
-from lindoma.core.voice_effect import EffectSettings, save_effect_settings
+from lindoma.core.voice_effect import UNAVAILABLE, EffectError, EffectSettings, save_effect_settings
 from lindoma.core.voice_options import VoiceOption
 from lindoma.core.voice_settings import save_voice_tuning
 from lindoma.tts.silero_errors import FAILURES
+from lindoma.ui import phrase_page
 from lindoma.ui.phrase_page import HISTORY_LINES, PhrasePage
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.simple_mode import SimpleModeWindow
 from lindoma.user_paths import current
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
-    from threading import Event
+
+    from PyQt6.QtWidgets import QWidget
+
+mouse_click = cast("Callable[[QWidget, Qt.MouseButton], None]", QTest.mouseClick)
+
 
 OPTIONS = [
     VoiceOption(VOICE, "Ирина (Piper, RU, локально)", "piper"),
@@ -108,6 +116,39 @@ def test_filters_and_the_length_limit_apply(page: PhrasePage, engine: Engine) ->
     _say(page, "хорошо всё")
     assert _settled(page)
     assert engine.spoken == ["хорошо"]
+
+
+def test_test_chat_paste_is_filtered_before_the_spoken_limit(
+    page: PhrasePage, engine: Engine
+) -> None:
+    save_filter_settings(FilterSettings(swear_words=["маяк"], test_text_limit=8))
+    page.hide()
+    page.show()
+    message = "привет мир маяк"
+    clipboard = QApplication.clipboard()
+    assert clipboard is not None
+    clipboard.setText(message)
+    page.text.paste()
+    page.speak_button.click()
+    assert _settled(page)
+    assert not engine.spoken
+    assert page.text.text() == message
+    assert "Фильтр не пропустит" in page.status.text()
+
+
+@pytest.mark.parametrize("message", ["а" * 4097, "😀" * 4096 + "а"])
+def test_test_chat_rejects_oversized_raw_paste(
+    page: PhrasePage, engine: Engine, message: str
+) -> None:
+    clipboard = QApplication.clipboard()
+    assert clipboard is not None
+    clipboard.setText(message)
+    page.text.paste()
+    page.speak_button.click()
+    assert _settled(page)
+    assert not engine.spoken
+    assert page.text.text() == message
+    assert "Фильтр не пропустит" in page.status.text()
 
 
 def test_message_with_a_blocked_word_is_spoken_with_the_phrase(
@@ -303,3 +344,87 @@ def test_effect_changes_the_test_message(
         assert _settled(page)
         assert page.status.text() == "Остановлено."
     assert played == [server.reply, make_wav()]
+
+
+@pytest.mark.parametrize("handoff", ["before_audio", "cancelled_backend_return"])
+def test_stop_during_playback_handoff_never_records_history(
+    page: PhrasePage, speakers: Speakers, monkeypatch: pytest.MonkeyPatch, handoff: str
+) -> None:
+    entered, proceed = Event(), Event()
+    real_play = page._output.play
+
+    def delayed_play(wav: bytes, cancel: Event, gain: float, output: str | None) -> None:
+        entered.set()
+        assert proceed.wait(5)
+        if handoff == "before_audio":
+            real_play(wav, cancel, gain, output)
+        else:
+            assert cancel.is_set()
+
+    monkeypatch.setattr(page._output, "play", delayed_play)
+    page.text.setText("проверка")
+    mouse_click(page.speak_button, Qt.MouseButton.LeftButton)
+    try:
+        assert wait_for(entered.is_set)
+        mouse_click(page.stop_button, Qt.MouseButton.LeftButton)
+    finally:
+        proceed.set()
+    assert _settled(page)
+    assert page.status.text() == "Остановлено."
+    assert not page.history.toPlainText()
+    assert not speakers.finished
+    assert page.text.text() == "проверка"
+    assert page.speak_button.isEnabled()
+
+
+def test_stop_during_actual_audio_write_keeps_only_completed_history(
+    page: PhrasePage, speakers: Speakers
+) -> None:
+    _say(page, "прошлая реплика")
+    assert _settled(page)
+    before = page.history.toPlainText()
+    assert before.endswith(": прошлая реплика")
+    speakers.hold()
+    page.text.setText("незаконченная реплика")
+    mouse_click(page.speak_button, Qt.MouseButton.LeftButton)
+    assert wait_for(lambda: len(speakers.started) == 2)
+    mouse_click(page.stop_button, Qt.MouseButton.LeftButton)
+    assert _settled(page)
+    assert page.status.text() == "Остановлено."
+    assert page.history.toPlainText() == before
+    assert speakers.finished == ["прошлая реплика"]
+    assert page.text.text() == "незаконченная реплика"
+
+
+def test_effect_failure_preserves_completed_dry_audio_but_stop_overrides_it(
+    page: PhrasePage, speakers: Speakers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered, proceed = Event(), Event()
+    block = False
+
+    def failed_effect(_wav: bytes, _cancelled: Callable[[], bool]) -> bytes:
+        if block:
+            entered.set()
+            assert proceed.wait(5)
+        raise EffectError(UNAVAILABLE)
+
+    monkeypatch.setattr(phrase_page, "apply_effect", failed_effect)
+    _say(page, "сухой голос")
+    assert _settled(page)
+    assert page.status.property("role") == "warning"
+    before = page.history.toPlainText()
+    assert before.endswith(": сухой голос")
+    assert speakers.finished == ["сухой голос"]
+    block = True
+    page.text.setText("не озвучивать")
+    mouse_click(page.speak_button, Qt.MouseButton.LeftButton)
+    try:
+        assert wait_for(entered.is_set)
+        mouse_click(page.stop_button, Qt.MouseButton.LeftButton)
+    finally:
+        proceed.set()
+    assert _settled(page)
+    assert page.status.text() == "Остановлено."
+    assert page.history.toPlainText() == before
+    assert page.text.text() == "не озвучивать"
+    assert speakers.finished == ["сухой голос"]

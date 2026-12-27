@@ -72,6 +72,12 @@ All notable changes to this project are documented here. The format follows
 - Voice files are checked by SHA-256, broken downloads are retried, and the reason of a
   failure is shown.
 - `/api/voices` reports favourite voices correctly.
+- The filters check the whole message, not only the part that is spoken.
+- A failed read of the YouTube chat is not taken for the end of the broadcast.
+- Calibration does not contact Google and measures the installed Piper; Edge only on request.
+- Skip never affects the message after the one that was shown.
+- A stopped phrase does not appear in the history of the test chat.
+- Messages removed with Clear are counted among the skipped ones.
 
 ## [0.5.0] - 2026-12-21
 

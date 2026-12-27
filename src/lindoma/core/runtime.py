@@ -52,7 +52,8 @@ from lindoma.core.speech import (
     Speaker,
     Speech,
 )
-from lindoma.core.speech_text import spoken_text
+from lindoma.core.speech_text import checked_prefix, spoken_text
+from lindoma.core.text_limits import MAX_RAW_CHAT
 from lindoma.core.voice_effect import EffectError, SessionEffect
 from lindoma.core.voice_options import (
     CURATED_VOICES,
@@ -355,7 +356,7 @@ class SimpleModeController:
         """Drop awaiting work; do not interrupt synthesis or playback already started."""
         queue = self._queue
         if queue is None or not self._call_in_loop(self._clear_queue, queue):
-            self._messages.clear()
+            self._discard_waiting()
 
     def voice_tuning(self, voice_id: str) -> VoiceTuning:
         """Return the persisted per-voice volume/speed for ``voice_id``."""
@@ -547,8 +548,12 @@ class SimpleModeController:
         """Publish the clear on the owner loop, including the item held by a paused worker."""
         if self._queue is not queue:
             return
-        self._messages.clear()
+        self._discard_waiting()
         drain(queue)
+
+    def _discard_waiting(self) -> None:
+        for message_id in self._messages.clear():
+            self._note_drop("cleared", "", "", message_id=message_id)
 
     def _stop_reason(self) -> str:
         """Why the session ended — for the session_stopped event."""
@@ -799,22 +804,31 @@ class SimpleModeController:
     def _filter_text(self, user: str, message: str) -> str | None:
         """Return the text to speak, or None for junk and spam."""
         limit = self._max_text or self._filter.settings.stream_text_limit
-        text = clamp_text(message, limit)
+        if len(message) > MAX_RAW_CHAT:
+            self._note_drop("input_length", "", "")
+            return None
+        text = clamp_text(message, MAX_RAW_CHAT)
         if not text:
             return None
         decision = self._filter.check(user, text)
         if decision.action == "skip":
-            self._note_drop(decision.reason_code, user, text)
+            shown = clamp_text(text, limit)
+            self._note_drop(decision.reason_code, user, shown)
             self._emit(
                 tr(
-                    f"отфильтровано ({decision.reason}): {user}: {text}",
-                    f"skipped ({decision.reason}): {user}: {text}",
+                    f"отфильтровано ({decision.reason}): {user}: {shown}",
+                    f"skipped ({decision.reason}): {user}: {shown}",
                 ),
                 "info",
             )
             return None
+        try:
+            prefix = checked_prefix(decision.text, limit, self._filter)
+        except SileroInputError as exc:
+            self._note_drop(exc.code, user, clamp_text(text, limit))
+            return None
         self._filter.mark_seen(user)
-        return decision.text
+        return prefix
 
     def _enqueue(self, queue: asyncio.Queue[QueueItem | None], user: str, text: str) -> None:
         """Add the message; a full queue loses its oldest one."""
