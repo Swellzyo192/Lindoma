@@ -78,6 +78,8 @@ def _reduce_word(word: str) -> str:
     """
     primary = word.find("ˈ")
     vowels = [place for place, sound in enumerate(word) if sound in _VOWELS]
+    if not vowels:  # a preposition: "в", "к", "с"
+        return word
     # A secondary stress after the primary one is an eSpeak error in reflexive verbs.
     false_marks = {
         place for place, sound in enumerate(word) if sound == "ˌ" and 0 <= primary < place

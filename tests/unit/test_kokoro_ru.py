@@ -99,6 +99,10 @@ def test_unstressed_vowels_are_reduced(ipa: str, expected: str) -> None:
     assert kokoro_ru.to_model_phonemes(ipa) == expected
 
 
+def test_word_without_vowels_is_kept() -> None:
+    assert _phonemes("играю в доту") == "ɪɡrˈɑju v dˈotu"
+
+
 def test_long_text_is_split_at_spaces() -> None:
     text = " ".join(["слово"] * 300)
     parts = kokoro_ru.split_phonemes(text)
