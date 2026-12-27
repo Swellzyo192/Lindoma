@@ -19,8 +19,9 @@ from lindoma.core.message_filters import FilterSettings, save_filter_settings
 from lindoma.core.runtime import SimpleModeController
 from lindoma.core.voice_effect import EffectSettings, save_effect_settings
 from lindoma.core.voice_options import VoiceOption
+from lindoma.core.voice_settings import save_voice_tuning
 from lindoma.tts.silero_errors import FAILURES
-from lindoma.ui.phrase_page import PhrasePage
+from lindoma.ui.phrase_page import HISTORY_LINES, PhrasePage
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.simple_mode import SimpleModeWindow
 from lindoma.user_paths import current
@@ -82,7 +83,7 @@ def _say(page: PhrasePage, text: str) -> None:
 def test_message_is_spoken_with_the_voice_of_the_session(
     page: PhrasePage, engine: Engine, speakers: Speakers
 ) -> None:
-    assert "Ирина" in page.voice.text()
+    assert "Ирина" in page.settings.voice.currentText()
     _say(page, "привет   всем")
     assert page.stop_button.isEnabled()
     assert not page.speak_button.isEnabled()
@@ -207,12 +208,80 @@ def test_failed_self_check_is_explained(page: PhrasePage, tmp_path: Path) -> Non
     assert FAILURES["process_failed"][0] in page.status.text()
 
 
+@pytest.fixture
+def played(page: PhrasePage, monkeypatch: pytest.MonkeyPatch) -> Mock:
+    play = Mock()
+    monkeypatch.setattr(page._output, "play", play)
+    return play
+
+
+def test_own_settings_do_not_reach_the_stream(page: PhrasePage, played: Mock) -> None:
+    save_voice_tuning(VOICE, 0.5, 1.5)
+    save_voice_tuning(SILERO_VOICE, 0.8, 1.2)
+    before = current().settings_file.read_bytes()
+    settings = page.settings
+    settings.voice.setCurrentIndex(settings.voice.findData(SILERO_VOICE))
+    assert (settings.speed.value(), settings.volume.value()) == (120, 80)
+    settings.speed.setValue(200)
+    settings.volume_slider.setValue(1)
+    settings.device.setCurrentIndex(settings.device.findData(""))
+    assert _settled(page)
+    _say(page, "привет")
+    assert _settled(page)
+    assert played.call_args.args[2:] == (pytest.approx(0.0001), "")
+    assert page._session.voice.selected_id() == VOICE
+    assert current().settings_file.read_bytes() == before
+
+
+def test_settings_follow_the_stream_until_they_are_changed(page: PhrasePage) -> None:
+    save_voice_tuning(VOICE, 0.5, 1.5)
+    page.settings.refresh()
+    assert (page.settings.speed.value(), page.settings.volume.value()) == (150, 50)
+    page.settings.speed.setValue(70)
+    save_voice_tuning(VOICE, 0.9, 1.1)
+    page.settings.refresh()
+    assert (page.settings.speed.value(), page.settings.volume.value()) == (70, 50)
+
+
+def test_history_keeps_the_last_spoken_phrases(
+    page: PhrasePage, engine: Engine, played: Mock
+) -> None:
+    for number in range(HISTORY_LINES + 1):
+        _say(page, f"фраза {number}")
+        assert _settled(page)
+    engine.errors["мимо"] = RuntimeError("нет модели")
+    _say(page, "мимо")
+    assert _settled(page)
+    lines = page.history.toPlainText().splitlines()
+    assert played.call_count == HISTORY_LINES + 1
+    assert len(lines) == HISTORY_LINES
+    assert lines[-1].endswith(f": фраза {HISTORY_LINES}")
+
+
+def test_counter_shows_the_limit(page: PhrasePage) -> None:
+    page.text.setText("привет")
+    assert page.counter.text() == f"6 / {FilterSettings().test_text_limit}"
+
+
+def test_changing_the_engine_closes_the_process_of_the_previous_voice(
+    page: PhrasePage, tmp_path: Path
+) -> None:
+    silero = FakeSilero(tmp_path)
+    page._session.controller._engines["silero"] = silero
+    voice = page.settings.voice
+    voice.setCurrentIndex(voice.findData(SILERO_VOICE))
+    assert _settled(page)
+    assert silero.has_warm_worker
+    voice.setCurrentIndex(voice.findData(VOICE))
+    assert not silero.has_warm_worker
+
+
 def test_effect_changes_the_test_message(
     page: PhrasePage, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     played: list[bytes] = []
 
-    def play(wav: bytes, _cancel: Event, _gain: float) -> None:
+    def play(wav: bytes, _cancel: Event, _gain: float, _output: str | None) -> None:
         played.append(wav)
 
     monkeypatch.setattr(engine, "speak", Mock(return_value=make_wav()))

@@ -4,10 +4,18 @@ from __future__ import annotations
 
 from functools import partial
 from threading import Event, Thread
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QHBoxLayout,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 from typing_extensions import override
 
 from lindoma.chat.listeners import clamp_text
@@ -17,11 +25,11 @@ from lindoma.core.speech_text import phrase_text
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT
 from lindoma.core.voice_effect import EffectError, apply_effect
 from lindoma.core.voice_options import find_engine_name
-from lindoma.core.voice_settings import get_voice_tuning
 from lindoma.tts.silero_text import SileroInputError
 from lindoma.ui.cards import label, name_widget
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
+from lindoma.ui.phrase_settings import PhraseSettings
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.safe_text import plain
 from lindoma.ui.style_state import set_style_state
@@ -35,6 +43,8 @@ if TYPE_CHECKING:
     from lindoma.core.speech import Speaker
     from lindoma.ui.simple_mode import SimpleModeWindow
 
+HISTORY_LINES = 40
+_HISTORY_HEIGHT = 110
 _REASONS_EN = {
     "no_alphanumeric": "no letters or digits",
     "link": "a link",
@@ -48,11 +58,23 @@ _REASONS_EN = {
 }
 
 
+class _Phrase(NamedTuple):
+    text: str
+    platform: str
+    voice_id: str
+    voice_name: str
+    speed: float
+    volume: float
+    # A device name, "" for the system default or None for the device of the stream.
+    output: str | None
+
+
 class PhrasePage(QWidget):
     """Shares the audio output with the previews, which a running stream blocks."""
 
     # Text and role of the status line.
     _finished = pyqtSignal(str, str)
+    _spoken = pyqtSignal(str)
 
     def __init__(self, session: SimpleModeWindow) -> None:
         super().__init__()
@@ -60,8 +82,19 @@ class PhrasePage(QWidget):
         self._output = preview_controller()
         self._speaker: Speaker | None = None
         self.busy = False
-        self.voice = plain(label("", "normal"))
-        self.voice_button = QPushButton(tr("Сменить голос", "Change the voice"))
+        self.settings = PhraseSettings(session)
+        self.history = QPlainTextEdit()
+        self.history.setReadOnly(True)
+        self.history.setMaximumBlockCount(HISTORY_LINES)
+        # Take the free space, but do not ask for a scroll bar of the page.
+        self.history.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        self.history.setMinimumHeight(_HISTORY_HEIGHT)
+        self.history.setAccessibleName(tr("Озвученные фразы", "Spoken phrases"))
+        self.history.setPlaceholderText(
+            tr("Здесь появятся озвученные фразы", "Spoken phrases appear here")
+        )
+        self.counter = label("", "muted")
+        self.counter.setWordWrap(False)
         self.text = QLineEdit()
         name_widget(self.text, "test-message")
         self.text.setAccessibleName(tr("Сообщение", "Message"))
@@ -84,33 +117,36 @@ class PhrasePage(QWidget):
         self.stop_button.clicked.connect(self.stop)
         self._output.changed.connect(self._sync)
         self._finished.connect(self._finish)
+        self._spoken.connect(self.history.appendPlainText)
+        self.settings.voice_changed.connect(self._change_voice)
         self._sync()
 
     def _setup_ui(self) -> None:
         note = tr(
-            "Сообщение проходит те же фильтры и звучит тем же голосом, что и чат стрима. "
-            "Подключаться к чату не нужно.",
-            "The message passes the same filters and has the same voice as the stream chat. "
-            "No chat connection is needed.",
+            "Сообщение проходит те же фильтры, что и чат стрима. Подключаться к чату не нужно, "
+            "настройки стрима не меняются.",
+            "The message passes the same filters as the stream chat. No chat connection is "
+            "needed, and the settings of the stream stay as they are.",
         )
-        voice_row, buttons = QHBoxLayout(), QHBoxLayout()
-        voice_row.addWidget(self.voice, 1)
-        voice_row.addWidget(self.voice_button)
+        message, buttons = QHBoxLayout(), QHBoxLayout()
+        message.addWidget(self.text, 1)
+        message.addWidget(self.counter)
         buttons.addWidget(self.speak_button, 1)
         buttons.addWidget(self.stop_button)
         layout = QVBoxLayout(self)
         layout.addWidget(label(note, "muted"))
-        layout.addLayout(voice_row)
-        layout.addWidget(self.text)
+        layout.addLayout(message)
         layout.addLayout(buttons)
         layout.addWidget(self.blocked)
         layout.addWidget(self.status)
-        layout.addStretch()
+        layout.addWidget(self.settings)
+        layout.addWidget(self.history, 1)
 
     def _sync(self) -> None:
         free = not self._output.busy and not self._output.streaming
         self.speak_button.setEnabled(free and bool(self.text.text().strip()))
         self.stop_button.setEnabled(self.busy)
+        self.counter.setText(f"{len(self.text.text())} / {self.text.maxLength()}")
         self.blocked.setVisible(self._output.streaming)
 
     def _show(self, text: str, role: str) -> None:
@@ -124,15 +160,21 @@ class PhrasePage(QWidget):
             return
         job = partial(
             self._speak,
-            self.text.text(),
-            self._session.voice.selected_id(),
-            self._session.platform,
+            _Phrase(
+                self.text.text(),
+                self._session.platform,
+                self.settings.voice_id,
+                self.settings.voice_name,
+                self.settings.speed.value() / 100,
+                self.settings.volume.value() / 100,
+                self.settings.output,
+            ),
         )
         self._run(job, tr("Готовлю речь…", "Preparing the speech…"), tr("Готово.", "Done."))
 
     def _load_voice(self) -> None:
         """Start an engine process before the first phrase, which would wait for it."""
-        voice_id = self._session.voice.selected_id()
+        voice_id = self.settings.voice_id
         if voice_id and ENGINES[find_engine_name(voice_id)].own_process:
             self._run(
                 partial(self._load, voice_id),
@@ -180,21 +222,22 @@ class PhrasePage(QWidget):
             speaker.load()
         return speaker
 
-    def _speak(self, text: str, voice_id: str, platform: str, cancel: Event) -> None:
+    def _speak(self, phrase: _Phrase, cancel: Event) -> None:
         settings = load_filter_settings()
         spoken = phrase_text(
-            clamp_text(text, settings.test_text_limit),
-            find_engine_name(voice_id),
-            voice_id,
-            MessageFilter(settings, platform=platform),
+            clamp_text(phrase.text, settings.test_text_limit),
+            find_engine_name(phrase.voice_id),
+            phrase.voice_id,
+            MessageFilter(settings, platform=phrase.platform),
         )
-        speech = self._load(voice_id, cancel).synthesize(spoken)
+        speech = self._load(phrase.voice_id, cancel).synthesize(spoken, phrase.speed)
         wav, failure = speech.wav, None
         try:
             wav = apply_effect(wav, cancel.is_set)
         except EffectError as exc:
             failure = exc
-        self._output.play(wav, cancel, get_voice_tuning(voice_id).volume)
+        self._output.play(wav, cancel, phrase.volume, phrase.output)
+        self._spoken.emit(f"{phrase.voice_name}: {spoken}")
         if failure is not None:
             raise failure
 
@@ -213,8 +256,8 @@ class PhrasePage(QWidget):
         except OSError:
             limit = DEFAULT_TEXT_LIMIT  # speak() explains the damaged file
         self.text.setMaxLength(limit)
-        voice = tr("Голос: {0}", "Voice: {0}")
-        self.voice.setText(voice.format(self._session.voice.selected_name()))
+        self.settings.refresh()
+        self._sync()
         self.text.setFocus()
         self._load_voice()
 
@@ -223,6 +266,13 @@ class PhrasePage(QWidget):
         self.stop()
         self._close_process()
         super().hideEvent(a0)
+
+    def _change_voice(self) -> None:
+        engine = ENGINES[find_engine_name(self.settings.voice_id)]
+        if self._speaker is not None and self._speaker.spec is not engine:
+            self.stop()
+            self._close_process()
+        self._load_voice()
 
     def _close_process(self) -> None:
         """Keep an engine process warm between two phrases, but not after the page."""

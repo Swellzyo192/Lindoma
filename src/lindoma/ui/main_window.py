@@ -244,7 +244,6 @@ class MainWindow(QMainWindow):
         from lindoma.ui.phrase_page import PhrasePage
 
         self._phrase_page = PhrasePage(self._session())
-        self._phrase_page.voice_button.clicked.connect(self._open_simple_mode)
         return self._phrase_page
 
     def _build_history(self) -> HistoryPage:

@@ -20,7 +20,7 @@ from lindoma.ui.cards import Card, caption, label, name_widget
 from lindoma.ui.i18n import tr
 from lindoma.ui.language_filter import LanguageFilter, accepts
 from lindoma.ui.safe_text import plain, tooltip
-from lindoma.ui.speed_control import rate_text, speed_row
+from lindoma.ui.speed_control import rate_row, rate_slider, rate_text
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -28,7 +28,6 @@ if TYPE_CHECKING:
 _ID = Qt.ItemDataRole.UserRole
 _ENGINE = Qt.ItemDataRole.UserRole + 1
 _LANGUAGE = Qt.ItemDataRole.UserRole + 2
-_SPEED_STEP = 10
 
 
 def _label_text(option: VoiceOption) -> str:
@@ -116,10 +115,8 @@ class VoiceSection(Card):
         self.volume.setRange(0, 100)
         self.volume.setValue(100)
         self.volume_caption = caption(tr("Громкость голоса", "Voice volume"), self.volume)
-        self.speed = QSlider(Qt.Orientation.Horizontal)
+        self.speed = rate_slider()
         name_widget(self.speed, "voice_speed")
-        self.speed.setRange(50, 200)
-        self.speed.setValue(100)
         self.speed_caption = caption(tr("Скорость речи", "Speech rate"), self.speed)
         self._show_tuning()
         self.volume.valueChanged.connect(self._tuning_changed)
@@ -127,13 +124,7 @@ class VoiceSection(Card):
         self.body.addWidget(self.volume_caption)
         self.body.addWidget(self.volume)
         self.body.addWidget(self.speed_caption)
-        self.body.addWidget(
-            speed_row(
-                self.speed,
-                lambda: self.speed.setValue(self.speed.value() - _SPEED_STEP),
-                lambda: self.speed.setValue(self.speed.value() + _SPEED_STEP),
-            )
-        )
+        self.body.addWidget(rate_row(self.speed))
 
     # -- voices --------------------------------------------------------------
 
@@ -186,6 +177,9 @@ class VoiceSection(Card):
     def selected_name(self) -> str:
         item = self.list.currentItem()
         return item.text() if item is not None else self.selected_id()
+
+    def choices(self) -> list[tuple[str, str]]:
+        return [(item.text(), str(item.data(_ID))) for item in self._items()]
 
     def saved_choice(self) -> str:
         """Return the voice to save, or nothing while a stand-in is selected."""

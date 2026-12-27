@@ -57,6 +57,7 @@ class AudioSection(Card):
         device_caption = caption(tr("Устройство вывода", "Output device"), self.devices)
         name_widget(device_caption, "device_label")
         self._missing = ""
+        self._names: list[str] = []
         self.temporary_row = -1
         self._fill_devices()
         self.devices.currentIndexChanged.connect(self._device_changed)
@@ -91,8 +92,9 @@ class AudioSection(Card):
         self.devices.addItem(
             tr("Системное устройство", audio_devices.DEFAULT_DEVICE_LABEL), userData=None
         )
-        for device in _BACKEND.list_output_devices():
-            self.devices.addItem(device.name, device.name)
+        self._names = [device.name for device in _BACKEND.list_output_devices()]
+        for name in self._names:
+            self.devices.addItem(name, name)
         saved = audio_devices.load_output_device()
         if not saved:
             return
@@ -116,6 +118,9 @@ class AudioSection(Card):
     def _device_changed(self) -> None:
         preview_controller().set_device(self.selected_device())
         self.device_changed.emit()
+
+    def device_names(self) -> list[str]:
+        return self._names
 
     def selected_device(self) -> str | None:
         """Return the device name, or None for the system default."""
