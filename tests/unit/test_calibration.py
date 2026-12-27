@@ -41,7 +41,7 @@ class FakeEngine:
     def __init__(self, wav_bytes: bytes, fail: bool = False):
         self._wav = wav_bytes
         self.fail = fail
-        self.calls: list[tuple] = []
+        self.calls: list[tuple[str, str] | tuple[str, str, str, float]] = []
 
     def ensure_voice(self, voice_id: str) -> None:
         self.calls.append(("ensure", voice_id))
