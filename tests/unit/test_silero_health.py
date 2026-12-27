@@ -185,7 +185,8 @@ def test_loading_limit_stops_the_process(silero: FakeSilero) -> None:
     with pytest.raises(TimeoutError):
         speaker.load()
     silero.first_reply = "0"
-    assert speaker.synthesize("привет", speed=1.0).wav.startswith(b"RIFF")
+    patient = Speaker(ENGINES["silero"], silero, SILERO_VOICE)
+    assert patient.synthesize("привет", speed=1.0).wav.startswith(b"RIFF")
 
 
 def test_reasons_follow_the_language(monkeypatch: pytest.MonkeyPatch) -> None:

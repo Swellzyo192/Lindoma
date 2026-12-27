@@ -413,7 +413,7 @@ class VoicePicker(QWidget):
         preview_layout.setSpacing(8)
         preview_layout.setContentsMargins(0, 8, 0, 0)
 
-        self.preview_btn = QPushButton(tr("▶ Предпрослушать", "▶ Preview"))
+        self.preview_btn = QPushButton(tr("▶ Послушать", "▶ Preview"))
         self.preview_btn.setObjectName("accent-btn")
         self.preview_btn.setProperty("role", "accent")
         self.preview_btn.setEnabled(False)
@@ -661,7 +661,7 @@ class VoicePicker(QWidget):
         return combo
 
     def _make_use_button(self) -> QPushButton:
-        button = QPushButton(tr("Выбрать для озвучки", "Use for the stream"))
+        button = QPushButton(tr("Озвучивать чат", "Use for the stream"))
         button.setEnabled(False)
         button.clicked.connect(self._choose_voice)
         return button
