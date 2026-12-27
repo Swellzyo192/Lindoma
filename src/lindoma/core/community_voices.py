@@ -511,12 +511,11 @@ def _pair_paths(voice_id: str, directory: Path) -> tuple[Path, Path]:
 
 
 def style_path(voice_id: str, directory: Path) -> Path:
-    """Return the place of the style of a Kokoro voice."""
     return checked_cache_path(directory, f"{voice_id}.npy")
 
 
 def kokoro_model_path(model_sha256: str, directory: Path) -> Path:
-    """Return the place of an own Kokoro model; several voices can share it."""
+    """Several voices can share one model."""
     return checked_cache_path(directory, f"kokoro-{model_sha256[:32]}.onnx")
 
 
