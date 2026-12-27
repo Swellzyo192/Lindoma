@@ -10,7 +10,8 @@ class Element {
     this.className = ''; this.disabled = false; this.value = ''; this.textContent = '';
     this.classList = {
       add: x => {this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), x])].join(' ')},
-      remove: x => {this.className = this.className.split(/\s+/).filter(c => c !== x).join(' ')}
+      remove: x => {this.className = this.className.split(/\s+/).filter(c => c !== x).join(' ')},
+      toggle: (x, on) => this.classList[on ? 'add' : 'remove'](x)
     };
   }
   setAttribute(k,v) {this.attrs[k] = v}
@@ -36,7 +37,7 @@ const fetch = async (path,options) => {
  calls.push({path,options});
  assert.equal(options.mode,'same-origin'); assert.equal(options.redirect,'error');
  assert(path.startsWith('/api/')); let body;
- if (path.startsWith('/api/voices')) body = [{id:'silero_ru_aidar',name:'Айдар',source:'silero',language:'ru'}];
+ if (path.startsWith('/api/voices')) body = [{id:'silero_ru_aidar',name:'Айдар',source:'silero',language:'ru'}, {id:'en-US-AvaMultilingualNeural',source:'edge',language:'en'}, {id:'en-US-Test',source:'edge',language:'en'}, {id:'de-DE-Test',source:'edge',language:'de'}];
  else if (path === '/api/queue/current') body = null;
  else if (path === '/api/queue') body = queue;
  else if (path === '/api/speak') {const data = JSON.parse(options.body); if(!fail) queue.push({voice:data.voice,text_length:data.text.length}); body={message:'queued'};}
@@ -50,11 +51,22 @@ vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],{document,fetch
 const flush = () => new Promise(resolve=>setImmediate(resolve));
 (async()=>{
  await flush();
- assert.equal(tabs.length,3); assert.equal(actions.length,4); assert.equal(ids.langTabs.children.length,9);
+ assert.equal(tabs.length,3); assert.equal(actions.length,4); assert.equal(ids.langTabs.children.length,5);
  for(const b of tabs) {await b.fire();assert(pages.find(x=>x===ids['tab-'+b.dataset.tab]).className.includes('active'));
  assert.equal(tabs.filter(n=>n.attrs['aria-pressed']==='true').length,1);}
- for(const b of ids.langTabs.children) {await b.fire();await flush();assert.equal(b.attrs['aria-pressed'],'true');}
- assert(calls.some(r=>r.path==='/api/voices/ru')); assert.equal(ids.voiceSelect.children[0].children[0].value,'silero_ru_aidar');
+ const [all,ru,en,both,de]=ids.langTabs.children;
+ const shown=()=>ids.voiceSelect.children.flatMap(group=>group.children.map(option=>option.value));
+ const pressed=()=>ids.langTabs.children.filter(b=>b.attrs['aria-pressed']==='true').map(b=>b.textContent);
+ assert.deepEqual(ids.langTabs.children.map(b=>b.textContent),['ALL','RU','EN','RU+EN','DE']);
+ assert.deepEqual(pressed(),['ALL']);assert.equal(shown().length,4);
+ await ru.fire();await de.fire();
+ assert.deepEqual(pressed(),['RU','DE']);assert.deepEqual(shown(),['silero_ru_aidar','de-DE-Test']);
+ await de.fire();await both.fire();
+ assert.deepEqual(shown(),['silero_ru_aidar','en-US-AvaMultilingualNeural']);
+ ids.voiceSelect.value='en-US-Test';await en.fire();
+ assert.deepEqual(ids.voiceSelect.children.flatMap(g=>g.children).filter(o=>o.selected).map(o=>o.value),['en-US-Test']);
+ ids.voiceSelect.value='';await all.fire();
+ assert.deepEqual(pressed(),['ALL']);assert.equal(shown().length,4);
  await ids.speakBtn.fire(); assert.match(ids.toast.textContent,/select a voice/i);
  ids.voiceSelect.value='silero_ru_aidar'; await ids.speakBtn.fire(); assert.match(ids.toast.textContent,/enter some text/i);
  ids.volumeSlider.value='0'; await ids.volumeSlider.fire('input'); assert.equal(ids.volDisplay.textContent,'0%');
@@ -67,5 +79,5 @@ const flush = () => new Promise(resolve=>setImmediate(resolve));
  restrictHealth=true;await ids.healthCheck.fire();assert.match(ids.serverInfo.children[0].textContent,/Access denied/);
  fail=true;ids.speakText.value='повтор';await ids.speakBtn.fire();assert.match(ids.toast.textContent,/503/);
  assert.equal(ids.speakText.value,'повтор');assert.equal(ids.speakBtn.disabled,false);
- console.log('PASS: 3 sections, 9 language filters, voice/text/volume, queue input validation, 5 POST controls, health and recoverable errors (mock DOM/API).');
+ console.log('PASS: 3 sections, several languages at once, voice/text/volume, queue input validation, 5 POST controls, health and recoverable errors (mock DOM/API).');
 })().catch(err=>{console.error(err);process.exitCode=1;});
