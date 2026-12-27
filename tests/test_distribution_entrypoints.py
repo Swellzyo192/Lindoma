@@ -30,7 +30,7 @@ import runpy, sys
 build = runpy.run_path(sys.argv[1])
 assert 'lindoma' not in sys.modules
 for step in ('create_directory_structure', 'bundle_source_code',
-             'create_settings', 'create_manifest', 'create_zip'):
+             'create_manifest', 'create_zip'):
     build[step]()
 """
     result = subprocess.run(
@@ -42,7 +42,6 @@ for step in ('create_directory_structure', 'bundle_source_code',
     assert result.returncode == 0, result.stderr
     dist = source / "dist"
     bundle = dist / "Lindoma-Portable"
-    assert (bundle / "config/settings.json").is_file()
     assert (bundle / "models/manifest.json").is_file()
     assert (bundle / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
     info = json.loads((bundle / "BUILD_INFO.json").read_text(encoding="utf-8"))
@@ -51,6 +50,8 @@ for step in ('create_directory_structure', 'bundle_source_code',
     (archive,) = dist.glob("Lindoma-Portable-v*.zip")
     with zipfile.ZipFile(archive) as zip_file:
         names = set(zip_file.namelist())
+    # The archive is unpacked over the previous version, with the settings of the user.
+    assert "Lindoma-Portable/config/settings.json" not in names
     assert {
         "Lindoma-Portable/LICENSE",
         "Lindoma-Portable/Lindoma.ico",
