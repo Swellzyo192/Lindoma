@@ -165,6 +165,15 @@ class _SkipButton(QPushButton):
         super().mousePressEvent(event)
 
     @override
+    def mouseDoubleClickEvent(self, event: QMouseEvent | None) -> None:
+        if event is not None and event.button() == Qt.MouseButton.LeftButton:
+            self.take_target()
+            self.setDown(False)
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
+    @override
     def mouseReleaseEvent(self, event: QMouseEvent | None) -> None:
         try:
             super().mouseReleaseEvent(event)
