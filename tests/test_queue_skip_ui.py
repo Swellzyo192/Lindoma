@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 try:
-    from PyQt6.QtCore import Qt
+    from PyQt6.QtCore import QPoint, Qt
     from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import QApplication
 except ImportError:
@@ -97,6 +97,82 @@ class QueueSkipUi(unittest.TestCase):
         self.assertEqual(c.pending_messages, c.items[1:])
         QTest.keyClick(p.skip_btn, Qt.Key.Key_Space)
         self.assertEqual(c.accepted, ["b"])
+
+    def test_drag_out_and_reentry_cannot_retarget_skip(self) -> None:
+        p, c = self.panel, self.ctrl
+        c.active_message_id = "a"
+        p.sync_playback_state("", "playing")
+        btn = p.skip_btn
+        inside, outside = btn.rect().center(), QPoint(-10, -10)
+        QTest.mousePress(btn, Qt.MouseButton.LeftButton, pos=inside)
+        QTest.mouseMove(btn, outside)
+        self.assertFalse(btn.isDown())
+        c.active_message_id, c.inflight_message = "b", c.items[1]
+        c.pending_messages = c.items[1:]
+        p.sync_playback_state("", "playing")
+        QTest.mouseMove(btn, inside)
+        self.assertTrue(btn.isDown())
+        QTest.mouseRelease(btn, Qt.MouseButton.LeftButton, pos=inside)
+        self.assertEqual(c.requests, ["a"])
+        self.assertEqual(c.accepted, [])
+        QTest.mouseClick(btn, Qt.MouseButton.LeftButton)
+        self.assertEqual(c.accepted, ["b"])
+
+    def test_rebind_during_press_does_not_cancel_new_controller(self) -> None:
+        p, old = self.panel, self.ctrl
+        old.active_message_id = "a"
+        p.sync_playback_state("", "playing")
+        QTest.mousePress(p.skip_btn, Qt.MouseButton.LeftButton)
+        replacement = Playback()
+        replacement.active_message_id, replacement.inflight_message = "b", replacement.items[1]
+        p.set_controller(replacement)
+        QTest.mouseRelease(p.skip_btn, Qt.MouseButton.LeftButton)
+        self.assertEqual(old.requests, [])
+        self.assertEqual(replacement.requests, [])
+        p.skip_btn.click()
+        self.assertEqual(replacement.accepted, ["b"])
+
+    def test_disabled_during_press_cannot_cancel_new_message(self) -> None:
+        p, c = self.panel, self.ctrl
+        c.active_message_id = "a"
+        p.sync_playback_state("", "playing")
+        QTest.mousePress(p.skip_btn, Qt.MouseButton.LeftButton)
+        p.set_controls_enabled(False)
+        c.active_message_id, c.inflight_message = "b", c.items[1]
+        p.sync_playback_state("", "playing")
+        p.set_controls_enabled(True)
+        QTest.mouseRelease(p.skip_btn, Qt.MouseButton.LeftButton)
+        self.assertEqual(c.requests, [])
+        p.skip_btn.click()
+        self.assertEqual(c.accepted, ["b"])
+
+    def test_focus_loss_cancels_keyboard_press(self) -> None:
+        p, c = self.panel, self.ctrl
+        c.active_message_id = "a"
+        p.sync_playback_state("", "playing")
+        p.skip_btn.setFocus()
+        QTest.keyPress(p.skip_btn, Qt.Key.Key_Space)
+        p.pause_btn.setFocus()
+        self.app.processEvents()
+        c.active_message_id, c.inflight_message = "b", c.items[1]
+        p.sync_playback_state("", "playing")
+        QTest.keyRelease(p.skip_btn, Qt.Key.Key_Space)
+        self.assertEqual(c.requests, [])
+        p.skip_btn.click()
+        self.assertEqual(c.accepted, ["b"])
+
+    def test_double_click_cannot_cancel_successor(self) -> None:
+        p, c = self.panel, self.ctrl
+        c.active_message_id = "a"
+        p.sync_playback_state("", "playing")
+        QTest.mouseClick(p.skip_btn, Qt.MouseButton.LeftButton)
+        c.active_message_id, c.inflight_message = "b", c.items[1]
+        p.sync_playback_state("", "playing")
+        QTest.mouseDClick(p.skip_btn, Qt.MouseButton.LeftButton)
+        QTest.mouseRelease(p.skip_btn, Qt.MouseButton.LeftButton)
+        self.assertEqual(c.accepted, ["a"])
+        QTest.mouseClick(p.skip_btn, Qt.MouseButton.LeftButton)
+        self.assertEqual(c.accepted, ["a", "b"])
 
     def test_queued_tail_survives_skip_paused_or_running(self):
         p, c = self.panel, self.ctrl
