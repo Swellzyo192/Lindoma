@@ -85,6 +85,20 @@ def _invalid_text(field: str) -> str:
     )
 
 
+def _disguise_checkbox(*, enabled: bool) -> QCheckBox:
+    box = QCheckBox(tr("Распознавать простые маскировки слов", "Recognize simple word disguises"))
+    box.setChecked(enabled)
+    box.setToolTip(
+        tr(
+            "Только выбранные слова от четырёх букв: буквы через точки или похожие кириллические "
+            "и латинские буквы внутри слова. Не все способы маскировки распознаются.",
+            "Selected words of at least four letters only: letters separated by dots or mixed "
+            "Cyrillic/Latin lookalikes inside a word. Does not catch every disguise.",
+        )
+    )
+    return box
+
+
 class FiltersSection(QWidget):
     """Edits the filters of the profile; a running session keeps the ones it started with."""
 
@@ -106,6 +120,7 @@ class FiltersSection(QWidget):
         self.phrase.setPlaceholderText(tr("слово скрыто", "word hidden"))
         self.word_action.currentIndexChanged.connect(self._sync_phrase)
         self._sync_phrase()
+        self.disguises = _disguise_checkbox(enabled=saved.match_disguised_words)
         self.save_button = QPushButton(tr("Сохранить фильтры", "Save filters"))
         self.save_button.setProperty("role", "accent")
         self.save_button.clicked.connect(self.save)
@@ -131,6 +146,7 @@ class FiltersSection(QWidget):
             form.addRow(caption(text, editor), editor)
         layout = QVBoxLayout(self)
         layout.addLayout(form)
+        layout.addWidget(self.disguises)
         layout.addWidget(self._preset_card(saved.preset_ids))
         layout.addWidget(self.save_button)
         layout.addWidget(self.status)
@@ -172,6 +188,7 @@ class FiltersSection(QWidget):
             swear_words=[word for word in words if word],
             swear_mode=str(self.word_action.currentData()),
             swear_replacement=phrase,
+            match_disguised_words=self.disguises.isChecked(),
             preset_ids=[preset_id for preset_id, box in self.presets.items() if box.isChecked()],
         )
 

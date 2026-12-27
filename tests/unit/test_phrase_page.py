@@ -303,3 +303,22 @@ def test_effect_changes_the_test_message(
         assert _settled(page)
         assert page.status.text() == "Остановлено."
     assert played == [server.reply, make_wav()]
+
+
+@pytest.mark.parametrize("mode", ["skip", "replace"])
+def test_masked_filter_in_test_chat(page: PhrasePage, engine: Engine, mode: str) -> None:
+    save_filter_settings(
+        FilterSettings(
+            swear_words=["маяк"],
+            match_disguised_words=True,
+            swear_mode=mode,
+            swear_replacement="скрыто",
+        )
+    )
+    _say(page, "до м.a.я.к после")
+    assert _settled(page)
+    if mode == "skip":
+        assert not engine.spoken
+    else:
+        assert engine.spoken == ["до скрыто после"]
+    assert page.text.text() == "до м.a.я.к после"

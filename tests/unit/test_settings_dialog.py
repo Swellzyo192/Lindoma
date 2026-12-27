@@ -267,3 +267,12 @@ def test_unreadable_stress_dictionary_is_not_replaced() -> None:
     section = PronunciationSection()
     assert not section.save_button.isEnabled()
     assert section.status.property("role") == "error"
+
+
+def test_masked_filter_option_roundtrip() -> None:
+    section = FiltersSection()
+    assert not section.disguises.isChecked()
+    section.disguises.click()
+    section.save_button.click()
+    assert load_filter_settings().match_disguised_words is True
+    assert FiltersSection().disguises.isChecked()

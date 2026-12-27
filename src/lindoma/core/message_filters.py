@@ -26,13 +26,12 @@ import math
 import re
 import time
 import unicodedata
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
-from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from lindoma.core.filter_presets import PRESET_IDS, allow_stress, preset_pattern
+from lindoma.core.disguise_matching import masked_matches, term_keys
+from lindoma.core.filter_presets import PRESET_IDS, PRESETS, allow_stress, preset_pattern
 from lindoma.core.language import tr
 from lindoma.core.settings_store import (
     SettingsFormatError,
@@ -47,6 +46,12 @@ from lindoma.core.text_limits import (
     text_limit,
 )
 from lindoma.user_paths import UserDataPaths
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+    from pathlib import Path
+
+    from lindoma.core.disguise_matching import Match
 
 # Portable mode re-points this constant (see lindoma.cli).
 SETTINGS_PATH = UserDataPaths().settings_file
@@ -63,6 +68,7 @@ MAX_FILTER_SECONDS = 3600.0
 MAX_SWEAR_WORDS = 1000
 MAX_SWEAR_WORD_LENGTH = 100
 MAX_REPLACEMENT_LENGTH = 80
+_MAX_MASKED_INPUT = 4096
 _BAD_FORMAT = "Неверный формат фильтров чата в файле настроек."
 
 _BARE_TLDS = (
@@ -99,6 +105,7 @@ class FilterSettings:
     preset_ids: list[str] = field(default_factory=list)
     stream_text_limit: int = DEFAULT_TEXT_LIMIT
     test_text_limit: int = DEFAULT_TEXT_LIMIT
+    match_disguised_words: bool = False
 
 
 class FilterSettingsError(ValueError):
@@ -239,13 +246,51 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
 
     settings.stream_text_limit = text_limit(raw.get("stream_text_limit"))
     settings.test_text_limit = text_limit(raw.get("test_text_limit"))
+    settings.match_disguised_words = _loaded_mask_option(raw, settings.swear_words)
     return settings
 
 
+def _loaded_mask_option(raw: Mapping[str, object], words: list[str]) -> bool:
+    enabled = raw.get("match_disguised_words", False)
+    if not isinstance(enabled, bool):
+        raise SettingsFormatError(_BAD_FORMAT)
+    if enabled and not _valid_word_list(words):
+        raise SettingsFormatError(_BAD_FORMAT)
+    return enabled
+
+
+def _is_mask_option(value: object) -> bool:
+    return isinstance(value, bool)
+
+
+def _valid_word_list(words: list[str]) -> bool:
+    return len(words) <= MAX_SWEAR_WORDS and all(map(_is_word, words))
+
+
+def _masked_hits(text: str, settings: FilterSettings, platform: str | None) -> list[Match]:
+    if not settings.match_disguised_words:
+        return []
+    presets = tuple(
+        term
+        for preset in PRESETS
+        if preset.id in settings.preset_ids and preset.platform == platform
+        for term in preset.terms
+    )
+    return masked_matches(text, term_keys(tuple(settings.swear_words), presets))
+
+
+def _is_filtered(text: str, settings: FilterSettings, platform: str | None) -> bool:
+    return bool(
+        _first_hit(_without_disguise(text), _word_patterns(settings, platform))
+        or _masked_hits(text, settings, platform)
+    )
+
+
 def _phrase_is_filtered(settings: FilterSettings) -> bool:
-    phrase = _without_disguise(settings.swear_replacement)
-    platforms = ("twitch", "youtube")
-    return any(_first_hit(phrase, _word_patterns(settings, platform)) for platform in platforms)
+    return any(
+        _is_filtered(settings.swear_replacement, settings, platform)
+        for platform in ("twitch", "youtube")
+    )
 
 
 def _invalid_field(settings: FilterSettings) -> str | None:
@@ -254,7 +299,8 @@ def _invalid_field(settings: FilterSettings) -> str | None:
     valid = {
         "cooldown_seconds": 0 <= settings.cooldown_seconds <= MAX_FILTER_SECONDS,
         "max_message_age_s": 0 <= settings.max_message_age_s <= MAX_FILTER_SECONDS,
-        "swear_words": len(words) <= MAX_SWEAR_WORDS and all(map(_is_word, words)),
+        "swear_words": _valid_word_list(words),
+        "match_disguised_words": _is_mask_option(settings.match_disguised_words),
         "preset_ids": set(settings.preset_ids) <= set(PRESET_IDS),
         "swear_replacement": _is_phrase(settings.swear_replacement)
         and not (replacing and _phrase_is_filtered(settings)),
@@ -282,6 +328,7 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
         "preset_ids": list(settings.preset_ids),
         "stream_text_limit": settings.stream_text_limit,
         "test_text_limit": settings.test_text_limit,
+        "match_disguised_words": settings.match_disguised_words,
     }
 
     def merge(data: dict[str, Any]) -> None:
@@ -310,7 +357,7 @@ class MessageFilter:
         clock: Callable[[], float] | None = None,
         path: Path | None = None,
         platform: str | None = None,
-    ):
+    ) -> None:
         self._settings = settings if settings is not None else load_filter_settings(path)
         self._clock = clock if clock is not None else time.monotonic
         self._platform = platform
@@ -353,6 +400,13 @@ class MessageFilter:
         return FilterDecision("keep", text, "")
 
     def _check_words(self, text: str) -> FilterDecision:
+        if self._settings.match_disguised_words:
+            if len(text) > _MAX_MASKED_INPUT:
+                return FilterDecision.skip("input_length")
+            return self._check_masked(text)
+        return self._check_exact(text)
+
+    def _check_exact(self, text: str, *, complete: bool = False) -> FilterDecision:
         patterns = _word_patterns(self._settings, self._platform)
         plain = _without_disguise(text)
         code = _first_hit(plain, patterns)
@@ -360,14 +414,61 @@ class MessageFilter:
             return FilterDecision("keep", text, "")
         if self._settings.swear_mode != SWEAR_MODE_REPLACE:
             return FilterDecision.skip(code)
+        return self._replace_exact(plain, patterns, complete=complete)
+
+    def _replace_exact(
+        self, plain: str, patterns: dict[str, re.Pattern[str]], *, complete: bool
+    ) -> FilterDecision:
         phrase = self._settings.swear_replacement
+        if not phrase or (complete and not _is_phrase(phrase)):
+            return FilterDecision.skip("replacement_invalid")
         for pattern in patterns.values():
             plain = pattern.sub(lambda _: phrase, plain)
-        plain = plain[:MAX_TEXT_LIMIT]
+            if complete and len(plain) > _MAX_MASKED_INPUT:
+                return FilterDecision.skip("replacement_invalid")
+        if not complete:
+            plain = plain[:MAX_TEXT_LIMIT]
         # The phrase, its neighbours or the cut can form a blocked word again.
-        if not phrase or _first_hit(plain, patterns):
+        if _first_hit(plain, patterns):
             return FilterDecision.skip("replacement_invalid")
         return FilterDecision("keep", plain, "")
+
+    def _check_masked(self, text: str) -> FilterDecision:
+        matches = _masked_hits(text, self._settings, self._platform)
+        if not matches:
+            decision = self._check_exact(text, complete=True)
+        elif self._settings.swear_mode != SWEAR_MODE_REPLACE:
+            return FilterDecision.skip(matches[0].code)
+        else:
+            phrase = self._settings.swear_replacement
+            if not _is_phrase(phrase) or _is_filtered(phrase, self._settings, self._platform):
+                return FilterDecision.skip("replacement_invalid")
+            decision = self._replace_masked(text, matches, phrase)
+        if decision.action == "skip" or (not matches and decision.text == text):
+            return decision
+        return self._checked_replacement(decision.text)
+
+    def _checked_replacement(self, spoken: str) -> FilterDecision:
+        if len(spoken) > _MAX_MASKED_INPUT or _is_filtered(spoken, self._settings, self._platform):
+            return FilterDecision.skip("replacement_invalid")
+        prefix = spoken[:MAX_TEXT_LIMIT]
+        if prefix != spoken and _is_filtered(prefix, self._settings, self._platform):
+            return FilterDecision.skip("replacement_invalid")
+        return FilterDecision("keep", prefix, "")
+
+    def _replace_masked(self, text: str, matches: list[Match], phrase: str) -> FilterDecision:
+        pieces: list[str] = []
+        cursor = 0
+        for start, end, _ in matches:
+            preceding = self._check_exact(text[cursor:start], complete=True)
+            if preceding.action == "skip":
+                return preceding
+            pieces.extend((preceding.text, phrase))
+            cursor = end
+        tail = self._check_exact(text[cursor:], complete=True)
+        if tail.action == "skip":
+            return tail
+        return FilterDecision("keep", "".join((*pieces, tail.text)), "")
 
     def mark_seen(self, user: str) -> None:
         """Record that ``user``'s message was accepted now (starts the cooldown)."""
