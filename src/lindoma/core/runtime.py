@@ -355,7 +355,7 @@ class SimpleModeController:
         """Drop awaiting work; do not interrupt synthesis or playback already started."""
         queue = self._queue
         if queue is None or not self._call_in_loop(self._clear_queue, queue):
-            self._messages.clear()
+            self._discard_waiting()
 
     def voice_tuning(self, voice_id: str) -> VoiceTuning:
         """Return the persisted per-voice volume/speed for ``voice_id``."""
@@ -547,8 +547,12 @@ class SimpleModeController:
         """Publish the clear on the owner loop, including the item held by a paused worker."""
         if self._queue is not queue:
             return
-        self._messages.clear()
+        self._discard_waiting()
         drain(queue)
+
+    def _discard_waiting(self) -> None:
+        for message_id in self._messages.clear():
+            self._note_drop("cleared", "", "", message_id=message_id)
 
     def _stop_reason(self) -> str:
         """Why the session ended — for the session_stopped event."""
