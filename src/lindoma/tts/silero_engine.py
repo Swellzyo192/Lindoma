@@ -1,4 +1,4 @@
-"""Optional local Russian Silero adapter. The app never imports torch."""
+"""Optional local Silero adapter. The app never imports torch."""
 
 from __future__ import annotations
 
@@ -12,8 +12,9 @@ import threading
 import wave
 import weakref
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from typing_extensions import override
 
@@ -45,9 +46,24 @@ from lindoma.voices.model import Voice, VoiceGender, VoicePreview, VoiceQuality,
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-SILERO_VOICE_IDS = tuple("silero_ru_" + s for s in SPEAKERS)
-_NAMES = ("Айдар", "Байя", "Ксения", "Ксения (Xenia)", "Евгений")
+    from lindoma.tts.silero_assets import SileroPackage
 
+_PREFIX = "silero_ru_"
+_NAMES = ("Айдар", "Байя", "Ксения", "Ксения (Xenia)", "Евгений")
+SILERO_VOICES = tuple(
+    Voice(
+        id=_PREFIX + speaker,
+        name=name,
+        source=VoiceSource.SILERO,
+        language="ru",
+        language_name="Русский",
+        quality=VoiceQuality.HIGH,
+        gender=VoiceGender.MALE if speaker in ("aidar", "eugene") else VoiceGender.FEMALE,
+        tags=("neural", "offline", "CC BY-NC-SA 4.0"),
+    )
+    for speaker, name in zip(SPEAKERS, _NAMES, strict=True)
+)
+SILERO_VOICE_IDS = tuple(voice.id for voice in SILERO_VOICES)
 
 # What the process reports; anything else means that it crashed or is not ours.
 _REPORTED = {
@@ -151,6 +167,9 @@ class SileroEngine(BaseEngine):
     is_cloud = False
     cpu_impact = "medium"
     ram_impact_mb = 600  # planning estimate, not a measured working set
+    voices: ClassVar[tuple[Voice, ...]] = SILERO_VOICES
+    id_prefix = _PREFIX
+    package_name = "ru"  # a key of silero_assets.PACKAGES
 
     def __init__(self, cache_dir: Path | str | None = None) -> None:
         self._cache = Path(cache_dir) if cache_dir is not None else current().cache_dir / "silero"
@@ -170,53 +189,36 @@ class SileroEngine(BaseEngine):
                 and self._session.process.poll() is None
             )
 
+    @property
+    def _package(self) -> SileroPackage:
+        from lindoma.tts.silero_assets import PACKAGES
+
+        return PACKAGES[self.package_name]
+
     def is_ready(self) -> bool:
         from lindoma.tts import silero_assets as assets
 
         try:
-            path = assets.model_path(self._cache)
-            size = path.stat().st_size
-            return (
-                bool(assets.MODEL_SHA256)
-                and path.is_file()
-                and (
-                    size == assets.MODEL_BYTES
-                    if assets.MODEL_BYTES is not None
-                    else 0 < size <= assets.MODEL_MAX_BYTES
-                )
-                and assets.python_path(self._cache).is_file()
-            )
+            installed = assets.python_path(self._cache).is_file()
         except (OSError, ValueError):
             return False
+        return installed and assets.files_present(self._cache, self._package)
 
     def list_voices(self):
         ready = self.is_ready()
-        return [
-            Voice(
-                id=vid,
-                name=name,
-                source=VoiceSource.SILERO,
-                language="ru",
-                language_name="Русский",
-                quality=VoiceQuality.HIGH,
-                gender=(VoiceGender.MALE if speaker in ("aidar", "eugene") else VoiceGender.FEMALE),
-                is_local=ready,
-                tags=("neural", "offline", "CC BY-NC-SA 4.0"),
-            )
-            for vid, name, speaker in zip(SILERO_VOICE_IDS, _NAMES, SPEAKERS)
-        ]
+        return [replace(voice, is_local=ready) for voice in self.voices]
 
     def ensure_voice(self, voice_id: str) -> None:
-        if voice_id not in SILERO_VOICE_IDS:
+        if all(voice.id != voice_id for voice in self.voices):
             raise ValueError("Неизвестный голос Silero")
         if not self.is_ready():
             raise SileroNotReadyError(self._missing_part())
 
     def _missing_part(self) -> str:
-        from lindoma.tts.silero_assets import model_path
+        from lindoma.tts.silero_assets import file_path
 
         try:
-            installed = model_path(self._cache).exists()
+            installed = file_path(self._cache, self._package.model).exists()
         except ValueError:  # a link in place of the package
             installed = True
         return DAMAGED if installed else NOT_INSTALLED
@@ -229,10 +231,15 @@ class SileroEngine(BaseEngine):
             "-I",
             "-u",
             str(Path(__file__).with_name("silero_worker.py").resolve()),
-            str(assets.model_path(self._cache)),
-            assets.MODEL_SHA256,
-            str(assets.MODEL_BYTES or 0),
-            str(assets.MODEL_MAX_BYTES),
+            *(
+                argument
+                for file in self._package.files
+                for argument in (
+                    str(assets.file_path(self._cache, file)),
+                    file.sha256,
+                    str(file.size),
+                )
+            ),
         ]
 
     def _start_process(self) -> subprocess.Popen[bytes]:
@@ -341,7 +348,22 @@ class SileroEngine(BaseEngine):
         cancelled = self._cancel_check(cancel_event)
         self.ensure_voice(voice_id)
         with self._one_call():
-            self._ready_process(cancelled)
+            p = self._ready_process(cancelled)
+            if self._package.accentor is not None:
+                # The accentor of a language takes seconds to load with its first phrase.
+                payload = self._payload("Проверка.", voice_id, 1.0)
+                self._wait_for(
+                    p, lambda: self._exchange(p, payload), self._loading_limit, cancelled
+                )
+
+    def _payload(self, text: str, voice_id: str, speed: float) -> bytes:
+        payload = json.dumps(
+            {"text": text, "speaker": voice_id.removeprefix(self.id_prefix), "speed": speed},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        if len(payload) > MAX_REQUEST:
+            raise ValueError("Silero: превышен размер запроса")
+        return payload
 
     @override
     def speak(
@@ -357,12 +379,7 @@ class SileroEngine(BaseEngine):
         text = prepare_silero_speech(text, voice_id)
         if not math.isfinite(speed) or not 0.5 <= speed <= 2.0:
             raise ValueError("Silero: скорость от 0.5 до 2.0")
-        payload = json.dumps(
-            {"text": text, "speaker": voice_id.removeprefix("silero_ru_"), "speed": speed},
-            ensure_ascii=False,
-        ).encode("utf-8")
-        if len(payload) > MAX_REQUEST:
-            raise ValueError("Silero: превышен размер запроса")
+        payload = self._payload(text, voice_id, speed)
         with self._one_call():
             p = self._ready_process(cancelled)
             return self._wait_for(p, lambda: self._exchange(p, payload), self._deadline, cancelled)

@@ -17,8 +17,8 @@ CANCELLED = "cancelled"
 # Code: text in Russian and in English.
 FAILURES: dict[str, tuple[str, str]] = {
     NOT_INSTALLED: (
-        "Silero не установлен. Установите пакет Silero RU в каталоге голосов.",
-        "Silero is not installed. Install the Silero RU package in the voice catalog.",
+        "Silero не установлен. Установите пакет Silero в каталоге голосов.",
+        "Silero is not installed. Install the Silero package in the voice catalog.",
     ),
     DAMAGED: (
         "Файлы Silero повреждены или неполны. Установите пакет заново в каталоге голосов.",

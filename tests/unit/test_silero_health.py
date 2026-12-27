@@ -107,7 +107,9 @@ def test_missing_and_incomplete_package(tmp_path: Path) -> None:
     with pytest.raises(SileroNotReadyError) as error:
         engine.ensure_voice(SILERO_VOICE)
     assert error.value.code == "not_installed"
-    silero_assets.model_path(tmp_path).write_bytes(b"model without a runtime")
+    silero_assets.file_path(tmp_path, silero_assets.RU.model).write_bytes(
+        b"model without a runtime"
+    )
     with pytest.raises(SileroNotReadyError) as error:
         engine.ensure_voice(SILERO_VOICE)
     assert error.value.code == "damaged"

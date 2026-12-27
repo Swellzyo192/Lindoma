@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 from lindoma.tts.silero_errors import DAMAGED, SileroError
@@ -76,17 +77,21 @@ def _silero_installed(directory: Path) -> bool:
     return SileroEngine(directory).is_ready()
 
 
-def _install_silero(
-    directory: Path, on_progress: ProgressCallback, check_cancelled: Callable[[], None]
+def _install_silero_package(
+    name: str,
+    is_installed: Callable[[Path], bool],
+    directory: Path,
+    on_progress: ProgressCallback,
+    check_cancelled: Callable[[], None],
 ) -> None:
-    from lindoma.tts.silero_assets import install_with_consent
+    from lindoma.tts.silero_assets import PACKAGES, install_with_consent
 
     try:
-        install_with_consent(directory, on_progress, check_cancelled)
+        install_with_consent(directory, PACKAGES[name], on_progress, check_cancelled)
     except SileroError as exc:
         # The card shows the text of the error.
         raise RuntimeError(error_text(exc)) from exc
-    if not _silero_installed(directory):
+    if not is_installed(directory):
         raise RuntimeError(error_text(SileroError(DAMAGED)))
 
 
@@ -143,7 +148,7 @@ SILERO_PACK = VoicePack(
     key="@silero-v5.6-ru",
     engine="silero",
     sample_voice="silero_ru_aidar",
-    install=_install_silero,
+    install=partial(_install_silero_package, "ru", _silero_installed),
     is_installed=_silero_installed,
     button=("Установить Silero RU", "Install Silero RU"),
     tooltip=(

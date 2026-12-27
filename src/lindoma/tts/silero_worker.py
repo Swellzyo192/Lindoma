@@ -15,23 +15,52 @@ import os
 import struct
 import sys
 import wave
+import zipfile
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO
+from typing import TYPE_CHECKING, BinaryIO, ClassVar, Protocol, TypedDict
 from xml.sax.saxutils import escape
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
+    from types import ModuleType
+
+    class Tensor(Protocol):
+        ndim: int
+
+        def numel(self) -> int: ...
+        def data_ptr(self) -> int: ...
+        def detach(self) -> Tensor: ...
+        def to(self, *args: object, **kwargs: object) -> Tensor: ...
+        def nan_to_num(self) -> Tensor: ...
+        def clamp_(self, low: float, high: float) -> Tensor: ...
+        def mul_(self, value: float) -> Tensor: ...
+        def round_(self) -> Tensor: ...
+        def contiguous(self) -> Tensor: ...
+
+    class Model(Protocol):
+        speakers: Sequence[str]
+
+        def apply_tts(self, *, speaker: str, sample_rate: int, **text: str) -> Tensor: ...
+
+
+class Request(TypedDict):
+    text: object
+    speaker: str
+    speed: object
+
 
 SPEAKERS = ("aidar", "baya", "kseniya", "xenia", "eugene")
 SAMPLE_RATE = 24000
 MAX_TEXT = 1000
+# Every vowel can carry a stress mark.
+MAX_MARKED_TEXT = 2 * MAX_TEXT
 MAX_REQUEST = 8192
 MAX_WAV = 16 * 1024 * 1024
 
 # The first byte of every reply. The first reply comes when the model is ready.
 OK, DAMAGED, NO_MEMORY, PHRASE = range(4)
-_SELF_CHECK = {"text": "Проверка.", "speaker": "baya", "speed": 1}
+_SELF_CHECK = "Проверка."
 # Linux, Windows, and a Windows page file too small to load the torch libraries.
 _NO_MEMORY_SIGNS = ("can't allocate memory", "not enough memory", "WinError 1455")
 # What torch and the model can raise; anything else ends the process.
@@ -69,20 +98,63 @@ def write_all(stream, payload):
         view = view[count:]
 
 
-def _synthesize(model, torch, request):
+class Accentor:
+    """Puts "+" before the stressed vowels, which the CIS model needs in Slavic texts only."""
+
+    _FILES: ClassVar[dict[str, str]] = {
+        "ru": "accentor.pt",
+        "ukr": "accentor-ukr.pt",
+        "bel": "accentor-bel.pt",
+    }
+
+    def __init__(self, torch: ModuleType, wheel: BinaryIO) -> None:
+        self._torch = torch
+        self._wheel = zipfile.ZipFile(wheel)
+        self._loaded: dict[str, Callable[[str], str]] = {}
+
+    def mark(self, text: str, speaker: str) -> str:
+        """Keep the marks that the text already has."""
+        language = speaker.partition("_")[0]
+        if language not in self._FILES:
+            return text
+        if language not in self._loaded:
+            self._loaded[language] = self._load(language)
+        return self._loaded[language](text)
+
+    def _load(self, language: str) -> Callable[[str], str]:
+        # silero_stress.load_accentor() does the same, but needs unpacked files and
+        # limits torch to one thread.
+        data = io.BytesIO(self._wheel.read(f"silero_stress/data/{self._FILES[language]}"))
+        package = self._torch.package.PackageImporter(data)
+        accentor = package.load_pickle("accentor_models", "accentor")
+        if language == "ru":
+            network = accentor.homosolver.model.bert
+            embedding = network.embeddings.word_embeddings
+        else:
+            network = accentor.accentor.model
+            embedding = network.embedding
+        embedding.weight.data = network.scale * (embedding.weight.data - network.zero_point)
+        return accentor
+
+
+def _synthesize(
+    model: Model, torch: ModuleType, request: Request, accentor: Accentor | None = None
+) -> bytes:
     speaker = request["speaker"]
     text = request["text"]
     rate = request["speed"]
     if not (
-        speaker in SPEAKERS
+        speaker in model.speakers
         and isinstance(text, str)
-        and 0 < len(text) <= MAX_TEXT
+        and 0 < len(text) <= MAX_MARKED_TEXT
         and text.strip()
         and isinstance(rate, (int, float))
         and math.isfinite(rate)
         and 0.5 <= rate <= 2
     ):
         raise ValueError("invalid request")
+    if accentor is not None:
+        text = accentor.mark(text, speaker)
     # Chat is always data; don't allow untrusted users to supply SSML tags.
     # Upstream documents five named rate presets, not numeric percentages.
     if float(rate) == 1:
@@ -128,24 +200,28 @@ def _synthesize(model, torch, request):
     return out.getvalue()
 
 
-def _load(path, digest, size, max_size=500 * 1024 * 1024):
-    # Hash the same open file we pass to the package importer; don't re-open
-    # a path supplied by a chat user, Torch Hub, the environment or cwd.
-    import torch
-
-    if not digest or len(digest) != 64 or size < 0 or max_size <= 0:
-        raise ValueError("missing trusted model fingerprint")
-    torch.set_num_threads(min(4, os.cpu_count() or 1))
+def _open_pinned(path: str, digest: str, size: str) -> BinaryIO:
+    """Return the checked file; the caller loads from this handle, never from the path."""
     f = Path(path).open("rb")
     try:
-        actual = os.fstat(f.fileno()).st_size
         if (
-            not 0 < actual <= max_size
-            or (size and actual != size)
+            os.fstat(f.fileno()).st_size != int(size)
             or hashlib.file_digest(f, "sha256").hexdigest() != digest
         ):
             raise ValueError("model integrity")
         f.seek(0)
+    except BaseException:
+        f.close()
+        raise
+    return f
+
+
+def _load(path: str, digest: str, size: str) -> tuple[Model, ModuleType, BinaryIO]:
+    import torch
+
+    torch.set_num_threads(min(4, os.cpu_count() or 1))
+    f = _open_pinned(path, digest, size)
+    try:
         model = torch.package.PackageImporter(f).load_pickle("tts_models", "model")
         model.to(torch.device("cpu"))
         return model, torch, f
@@ -173,7 +249,7 @@ def _status(exc: Exception, other: int) -> int:
     return other
 
 
-def _serve(response: BinaryIO, synthesize: Callable[[object], bytes]) -> int:
+def _serve(response: BinaryIO, synthesize: Callable[[Request], bytes]) -> int:
     while True:
         try:
             (n,) = struct.unpack(">I", _read(sys.stdin.buffer, 4))
@@ -206,11 +282,10 @@ def main() -> int:
     with os.fdopen(os.dup(1), "wb", buffering=0) as response:
         os.dup2(2, 1)
         try:
-            model, torch, _model_file = _load(
-                sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-            )
-            synthesize = partial(_synthesize, model, torch)
-            synthesize(_SELF_CHECK)
+            model, torch, _model_file = _load(*sys.argv[1:4])
+            accentor = Accentor(torch, _open_pinned(*sys.argv[4:])) if sys.argv[4:] else None
+            synthesize = partial(_synthesize, model, torch, accentor=accentor)
+            synthesize({"text": _SELF_CHECK, "speaker": model.speakers[0], "speed": 1})
         except _ERRORS as exc:
             _reply(response, _status(exc, DAMAGED))
             return 1
