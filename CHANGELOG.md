@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-27
+
 ### Added
 
 - Three Russian Kokoro voices: Sveta, Masha and Dima, offline (265 MiB, OpenRAIL licence).
