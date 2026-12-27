@@ -123,6 +123,25 @@ def test_message_with_a_blocked_word_is_spoken_with_the_phrase(
     assert page.text.text() == "всё плохо"
 
 
+@pytest.mark.parametrize("mode", ["skip", "replace"])
+def test_masked_filter_in_test_chat(page: PhrasePage, engine: Engine, mode: str) -> None:
+    save_filter_settings(
+        FilterSettings(
+            swear_words=["маяк"],
+            match_disguised_words=True,
+            swear_mode=mode,
+            swear_replacement="скрыто",
+        )
+    )
+    _say(page, "до м.a.я.к после")
+    assert _settled(page)
+    if mode == "skip":
+        assert not engine.spoken
+    else:
+        assert engine.spoken == ["до скрыто после"]
+    assert page.text.text() == "до м.a.я.к после"
+
+
 def test_nothing_is_spoken_when_the_filters_are_unreadable(
     page: PhrasePage, engine: Engine
 ) -> None:
@@ -303,22 +322,3 @@ def test_effect_changes_the_test_message(
         assert _settled(page)
         assert page.status.text() == "Остановлено."
     assert played == [server.reply, make_wav()]
-
-
-@pytest.mark.parametrize("mode", ["skip", "replace"])
-def test_masked_filter_in_test_chat(page: PhrasePage, engine: Engine, mode: str) -> None:
-    save_filter_settings(
-        FilterSettings(
-            swear_words=["маяк"],
-            match_disguised_words=True,
-            swear_mode=mode,
-            swear_replacement="скрыто",
-        )
-    )
-    _say(page, "до м.a.я.к после")
-    assert _settled(page)
-    if mode == "skip":
-        assert not engine.spoken
-    else:
-        assert engine.spoken == ["до скрыто после"]
-    assert page.text.text() == "до м.a.я.к после"
