@@ -78,6 +78,7 @@ _PATH_TLDS = (
 # Never start after "word.": that keeps long dotted text linear.
 _URL_RE = re.compile(
     r"(?:https?://|www\.)\S+"
+    r"|(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
     r"|(?<![\w-])(?<!\w\.)(?!(?:asp|ado|vb)\.net(?![\w.-]))(?:[\w-]+\.)+"
     rf"(?:(?:{_BARE_TLDS})(?![\w-])(?::\d+)?(?:[/?#]\S*)?"
     rf"|(?:{_PATH_TLDS})(?::\d+)?/\S+)",

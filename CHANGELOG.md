@@ -63,6 +63,7 @@ All notable changes to this project are documented here. The format follows
 - YouTube chat no longer stops on some avatars, and the queue is read to the end after the
   broadcast.
 - The link filter catches links without `http://`, such as `discord.gg/abc`, but not `node.js`.
+- E-mail addresses are filtered like links.
 - Blocked words with a stress mark are filtered.
 - Chat is not read without filters when the settings file is damaged.
 - Closing the library during a preview no longer crashes the application.
