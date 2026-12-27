@@ -19,7 +19,10 @@ from lindoma.tts import silero_assets as assets
 def _package(content: bytes) -> assets.SileroPackage:
     digest = hashlib.sha256(content).hexdigest()
     return assets.SileroPackage(
-        "Test", "MIT", PinnedFile("https://models.silero.ai/test.pt", len(content), digest)
+        "Test",
+        "MIT",
+        "https://example.com/",
+        PinnedFile("https://models.silero.ai/test.pt", len(content), digest),
     )
 
 
@@ -90,11 +93,11 @@ class TestSileroSupply(unittest.TestCase):
         model = _package(b"good").model
         file = assets.file_path(self.tmp, model)
         file.write_bytes(b"good")
-        assert assets.verify_file(self.tmp, model)
+        assert assets._is_exact(file, model.size, model.sha256)
         file.write_bytes(b"gone")
-        assert not assets.verify_file(self.tmp, model)
+        assert not assets._is_exact(file, model.size, model.sha256)
         file.unlink()
-        assert not assets.verify_file(self.tmp, model)
+        assert not assets._is_exact(file, model.size, model.sha256)
 
     def test_partial_runtime_is_not_ready(self):
         tmp_path = self.tmp

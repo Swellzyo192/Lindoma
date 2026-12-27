@@ -775,19 +775,25 @@ def test_kokoro_preview_routes_locally_off_ui_thread(qapp, fake_index_copy, tmp_
         _wait_for(qapp, lambda: vc._catalog_previews().active is None)
 
 
-def test_silero_pack_requires_explicit_consent(qapp, tmp_path, monkeypatch):
+@pytest.mark.usefixtures("qapp")
+def test_silero_pack_requires_explicit_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     voice = _cv("silero_ru_baya", "silero")
     card = VoiceCatalogCard(voice, previews_dir=tmp_path)
     assert not card._preview_btn.isEnabled()
     assert card._select_btn.isHidden()
     start = MagicMock()
     monkeypatch.setattr(card._downloads, "start", start)
-    monkeypatch.setattr(vc.QMessageBox, "question", lambda *args: vc.QMessageBox.StandardButton.No)
+    pack = vc.PACKS["@silero-v5.6-ru"]
+    ask = MagicMock(return_value=None)
+    monkeypatch.setattr(vc, "ask_install", ask)
     card._on_download()
+    ask.assert_called_once_with(card, pack)
     start.assert_not_called()
-    monkeypatch.setattr(vc.QMessageBox, "question", lambda *args: vc.QMessageBox.StandardButton.Yes)
+    ask.return_value = pack.install
     card._on_download()
-    start.assert_called_once_with(vc._pack_key(vc.PACKS["@silero-v5.6-ru"]), None)
+    start.assert_called_once_with(vc._pack_key(pack), None, pack.install)
     card.deleteLater()
 
 

@@ -32,7 +32,6 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -56,6 +55,7 @@ from lindoma.core.voice_samples import has_sample, sample_wav
 from lindoma.ui.community_dialog import CommunityDialog
 from lindoma.ui.i18n import tr
 from lindoma.ui.languages import language_code, language_label, language_options
+from lindoma.ui.pack_question import ask_install
 from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.voice_packs import PACKS, VoicePack, pack_for
 from lindoma.voices.engines import ENGINES
@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
     from lindoma.tts._base_types import BaseEngine
+    from lindoma.ui.voice_packs import Install
 
 # (ru, en) by the code of the index.
 GENDERS = {
@@ -281,6 +282,7 @@ class _DownloadThread(QThread):
     def __init__(self, key, download_url: str | None, parent: QObject) -> None:
         super().__init__(parent)
         self.key: tuple[Path, str] = key
+        self.install: Install | None = None  # instead of the one of the package
         self.download_url = download_url
         self.error: str | None = None
         self._next_report = 0.0
@@ -300,7 +302,8 @@ class _DownloadThread(QThread):
         try:
             pack = PACKS.get(voice_id)
             if pack is not None:
-                pack.install(directory, self._report, self._check_interrupted)
+                install = self.install or pack.install
+                install(directory, self._report, self._check_interrupted)
                 return
             custom = community_voices(directory).get(voice_id)
             if custom is not None:
@@ -344,10 +347,11 @@ class _CatalogDownloads(QObject):
         target = cache_dir if cache_dir is not None else voice_downloader.PIPER_CACHE_DIR
         return Path(target).resolve(), voice_id
 
-    def start(self, key: tuple[Path, str], url: str | None) -> bool:
+    def start(self, key: tuple[Path, str], url: str | None, install: Install | None = None) -> bool:
         if self._closing or key in self._jobs:
             return False
         thread = _DownloadThread(key, url, self)
+        thread.install = install
         self._jobs[key] = thread
         self._progress[key] = (0, 0, 0)
         thread.progress.connect(self._on_progress)
@@ -928,17 +932,12 @@ class VoiceCatalogCard(QFrame):
         if not self._can_download:
             return
         pack = self._pack
+        install = None
         if pack is not None and self._downloads.snapshot(self._download_key()) is None:
-            answer = QMessageBox.question(
-                self,
-                tr(*pack.question_title),
-                tr(*pack.question),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
+            install = ask_install(self, pack)
+            if install is None:
                 return
-        self._downloads.start(self._download_key(), self._voice.download_url)
+        self._downloads.start(self._download_key(), self._voice.download_url, install)
         self._restore_download()
 
     def _restore_download(self) -> None:

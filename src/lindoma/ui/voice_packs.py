@@ -35,6 +35,8 @@ class VoicePack:
     question_title: tuple[str, str]
     question: tuple[str, str]
     notice: str = ""
+    # install() from a folder prepared on another computer, without the network.
+    install_from: Callable[[Path, Path, ProgressCallback, Callable[[], None]], None] | None = None
     # Set when an installed package can be checked and installed again.
     repair_button: tuple[str, str] | None = None
 
@@ -83,21 +85,30 @@ def _silero_cis_installed(directory: Path) -> bool:
     return SileroCisEngine(directory).is_ready()
 
 
+# By the key in silero_assets.PACKAGES.
+_SILERO_INSTALLED = {"ru": _silero_installed, "cis": _silero_cis_installed}
+
+
 def _install_silero_package(
     name: str,
-    is_installed: Callable[[Path], bool],
+    source: Path | None,
     directory: Path,
     on_progress: ProgressCallback,
     check_cancelled: Callable[[], None],
 ) -> None:
-    from lindoma.tts.silero_assets import PACKAGES, install_with_consent
+    from lindoma.tts.silero_assets import PACKAGES, Transfer, install
 
     try:
-        install_with_consent(directory, PACKAGES[name], on_progress, check_cancelled)
+        install(
+            directory,
+            PACKAGES[name],
+            accept_license=True,  # the question of the pack
+            transfer=Transfer(on_progress, check_cancelled, source),
+        )
     except SileroError as exc:
         # The card shows the text of the error.
         raise RuntimeError(error_text(exc)) from exc
-    if not is_installed(directory):
+    if not _SILERO_INSTALLED[name](directory):
         raise RuntimeError(error_text(SileroError(DAMAGED)))
 
 
@@ -154,7 +165,8 @@ SILERO_PACK = VoicePack(
     key="@silero-v5.6-ru",
     engine="silero",
     sample_voice="silero_ru_aidar",
-    install=partial(_install_silero_package, "ru", _silero_installed),
+    install=partial(_install_silero_package, "ru", None),
+    install_from=partial(_install_silero_package, "ru"),
     is_installed=_silero_installed,
     button=("Установить Silero RU", "Install Silero RU"),
     tooltip=(
@@ -184,7 +196,8 @@ SILERO_CIS_PACK = VoicePack(
     key="@silero-v5-cis",
     engine="silero_cis",
     sample_voice="silero_cis_kaz_zhadyra",
-    install=partial(_install_silero_package, "cis", _silero_cis_installed),
+    install=partial(_install_silero_package, "cis", None),
+    install_from=partial(_install_silero_package, "cis"),
     is_installed=_silero_cis_installed,
     button=("Установить Silero CIS", "Install Silero CIS"),
     tooltip=(
