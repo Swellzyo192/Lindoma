@@ -9,7 +9,7 @@ import tempfile
 import stat
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import TypeAlias, cast
@@ -92,12 +92,19 @@ def _writer_lock(target: Path) -> Generator[None, None, None]:
         os.close(fd)
 
 
-def update_settings(path: Path | str, update: Callable[[SettingsData], None]) -> None:
-    """Serialize a read/modify/write transaction and publish with os.replace."""
+def update_settings(
+    path: Path | str,
+    update: Callable[[SettingsData], None],
+    *,
+    rollback: Callable[[], None] | None = None,
+) -> None:
+    """Publish atomically; undo any side effects of update before unlocking on error."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    with _LOCK, _writer_lock(target):
+    with _LOCK, _writer_lock(target), ExitStack() as undo:
         data = _read_for_update(target)
+        if rollback is not None:
+            _ = undo.callback(rollback)
         update(data)
         encoded = json.dumps(data, indent=2, ensure_ascii=False)
         temporary: Path | None = None
@@ -111,6 +118,8 @@ def update_settings(path: Path | str, update: Callable[[SettingsData], None]) ->
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, target)
+            _ = undo.pop_all()
+            temporary = None
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)

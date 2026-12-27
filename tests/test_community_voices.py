@@ -1,13 +1,17 @@
 """Offline checkpoints for the actual add/install/import path (no physical playback)."""
 import hashlib
 import json
+import socket
+import ssl
 import tempfile
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from lindoma.core import community_voices as cv
-from lindoma.core.community_transport import public_ip, url_parts
+from lindoma.core import community_voices as cv, settings_store
+from lindoma.core.community_transport import PublicTLS, public_ip, url_parts
 from lindoma.core.voice_downloader import is_voice_installed
 
 
@@ -56,6 +60,45 @@ class CommunityTests(unittest.TestCase):
         self.assertFalse(is_voice_installed(ids[0],self.root))
         self.assertEqual(cv.import_models(self.root,[a])[0],[])
         self.assertEqual((self.root/(ids[0]+'.onnx')).read_bytes(),b'changed')
+
+    def test_failed_receipt_commit_rolls_back_only_new_files(self) -> None:
+        first = self.pair("First", model(b"first"))
+        second = self.pair("Second", model(b"second"))
+        installed, errors = cv.import_models(self.root, [first])
+        self.assertFalse(errors)
+        receipt = self.root / "community-voices.json"
+        original = receipt.read_bytes()
+        existing = set(self.root.glob("*.onnx*"))
+
+        lock = settings_store._writer_lock
+        at_unlock: list[set[Path]] = []
+
+        @contextmanager
+        def observed_lock(target: Path) -> Iterator[None]:
+            with lock(target):
+                try:
+                    yield
+                finally:
+                    at_unlock.append(set(self.root.glob("*.onnx*")))
+
+        with (
+            patch.object(settings_store, "_writer_lock", observed_lock),
+            patch.object(settings_store.os, "replace", side_effect=PermissionError("busy")),
+        ):
+            for path in (first, second):
+                with self.subTest(path=path.name):
+                    ids, errors = cv.import_models(self.root, [path])
+                    self.assertFalse(ids)
+                    self.assertTrue(errors)
+                    self.assertEqual(receipt.read_bytes(), original)
+                    self.assertEqual(set(self.root.glob("*.onnx*")), existing)
+                    self.assertTrue(is_voice_installed(installed[0], self.root))
+
+        self.assertEqual(at_unlock, [existing, existing])
+        self.assertEqual(second.read_bytes(), model(b"second"))
+        retried, errors = cv.import_models(self.root, [second])
+        self.assertFalse(errors)
+        self.assertTrue(is_voice_installed(retried[0], self.root))
 
     def test_invalid_models_not_published(self):
         for name,data in [('invalid',b'wrong'),('external',model(ext=True))]:
@@ -113,6 +156,25 @@ class CommunityTests(unittest.TestCase):
             path.write_bytes(data);self.assertFalse(cv.records(self.root))
             with self.assertRaises((ValueError,OSError)):cv.save_source(self.root,'https://a.example/x',[])
             self.assertEqual(path.read_bytes(),data)
+
+    def test_catalog_tls_uses_checked_peer_and_original_hostname(self) -> None:
+        host = "voices.example.org"
+        addr = ("1.1.1.1", 443)
+        address_info = [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", addr)]
+        context = ssl.create_default_context()
+        connection = PublicTLS(host, timeout=10, context=context)
+        with (
+            patch("socket.getaddrinfo", return_value=address_info) as resolve,
+            patch("socket.socket", autospec=True) as factory,
+            patch.object(context, "wrap_socket") as secure,
+        ):
+            connection.connect()
+            resolve.assert_called_once_with(host, 443, type=socket.SOCK_STREAM)
+            sock = factory.return_value
+            sock.connect.assert_called_once_with(addr)
+            secure.assert_called_once_with(sock, server_hostname=host)
+            self.assertIs(connection.sock, secure.return_value)
+            connection.close()
 
     def test_restricted_transports(self):
         for s in ('https://user@a.example/', 'http://a.example/', 'https://a.example/?token=x','https://127.0.0.1/'):
