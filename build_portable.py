@@ -19,7 +19,10 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import IO, Protocol
+from typing import IO, TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from importlib.metadata import PackageMetadata
 
 # ─── Configuration ─────────────────────────────────────────────
 
@@ -48,6 +51,23 @@ EMBEDDED_PYTHON_URL = (
 # https://github.com/conda-forge/nsis-feedstock/blob/main/recipe/meta.yaml
 NSIS_SHA256 = "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8"
 NSIS_URL = "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
+
+NOTICES_HEADER = f"""Third-party components of the Lindoma portable build
+
+The code of Lindoma has the MIT licence, see LICENSE. The components below keep their own
+licences. PyQt6, piper-tts, phonemizer-fork, obsws-python and eSpeak NG are under the GPL,
+so the archive as a whole is not MIT-only.
+
+CPython {EMBEDDED_PYTHON_VERSION}: PSF-2.0
+  https://www.python.org/downloads/source/
+  python/LICENSE.txt
+
+NSIS (start code of Lindoma.exe): zlib/libpng
+  https://nsis.sourceforge.io/License
+
+eSpeak NG (inside espeakng-loader and piper-tts): GPL-3.0-or-later
+  https://github.com/espeak-ng/espeak-ng
+"""
 
 
 # ─── Utility ───────────────────────────────────────────────────
@@ -208,6 +228,37 @@ def bundle_python_packages(lock: Path) -> None:
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )
     shutil.rmtree(wheelhouse)
+
+
+def licence_name(package: PackageMetadata) -> str:
+    """Pick the licence from the three places where package metadata may name it."""
+    expression = package.get_all("License-Expression") or []
+    classifiers = package.get_all("Classifier") or []
+    names = [name.rpartition(" :: ")[2] for name in classifiers if name.startswith("License ::")]
+    first_line = "".join(package.get_all("License") or []).splitlines()[:1]
+    found = ", ".join(expression or names or first_line)
+    return found or "see the licence files or the project page"
+
+
+def write_notices(site_packages: Path) -> None:
+    """List the licence, the licence files and the source page of every bundled component."""
+    from importlib.metadata import distributions
+
+    lines = [NOTICES_HEADER]
+    packages = distributions(path=[str(site_packages)])
+    for dist in sorted(packages, key=lambda dist: dist.name.lower()):
+        files = [
+            f"  vendor/site-packages/{path.as_posix()}"
+            for path in dist.files or []
+            if path.name.upper().startswith(("LICEN", "COPYING", "NOTICE"))
+        ]
+        lines += [
+            f"{dist.name} {dist.version}: {licence_name(dist.metadata)}",
+            f"  https://pypi.org/project/{dist.name}/{dist.version}/",
+            *files,
+            "",
+        ]
+    (BUILD_DIR / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(lines), encoding="utf-8")
 
 
 def bundle_source_code():
@@ -578,6 +629,7 @@ def main():
 
     bundle_python_packages(PORTABLE_LOCK)
     prune_packages(VENDOR_DIR / "site-packages")
+    write_notices(VENDOR_DIR / "site-packages")
     bundle_source_code()
 
     # Settings + manifest

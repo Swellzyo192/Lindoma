@@ -126,3 +126,34 @@ def test_exe_carries_the_version_and_icon(tmp_path: Path, monkeypatch: pytest.Mo
 
 def test_checked_in_version_is_readable() -> None:
     assert build.project_version() == __version__
+
+
+@pytest.mark.parametrize(
+    ("fields", "licence"),
+    [
+        ("License-Expression: MIT\nLicense: ignored", "MIT"),
+        ("Classifier: License :: OSI Approved :: BSD License\nLicense: Copyright", "BSD License"),
+        ("License: GPL v3\n        Full text of the licence", "GPL v3"),
+        ("Classifier: Topic :: Internet", "see the licence files or the project page"),
+    ],
+)
+def test_notices_name_the_licence_and_its_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fields: str, licence: str
+) -> None:
+    info = tmp_path / "sample-1.2.dist-info"
+    (info / "licenses").mkdir(parents=True)
+    (info / "licenses" / "LICENSE").touch()
+    (info / "METADATA").write_text(f"Name: sample\nVersion: 1.2\n{fields}\n", encoding="utf-8")
+    (info / "RECORD").write_text("sample.py,,\nsample-1.2.dist-info/licenses/LICENSE,,\n")
+    monkeypatch.setattr(build, "BUILD_DIR", tmp_path)
+
+    build.write_notices(tmp_path)
+
+    notices = (tmp_path / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8")
+    assert (
+        f"""sample 1.2: {licence}
+  https://pypi.org/project/sample/1.2/
+  vendor/site-packages/sample-1.2.dist-info/licenses/LICENSE
+"""
+        in notices
+    )

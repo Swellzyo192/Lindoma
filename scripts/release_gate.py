@@ -285,6 +285,7 @@ def scenario_c(zip_path: Path, version: str) -> bool:
                 "Lindoma.exe",
                 "setup_twitch.bat",
                 "LICENSE",
+                "THIRD-PARTY-NOTICES.txt",
                 "src/lindoma/voices/voice_index.json",
                 "src/lindoma/voices/voice_index_schema.json",
                 "src/lindoma/ui/static/mobile-panel.html",
