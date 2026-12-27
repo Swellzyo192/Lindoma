@@ -317,6 +317,14 @@ def test_window_asks_for_an_unknown_language(
     pack.is_installed.return_value = True
     assert "каталог голосов: 1" in _add(dialog, other)
 
+    broken = [tmp_path / f"af_broken{number}.npy" for number in range(5)]
+    for path in broken:
+        path.write_bytes(b"")
+    status = _add(dialog, *broken)
+    assert "af_broken2" in status
+    assert "af_broken3" not in status
+    assert "и ещё файлов: 2" in status
+
     [card] = window.cards()
     assert (card.voice.engine, card.voice.language, card.voice.is_local) == ("kokoro", "ja", True)
     assert not card._download_btn.isVisibleTo(card)

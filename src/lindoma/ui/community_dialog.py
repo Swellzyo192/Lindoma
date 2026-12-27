@@ -52,6 +52,7 @@ if TYPE_CHECKING:
 
 _REMOVE = Qt.ItemDataRole.UserRole
 _REMOVED_TEXT = Qt.ItemDataRole.UserRole + 1
+_SHOWN_ERRORS = 3
 
 
 class _Request(QObject):
@@ -68,7 +69,10 @@ def _run_imports(imports: dict[str, Callable[[], str]]) -> tuple[int, str]:
             add()
         except (OSError, RuntimeError, ValueError) as exc:
             errors.append(f"{name}: {error_text(exc)}")
-    return len(imports) - len(errors), "\n".join(errors)
+    shown = errors[:_SHOWN_ERRORS]
+    if hidden := len(errors) - len(shown):
+        shown.append(tr(f"и ещё файлов: {hidden}", f"and {hidden} more"))
+    return len(imports) - len(errors), "\n".join(shown)
 
 
 class CommunityDialog(QDialog):
