@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication
 
 from lindoma.core import model_transport
 from lindoma.core.voice_pins import KOKORO_MODEL, KOKORO_STYLES, PinnedFile
@@ -101,11 +101,9 @@ class InstallTests(unittest.TestCase):
             a._voice_box.setCurrentIndex(1)
             assert not a._preview_btn.isEnabled()
             self.assertTrue(a._select_btn.isHidden())
-            with patch.object(
-                QMessageBox, "question", return_value=QMessageBox.StandardButton.No
-            ) as confirm:
+            with patch.object(vc, "ask_install", return_value=None) as confirm:
                 a._download_btn.click()
-                self.assertIn("353 746 785", confirm.call_args.args[2])
+                assert "353 746 785" in confirm.call_args.args[1].question[0]
                 self.assertIsNone(win._downloads.snapshot(a._download_key()))
             go = threading.Event()
 
@@ -116,7 +114,7 @@ class InstallTests(unittest.TestCase):
                 check_cancelled()
 
             with (
-                patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+                patch.object(vc, "ask_install", return_value=KOKORO_PACK.install),
                 patch.object(k.KokoroEngine, "ensure_model", install),
             ):
                 try:

@@ -6,6 +6,7 @@ import errno
 
 NOT_INSTALLED = "not_installed"
 DAMAGED = "damaged"
+FOLDER_INCOMPLETE = "folder_incomplete"
 UNSUPPORTED_SYSTEM = "unsupported_system"
 NO_MEMORY = "no_memory"
 PROCESS_FAILED = "process_failed"
@@ -23,6 +24,10 @@ FAILURES: dict[str, tuple[str, str]] = {
     DAMAGED: (
         "Файлы Silero повреждены или неполны. Установите пакет заново в каталоге голосов.",
         "The Silero files are damaged or incomplete. Install the package again in the catalog.",
+    ),
+    FOLDER_INCOMPLETE: (
+        "В папке нет нужных файлов Silero или они повреждены. Подготовьте её заново.",
+        "The folder lacks Silero files or they are damaged. Prepare it again.",
     ),
     UNSUPPORTED_SYSTEM: (
         "Silero работает на 64-битных Windows и Linux, под Linux нужен Python 3.12.",
