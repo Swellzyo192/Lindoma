@@ -111,6 +111,7 @@ def _drop_text(reason: str) -> str:
         "queue_full": tr("очередь переполнена", "the queue is full"),
         "stale": tr("устарели", "too old"),
         "skipped": tr("пропущены вручную", "skipped by hand"),
+        "cleared": tr("очищены вручную", "cleared by hand"),
         "failed": tr("ошибка озвучки", "speech error"),
     }
     return texts.get(reason) or skip_reason(reason)

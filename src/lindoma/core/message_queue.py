@@ -140,9 +140,12 @@ class PendingMessages:
             waiting = (m for m in self._messages.values() if m.message_id != self._playing_id)
             return next(waiting, None)
 
-    def clear(self) -> None:
+    def clear(self) -> list[str]:
         with self._lock:
+            current = self._inflight.message_id if self._inflight else None
+            discarded = [message_id for message_id in self._messages if message_id != current]
             self._messages.clear()
+            return discarded
 
     def reset(self) -> None:
         """Forget everything between two sessions."""
