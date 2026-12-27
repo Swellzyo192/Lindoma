@@ -14,7 +14,8 @@ All notable changes to this project are documented here. The format follows
 - Silero CIS: 60 offline voices for 20 languages, including Russian, Ukrainian, Kazakh and
   Tatar (MIT licence).
 - Silero can be installed without internet from a folder prepared on another computer.
-- Own voices: Piper and Kokoro from files, Piper from Hugging Face or a direct link.
+- Own voices: Piper and Kokoro from files, Piper from a Hugging Face repository or from a
+  JSON catalog on any https site.
 - 27 voices can be played before the installation.
 - Twitch sign-in through the browser, without a Client ID. The sign-in with a code and an own
   Client ID remain. The window can check the sign-in and sign out.
@@ -26,7 +27,7 @@ All notable changes to this project are documented here. The format follows
 - Silero reads numbers, dates, prices and phone numbers in Russian words.
 - Word sets against profanity and insults, and an own replacement phrase.
 - Experimental: finished speech can pass through an RVC model on a separate local server.
-- The interface is available in English.
+- The interface and the messages of the stream are available in English.
 - The mobile panel filters voices by several languages at once.
 - `Lindoma.exe` starts the portable build without a console window. It is not signed, so
   Windows may warn on the first start.

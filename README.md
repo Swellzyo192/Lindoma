@@ -33,7 +33,8 @@ are saved per profile. See the [manual interface checklist](docs/gui-controls.md
 
 - **Twitch and YouTube live chat**: paste a channel name or a link.
 - **Twitch sign-in** through the browser, without registering an application.
-- **454 voices** in six engines, see [Engines](#engines), and own Piper and Kokoro voices.
+- **454 voices** in six engines, see [Engines](#engines), and
+  [own Piper and Kokoro voices](docs/model-downloads.md#own-voices).
 - **Queue** with pause, skip and clear. Skip stops the message that is being spoken.
 - **Filters**: links, repeated messages of one user, blocked words, length and age of a message.
 - **Test chat** to try a voice without a stream, and a history of the last 100 messages.
