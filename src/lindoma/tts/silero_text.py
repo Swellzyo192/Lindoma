@@ -71,12 +71,12 @@ def prepare_silero_speech(text: str, voice_id: str) -> str:
     """Return the text Silero speaks: normalized, numbers as words for Russian voices."""
     text = normalize_silero_text(text)
     if voice_id.startswith(_RUSSIAN_VOICES):
+        if not _can_read(text, voice_id):
+            text = text.replace("ё", "йо").replace("Ё", "Йо")
         try:
             text = expand_ru_numbers(text, max_length=MAX_TEXT_LIMIT)
         except ExpandedLengthError:
             raise SileroInputError(EXPANDED_LENGTH) from None
-        if not _can_read(text, voice_id):
-            text = text.replace("ё", "йо").replace("Ё", "Йо")[:MAX_TEXT_LIMIT]
     if not _can_read(text, voice_id):
         raise SileroInputError(UNREADABLE)
     return text

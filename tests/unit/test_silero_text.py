@@ -27,7 +27,14 @@ VOICE = "silero_ru_baya"
 @pytest.mark.parametrize("voice", [VOICE, "silero_cis_ru_aigul"])
 @pytest.mark.parametrize(
     ("text", "spoken"),
-    [("ё", "йо"), ("Ё!", "Йо!"), ("GG, ёё", "GG, йойо"), ("е\u0308", "йо"), ("ёлка", "ёлка")],
+    [
+        ("ё" * 500, "йо" * 500),
+        ("ё", "йо"),
+        ("Ё!", "Йо!"),
+        ("GG, ёё", "GG, йойо"),
+        ("е\u0308", "йо"),
+        ("ёлка", "ёлка"),
+    ],
 )
 def test_yo_without_other_letters_is_spelled(text: str, spoken: str, voice: str) -> None:
     assert prepare_silero_speech(text, voice) == spoken
@@ -80,6 +87,7 @@ def test_invisible_characters_do_not_split_a_word(invisible: str) -> None:
         ("lol GG", "unreadable"),
         ("а" * 1001, "input_length"),
         ("7" * 500, "expanded_length"),
+        ("ё" * 501, "expanded_length"),
     ],
 )
 def test_unspeakable_text_has_a_code(text: str, code: str) -> None:
