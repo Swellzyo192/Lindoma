@@ -5,13 +5,23 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QHBoxLayout, QToolButton, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QSlider, QToolButton, QWidget
 
 from lindoma.ui.cards import name_widget
 from lindoma.ui.i18n import tr
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+
+_STEP = 10
+
+
+def rate_slider() -> QSlider:
+    slider = QSlider(Qt.Orientation.Horizontal)
+    slider.setRange(50, 200)
+    slider.setValue(100)
+    return slider
 
 
 def _step_button(name: str, symbol: str, hint: str, step: Callable[[], None]) -> QToolButton:
@@ -35,6 +45,14 @@ def speed_row(editor: QWidget, slower: Callable[[], None], faster: Callable[[], 
     layout.addWidget(editor, 1)
     layout.addWidget(_step_button("speed_faster", "+", tr("Быстрее", "Faster"), faster))
     return row
+
+
+def rate_row(slider: QSlider) -> QWidget:
+    return speed_row(
+        slider,
+        lambda: slider.setValue(slider.value() - _STEP),
+        lambda: slider.setValue(slider.value() + _STEP),
+    )
 
 
 def rate_text(percent: int) -> str:

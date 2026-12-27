@@ -156,7 +156,9 @@ class TestSileroSupply(unittest.TestCase):
         model.write_bytes(b"old")
         with (
             mock.patch.object(
-                assets, "stream_artifact", side_effect=assets.DownloadError("bad digest")
+                assets,
+                "stream_artifact",
+                side_effect=assets.DownloadError("bad digest", "bad digest"),
             ),
             self.assertRaises(assets.DownloadError),
         ):

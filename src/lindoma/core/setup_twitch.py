@@ -6,7 +6,7 @@ Two flows give the same result, a validated token pair in the profile storage:
 - ``browser``: the user confirms on the Twitch page, which returns to Lindoma.
 
 Tokens are never printed. ``--gui`` switches stdout to JSON lines:
-    {"type": "device_code", "code": "...", "url": "..."}
+    {"type": "device_code", "code": "...", "url": "...", "expires_in": 1800}
     {"type": "polling", "message": "..."}
     {"type": "browser", "url": "..."}
     {"type": "success", "login": "..."}
@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 _VT = "LINDOMA_TWITCH_"
 SCOPES = [twitch_pkce.SCOPE]
 ACTIVATE_URL = "https://www.twitch.tv/activate"
+_CODE_SECONDS = 1800
 
 
 def default_env_path() -> Path:
@@ -219,7 +220,8 @@ def _show_device_code(flow: DeviceCodeFlowResponse, *, gui: bool) -> None:
     ):
         raise SignInError(SignInFailure.REJECTED)
     if gui:
-        gui_emit("device_code", code=code, url=url)
+        lifetime = flow.get("expires_in", _CODE_SECONDS)
+        gui_emit("device_code", code=code, url=url, expires_in=lifetime)
         gui_emit("polling", message="Ожидание авторизации...")
     else:
         _say(f"Открой в браузере: {url}\nКод: {code}\nЖду подтверждения...")
@@ -227,7 +229,7 @@ def _show_device_code(flow: DeviceCodeFlowResponse, *, gui: bool) -> None:
 
 async def _device_sign_in(client_id: str, *, gui: bool) -> dict[str, object]:
     """Run the Device Code Flow and return the token response."""
-    from twitchio import HTTPException, Scopes
+    from twitchio import DeviceCodeFlowException, DeviceCodeRejection, HTTPException, Scopes
     from twitchio.authentication.oauth import OAuth
 
     oauth = OAuth(client_id=client_id, scopes=Scopes(SCOPES))
@@ -239,7 +241,7 @@ async def _device_sign_in(client_id: str, *, gui: bool) -> dict[str, object]:
             code = SignInFailure.CLIENT_INVALID if refused else SignInFailure.NETWORK
             raise SignInError(code) from None
         _show_device_code(flow, gui=gui)
-        async with asyncio.timeout(flow.get("expires_in", 1800)):
+        async with asyncio.timeout(flow.get("expires_in", _CODE_SECONDS)):
             response = await oauth.device_code_authorization(
                 device_code=flow["device_code"], interval=flow.get("interval", 5)
             )
@@ -248,6 +250,11 @@ async def _device_sign_in(client_id: str, *, gui: bool) -> dict[str, object]:
         raise SignInError(SignInFailure.EXPIRED) from None
     except aiohttp.ClientError:
         raise SignInError(SignInFailure.NETWORK) from None
+    except DeviceCodeFlowException as exc:
+        # Twitch can end the code a little before our own clock does.
+        expired = exc.reason is DeviceCodeRejection.INVALID_DEVICE_CODE
+        code = SignInFailure.EXPIRED if expired else SignInFailure.REJECTED
+        raise SignInError(code) from None
     except (HTTPException, KeyError, TypeError, ValueError):
         # TwitchIO turns a refusal it does not know, such as access_denied, into ValueError.
         raise SignInError(SignInFailure.REJECTED) from None

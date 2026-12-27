@@ -4,6 +4,7 @@ import pytest
 
 pytest.importorskip("PyQt6.QtGui")
 from PyQt6.QtGui import QPalette
+from PyQt6.QtWidgets import QApplication, QTabBar, QToolButton
 
 from lindoma.ui.theme import WINUI_STYLESHEET
 from lindoma.ui.theme import WinUIPalette as T
@@ -55,3 +56,22 @@ def test_palette_roles():
 )
 def test_widget_states_are_styled(selector):
     assert selector in WINUI_STYLESHEET
+
+
+def test_tab_scroll_arrows_are_painted() -> None:
+    tabs = QTabBar()
+    tabs.setStyleSheet(WINUI_STYLESHEET)
+    for number in range(9):
+        tabs.addTab(f"Tab {number}")
+    tabs.resize(200, tabs.sizeHint().height())
+    tabs.show()
+    QApplication.processEvents()
+    right = max(tabs.findChildren(QToolButton), key=QToolButton.x)
+    image = right.grab().toImage()
+    middle = image.height() // 2
+    colors = {
+        image.pixelColor(x, y).lightness()
+        for x in range(4, image.width() - 4)
+        for y in range(middle - 5, middle + 5)
+    }
+    assert max(colors) - min(colors) > 60

@@ -16,8 +16,8 @@ from unittest.mock import MagicMock
 import pytest
 
 try:
-    from PyQt6.QtCore import QProcess, QUrl
-    from PyQt6.QtGui import QDesktopServices
+    from PyQt6.QtCore import QEvent, QProcess, Qt, QUrl
+    from PyQt6.QtGui import QDesktopServices, QKeyEvent
     from PyQt6.QtWidgets import QApplication, QLabel, QPushButton
 except ImportError as exc:  # pragma: no cover - CI without Qt libs
     pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
@@ -26,7 +26,7 @@ from stream_session import wait_for
 
 from lindoma.core import twitch_auth
 from lindoma.core.twitch_auth import SignInFailure
-from lindoma.core.twitch_pkce import AUTHORIZE_URL
+from lindoma.core.twitch_pkce import AUTHORIZE_URL, PROJECT_CLIENT_ID, REDIRECT_URI
 from lindoma.ui import twitch_setup
 from lindoma.ui.simple_mode import SimpleModeWindow, TwitchSetupDialog
 
@@ -248,7 +248,7 @@ def test_json_line_split_inside_utf8(
     assert _dialog(window)._status_label.text() == "Ожидание авторизации…"
 
 
-def _emit(window: SimpleModeWindow, process: FakeProcess, **event: str) -> None:
+def _emit(window: SimpleModeWindow, process: FakeProcess, **event: object) -> None:
     process.stdout = json.dumps(event).encode() + b"\n"
     window.twitch.read_output()
 
@@ -297,6 +297,95 @@ def test_code_replaces_the_browser_after_its_process_has_ended(
     assert device.args[3:5] == ["--flow", "device"]
     _emit(window, device, type="device_code", code="AB12", url="https://www.twitch.tv/activate")
     assert "AB12" in _dialog(window)._code_label.text()
+
+
+def _start_device_flow(window: SimpleModeWindow, fake_qprocess: type[FakeProcess]) -> FakeProcess:
+    window._twitch_button.click()
+    _dialog(window)._code_button.click()
+    window.twitch.finish(1)
+    return fake_qprocess.instances[-1]
+
+
+def test_code_is_copied_and_counts_down(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 100.0
+    monkeypatch.setattr(twitch_setup.time, "monotonic", lambda: now)
+    device = _start_device_flow(window, fake_qprocess)
+    url = "https://www.twitch.tv/activate"
+    _emit(window, device, type="device_code", code="AB12", url=url, expires_in=1800)
+    dialog = _dialog(window)
+    assert dialog._device_code.time_left.text() == "Код действует ещё 30:00"
+    now = 1795.0
+    dialog._device_code.clock.timeout.emit()
+    assert dialog._device_code.time_left.text() == "Код действует ещё 1:45"
+    dialog._device_code.copy_button.click()
+    clipboard = QApplication.clipboard()
+    assert clipboard is not None
+    assert clipboard.text() == "AB12"
+
+
+def test_expired_code_is_replaced(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess]
+) -> None:
+    device = _start_device_flow(window, fake_qprocess)
+    url = "https://www.twitch.tv/activate"
+    _emit(window, device, type="device_code", code="OLD1", url=url, expires_in=1800)
+    _emit(window, device, type="error", code="expired")
+    assert not _dialog(window)._device_code.clock.isActive()
+    assert _dialog(window)._device_code.isHidden()
+    window.twitch.finish(1)
+    second = fake_qprocess.instances[-1]
+    assert second is not device
+    assert second.args[3:5] == ["--flow", "device"]
+    _emit(window, second, type="device_code", code="NEW2", url=url, expires_in=1800)
+    assert "NEW2" in _dialog(window)._code_label.text()
+
+
+def test_closed_dialog_starts_no_other_sign_in(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess]
+) -> None:
+    window._twitch_button.click()
+    _dialog(window)._code_button.click()
+    _dialog(window).reject()
+    window.twitch.finish(1)
+    assert len(fake_qprocess.instances) == 1
+    assert not window.twitch.busy
+
+
+def test_own_client_id_restarts_the_browser_sign_in(
+    window: SimpleModeWindow, fake_qprocess: type[FakeProcess]
+) -> None:
+    window._twitch_button.click()
+    dialog = _dialog(window)
+    dialog._own_app_button.click()
+    form = dialog._own_app
+    form.field.setText("--flow x")
+    assert not form.submit_button.isEnabled()
+    form.field.setText(" abc123 ")
+    enter = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(form.field, enter)
+    window.twitch.finish(1)
+    process = fake_qprocess.instances[-1]
+    assert process.args[3:5] == ["--flow", "browser"]
+    assert process.args[-2:] == ["--client-id", "abc123"]
+    dialog._code_button.click()
+    window.twitch.finish(1)
+    device = fake_qprocess.instances[-1]
+    assert device.args[3:5] == ["--flow", "device"]
+    assert device.args[-2:] == ["--client-id", "abc123"]
+
+
+@pytest.mark.usefixtures("app")
+@pytest.mark.parametrize(("saved", "shown"), [("mine1", "mine1"), (PROJECT_CLIENT_ID, "")])
+def test_own_application_of_the_last_sign_in_is_offered(saved: str, shown: str) -> None:
+    dialog = TwitchSetupDialog(client_id=saved)
+    form = dialog._own_app
+    assert form.field.text() == shown
+    form.copy_button.click()
+    clipboard = QApplication.clipboard()
+    assert clipboard is not None
+    assert clipboard.text() == REDIRECT_URI
 
 
 def test_code_is_offered_when_the_return_address_is_taken(

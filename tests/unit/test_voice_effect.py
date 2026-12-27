@@ -214,9 +214,9 @@ class EffectSession(Session):
             speak(text, voice_id)
             return make_wav()
 
-        def play_clip(wav: bytes, cancel: threading.Event) -> None:
+        def play_clip(wav: bytes, cancel: threading.Event, received_at: float) -> None:
             self.played.append(wav)
-            play(b"clip", cancel)
+            play(b"clip", cancel, received_at)
 
         monkeypatch.setattr(self.engine, "speak", speak_clip)
         monkeypatch.setattr(self.controller, "_play_current", play_clip)

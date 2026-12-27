@@ -29,7 +29,10 @@ FILE_DEADLINE = 180
 MIN_BYTES_PER_SECOND = 128 * 1024
 RETRY_DELAYS = (1.0, 3.0)
 _BUSY_STATUSES = {408, 429, 500, 502, 503, 504}
-_WRONG_SIZE = "размер файла не совпал с ожидаемым."
+_WRONG_SIZE = (
+    "размер файла не совпал с ожидаемым.",
+    "the file size does not match the expected one.",
+)
 CHUNK_SIZE = 64 * 1024
 _PUBLISH_LOCK = threading.RLock()
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -60,6 +63,10 @@ KOKORO_ORIGINS = frozenset(
 
 class DownloadError(RuntimeError):
     """The upstream transfer or artifact did not pass validation."""
+
+    def __init__(self, russian: str, english: str) -> None:
+        super().__init__(russian)
+        self.english = english
 
 
 class TransientDownloadError(DownloadError):
@@ -135,8 +142,11 @@ def ensure_https_origin(url: str, origins: frozenset[str]) -> None:
         valid = False
     if not valid:
         # Do not log full redirect URLs; signed CDNs may embed credentials.
-        message = "сервер отправил на неизвестный адрес."
-        raise DownloadError(message)
+        reason = (
+            "сервер отправил на неизвестный адрес.",
+            "the server redirected to an unknown address.",
+        )
+        raise DownloadError(*reason)
 
 
 class TrustedModelRedirect(HTTPRedirectHandler):
@@ -159,20 +169,34 @@ def _connection_error(exc: Exception, host: str) -> DownloadError:
     if isinstance(reason, ssl.SSLCertVerificationError):
         return DownloadError(
             f"сертификат сервера {host} не прошёл проверку. "
-            "Проверьте дату на компьютере и антивирус."
+            "Проверьте дату на компьютере и антивирус.",
+            f"the certificate of {host} did not pass the check. "
+            "Check the date on the computer and the antivirus.",
         )
     if isinstance(reason, socket.gaierror):
-        return TransientDownloadError(f"адрес {host} не найден. Проверьте интернет и DNS.")
+        return TransientDownloadError(
+            f"адрес {host} не найден. Проверьте интернет и DNS.",
+            f"the address {host} is not found. Check the internet and DNS.",
+        )
     if isinstance(reason, TimeoutError):
-        return TransientDownloadError(f"сервер {host} не ответил вовремя.")
+        return TransientDownloadError(
+            f"сервер {host} не ответил вовремя.", f"{host} did not answer in time."
+        )
     if isinstance(reason, (ConnectionError, HTTPException)):
-        return TransientDownloadError(f"соединение с {host} прервано.")
-    return DownloadError(f"нет соединения с {host}. Проверьте интернет и прокси.")
+        return TransientDownloadError(
+            f"соединение с {host} прервано.", f"the connection to {host} was broken."
+        )
+    return DownloadError(
+        f"нет соединения с {host}. Проверьте интернет и прокси.",
+        f"no connection to {host}. Check the internet and the proxy.",
+    )
 
 
 def _status_error(status: int, host: str) -> DownloadError:
-    message = f"сервер {host} ответил ошибкой {status}."
-    return TransientDownloadError(message) if status in _BUSY_STATUSES else DownloadError(message)
+    error = TransientDownloadError if status in _BUSY_STATUSES else DownloadError
+    return error(
+        f"сервер {host} ответил ошибкой {status}.", f"{host} answered with the error {status}."
+    )
 
 
 def open_trusted(url: str, origins: frozenset[str]) -> HTTPResponse:
@@ -203,7 +227,7 @@ def _total_size(response: HTTPResponse, artifact: _Artifact) -> int | None:
         or not 0 < int(declared) <= artifact.max_bytes
         or artifact.size not in (None, int(declared))
     ):
-        raise DownloadError(_WRONG_SIZE)
+        raise DownloadError(*_WRONG_SIZE)
     return int(declared)
 
 
@@ -221,8 +245,8 @@ def _chunks(
             raise _connection_error(exc, host) from None
         check_cancelled()
         if time.monotonic() >= deadline:
-            message = "загрузка идёт слишком медленно."
-            raise DownloadError(message)
+            reason = ("загрузка идёт слишком медленно.", "the download is too slow.")
+            raise DownloadError(*reason)
         if not chunk:
             return
         yield chunk
@@ -244,7 +268,7 @@ def _receive(
         for chunk in _chunks(response, artifact.host, deadline, check_cancelled):
             written += len(chunk)
             if written > limit:
-                raise DownloadError(_WRONG_SIZE)
+                raise DownloadError(*_WRONG_SIZE)
             digest.update(chunk)
             handle.write(chunk)
             if on_progress is not None:
@@ -252,11 +276,14 @@ def _receive(
                     100 * written / total if total else 0, written / MIB, (total or 0) / MIB
                 )
     if not written or (total and written != total):
-        message = "файл получен не полностью."
-        raise TransientDownloadError(message)
+        reason = ("файл получен не полностью.", "the file is incomplete.")
+        raise TransientDownloadError(*reason)
     if artifact.sha256 not in (None, digest.hexdigest()):
-        message = "контрольная сумма файла не совпала с ожидаемой."
-        raise DownloadError(message)
+        reason = (
+            "контрольная сумма файла не совпала с ожидаемой.",
+            "the checksum of the file does not match the expected one.",
+        )
+        raise DownloadError(*reason)
     return written
 
 

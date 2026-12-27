@@ -19,13 +19,17 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtWidgets import QWidget as QtWidget
 
-from lindoma.ui.cards import caption
+from lindoma.ui.cards import caption, label
+from lindoma.ui.error_text import skip_reason_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.style_state import set_style_state
 
 if TYPE_CHECKING:
     from lindoma.core.runtime import PendingMessage, SimpleModeController
+
+_SHOWN_REASONS = 2
+_LIST_HEIGHT = 96
 
 # ============================================
 # Queue Item Card
@@ -107,6 +111,35 @@ class QueueCard(QtWidget):
         self._apply_style()
 
 
+def _drop_text(reason: str) -> str:
+    texts = {
+        "queue_full": tr("очередь переполнена", "the queue is full"),
+        "stale": tr("устарели", "too old"),
+        "skipped": tr("пропущены вручную", "skipped by hand"),
+        "failed": tr("ошибка озвучки", "speech error"),
+    }
+    return texts.get(reason) or skip_reason_text(reason)
+
+
+def _delay_text(delay_s: float | None) -> str:
+    if delay_s is None:
+        return ""
+    text = tr("От сообщения до звука: {0} с", "From message to sound: {0} s")
+    return text.format(f"{delay_s:.1f}".replace(".", tr(",", ".")))
+
+
+def _drops_text(drops: dict[str, int], shown: int) -> str:
+    """Name the most frequent reasons."""
+    if not drops:
+        return ""
+    common_first = sorted(drops.items(), key=lambda drop: -drop[1])
+    reasons = [f"{_drop_text(reason)}: {count}" for reason, count in common_first[:shown]]
+    if len(drops) > shown:
+        reasons.append("…")
+    text = tr("Не озвучено: {0} ({1})", "Not spoken: {0} ({1})")
+    return text.format(sum(drops.values()), ", ".join(reasons))
+
+
 # ============================================
 # QueuePanel Widget
 # ============================================
@@ -140,20 +173,17 @@ class QueuePanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        # Header
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(8)
-
         self.status_label = plain(QLabel(tr("Очередь пуста", "The queue is empty")))
         self.status_label.setProperty("role", "muted")
-        header.addWidget(self.status_label)
-        header.addStretch()
-        layout.addLayout(header)
+        layout.addWidget(self.status_label)
+        self.stats = plain(label("", "muted"))
+        self.stats.hide()
+        layout.addWidget(self.stats)
 
         # Queue list
         self._queue_list = QListWidget(self)
         self._queue_list.setObjectName("queue-list")
+        self._queue_list.setMinimumHeight(_LIST_HEIGHT)
         self._queue_list.setAccessibleName(tr("Сообщения в очереди", "Queued messages"))
         self._queue_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._queue_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -363,6 +393,7 @@ class QueuePanel(QWidget):
         """Mirror the controller queue and pause state into the list."""
         if self._controller is None:
             return
+        self._show_stats(self._controller.sound_delay_s, self._controller.drop_counts)
         pending = list(self._controller.pending_messages)
         paused = bool(self._controller.paused)
         active_id = getattr(self._controller, "active_message_id", None)
@@ -400,6 +431,12 @@ class QueuePanel(QWidget):
         self._render_queue()
         self._update_status()
         self._update_controls()
+
+    def _show_stats(self, delay_s: float | None, drops: dict[str, int]) -> None:
+        texts = [_delay_text(delay_s), _drops_text(drops, _SHOWN_REASONS)]
+        self.stats.setText(" · ".join(text for text in texts if text))
+        self.stats.setToolTip(tooltip(_drops_text(drops, len(drops))))
+        self.stats.setVisible(bool(self.stats.text()))
 
     def _toggle_pause(self):
         if self._controller is not None:

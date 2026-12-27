@@ -1,15 +1,17 @@
 """Offline regression tests at the actual Twitch listener/setup entry points."""
 
+import json
 import os
 import stat
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from lindoma import user_paths
 from lindoma.chat.listeners import TwitchListener
-from lindoma.core import twitch_auth
+from lindoma.core import setup_twitch, twitch_auth
 
 
 @pytest.fixture(autouse=True)
@@ -164,6 +166,27 @@ async def test_setup_only_reports_success_after_validated_commit(tmp_path, monke
     else:
         assert rc == 1 and not any(kind == "success" for kind, _ in events)
         assert path.read_bytes() == original
+
+
+@pytest.mark.asyncio
+async def test_code_that_twitch_has_ended_is_reported_as_expired(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from twitchio import DeviceCodeFlowException, DeviceCodeRejection, HTTPException
+
+    rejection = DeviceCodeFlowException(
+        original=HTTPException("", status=400, extra={"message": "invalid device code"}),
+        reason=DeviceCodeRejection.INVALID_DEVICE_CODE,
+    )
+    code = {"device_code": "stub", "user_code": "STUB", "expires_in": 900}
+    oauth = AsyncMock()
+    oauth.device_code_flow.return_value = code
+    oauth.device_code_authorization.side_effect = rejection
+    monkeypatch.setattr("twitchio.authentication.oauth.OAuth", Mock(return_value=oauth))
+    assert await setup_twitch.run_setup(CID, env_path=tmp_path / ".env", gui=True) == 1
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert events[0]["expires_in"] == 900
+    assert events[-1]["code"] == "expired"
 
 
 def test_two_rejected_connections_share_the_rotated_token(profile, monkeypatch):

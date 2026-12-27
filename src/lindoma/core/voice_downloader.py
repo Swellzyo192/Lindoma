@@ -170,7 +170,11 @@ def _validate_config(path: Path) -> None:
         if type(rate) is not int or not 1 <= rate <= 192000:
             raise ValueError("invalid sample rate")
     except (KeyError, OSError, TypeError, ValueError) as exc:
-        raise DownloadError("Piper config has an invalid audio sample rate") from exc
+        reason = (
+            "в конфигурации Piper неверная частота звука.",
+            "the Piper configuration has an invalid audio sample rate.",
+        )
+        raise DownloadError(*reason) from exc
 
 
 def download_voice(

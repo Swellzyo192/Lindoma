@@ -219,6 +219,8 @@ class ChatControlsTests(unittest.TestCase):
             active_message_id=None,
             inflight_message=None,
             pending_messages=[],
+            drop_counts={},
+            sound_delay_s=None,
             pause=Mock(),
             resume=Mock(),
             skip=Mock(),

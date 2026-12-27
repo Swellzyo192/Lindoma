@@ -53,6 +53,7 @@ from lindoma.core.voice_downloader import (
 )
 from lindoma.core.voice_samples import has_sample, sample_wav
 from lindoma.ui.community_dialog import CommunityDialog
+from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.languages import language_code, language_label, language_options
 from lindoma.ui.pack_question import ask_install
@@ -322,7 +323,7 @@ class _DownloadThread(QThread):
                     "the download did not save the model and its configuration",
                 )
         except Exception as exc:  # noqa: BLE001 - surfaced to the card
-            self.error = str(exc)
+            self.error = error_text(exc)
 
 
 class _CatalogDownloads(QObject):
@@ -568,7 +569,7 @@ class _CatalogPreviews(QObject):
                     else:
                         player(audio)
             except Exception as exc:  # noqa: BLE001 - delivered to the Qt thread
-                error = str(exc)
+                error = error_text(exc)
             if not self._closing.is_set():
                 try:
                     self._result.emit(
@@ -1061,6 +1062,7 @@ class VoiceCatalogWindow(QMainWindow):
         scan.finished.connect(self._receive_install_scan)
         models, directory = tuple(self._entries), self._cache_dir
         self._scroll.setEnabled(False)
+        self._retry_scan.hide()
         self._count_label.setText(
             tr("Проверяем установленные голоса…", "Checking the installed voices…")
         )
@@ -1090,6 +1092,7 @@ class VoiceCatalogWindow(QMainWindow):
         self._apply_filters(reset_page=False)
         if error:
             self._count_label.setText(error)
+            self._retry_scan.show()
 
     # -- construction ------------------------------------------------------
 
@@ -1104,21 +1107,7 @@ class VoiceCatalogWindow(QMainWindow):
         layout.addLayout(self._build_header())
         layout.addLayout(self._build_filters())
 
-        # Count + scrollable grid.
-        self._count_label = QLabel("")
-        self._count_label.setProperty("role", "muted")
-        pager = QHBoxLayout()
-        pager.addWidget(self._count_label, 1)
-        self._page_label = QLabel()
-        self._previous = QPushButton(tr("Назад", "Back"))
-        self._next = QPushButton(tr("Далее", "Next"))
-        for btn, delta in ((self._previous, -1), (self._next, 1)):
-            btn.setProperty("role", "subtle")
-            btn.clicked.connect(lambda _checked=False, d=delta: self._turn_page(d))
-        pager.addWidget(self._previous)
-        pager.addWidget(self._page_label)
-        pager.addWidget(self._next)
-        layout.addLayout(pager)
+        layout.addLayout(self._build_pager())
 
         self._scroll = QScrollArea()
         self._scroll.setObjectName("voice_catalog_scroll")
@@ -1132,6 +1121,27 @@ class VoiceCatalogWindow(QMainWindow):
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._scroll.setWidget(self._grid_container)
         layout.addWidget(self._scroll, 1)
+
+    def _build_pager(self) -> QHBoxLayout:
+        self._count_label = QLabel("")
+        self._count_label.setProperty("role", "muted")
+        self._count_label.setWordWrap(True)
+        pager = QHBoxLayout()
+        pager.addWidget(self._count_label, 1)
+        self._retry_scan = QPushButton(tr("Повторить", "Try again"))
+        self._retry_scan.clicked.connect(self._start_install_scan)
+        self._retry_scan.hide()
+        pager.addWidget(self._retry_scan)
+        self._page_label = QLabel()
+        self._previous = QPushButton(tr("Назад", "Back"))
+        self._next = QPushButton(tr("Далее", "Next"))
+        for btn, delta in ((self._previous, -1), (self._next, 1)):
+            btn.setProperty("role", "subtle")
+            btn.clicked.connect(lambda _checked=False, d=delta: self._turn_page(d))
+        pager.addWidget(self._previous)
+        pager.addWidget(self._page_label)
+        pager.addWidget(self._next)
+        return pager
 
     def _build_header(self) -> QHBoxLayout:
         heading = QLabel(tr("Каталог голосов", "Voice catalog"))

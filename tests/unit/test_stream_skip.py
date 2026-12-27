@@ -136,3 +136,29 @@ def test_skip_during_a_pause_drops_the_current_message_and_keeps_the_pause(
         session.speakers.free.set()
         session.controller.resume()
         assert wait_for(lambda: session.speakers.finished == ["two"])
+
+
+def test_the_time_from_message_to_sound_leaves_out_the_pause(playing: Session) -> None:
+    with playing as session:
+        assert session.controller.sound_delay_s is None
+        session.controller.pause()
+        session.push("one")
+        assert wait_for(lambda: session.controller.pending_messages)
+        time.sleep(0.5)
+        session.controller.resume()
+        assert wait_for(lambda: session.controller.sound_delay_s is not None)
+        assert session.controller.sound_delay_s is not None
+        assert 0 < session.controller.sound_delay_s < 0.4
+
+
+def test_counters_start_again_with_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = Session(monkeypatch)
+    session.engine.errors["bad"] = RuntimeError("no model")
+    with session:
+        session.push("!!!", "bad", "good")
+        assert wait_for(lambda: session.controller.played == 1)
+        assert session.controller.drop_counts == {"no_alphanumeric": 1, "failed": 1}
+    session.chat.connected.clear()
+    with session:
+        assert session.controller.drop_counts == {}
+        assert session.controller.sound_delay_s is None

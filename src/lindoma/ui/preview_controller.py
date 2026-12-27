@@ -74,8 +74,13 @@ class PreviewController(QObject):
         self.changed.emit()
         return not self.busy
 
-    def play(self, audio: bytes, cancel: Event, gain: float = 1.0) -> None:
+    def play(
+        self, audio: bytes, cancel: Event, gain: float = 1.0, output: str | None = None
+    ) -> None:
         """Worker thread. ``gain`` is the volume of the voice.
+
+        ``output`` is a device name or "" for the system default; None means the
+        device of the stream.
 
         The master volume is read by the writer once per PCM block.
         """
@@ -83,7 +88,9 @@ class PreviewController(QObject):
 
         if cancel.is_set():
             return
-        desired = self._device if self._device_chosen else audio_devices.load_output_device()
+        desired = output
+        if desired is None:
+            desired = self._device if self._device_chosen else audio_devices.load_output_device()
         index = None
         if desired:
             index = audio_devices.resolve_device_index(desired, audio_devices.list_output_devices())
