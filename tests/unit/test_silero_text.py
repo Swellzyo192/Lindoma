@@ -36,6 +36,26 @@ def test_emoji_and_controls_separate_words(separator: str) -> None:
     assert normalize_silero_text(f"до{separator}после") == "до после"
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("жду **", "жду"),
+        ("х**ня", "хня"),
+        ("**важно** и *тихо*", "важно и тихо"),
+        ("привет ^_^", "привет _"),
+        ("2**3, 2^3", "2 3, 2 3"),
+    ],
+)
+def test_markup_of_the_model_is_dropped(text: str, expected: str) -> None:
+    assert normalize_silero_text(text) == expected
+
+
+def test_word_split_by_markup_is_blocked() -> None:
+    with pytest.raises(SileroInputError) as error:
+        checked_silero_text("за**мок", VOICE, make_filter("замок"))
+    assert error.value.code == "blocked_word"
+
+
 @pytest.mark.parametrize("invisible", ["\u200b", "\u00ad", "\u200d", "\u202e"])
 def test_invisible_characters_do_not_split_a_word(invisible: str) -> None:
     assert normalize_silero_text(f"при{invisible}вет") == "привет"
@@ -96,7 +116,7 @@ def test_clean_text_is_returned_as_spoken() -> None:
 
 def test_replacement_after_expansion_is_spoken() -> None:
     word_filter = make_filter("сорок", mode=SWEAR_MODE_REPLACE)
-    assert checked_silero_text("код 42", VOICE, word_filter) == "код *** два"
+    assert checked_silero_text("код 42", VOICE, word_filter) == "код два"
 
 
 def test_recheck_ignores_and_keeps_the_cooldown() -> None:
