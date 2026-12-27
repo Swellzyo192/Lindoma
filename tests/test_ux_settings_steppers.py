@@ -126,7 +126,8 @@ def test_settings_navigation_does_not_inflate_initial_small_window():
 def test_dictionary_read_failure_cannot_overwrite_and_component_button_matches_action(monkeypatch):
     from lindoma.ui import accent_settings as accent
 
-    def unreadable():
+    def unreadable(*, strict):
+        assert strict
         raise OSError()
     monkeypatch.setattr(accent.config, "get_dictionary", unreadable)
     monkeypatch.setattr(accent.config, "get_mode", lambda _profile: "auto")

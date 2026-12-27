@@ -13,20 +13,45 @@ LABELS = {
 }
 
 
+_DICTIONARY_PROBLEMS = {
+    "length": ("Словарь слишком длинный.", "The dictionary is too long."),
+    "limit": ("Не больше {limit} записей.", "Use at most {limit} entries."),
+    "format": ("Нужен формат «слово = разметка».", "Use word = marked word."),
+    "word": ("Слева нужно одно русское слово до 64 букв.", "Use one Russian word of up to 64 letters on the left."),
+    "mark": ("Поставьте один знак ударения над гласной или «+» перед ней.",
+             "Use one acute accent on the vowel or a plus sign before it."),
+    "mismatch": ("Слева и справа должно быть одно и то же слово.", "Both sides must be the same word."),
+    "duplicate": ("Это слово уже есть выше.", "This word is already listed above."),
+}
+
+
+class DictionaryLineError(ValueError):
+    def __init__(self, reason: str, line: int | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.line = line
+
+
 def parse_dictionary(text: str) -> dict[str, str]:
     if len(text) > 65536:
-        raise ValueError("dictionary_too_long")
-    pairs = {}
-    for line in text.splitlines():
+        raise DictionaryLineError("length")
+    pairs: dict[str, str] = {}
+    for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
         if line.count("=") != 1:
-            raise ValueError("expected_key_value")
-        key, value = (part.strip() for part in line.split("="))
-        if not key or not value or key in pairs:
-            raise ValueError("invalid_pair")
-        pairs[key] = value
-    return config.validate_dictionary(pairs)
+            raise DictionaryLineError("format", number)
+        key, value = line.split("=")
+        try:
+            entry = config.validate_dictionary({key: value})
+        except config.DictionaryEntryError as exc:
+            raise DictionaryLineError(str(exc), number) from exc
+        if next(iter(entry)) in pairs:
+            raise DictionaryLineError("duplicate", number)
+        if len(pairs) == config.MAX_DICTIONARY_ENTRIES:
+            raise DictionaryLineError("limit", number)
+        pairs.update(entry)
+    return pairs
 
 
 class AccentSettings(QScrollArea):
@@ -78,8 +103,10 @@ class AccentSettings(QScrollArea):
         instructions.setWordWrap(True)
         box.addWidget(instructions)
         box.addWidget(self.words)
+        self._saved_words: dict[str, str] = {}
         try:
-            self.words.setPlainText("\n".join(f"{k}={v}" for k, v in config.get_dictionary().items()))
+            self._saved_words = config.get_dictionary(strict=True)
+            self.words.setPlainText("\n".join(f"{k}={v}" for k, v in self._saved_words.items()))
         except (ValueError, OSError):
             self.words.setReadOnly(True)
         save = QPushButton(tr("Сохранить словарь", "Save dictionary"))
@@ -152,13 +179,24 @@ class AccentSettings(QScrollArea):
             self.status.setText(tr("Режим сохранён.", "Mode saved."))
 
     def _save_words(self) -> None:
+        if self.words.isReadOnly():
+            return
         try:
-            if self.words.isReadOnly():
-                raise ValueError("not_loaded")
-            config.set_dictionary(parse_dictionary(self.words.toPlainText()))
+            words = parse_dictionary(self.words.toPlainText())
+            config.set_dictionary(words, previous=self._saved_words)
+        except DictionaryLineError as exc:
+            where = (tr("Строка {n}: ", "Line {n}: ").format(n=exc.line)
+                     if exc.line is not None else "")
+            detail = tr(*_DICTIONARY_PROBLEMS[exc.reason]).format(limit=config.MAX_DICTIONARY_ENTRIES)
+            self.status.setText(tr("Не сохранено. ", "Not saved. ") + where + detail)
+        except config.DictionaryChangedError:
+            self.status.setText(tr("Словарь изменился. Скопируйте свои правки и откройте настройки заново.",
+                                   "The saved dictionary changed. Copy your edits and reopen Settings."))
         except (ValueError, OSError):
-            self.status.setText(tr("Словарь не сохранён. Проверьте каждую пару: одно слово, один знак ударения.", "Dictionary not saved. Check each pair: one word and one stress mark."))
+            self.status.setText(tr("Не удалось записать словарь. Проверьте файл настроек.",
+                                   "Could not write the dictionary. Check the settings file."))
         else:
+            self._saved_words = words
             self.status.setText(tr("Словарь сохранён.", "Dictionary saved."))
 
     def _install(self) -> None:
