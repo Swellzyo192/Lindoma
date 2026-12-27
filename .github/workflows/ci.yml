@@ -71,7 +71,6 @@ jobs:
         shell: bash
         env:
           LINDOMA_GUI_SMOKE: "1"
-          LINDOMA_EDGE_CATALOG_REFRESH: "0"
         run: |
           python -m pip install build
           smoke="$(mktemp -d)"

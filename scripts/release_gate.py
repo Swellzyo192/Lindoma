@@ -280,7 +280,6 @@ def scenario_c(zip_path: Path, version: str) -> bool:
                 QT_QPA_PLATFORM="offscreen",
                 LINDOMA_GUI_SMOKE="1",
                 LINDOMA_LAUNCHER_SMOKE="1",
-                LINDOMA_EDGE_CATALOG_REFRESH="0",
             )
             version_run = _run_launcher(bundle, "lindoma.bat", "--version", env=env)
             deps_run = _run_launcher(bundle, "lindoma.bat", "--check-deps", env=env)
