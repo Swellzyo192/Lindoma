@@ -99,6 +99,16 @@ def test_incomplete_folder_installs_nothing(
     assert not (cache / "model.pt").exists()
 
 
+def test_too_long_path_stops_before_the_download(
+    tmp_path: Path, network: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(silero_assets, "_LONGEST_TORCH_PATH", 300)
+    with pytest.raises(SileroError, match="слишком длинный"):
+        silero_assets.install(tmp_path, PACKAGE, accept_license=True)
+    network.assert_not_called()
+    assert not list(tmp_path.glob("runtime-*"))
+
+
 def test_windows_files_are_saved_on_any_system(tmp_path: Path, network: Mock) -> None:
     silero_assets.save_files(tmp_path, PACKAGE, "windows", accept_license=True)
     names = {path.name for path in tmp_path.iterdir()}

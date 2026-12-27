@@ -32,6 +32,7 @@ from lindoma.core.model_transport import DownloadError, checked_cache_path, stre
 from lindoma.core.voice_pins import SILERO_CIS_MODEL, SILERO_STRESS, PinnedFile
 from lindoma.tts.silero_errors import (
     FOLDER_INCOMPLETE,
+    LONG_PATH,
     PROCESS_FAILED,
     TIMEOUT,
     UNSUPPORTED_SYSTEM,
@@ -56,7 +57,7 @@ TORCH_ORIGINS = frozenset({"download-r2.pytorch.org", "download.pytorch.org"})
 PYPI_ORIGINS = frozenset({"files.pythonhosted.org"})
 _MAX_DOWNLOAD = 500 * 1024**2
 _STAGE_PREFIX = "runtime-"
-_GENERATION = re.compile(r"runtime-[0-9a-f]{32}\Z")
+_LONGEST_TORCH_PATH = 130
 _INSTALL_LOCK = threading.Lock()
 
 
@@ -124,7 +125,7 @@ def _generation(cache_dir: Path) -> Path | None:
             name = handle.read(64).decode("ascii").strip()
     except (OSError, UnicodeError):
         name = ""
-    if not _GENERATION.fullmatch(name):
+    if not name.startswith(_STAGE_PREFIX) or not name.removeprefix(_STAGE_PREFIX).isalnum():
         return None
     return _private_dir(cache_dir / name)
 
@@ -529,6 +530,17 @@ def _install_wheels(exe: Path, wheels: list[_Artifact], downloads: _Downloads) -
     downloads.step()
 
 
+def _check_path_length(root: Path) -> None:
+    """Fail before the download when the files of the runtime cannot be created."""
+    with tempfile.TemporaryDirectory(prefix=_STAGE_PREFIX, dir=root) as name:
+        probe = Path(name) / "Lib" / "site-packages" / ("x" * _LONGEST_TORCH_PATH)
+        try:
+            probe.parent.mkdir(parents=True)
+            probe.touch()
+        except OSError as exc:
+            raise SileroError(LONG_PATH) from exc
+
+
 def _create_runtime(
     root: Path,
     target: str,
@@ -537,7 +549,7 @@ def _create_runtime(
     verify: Callable[[Path], None],
 ) -> str:
     """Build a runtime beside the active one, ``verify`` it and return its name."""
-    generation = root / (_STAGE_PREFIX + uuid4().hex)
+    generation = root / (_STAGE_PREFIX + uuid4().hex[:8])
     generation.mkdir(mode=0o700)
     try:
         source = lock["python"] if target == "windows" else None
@@ -583,6 +595,7 @@ def install(
     model = file_path(root, package.model)
     with _exclusive(root), tempfile.TemporaryDirectory(prefix="stage-", dir=root) as name:
         check()
+        _check_path_length(root)
         tmp = Path(name)
         downloads = _Downloads(tmp, steps, transfer)
         staged: dict[Path, Path] = {}

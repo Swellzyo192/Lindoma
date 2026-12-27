@@ -16,7 +16,7 @@ _MARKUP_BETWEEN_DIGITS = re.compile(r"(?<=\d)[*^]+(?=\d)")
 _VARIATION_SELECTORS = "\ufe0e\ufe0f"
 
 # The models read other letters only next to "а-я" or a letter the CIS model turns into it;
-# "ё" does not count.
+# on a lone "ё" they fail.
 _CYRILLIC = "а-я"
 _NATIVE_LETTERS = {
     "silero_cis_aze_": "abdefijklmnopqrstuvxzçış",
@@ -75,6 +75,8 @@ def prepare_silero_speech(text: str, voice_id: str) -> str:
             text = expand_ru_numbers(text, max_length=MAX_TEXT_LIMIT)
         except ExpandedLengthError:
             raise SileroInputError(EXPANDED_LENGTH) from None
+        if not _can_read(text, voice_id):
+            text = text.replace("ё", "йо").replace("Ё", "Йо")[:MAX_TEXT_LIMIT]
     if not _can_read(text, voice_id):
         raise SileroInputError(UNREADABLE)
     return text

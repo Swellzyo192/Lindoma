@@ -24,6 +24,15 @@ from lindoma.voices.model import VoiceSource
 VOICE = "silero_ru_baya"
 
 
+@pytest.mark.parametrize("voice", [VOICE, "silero_cis_ru_aigul"])
+@pytest.mark.parametrize(
+    ("text", "spoken"),
+    [("ё", "йо"), ("Ё!", "Йо!"), ("GG, ёё", "GG, йойо"), ("е\u0308", "йо"), ("ёлка", "ёлка")],
+)
+def test_yo_without_other_letters_is_spelled(text: str, spoken: str, voice: str) -> None:
+    assert prepare_silero_speech(text, voice) == spoken
+
+
 @pytest.mark.parametrize(
     "text", ["+ёлка, Ёж и ruChat42: 20%!", "за́мок", "<speak>A&B</speak>", "№ 24, 5 GHz"]
 )
@@ -69,7 +78,6 @@ def test_invisible_characters_do_not_split_a_word(invisible: str) -> None:
         ("https://example.com/abc", "no_speech"),
         ("!!!", "no_speech"),
         ("lol GG", "unreadable"),
-        ("ё", "unreadable"),
         ("а" * 1001, "input_length"),
         ("7" * 500, "expanded_length"),
     ],

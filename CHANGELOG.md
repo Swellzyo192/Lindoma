@@ -78,6 +78,9 @@ All notable changes to this project are documented here. The format follows
 - Skip never affects the message after the one that was shown.
 - A stopped phrase does not appear in the history of the test chat.
 - Messages removed with Clear are counted among the skipped ones.
+- Silero installs from the usual download folder on Windows; a longer path gets a clear message.
+- Silero speaks messages whose only Russian letter is "ё".
+- Kokoro no longer closes the application when the path of its folder has Cyrillic letters.
 
 ## [0.5.0] - 2026-12-21
 

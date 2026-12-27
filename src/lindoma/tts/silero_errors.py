@@ -7,6 +7,7 @@ import errno
 NOT_INSTALLED = "not_installed"
 DAMAGED = "damaged"
 FOLDER_INCOMPLETE = "folder_incomplete"
+LONG_PATH = "long_path"
 UNSUPPORTED_SYSTEM = "unsupported_system"
 NO_MEMORY = "no_memory"
 PROCESS_FAILED = "process_failed"
@@ -27,6 +28,10 @@ FAILURES: dict[str, tuple[str, str]] = {
     FOLDER_INCOMPLETE: (
         "В папке нет нужных файлов Silero или они повреждены. Подготовьте её заново.",
         "The folder lacks Silero files or they are damaged. Prepare it again.",
+    ),
+    LONG_PATH: (
+        "Путь к папке Lindoma слишком длинный. Переместите её, например, в C:\\Lindoma.",
+        "The path of the Lindoma folder is too long. Move it, for example, to C:\\Lindoma.",
     ),
     UNSUPPORTED_SYSTEM: (
         "Silero работает на 64-битных Windows и Linux, под Linux нужен Python 3.12.",

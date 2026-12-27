@@ -19,6 +19,7 @@ from lindoma.core.stress import ACUTE
 from lindoma.core.voice_files import all_match, file_path, install_files
 from lindoma.core.voice_pins import KOKORO_RU_DIMA_MODEL, KOKORO_RU_MODEL, KOKORO_RU_STYLES
 from lindoma.tts._base_types import BaseEngine
+from lindoma.tts.espeak_data import set_data_path
 from lindoma.tts.kokoro_engine import (
     MAX_SPEED,
     MIN_SPEED,
@@ -170,7 +171,7 @@ def _espeak() -> EspeakBackend:
     from phonemizer.backend.espeak.wrapper import EspeakWrapper
 
     EspeakWrapper.set_library(espeakng_loader.get_library_path())
-    EspeakWrapper.set_data_path(espeakng_loader.get_data_path())
+    set_data_path()
     return EspeakBackend(
         "ru",
         preserve_punctuation=True,
