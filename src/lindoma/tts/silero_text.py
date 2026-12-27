@@ -75,6 +75,9 @@ def prepare_silero_speech(text: str, voice_id: str) -> str:
             text = expand_ru_numbers(text, max_length=MAX_TEXT_LIMIT)
         except ExpandedLengthError:
             raise SileroInputError(EXPANDED_LENGTH) from None
+        if not _can_read(text, voice_id):
+            # Without other letters the models fail on "ё" at the normal speed.
+            text = text.replace("ё", "йо").replace("Ё", "Йо")[:MAX_TEXT_LIMIT]
     if not _can_read(text, voice_id):
         raise SileroInputError(UNREADABLE)
     return text
