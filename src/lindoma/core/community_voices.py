@@ -1,4 +1,4 @@
-"""Piper voices that the user adds: from other Hugging Face repositories or from own files.
+"""Voices that the user adds: Piper from Hugging Face or from files, Kokoro from files.
 
 The list lives next to the models in ``community_voices.json``. A voice gets an id
 of its own, so that it never takes the place of a pinned voice of the same name.
@@ -12,6 +12,7 @@ import re
 import shutil
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
@@ -28,7 +29,7 @@ from lindoma.core.model_transport import (
 from lindoma.core.settings_store import read_settings, update_settings
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from lindoma.core.voice_downloader import ProgressCallback
 
@@ -51,7 +52,7 @@ _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9
 _PATH = re.compile(
     r"(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,120}/){0,8}[A-Za-z0-9_-][A-Za-z0-9._-]{0,120}"
 )
-_FILE_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,115}\.onnx")
+_FILE_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,115}\.[a-z]+")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _LANGUAGE = re.compile(r"[a-z]{2,3}")
@@ -64,6 +65,7 @@ class CommunityVoice:
     """One ``.onnx`` + ``.onnx.json`` pair at a fixed commit of a repository.
 
     A voice from a file of the user has neither a repository nor a commit.
+    A Kokoro voice is a pair of a model and a style file, which takes the place of the config.
     """
 
     repository: str
@@ -75,12 +77,13 @@ class CommunityVoice:
     config_size: int
     # Hugging Face gives no SHA-256 for a small file; it is known after the installation.
     config_sha256: str = ""
+    kokoro_language: str = ""  # the eSpeak language of a Kokoro voice; empty for Piper
 
     def __post_init__(self) -> None:
         if not (
             self._has_valid_source()
             and _PATH.fullmatch(self.path)
-            and self.path.endswith(".onnx")
+            and (self.path.endswith(".onnx") or self._is_kokoro_file())
             and (not self.language or _LANGUAGE.fullmatch(self.language))
             and 0 < self.model_size <= MAX_MODEL_BYTES
             and _SHA256.fullmatch(self.model_sha256)
@@ -89,6 +92,9 @@ class CommunityVoice:
         ):
             message = "Недопустимая запись голоса."
             raise ValueError(message)
+
+    def _is_kokoro_file(self) -> bool:
+        return self.is_local_file and _ESPEAK_VOICE.fullmatch(self.kokoro_language) is not None
 
     def _has_valid_source(self) -> bool:
         if self.is_local_file:
@@ -101,7 +107,11 @@ class CommunityVoice:
 
     @property
     def name(self) -> str:
-        return self.path.rsplit("/", 1)[-1].removesuffix(".onnx")
+        return self.path.rsplit("/", 1)[-1].rpartition(".")[0]
+
+    @property
+    def engine(self) -> str:
+        return "kokoro" if self.kokoro_language else "piper"
 
     @property
     def id(self) -> str:
@@ -371,7 +381,25 @@ def install_community_voice(
     _update(directory, lambda voices: voices.update({installed.id: installed}))
 
 
-def _copy_file(source: Path, destination: Path, max_bytes: int, check: Callable[[], None]) -> str:
+def check_file_name(source: Path) -> None:
+    if not _FILE_NAME.fullmatch(source.name):
+        reason = (
+            "в имени файла допустимы латинские буквы, цифры, точка, дефис и подчёркивание.",
+            "a file name can have Latin letters, digits, dots, hyphens and underscores.",
+        )
+        raise DownloadError(*reason)
+
+
+@contextmanager
+def import_folder(directory: Path) -> Generator[Path]:
+    """Give a private folder on the disk of the voices; nothing of it stays after the import."""
+    directory.mkdir(parents=True, exist_ok=True)
+    _delete_abandoned_imports(directory)
+    with tempfile.TemporaryDirectory(prefix=_IMPORT_PREFIX, dir=directory) as work:
+        yield Path(work)
+
+
+def copy_file(source: Path, destination: Path, max_bytes: int, check: Callable[[], None]) -> str:
     """Copy a file of the user and return the SHA-256 of the copy."""
     if not source.is_file():
         reason = (f"нет файла {source.name}.", f"there is no file {source.name}.")
@@ -395,23 +423,16 @@ def _copy_file(source: Path, destination: Path, max_bytes: int, check: Callable[
 
 def import_voice(source: Path, directory: Path, check_cancelled: Callable[[], None]) -> str:
     """Copy a ``.onnx`` with its ``.onnx.json``, check the copy, publish it; return its id."""
-    if not _FILE_NAME.fullmatch(source.name):
-        reason = (
-            "в имени файла допустимы латинские буквы, цифры, точка, дефис и подчёркивание.",
-            "a file name can have Latin letters, digits, dots, hyphens and underscores.",
-        )
-        raise DownloadError(*reason)
-    directory.mkdir(parents=True, exist_ok=True)
-    _delete_abandoned_imports(directory)
-    with tempfile.TemporaryDirectory(prefix=_IMPORT_PREFIX, dir=directory) as work:
-        model = Path(work) / "model" / "model.onnx"
-        config = Path(work) / "model.onnx.json"
+    check_file_name(source)
+    with import_folder(directory) as work:
+        model = work / "model" / "model.onnx"
+        config = work / "model.onnx.json"
         model.parent.mkdir()
-        config_sha256 = _copy_file(
+        config_sha256 = copy_file(
             source.with_name(f"{source.name}.json"), config, MAX_CONFIG_BYTES, check_cancelled
         )
         language = _check_config(config)
-        model_sha256 = _copy_file(source, model, MAX_MODEL_BYTES, check_cancelled)
+        model_sha256 = copy_file(source, model, MAX_MODEL_BYTES, check_cancelled)
         _check_model(model, config)
         voice = CommunityVoice(
             repository="",
@@ -424,16 +445,22 @@ def import_voice(source: Path, directory: Path, check_cancelled: Callable[[], No
             config_sha256=config_sha256,
         )
         check_cancelled()
-        is_new = voice.id not in community_voices(directory)
-        # The record goes first: files without it would be a voice that the window cannot remove.
-        _update(directory, lambda voices: voices.update({voice.id: voice}))
-        try:
-            publish_pair(config, model, *_pair_paths(voice.id, directory))
-        except OSError:
-            if is_new:
-                remove_local_voice(voice.id, directory)
-            raise
+        pair = _pair_paths(voice.id, directory)
+        save_local_voice(voice, directory, lambda: publish_pair(config, model, *pair))
     return voice.id
+
+
+def save_local_voice(voice: CommunityVoice, directory: Path, publish: Callable[[], object]) -> None:
+    """Record the voice and publish its checked files, or do neither."""
+    is_new = voice.id not in community_voices(directory)
+    # The record goes first: files without it would be a voice that the window cannot remove.
+    _update(directory, lambda voices: voices.update({voice.id: voice}))
+    try:
+        publish()
+    except OSError:
+        if is_new:
+            remove_local_voice(voice.id, directory)
+        raise
 
 
 def _delete_abandoned_imports(directory: Path) -> None:
@@ -451,11 +478,17 @@ def _pair_paths(voice_id: str, directory: Path) -> tuple[Path, Path]:
     )
 
 
+def style_path(voice_id: str, directory: Path) -> Path:
+    """Return the place of the style of a Kokoro voice."""
+    return checked_cache_path(directory, f"{voice_id}.npy")
+
+
 def remove_local_voice(voice_id: str, directory: Path) -> None:
     """Delete the copy of an imported voice; the original file is not touched."""
     config, model = _pair_paths(voice_id, directory)
     try:
         model.unlink(missing_ok=True)
+        style_path(voice_id, directory).unlink(missing_ok=True)
     except PermissionError as exc:  # Windows locks a file in use
         reason = (
             "голос сейчас используется. Остановите озвучку или перезапустите Lindoma.",

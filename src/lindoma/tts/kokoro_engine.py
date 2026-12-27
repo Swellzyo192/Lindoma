@@ -1,21 +1,6 @@
-"""Kokoro TTS engine adapter — local ONNX inference via ``kokoro-onnx``.
+"""Kokoro voices on this computer, through ``kokoro-onnx``.
 
-Real engine (no longer a stub): it loads the Kokoro-82M ONNX model and the
-``voices-v1.0.bin`` voice-style file from the ``thewh1teagle/kokoro-onnx``
-GitHub release, runs local inference, and returns 16-bit PCM WAV bytes.
-
-The 54 voice ids below are the REAL keys of ``voices-v1.0.bin`` (verified
-against the downloaded file on 2026-12-10), not invented names. Voice gender
-is the second character of the id (``f``/``m``); language comes from the first
-character (``a``/``b``/``e`` = English, ``f`` = French, ``h`` = Hindi,
-``i`` = Italian, ``j`` = Japanese, ``p`` = Portuguese, ``z`` = Chinese).
-
-API facts (read from the installed ``kokoro_onnx``, not guessed):
-- ``Kokoro(model_path, voices_path)`` loads the ONNX session + voice styles.
-- ``create(text, voice, speed=1.0, lang='en-us', ...)`` -> ``(float32 NDArray,
-  SAMPLE_RATE)``; ``voice`` may be a str key (asserted present) or a style
-  array; ``speed`` must be within ``[0.5, 2.0]``.
-- ``SAMPLE_RATE == 24000``.
+The first letter of a voice id gives the language, the second one the gender.
 """
 
 from __future__ import annotations
@@ -28,7 +13,10 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from lindoma.core import voice_downloader
+from lindoma.core.community_voices import style_path
 from lindoma.core.model_transport import KOKORO_ORIGINS, looks_installed, matches_digest
+from lindoma.core.own_kokoro import KOKORO_LANGUAGES, has_style, installed_voices
 from lindoma.core.voice_files import all_match, file_path, install_files
 from lindoma.core.voice_pins import KOKORO_MODEL, KOKORO_STYLES
 from lindoma.tts._base_types import BaseEngine
@@ -44,17 +32,16 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+    from lindoma.core.community_voices import CommunityVoice
     from lindoma.core.voice_downloader import ProgressCallback
 
 LICENSE = "Apache-2.0"
 
-# Kokoro-82M output sample rate (kokoro_onnx.SAMPLE_RATE).
 SAMPLE_RATE = 24000
-# create() asserts speed is within this range.
+# Kokoro.create() refuses any other speed.
 MIN_SPEED, MAX_SPEED = 0.5, 2.0
 
-# The 54 REAL voice ids — exact keys of voices-v1.0.bin (sorted), verified
-# against the downloaded file on 2026-12-10. Do not invent ids.
+# The keys of voices-v1.0.bin.
 KOKORO_VOICE_IDS: tuple[str, ...] = (
     "af_alloy",
     "af_aoede",
@@ -112,7 +99,7 @@ KOKORO_VOICE_IDS: tuple[str, ...] = (
     "zm_yunyang",
 )
 
-# First character of a voice id -> (language, accent).
+# First letter of a voice id -> (language, accent).
 _KOKORO_LANG: dict[str, tuple[str, str | None]] = {
     "a": ("en", "us"),
     "b": ("en", "gb"),
@@ -125,23 +112,10 @@ _KOKORO_LANG: dict[str, tuple[str, str | None]] = {
     "z": ("zh", None),
 }
 
-# Voice id prefix -> espeak language code passed to Kokoro.create(lang=...).
-_KOKORO_ESPEAK_LANG: dict[str, str] = {
-    "a": "en-us",
-    "b": "en-gb",
-    "e": "es",
-    "f": "fr-fr",
-    "h": "hi",
-    "i": "it",
-    "j": "ja",
-    "p": "pt-br",
-    "z": "zh",
-}
-
 
 def kokoro_lang(voice_id: str) -> str:
     """Return the espeak language code for a Kokoro voice id."""
-    return _KOKORO_ESPEAK_LANG.get(voice_id[:1], "en-us")
+    return KOKORO_LANGUAGES.get(voice_id[:1], "en-us")
 
 
 def kokoro_language(voice_id: str) -> tuple[str, str | None]:
@@ -159,7 +133,7 @@ def _build_kokoro_voice(voice_id: str, is_local: bool) -> Voice:
     """Build a :class:`Voice` for a real Kokoro voice id."""
     language, accent = kokoro_language(voice_id)
     gender = VoiceGender.FEMALE if voice_id[1] == "f" else VoiceGender.MALE
-    quality = VoiceQuality.HIGH  # Kokoro-82M is a single high-quality model.
+    quality = VoiceQuality.HIGH
     return Voice(
         id=voice_id,
         name=_kokoro_display_name(voice_id),
@@ -170,12 +144,24 @@ def _build_kokoro_voice(voice_id: str, is_local: bool) -> Voice:
         gender=gender,
         accent=accent,
         is_local=is_local,
-        download_size_mb=0.0,  # shared model, downloaded once — not per voice
+        download_size_mb=0.0,  # the package is shared
         tags=[quality.value, gender.value, "neural"],
     )
 
 
-# Catalog view of the real Kokoro voices (is_local=False until the model lands).
+def _build_own_voice(voice: CommunityVoice, *, is_local: bool) -> Voice:
+    return Voice(
+        id=voice.id,
+        name=voice.name,
+        source=VoiceSource.KOKORO,
+        language=voice.language,
+        language_name=voice.language,
+        quality=VoiceQuality.HIGH,
+        gender=VoiceGender.NEUTRAL,
+        is_local=is_local,
+    )
+
+
 KOKORO_VOICES: list[Voice] = [_build_kokoro_voice(vid, False) for vid in KOKORO_VOICE_IDS]
 
 
@@ -196,6 +182,7 @@ def pcm_wav(pcm: bytes, sample_rate: int) -> bytes:
 
 
 _NOT_READY = "Установите общий пакет Kokoro в каталоге голосов."
+_DAMAGED = "Файл голоса повреждён или удалён. Добавьте голос ещё раз в окне «Свои голоса»."
 
 
 class KokoroModelNotReady(FileNotFoundError):
@@ -207,12 +194,9 @@ class KokoroEngine(BaseEngine):
 
     def __init__(self, cache_dir: Path | str | None = None):
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
-        self._engine = None  # lazily created kokoro_onnx.Kokoro
+        self._engine = None
         self._load_lock = threading.Lock()
 
-    # ------------------------------------------------------------------
-    # Engine metadata
-    # ------------------------------------------------------------------
     @property
     def id(self) -> str:
         return "kokoro"
@@ -233,11 +217,7 @@ class KokoroEngine(BaseEngine):
     def ram_impact_mb(self) -> int:
         return 800
 
-    # ------------------------------------------------------------------
-    # Cache / model files
-    # ------------------------------------------------------------------
     def _default_cache(self) -> Path:
-        # Default Kokoro cache dir (via the active user-data paths object).
         from lindoma.user_paths import current
 
         cache = current().kokoro_cache_dir
@@ -275,9 +255,20 @@ class KokoroEngine(BaseEngine):
     def ensure_voice(self, voice_id: str | None = None) -> None:
         """Ensure the shared assets, rejecting unknown voice IDs before a fetch."""
         if voice_id is not None and voice_id not in KOKORO_VOICE_IDS:
-            raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
+            self._own_style(voice_id)
         if not self.is_ready():
             raise KokoroModelNotReady(_NOT_READY)
+
+    @staticmethod
+    def _own_style(voice_id: str) -> tuple[NDArray[np.float32], str]:
+        """Return the checked style of an own voice and the language of its phonemes."""
+        voice = voice_downloader.own_voice(voice_id)
+        if voice is None or not voice.kokoro_language:
+            raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
+        directory = voice_downloader.PIPER_CACHE_DIR
+        if not has_style(voice, directory, matches_digest):
+            raise KokoroModelNotReady(_DAMAGED)
+        return np.load(style_path(voice_id, directory)), voice.kokoro_language
 
     def _ensure_engine(self):
         """Lazily load (and memoize) the ``kokoro_onnx.Kokoro`` instance."""
@@ -294,31 +285,26 @@ class KokoroEngine(BaseEngine):
             self._engine = Kokoro(str(model_path), str(voices_path))
             return self._engine
 
-    # ------------------------------------------------------------------
-    # Voices
-    # ------------------------------------------------------------------
     def list_voices(self) -> list[Voice]:
-        """List the real Kokoro voices (54), flagged with model presence."""
+        """List the voices of the package and the own ones, flagged with model presence."""
         is_local = self._is_model_downloaded()
-        return [_build_kokoro_voice(vid, is_local) for vid in KOKORO_VOICE_IDS]
+        own = installed_voices(voice_downloader.PIPER_CACHE_DIR)
+        return [
+            *(_build_kokoro_voice(vid, is_local) for vid in KOKORO_VOICE_IDS),
+            *(_build_own_voice(voice, is_local=is_local) for voice in own),
+        ]
 
-    # ------------------------------------------------------------------
-    # Synthesis
-    # ------------------------------------------------------------------
     def _synthesize_wav(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
         """Run local Kokoro inference and wrap the PCM output in a WAV container."""
         if speed <= 0:
             raise ValueError(f"speed must be positive, got {speed}")
         speed = max(MIN_SPEED, min(MAX_SPEED, speed))
-        if voice_id not in KOKORO_VOICE_IDS:
-            raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
+        if voice_id in KOKORO_VOICE_IDS:
+            voice, lang = voice_id, kokoro_lang(voice_id)
+        else:
+            voice, lang = self._own_style(voice_id)
 
-        engine = self._ensure_engine()
-        available = engine.get_voices()
-        if voice_id not in available:
-            raise ValueError(f"Kokoro voice '{voice_id}' not found. Available: {available}")
-
-        audio, sr = engine.create(text, voice=voice_id, speed=speed, lang=kokoro_lang(voice_id))
+        audio, sr = self._ensure_engine().create(text, voice=voice, speed=speed, lang=lang)
         return pcm_wav(to_pcm(audio), sr)
 
     def speak(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:

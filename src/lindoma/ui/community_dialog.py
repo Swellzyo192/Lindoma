@@ -1,4 +1,4 @@
-"""Dialog that adds Piper voices of the user: from Hugging Face repositories and from files."""
+"""Dialog that adds voices of the user: from Hugging Face repositories and from files."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -30,9 +31,19 @@ from lindoma.core.community_voices import (
     remove_local_voice,
     remove_repository,
 )
+from lindoma.core.model_transport import DownloadError
+from lindoma.core.own_kokoro import (
+    KOKORO_LANGUAGES,
+    STYLE_SUFFIXES,
+    import_style,
+    language_by_name,
+)
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
+from lindoma.ui.languages import language_code, language_label
 from lindoma.ui.safe_text import plain
+from lindoma.ui.voice_packs import KOKORO_PACK
+from lindoma.voices.engines import ENGINES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -90,10 +101,10 @@ class CommunityDialog(QDialog):
         layout.addWidget(
             self._text(
                 tr(
-                    "Или выберите файл .onnx, рядом с которым лежит .onnx.json. "
-                    "Lindoma сделает свою копию.",
-                    "Or choose an .onnx file with its .onnx.json next to it. "
-                    "Lindoma makes its own copy.",
+                    "Или выберите файлы: голос Piper (.onnx, рядом .onnx.json) или голос "
+                    "Kokoro (.npy, .npz, .bin). Lindoma сделает свою копию.",
+                    "Or choose files: a Piper voice (.onnx with its .onnx.json) or a Kokoro "
+                    "voice (.npy, .npz, .bin). Lindoma makes its own copy.",
                 )
             )
         )
@@ -155,8 +166,9 @@ class CommunityDialog(QDialog):
             )
         for voice in voices:
             if voice.is_local_file:
+                title = f"{voice.name} · {ENGINES[voice.engine].title}"
                 self._add_row(
-                    tr(f"{voice.name} · из файла", f"{voice.name} · from a file"),
+                    tr(f"{title} · из файла", f"{title} · from a file"),
                     partial(remove_local_voice, voice.id),
                     tr(
                         "Копия голоса удалена, исходный файл остался.",
@@ -191,24 +203,60 @@ class CommunityDialog(QDialog):
 
     def _on_import(self) -> None:
         names, _filter = QFileDialog.getOpenFileNames(
-            self, tr("Модели Piper", "Piper models"), "", "Piper (*.onnx)"
+            self,
+            tr("Голоса Piper и Kokoro", "Piper and Kokoro voices"),
+            "",
+            f"Piper, Kokoro (*.onnx {' '.join(f'*{suffix}' for suffix in STYLE_SUFFIXES)})",
         )
         if names:
             self.import_files([Path(name) for name in names])
 
     def import_files(self, paths: list[Path]) -> None:
-        directory = self._directory
+        languages: dict[Path, str] = {}
+        for path in paths:
+            if path.suffix in STYLE_SUFFIXES:
+                language = language_by_name(path.stem) or self._ask_language(path.name)
+                if language is None:
+                    return
+                languages[path] = language
 
         def copy() -> tuple[int, str]:
             errors: list[str] = []
             for path in paths:
                 try:
-                    import_voice(path, directory, self._check_stopped)
+                    self._import_file(path, languages.get(path))
                 except (OSError, RuntimeError, ValueError) as exc:
                     errors.append(f"{path.name}: {error_text(exc)}")
             return len(paths) - len(errors), "\n".join(errors)
 
         self._run(copy, tr("Проверяем и копируем…", "Checking and copying…"))
+
+    def _import_file(self, path: Path, kokoro_language: str | None) -> None:
+        if kokoro_language is None:
+            import_voice(path, self._directory, self._check_stopped)
+            return
+        if not KOKORO_PACK.is_installed(KOKORO_PACK.directory()):
+            reason = (
+                "сначала установите пакет Kokoro в каталоге голосов.",
+                "install the Kokoro package in the voice catalog first.",
+            )
+            raise DownloadError(*reason)
+        import_style(path, kokoro_language, self._directory, self._check_stopped)
+
+    def _ask_language(self, name: str) -> str | None:
+        """Ask for the language of a Kokoro voice: its phonemes depend on it."""
+        languages = {
+            f"{language_label(language_code(code))} · {code}": code
+            for code in KOKORO_LANGUAGES.values()
+        }
+        choice, accepted = QInputDialog.getItem(
+            self,
+            tr("Язык голоса", "Language of the voice"),
+            tr(f"На каком языке говорит {name}?", f"Which language does {name} speak?"),
+            list(languages),
+            editable=False,
+        )
+        return languages[choice] if accepted else None
 
     def _run(self, work: Callable[[], tuple[int, str]], status: str) -> None:
         self._set_busy(busy=True)

@@ -28,7 +28,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional
 
-from lindoma.core.community_voices import community_pin
+from lindoma.core.community_voices import ID_PREFIX as OWN_PREFIX
+from lindoma.core.community_voices import CommunityVoice, community_pin, community_voices
 from lindoma.core.logger import get_logger
 from lindoma.core.model_transport import (
     MAX_MODEL_BYTES,
@@ -120,6 +121,13 @@ def preview_path(voice_id: str, previews_dir: Path | None = None) -> Path:
     _validate_cache_id(voice_id)
     directory = Path(previews_dir) if previews_dir else PREVIEWS_DIR
     return checked_cache_path(directory, f"{voice_id}.wav")
+
+
+def own_voice(voice_id: str) -> CommunityVoice | None:
+    """Find a voice that the user added to the active profile."""
+    if not voice_id.startswith(OWN_PREFIX):
+        return None
+    return community_voices(PIPER_CACHE_DIR).get(voice_id)
 
 
 def _check_pair(
