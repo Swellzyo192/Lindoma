@@ -20,6 +20,7 @@ from lindoma.core.own_kokoro import KOKORO_LANGUAGES, has_files, installed_voice
 from lindoma.core.voice_files import all_match, file_path, install_files
 from lindoma.core.voice_pins import KOKORO_MODEL, KOKORO_STYLES
 from lindoma.tts._base_types import BaseEngine
+from lindoma.tts.espeak_data import set_data_path
 from lindoma.voices.model import (
     Voice,
     VoiceGender,
@@ -288,6 +289,7 @@ class KokoroEngine(BaseEngine):
 
                 self._loaded = None
                 self._loaded = (key, Kokoro(str(model), str(styles)))
+                set_data_path()
             return self._loaded[1]
 
     def list_voices(self) -> list[Voice]:
