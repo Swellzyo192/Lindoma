@@ -214,6 +214,8 @@ def _community_entry(voice: CommunityVoice) -> CatalogVoice:
         size_mb=voice.model_size / 1e6,
         origin=tr("Файл с этого компьютера", "A file from this computer")
         if voice.is_local_file
+        else voice.url.removeprefix("https://").split("/", maxsplit=1)[0]
+        if voice.is_from_site
         else f"huggingface.co/{voice.repository}",
     )
 

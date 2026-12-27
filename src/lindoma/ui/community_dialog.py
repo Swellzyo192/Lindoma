@@ -1,4 +1,4 @@
-"""Dialog that adds voices of the user: from Hugging Face repositories and from files."""
+"""Dialog that adds voices of the user: from a repository, a site or files."""
 
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ from PyQt6.QtWidgets import (
 from typing_extensions import override
 
 from lindoma.core.community_voices import (
-    add_repository,
     community_voices,
     import_voice,
     remove_local_voice,
@@ -38,6 +37,7 @@ from lindoma.core.own_kokoro import (
     import_style,
     language_by_name,
 )
+from lindoma.core.voice_site import add_link
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.languages import language_code, language_label
@@ -91,15 +91,15 @@ class CommunityDialog(QDialog):
         layout.addWidget(
             self._text(
                 tr(
-                    "Вставьте ссылку на репозиторий с голосами Piper: они появятся первыми "
-                    "в каталоге, скачать их можно там.",
-                    "Paste a link to a repository with Piper voices: they appear first in the "
-                    "catalog and are downloaded there.",
+                    "Вставьте ссылку на голоса Piper: репозиторий Hugging Face или каталог .json "
+                    "на сайте. Они появятся первыми в каталоге, скачать их можно там.",
+                    "Paste a link to Piper voices: a Hugging Face repository or a .json catalog "
+                    "on a site. They appear first in the catalog and are downloaded there.",
                 )
             )
         )
         self._url = QLineEdit()
-        self._url.setAccessibleName(tr("Ссылка на репозиторий", "Repository link"))
+        self._url.setAccessibleName(tr("Ссылка на голоса", "Link to voices"))
         self._url.setPlaceholderText("https://huggingface.co/rhasspy/piper-voices")
         self._url.setMaxLength(300)
         self._add = QPushButton(tr("Добавить", "Add"))
@@ -208,7 +208,7 @@ class CommunityDialog(QDialog):
 
         def read() -> tuple[int, str]:
             try:
-                return add_repository(text, directory, self._check_stopped), ""
+                return add_link(text, directory, self._check_stopped), ""
             except (OSError, RuntimeError, ValueError) as exc:
                 return 0, error_text(exc)
 
