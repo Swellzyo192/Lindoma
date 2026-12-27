@@ -1512,7 +1512,11 @@ class SimpleModeController:
                     self._active_message_id = None
                     self._clip_cancel = None
                 self._queue = self._asyncio_stop = None
-                self._emit(self.translate_status('Остановлено', 'Stopped'), "stopped")
+                if self._source_eof and not self._stop_requested and self._error is None:
+                    status = self.translate_status("Трансляция завершена", "Stream ended")
+                else:
+                    status = self.translate_status("Остановлено", "Stopped")
+                self._emit(status, "stopped")
                 if self._error is not None:
                     detail = self._safe_fatal_status(self._error)
                     if self.distinguish_terminal_errors and detail == type(self._error).__name__:

@@ -224,10 +224,45 @@ def test_normal_eof_drains_already_accepted_full_queue():
         c.stop()
 
 
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [("ru", "Трансляция завершена"), ("en", "Stream ended")],
+)
+def test_normal_eof_preserves_terminal_status(language: str, expected: str) -> None:
+    listener = Listener()
+    ready = threading.Event()
+    played: list[bytes] = []
+    statuses: list[tuple[str, str]] = []
+    c = controller(listener, Engine(ready), lambda wav, volume: played.append(wav))
+    c.on_status = lambda text, kind: statuses.append((text, kind))
+
+    def translate(ru: str, en: str) -> str:
+        return en if language == "en" else ru
+
+    c.translate_status = translate
+    start(c, listener)
+    try:
+        listener.push("one")
+        listener.push("two")
+        wait(lambda: len(c.pending_messages) == 2)
+        listener.end()
+        wait(lambda: c._source_eof)
+        assert not any(kind == "stopped" for _, kind in statuses)
+        ready.set()
+        assert c.wait(3) is None
+        assert played == [b"one", b"two"]
+        assert statuses[-1] == (expected, "stopped")
+    finally:
+        ready.set()
+        c.stop()
+
+
 def test_fatal_disconnect_cancels_pending_instead_of_draining():
     l, ready = Listener(), threading.Event()
     played = []
     c = controller(l, Engine(ready), lambda wav,v:played.append(wav))
+    statuses: list[tuple[str, str]] = []
+    c.on_status = lambda text, kind: statuses.append((text, kind))
     start(c,l)
     try:
         l.push("one")
@@ -238,6 +273,7 @@ def test_fatal_disconnect_cancels_pending_instead_of_draining():
         assert not c.running and played == []
         assert not c.pending_messages
         assert c.drop_counts.get("session_error",0) == 2
+        assert [text for text, kind in statuses if kind == "stopped"] == ["Остановлено"]
     finally:
         ready.set()
         c.stop()
@@ -247,6 +283,8 @@ def test_user_stop_while_eof_and_pause_does_not_drain():
     l, ready = Listener(), threading.Event()
     played = []
     c = controller(l, Engine(ready), lambda wav,v:played.append(wav))
+    statuses: list[tuple[str, str]] = []
+    c.on_status = lambda text, kind: statuses.append((text, kind))
     start(c,l)
     try:
         c.pause()
@@ -258,6 +296,7 @@ def test_user_stop_while_eof_and_pause_does_not_drain():
         c.stop(timeout=2)
         assert not c.running and played == []
         assert c.drop_counts.get("stopped",0) == 1
+        assert [text for text, kind in statuses if kind == "stopped"] == ["Остановлено"]
     finally:
         ready.set()
         c.stop()
