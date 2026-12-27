@@ -14,13 +14,14 @@ from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from lindoma.core import env, twitch_credentials
-from lindoma.ui.cards import label, name_widget
+from lindoma.ui.cards import caption, label, name_widget
 from lindoma.ui.i18n import tr
 from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.style_state import set_style_state
@@ -35,6 +36,8 @@ _READY_SOURCES = ("primary", "legacy", "environment", "windows_vault")
 _MAX_BUFFER = 16384
 _KILL_DELAY_MS = 1000
 _DIALOG_WIDTH = 420
+_CONSOLE_URL = "https://dev.twitch.tv/console/apps"
+_CLIENT_ID_LENGTH = 128
 # Codes of lindoma.core.twitch_auth.SignInFailure, which would load an HTTP client here.
 _FAILURES = {
     "client_invalid": (
@@ -138,20 +141,132 @@ def _sign_out() -> tuple[str, str]:
     return text, "info"
 
 
+def _copy(text: str, button: QPushButton) -> None:
+    clipboard = QGuiApplication.clipboard()
+    if clipboard is not None:
+        clipboard.setText(text)
+        button.setText(tr("Скопировано", "Copied"))
+
+
+class _OwnAppForm(QWidget):
+    """Asks for the Client ID of the user's own Twitch application."""
+
+    submitted = pyqtSignal(str)
+
+    def __init__(self, client_id: str) -> None:
+        super().__init__()
+        from lindoma.core.twitch_pkce import PROJECT_CLIENT_ID, REDIRECT_URI
+
+        self.redirect = QLineEdit(REDIRECT_URI)
+        self.redirect.setReadOnly(True)
+        self.redirect.setCursorPosition(0)
+        self.copy_button = QPushButton(tr("Скопировать", "Copy"))
+        self.copy_button.clicked.connect(lambda: _copy(REDIRECT_URI, self.copy_button))
+        self.console_button = QPushButton(tr("Открыть консоль Twitch", "Open the Twitch console"))
+        self.console_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(_CONSOLE_URL)))
+        self.field = QLineEdit("" if client_id == PROJECT_CLIENT_ID else client_id)
+        self.field.setMaxLength(_CLIENT_ID_LENGTH)
+        self.field.textChanged.connect(self._sync)
+        self.submit_button = QPushButton(tr("Войти", "Sign in"))
+        self.submit_button.clicked.connect(lambda: self.submitted.emit(self._client_id()))
+        note = tr(
+            "Создайте в консоли Twitch приложение типа Public с этим адресом перенаправления "
+            "и вставьте его Client ID. Client Secret не нужен.",
+            "In the Twitch console, create an application of the Public type with this redirect "
+            "address and paste its Client ID. No Client Secret is needed.",
+        )
+        address, client = QHBoxLayout(), QHBoxLayout()
+        address.addWidget(self.redirect, 1)
+        address.addWidget(self.copy_button)
+        client.addWidget(self.field, 1)
+        client.addWidget(self.submit_button)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(label(note, "muted"))
+        layout.addWidget(caption(tr("Адрес перенаправления", "Redirect address"), self.redirect))
+        layout.addLayout(address)
+        layout.addWidget(self.console_button)
+        layout.addWidget(caption("Client ID", self.field))
+        layout.addLayout(client)
+        self._sync()
+
+    def _client_id(self) -> str:
+        text = self.field.text().strip()
+        return text if text.isascii() and text.isalnum() else ""
+
+    def _sync(self) -> None:
+        self.submit_button.setEnabled(bool(self._client_id()))
+
+
+class _DeviceCode(QWidget):
+    """The code to type on the Twitch page, with the time left to do it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._code = ""
+        self._ends_at = 0.0
+        self.clock = QTimer(self)
+        self.clock.setInterval(1000)
+        self.clock.timeout.connect(self._show_time_left)
+        self.text = plain(QLabel())
+        name_widget(self.text, "twitch_code")
+        self.text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.copy_button = QPushButton()
+        self.copy_button.clicked.connect(lambda: _copy(self._code, self.copy_button))
+        self.time_left = plain(label("", "muted"))
+        row = QHBoxLayout()
+        row.addWidget(self.text, 1)
+        row.addWidget(self.copy_button)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addLayout(row)
+        layout.addWidget(self.time_left)
+        self.hide()
+
+    def show_code(self, code: str, url: str, lifetime_s: int) -> None:
+        """Show the code; a lifetime of 0 means that Twitch did not tell it."""
+        self._code = code
+        self.text.setText(tr("Код: {0}", "Code: {0}").format(code) + f"\n{url}")
+        self.copy_button.setText(tr("Скопировать код", "Copy the code"))
+        self.time_left.setVisible(lifetime_s > 0)
+        if lifetime_s > 0:
+            self._ends_at = time.monotonic() + lifetime_s
+            self._show_time_left()
+            self.clock.start()
+        self.show()
+
+    def _show_time_left(self) -> None:
+        minutes, seconds = divmod(max(0, round(self._ends_at - time.monotonic())), 60)
+        text = tr("Код действует ещё {0}:{1:02}", "The code is valid for {0}:{1:02}")
+        self.time_left.setText(text.format(minutes, seconds))
+
+    def forget(self) -> None:
+        self._code = ""
+        self.clock.stop()
+        self.text.clear()
+        self.hide()
+
+
 class TwitchSetupDialog(QDialog):
     """Leads through the sign-in: confirmation in the browser, or a code as the second way."""
 
     code_requested = pyqtSignal()
+    client_id_entered = pyqtSignal(str)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, client_id: str = "") -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Вход в Twitch", "Twitch sign-in"))
         self.setModal(True)
         self.setMinimumWidth(_DIALOG_WIDTH)
         self._url = ""
-        self._code_label = plain(QLabel())
-        name_widget(self._code_label, "twitch_code")
-        self._code_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._device_code = _DeviceCode()
+        self._code_label = self._device_code.text
+        self._own_app = _OwnAppForm(client_id)
+        self._own_app.hide()
+        self._own_app.submitted.connect(self.client_id_entered)
+        self._own_app_button = QPushButton(tr("Свой Client ID", "Own Client ID"))
+        self._own_app_button.setProperty("role", "subtle")
+        self._own_app_button.clicked.connect(self._show_own_app)
         self._status_label = plain(label(tr("Готовлю вход…", "Preparing the sign-in…"), "muted"))
         name_widget(self._status_label, "twitch_status")
         self._browser_button = QPushButton(tr("Открыть браузер", "Open browser"))
@@ -164,15 +279,27 @@ class TwitchSetupDialog(QDialog):
         self._dismiss_button = QPushButton(tr("Отмена", "Cancel"))
         name_widget(self._dismiss_button, "twitch_dismiss")
         self._dismiss_button.clicked.connect(self.reject)
+        self._setup_ui()
+
+    def _setup_ui(self) -> None:
         actions = QHBoxLayout()
         actions.addWidget(self._code_button)
         actions.addStretch()
         actions.addWidget(self._dismiss_button)
         actions.addWidget(self._browser_button)
         layout = QVBoxLayout(self)
-        layout.addWidget(self._code_label)
+        layout.addWidget(self._device_code)
         layout.addWidget(self._status_label)
         layout.addLayout(actions)
+        layout.addWidget(self._own_app_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self._own_app)
+
+    def _show_own_app(self) -> None:
+        self._own_app_button.hide()
+        self._own_app.show()
+        self._own_app.submit_button.setDefault(True)
+        self._own_app.field.setFocus()
+        self.adjustSize()
 
     def _open_browser(self) -> None:
         if not self._url or QDesktopServices.openUrl(QUrl(self._url)):
@@ -190,6 +317,7 @@ class TwitchSetupDialog(QDialog):
     def _show(self, text: str, role: str) -> None:
         set_style_state(self._status_label, "role", role)
         self._status_label.setText(text)
+        self.adjustSize()
 
     def _accept_url(self, url: str, *, trusted: bool) -> bool:
         if not trusted:
@@ -212,9 +340,9 @@ class TwitchSetupDialog(QDialog):
             )
             self._open_browser()
 
-    def show_code(self, code: str, url: str) -> None:
+    def show_code(self, code: str, url: str, lifetime_s: int = 0) -> None:
         if self._accept_url(url, trusted=twitch_credentials.is_twitch_activation_url(url)):
-            self._code_label.setText(tr("Код: {0}", "Code: {0}").format(code) + f"\n{url}")
+            self._device_code.show_code(code, url, lifetime_s)
             self.show_waiting()
 
     def show_waiting(self) -> None:
@@ -223,11 +351,11 @@ class TwitchSetupDialog(QDialog):
     def show_status(self, message: str) -> None:
         self._show(message, "muted")
 
-    def switch_to_code(self) -> None:
+    def start_over(self, message: str, *, by_code: bool) -> None:
         self._forget_url()
-        self._code_button.hide()
+        self._code_button.setVisible(not by_code)
         self._dismiss_button.setText(tr("Отмена", "Cancel"))
-        self.show_status(tr("Получаю код…", "Requesting a code…"))
+        self.show_status(message)
 
     def show_error(self, message: str) -> None:
         self._finish()
@@ -235,14 +363,15 @@ class TwitchSetupDialog(QDialog):
 
     def mark_done(self) -> None:
         self._finish()
-        self._code_button.hide()
+        for widget in (self._code_button, self._own_app_button, self._own_app):
+            widget.hide()
         self._show(
             tr("Готово, вы вошли в Twitch.", "Done, you are signed in to Twitch."), "success"
         )
 
     def _forget_url(self) -> None:
         self._url = ""
-        self._code_label.clear()
+        self._device_code.forget()
         self._browser_button.setEnabled(False)
 
     def _finish(self) -> None:
@@ -272,7 +401,8 @@ class TwitchAccount(QWidget):
         self._failed = False
         self._success_seen = False
         self._bad_protocol = False
-        self._code_wanted = False
+        self._flow = self._next_flow = ""
+        self._saved_client_id = self._own_client_id = ""
         self.status = plain(label("", "muted"))
         self.button = QPushButton(tr("Войти в Twitch", "Sign in to Twitch"))
         name_widget(self.button, "configure_twitch")
@@ -301,6 +431,8 @@ class TwitchAccount(QWidget):
             text = tr("Хранилище Twitch недоступно.", "The Twitch storage is unavailable.")
         else:
             self.signed_in = found.source in _READY_SOURCES
+            if self.signed_in:
+                self._saved_client_id = found.env.get(twitch_credentials.CLIENT_KEY, "")
             text = self._describe(found)
         self.button.setText(
             tr("Сменить аккаунт", "Change account")
@@ -369,10 +501,11 @@ class TwitchAccount(QWidget):
         """Sign in through the browser without blocking the interface."""
         if not self._available() or self._set_by_environment():
             return
-        self._code_wanted = False
-        self.dialog = TwitchSetupDialog(self)
+        self._own_client_id = ""
+        self.dialog = TwitchSetupDialog(self, self._saved_client_id)
         self.dialog.rejected.connect(self.cancel)
         self.dialog.code_requested.connect(self._use_code)
+        self.dialog.client_id_entered.connect(self._use_own_app)
         self._launch("browser")
         self.dialog.show()
 
@@ -397,28 +530,34 @@ class TwitchAccount(QWidget):
         return True
 
     def _use_code(self) -> None:
-        """Replace the browser sign-in; its process has to end first."""
+        self._start_over("device", tr("Получаю код…", "Requesting a code…"))
+
+    def _use_own_app(self, client_id: str) -> None:
+        self._own_client_id = client_id
+        self._start_over("browser", tr("Готовлю вход…", "Preparing the sign-in…"))
+
+    def _start_over(self, flow: str, message: str) -> None:
+        """Replace the running sign-in; its process has to end first."""
         if self.dialog is not None:
-            self.dialog.switch_to_code()
+            self.dialog.start_over(message, by_code=flow == "device")
         if self.busy:
-            self._code_wanted = True
             self.cancel()
+            self._next_flow = flow
         else:
-            self._launch("device")
+            self._launch(flow)
 
     def _launch(self, flow: str) -> None:
         self._set_busy(busy=True)
+        self._flow, self._next_flow = flow, ""
         self._buffer = b""
         self._failed = self._success_seen = self._bad_protocol = False
         process = self.process = QProcess(self)
         process.setProgram(sys.executable or "python")
-        process.setArguments(
-            [
-                *("-m", TWITCH_SETUP_MODULE, "--gui"),
-                *("--flow", flow),
-                *("--env-file", str(current().env_file)),
-            ]
-        )
+        arguments = ["-m", TWITCH_SETUP_MODULE, "--gui"]
+        arguments += ["--flow", flow, "--env-file", str(current().env_file)]
+        if self._own_client_id:
+            arguments += ["--client-id", self._own_client_id]
+        process.setArguments(arguments)
         process.readyReadStandardOutput.connect(self.read_output)
         process.readyReadStandardError.connect(self.discard_errors)
         process.finished.connect(self.finish)
@@ -431,6 +570,7 @@ class TwitchAccount(QWidget):
 
     def cancel(self) -> None:
         """Stop the setup process, for example when the dialog or the window closes."""
+        self._next_flow = ""
         process = self.process
         if process is not None and process.state() != QProcess.ProcessState.NotRunning:
             self._failed = True
@@ -481,7 +621,12 @@ class TwitchAccount(QWidget):
         if kind == "browser":
             self.dialog.show_browser(str(event.get("url", "")))
         elif kind == "device_code":
-            self.dialog.show_code(str(event.get("code", "")), str(event.get("url", "")))
+            lifetime = event.get("expires_in")
+            self.dialog.show_code(
+                str(event.get("code", "")),
+                str(event.get("url", "")),
+                lifetime if isinstance(lifetime, int) else 0,
+            )
         elif kind == "polling":
             self.dialog.show_waiting()
         elif kind == "success":
@@ -491,6 +636,10 @@ class TwitchAccount(QWidget):
             )
         elif kind == "error":
             code = str(event.get("code", ""))
+            if code == "expired" and self._flow == "device":
+                text = tr("Код истёк, получаю новый…", "The code has expired, requesting another…")
+                self._start_over("device", text)
+                return
             self._fail(tr(*_FAILURES.get(code, _FAILURES["unexpected"])))
 
     def discard_errors(self) -> None:
@@ -502,9 +651,8 @@ class TwitchAccount(QWidget):
         self.read_output()
         self.discard_errors()
         self._set_busy(busy=False)
-        if self._code_wanted:
-            self._code_wanted = False
-            self._launch("device")
+        if self._next_flow:
+            self._launch(self._next_flow)
             return
         if self._failed or self.dialog is None:
             return
