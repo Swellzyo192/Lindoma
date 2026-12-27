@@ -15,9 +15,20 @@ _MARKUP = re.compile(r"[*^]+")
 _MARKUP_BETWEEN_DIGITS = re.compile(r"(?<=\d)[*^]+(?=\d)")
 _VARIATION_SELECTORS = "\ufe0e\ufe0f"
 
+# The models read other letters only next to one of these: "а-я" itself or, by the voice,
+# a letter that the CIS model turns into "а-я". "ё" is not among them.
+_CYRILLIC = "а-я"
+_NATIVE_LETTERS = {
+    "silero_cis_aze_": "abdefijklmnopqrstuvxzçış",
+    "silero_cis_hye_": "ա-և",
+    "silero_cis_kat_": "ა-ქღშ-ხჯ-ჳჵ",
+    "silero_cis_uzb_": "abdefgijklmnoprstuvxyz",
+}
+
 INPUT_LENGTH = "input_length"
 EXPANDED_LENGTH = "expanded_length"
 NO_SPEECH = "no_speech"
+UNREADABLE = "unreadable"
 
 
 class SileroInputError(ValueError):
@@ -50,12 +61,20 @@ def normalize_silero_text(text: str) -> str:
     return result
 
 
+def _can_read(text: str, voice_id: str) -> bool:
+    language = voice_id.rpartition("_")[0] + "_"
+    letters = _CYRILLIC + _NATIVE_LETTERS.get(language, "")
+    return re.search(f"[{letters}]", text.lower()) is not None
+
+
 def prepare_silero_speech(text: str, voice_id: str) -> str:
     """Return the text Silero speaks: normalized, numbers as words for Russian voices."""
-    clean = normalize_silero_text(text)
-    if not voice_id.startswith(_RUSSIAN_VOICES):
-        return clean
-    try:
-        return expand_ru_numbers(clean, max_length=MAX_TEXT_LIMIT)
-    except ExpandedLengthError:
-        raise SileroInputError(EXPANDED_LENGTH) from None
+    text = normalize_silero_text(text)
+    if voice_id.startswith(_RUSSIAN_VOICES):
+        try:
+            text = expand_ru_numbers(text, max_length=MAX_TEXT_LIMIT)
+        except ExpandedLengthError:
+            raise SileroInputError(EXPANDED_LENGTH) from None
+    if not _can_read(text, voice_id):
+        raise SileroInputError(UNREADABLE)
+    return text
