@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 import threading
 from unittest.mock import Mock
 
@@ -199,21 +200,21 @@ def test_composed_filter_rejects_new_match_in_either_policy():
                                      platform="twitch", limit=100, silero=False) is None
 
 
-def test_setting_persistence_and_safe_default(tmp_path, qtbot):
+def test_setting_persistence_and_safe_default(tmp_path: Path) -> None:
     from lindoma.ui.author_settings import AuthorSpeechSettings
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"another_setting": 3, "author_speech": True}), encoding="utf8")
     assert author_speech.load(path) == "never"
     settings = AuthorSpeechSettings(settings_path=path)
-    qtbot.addWidget(settings)
     assert settings.mode.currentData() == "never"
     assert settings.mode.accessibleName()
     settings.mode.setCurrentIndex(settings.mode.findData("change"))
     settings.save.click()
     assert json.loads(path.read_text()) == {"another_setting": 3, "author_speech": "change"}
     reopened = AuthorSpeechSettings(settings_path=path)
-    qtbot.addWidget(reopened)
     assert reopened.mode.currentData() == "change"
+    reopened.close()
+    settings.close()
 
 
 @pytest.mark.asyncio

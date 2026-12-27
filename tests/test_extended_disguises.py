@@ -13,7 +13,7 @@ from PyQt6.QtTest import QTest
 
 from lindoma.core import filter_presets
 from lindoma.core.message_filters import (
-    FilterPolicyError, FilterSettings, MessageFilter, load_filter_settings, save_filter_settings,
+    FilteredSynthesis, FilterPolicyError, FilterSettings, MessageFilter, load_filter_settings, save_filter_settings,
 )
 from lindoma.core.runtime import SimpleModeController
 from lindoma.core.settings_store import update_settings
@@ -75,6 +75,40 @@ def test_extended_complete_source_span_skip_and_replace(term: str, marker: str) 
 def test_benign_boundaries_and_no_broad_fuzzy_matching(term: str, raw: str) -> None:
     decision = MessageFilter(policy(term)).check_content(raw)
     assert decision.action == "keep" and decision.text == raw
+
+
+@pytest.mark.parametrize("term,raw,replacement", [
+    ("cat", "c a t", None),
+    ("cat", "cat", "скрыто"),
+    ("cat", "educate", "eduскрытоe"),
+    ("маяк", "м а я к", "скрыто"),
+    ("marker", "m a r k e r", "скрыто"),
+    ("sandbox", "s a n d b o x", "скрыто"),
+    ("marker", "m a r k e r x", None),
+    ("marker", "я m a r k e r и", None),
+    ("marker", "я, m a r k e r, и", "я, скрыто, и"),
+    ("тест", "t e c t", "скрыто"),
+])
+def test_all_disguise_flags_keep_documented_boundaries(term: str, raw: str, replacement: str | None) -> None:
+    settings = policy(term, strict=True)
+    assert MessageFilter(settings).check_content(raw).action == ("keep" if replacement is None else "skip")
+    checker = MessageFilter(replace(settings, swear_mode="replace", swear_replacement="скрыто"))
+    decision = checker.check_content(raw)
+    assert decision.action == "keep"
+    assert decision.text == (raw if replacement is None else replacement)
+
+
+@pytest.mark.parametrize("scope", ["twitch", "youtube", filter_presets.TEST_CHAT_SCOPE])
+def test_final_frontend_output_checks_spaced_marker(scope: str) -> None:
+    settings = policy("маяк", strict=True)
+
+    def prepare(text: str, voice: str) -> str:
+        return "м а я к" if text == "привет" else text
+
+    with pytest.raises(FilteredSynthesis, match="blocked_word"):
+        MessageFilter(settings).checked_silero_text("привет", "silero_ru_baya", platform=scope, prepare=prepare)
+    checker = MessageFilter(replace(settings, swear_mode="replace", swear_replacement="скрыто"))
+    assert checker.checked_silero_text("привет", "silero_ru_baya", platform=scope, prepare=prepare) == ("скрыто", True)
 
 
 @pytest.mark.parametrize("rule,disguised,distinct", [
@@ -140,22 +174,23 @@ def test_platform_scope_and_link_policy_reused() -> None:
 
 
 @pytest.mark.parametrize("source", ["twitch", "youtube"])
-def test_live_handler_filters_original_before_cutoff_and_accounts_once(source: str) -> None:
+@pytest.mark.parametrize("marker,strict", [("m4rker", False), ("m4rker", True), ("m a r k e r", True)])
+def test_live_handler_filters_original_before_cutoff_and_accounts_once(source: str, marker: str, strict: bool) -> None:
     ctrl = SimpleModeController(platform=source, filter_settings=policy(
-        "marker", stream_text_limit=12, cooldown_seconds=0))
+        "marker", strict=strict, stream_text_limit=12, cooldown_seconds=0))
     ctrl._log = Mock()
     queue = asyncio.Queue()
     handler = ctrl._make_handler(queue)
-    handler(SimpleNamespace(user="fixture", message="безопасное начало m4rker"))
+    handler(SimpleNamespace(user="fixture", message=f"безопасное начало {marker}"))
     assert queue.empty()
     assert ctrl.drop_counts["blocked_word"] == 1
-    assert "m4rker" not in str(ctrl._log.mock_calls)
+    assert marker not in str(ctrl._log.mock_calls)
     ctrl = SimpleModeController(platform=source, filter_settings=policy(
-        "marker", cooldown_seconds=300, swear_mode="replace", swear_replacement="скрыто"))
+        "marker", strict=strict, cooldown_seconds=300, swear_mode="replace", swear_replacement="скрыто"))
     ctrl._log = Mock()
     queue = asyncio.Queue()
     handler = ctrl._make_handler(queue)
-    handler(SimpleNamespace(user="fixture", message="до m4rker после"))
+    handler(SimpleNamespace(user="fixture", message=f"до {marker} после"))
     assert queue.get_nowait()[1] == "до скрыто после"
     handler(SimpleNamespace(user="fixture", message="привет"))
     assert queue.empty() and ctrl.drop_counts["cooldown"] == 1
@@ -204,16 +239,17 @@ def test_qt_switches_save_and_test_chat_mention_ru_en_exact_checks(chat_form):
     settings = load_filter_settings(path, strict=True)
     assert settings.match_extended_disguises and settings.match_whole_script_disguises
     update_settings(path, lambda data: data.update({"test_mixed_ru_en": True}))
-    for marker in ("m4rker", "tect", "@m4rker привет", "hello game"):
+    for marker in ("m4rker", "tect", "@m4rker привет", "hello game", "m a r k e r", "t e c t"):
         submit(chat, marker)
         registry._get_engine.assert_not_called()
         assert chat.input.text() == marker and not chat.history.toPlainText()
     panel.swears.setCurrentIndex(panel.swears.findData("replace"))
     panel.replacement.setText("скрыто")
     panel.save.click()
-    submit(chat, "hello m4rker")
-    assert registry._get_engine.return_value.speak.call_args.args[0] == "хэлоу скрыто"
-    assert "m4rker" not in chat.history.toPlainText() and "скрыто" in chat.history.toPlainText()
+    for marker in ("m4rker", "m a r k e r"):
+        submit(chat, f"hello {marker}")
+        assert registry._get_engine.return_value.speak.call_args.args[0] == "хэлоу скрыто"
+        assert marker not in chat.history.toPlainText() and "скрыто" in chat.history.toPlainText()
     panel.disguised_words.setChecked(False)
     assert not panel.extended_disguises.isChecked() and not panel.whole_script_disguises.isChecked()
     panel.save.click()

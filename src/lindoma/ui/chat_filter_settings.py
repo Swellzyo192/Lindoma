@@ -117,8 +117,8 @@ class ChatFilterSettingsPanel(QWidget):
         self.extended_disguises.setObjectName("filterExtendedDisguises")
         self.extended_disguises.setChecked(current.match_extended_disguises)
         layout.addWidget(self.extended_disguises)
-        note(tr("Дополнительно: раздельные буквы, простые знаки между частями слова и некоторые подмены цифрами. Например, личное тестовое слово «маяк» можно проверить как «м а я к».",
-                "Also check spaced letters, simple inserted separators and selected digit substitutions. For example, test a personal marker ‘marker’ as ‘m a r k e r’."))
+        note(tr("Дополнительно: «м а я к», простые разделители и подмены цифрами. Отдельные буквы проверяются группой от четырёх; соседние одиночные буквы входят в ту же группу.",
+                "Also check ‘m a r k e r’, simple separators and digit substitutions. Spaced letters are checked as a complete group of four or more letters, including neighboring single letters."))
         self.whole_script_disguises = QCheckBox(tr("Строго: слово целиком другим алфавитом", "Strict: entire word in the other script"))
         self.whole_script_disguises.setObjectName("filterWholeScriptDisguises")
         self.whole_script_disguises.setChecked(current.match_whole_script_disguises)
