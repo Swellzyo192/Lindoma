@@ -98,7 +98,7 @@ def test_head_removal_keeps_the_other_cards(panel: QueuePanel, controller: FakeC
 def test_skip_keeps_the_message_of_the_press(panel: QueuePanel, controller: FakeController) -> None:
     controller.inflight_message = make_message("first")
     sync(panel)
-    panel.skip_btn.pressed.emit()
+    panel.skip_btn.aimed.emit()
     controller.inflight_message = make_message("second")
     sync(panel)
     panel.skip_btn.clicked.emit()

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 from PyQt6.QtWidgets import QWidget as QtWidget
+from typing_extensions import override
 
 from lindoma.core.message_filters import skip_reason
 from lindoma.ui.cards import caption, label
@@ -26,6 +27,8 @@ from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.style_state import set_style_state
 
 if TYPE_CHECKING:
+    from PyQt6.QtGui import QMouseEvent
+
     from lindoma.core.runtime import PendingMessage, SimpleModeController
 
 _SHOWN_REASONS = 2
@@ -136,6 +139,31 @@ def _drops_text(drops: dict[str, int], shown: int) -> str:
     return text.format(sum(drops.values()), ", ".join(reasons))
 
 
+class _SkipButton(QPushButton):
+    """Report the start of a click once: Qt repeats ``pressed`` when a held mouse comes back."""
+
+    aimed = pyqtSignal()
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self._moving = False
+        self.pressed.connect(self._aim)
+
+    def _aim(self) -> None:
+        if not self._moving:
+            self.aimed.emit()
+
+    @override
+    def mouseMoveEvent(self, event: QMouseEvent | None) -> None:
+        self._moving = True
+        super().mouseMoveEvent(event)
+        self._moving = False
+
+    @override
+    def mouseDoubleClickEvent(self, event: QMouseEvent | None) -> None:
+        """Ignore the second click: it would skip the next message."""
+
+
 class QueuePanel(QWidget):
     """Message queue display with playback controls."""
 
@@ -150,10 +178,11 @@ class QueuePanel(QWidget):
         self._controls_allowed = True
         self._inflight_id: str | None = None
         self._skip_target: str | None = None
+        self._skipped_id: str | None = None
         self._controller_timer = None
         self._controller_sig = None
         self._setup_ui()
-        self.skip_btn.pressed.connect(self._aim_skip)
+        self.skip_btn.aimed.connect(self._aim_skip)
         self._render_queue()
         self._update_controls()
         if controller is not None:
@@ -189,7 +218,7 @@ class QueuePanel(QWidget):
         self.pause_btn.setObjectName("control-btn")
         self.pause_btn.clicked.connect(self._toggle_pause)
 
-        self.skip_btn = QPushButton(tr("Пропустить", "Skip"))
+        self.skip_btn = _SkipButton(tr("Пропустить", "Skip"))
         self.skip_btn.setObjectName("control-btn")
         self.skip_btn.clicked.connect(self._skip_message)
 
@@ -362,6 +391,7 @@ class QueuePanel(QWidget):
         the list shows its queue of pending messages.
         """
         self._controller = controller
+        self.skip_btn.setDown(False)
         self._controller_sig = None
         self._start_controller_sync()
         self._sync_from_controller()
@@ -442,8 +472,10 @@ class QueuePanel(QWidget):
 
     def _skip_message(self):
         if self._controller is not None:
-            if self._skip_target:
-                self._controller.skip(self._skip_target)
+            target = self._skip_target
+            if target and target != self._skipped_id:
+                self._skipped_id = target
+                self._controller.skip(target)
                 self._sync_from_controller()
             return
         if self._messages:
