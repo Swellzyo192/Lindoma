@@ -39,6 +39,7 @@ class SileroPerformance(unittest.TestCase):
         torch=Mock()
         torch.device.side_effect=lambda value:value
         model=torch.package.PackageImporter.return_value.load_pickle.return_value
+        model.packages=[]
         with patch.dict(sys.modules,torch=torch),patch.object(worker,"OFFICIAL_SHA256",digest),patch.dict(
                 os.environ,{"LINDOMA_SILERO_CPU_THREADS":"2"}):
             _,_,stream=worker._load(path,digest,7)
@@ -105,7 +106,7 @@ class SileroPerformance(unittest.TestCase):
             return [sys.executable,"-I","-u",str(script),device,str(ledger)]
         self.enterContext(patch.object(self.e,"_command",side_effect=command))
         self.enterContext(patch.object(self.e,"_installed_for",return_value=True))
-        self.assertTrue(self.e.speak("fixture",SILERO_VOICE_IDS[0]).startswith(b"RIFF"))
+        self.assertTrue(self.e.speak("тест fixture",SILERO_VOICE_IDS[0]).startswith(b"RIFF"))
         p=self.e._session.process
         self.assertEqual(self.e.supported_devices(),("cpu",))
         self.assertTrue(self.e.speak("fixture2",SILERO_VOICE_IDS[0]).startswith(b"RIFF"))
@@ -138,7 +139,7 @@ class SileroPerformance(unittest.TestCase):
         errors=[]
         def action():
             try:
-                self.e.speak("never sent",SILERO_VOICE_IDS[0],cancel_event=ev)
+                self.e.speak("не отправлено",SILERO_VOICE_IDS[0],cancel_event=ev)
             except Exception as exc:
                 errors.append(type(exc))
         with patch.object(self.e,"_installed_for",return_value=True),patch.object(self.e,"_command",

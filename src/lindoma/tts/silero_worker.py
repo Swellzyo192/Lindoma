@@ -40,7 +40,12 @@ class TorchRuntime(Protocol):
     int16: object
     cuda: _CUDA
     Tensor: type[AudioTensor]
+    def set_num_threads(self, count: int) -> None: ...
     def inference_mode(self) -> AbstractContextManager[object]: ...
+
+
+class _RussianPackage(Protocol):
+    ext_alph: dict[str, dict[str, str]] | None
 
 
 class SileroModel(Protocol):
@@ -194,6 +199,8 @@ def _synthesize(model: SileroModel, torch: TorchRuntime, request: object, allowe
     # without changing requested prosody. Never strip words or process user XML.
     kwargs: SpeechArguments = {"text": text} if named == "medium" else markup
     repaired = False
+    # Pinned model and accentor loaders can reset this process-wide budget to one.
+    torch.set_num_threads(_cpu_threads())
     with torch.inference_mode():
         try:
             audio = model.apply_tts(**kwargs, speaker=selected, sample_rate=SAMPLE_RATE)
@@ -284,6 +291,11 @@ def _load(path: Path | str, digest: str, size: int, max_size: int=500 * 1024 * 1
             raise ValueError("model integrity")
         f.seek(0)
         model = torch.package.PackageImporter(f).load_pickle("tts_models", "model")
+        if digest == OFFICIAL_SHA256:
+            # v5.6's SSML frontend calls .keys() on its optional foreign alphabet.
+            for part in cast(Collection[_RussianPackage], model.packages):
+                if part.ext_alph is None:
+                    part.ext_alph = {}
         model.to(torch.device(device))
         return cast(SileroModel, model), cast(TorchRuntime, torch), f
     except BaseException:

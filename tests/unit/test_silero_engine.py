@@ -31,12 +31,12 @@ while True:
     try: n,=struct.unpack('>I',read(4))
     except EOFError: break
     req=json.loads(read(n))
-    if req['text']=='hang':
+    if req['text']=='тест hang':
         time.sleep(120)
-    if req['text']=='large':
+    if req['text']=='тест large':
         print('',end='')
         sys.stdout.buffer.write(struct.pack('>BI',0,2**30));sys.stdout.buffer.flush();continue
-    if req['text']=='fail':
+    if req['text']=='тест fail':
         sys.exit(1)
     assert req['speaker'] in ('aidar','baya','kseniya','xenia','eugene')
     assert isinstance(req['speed'],(int,float))
@@ -96,7 +96,7 @@ class EngineTests(unittest.TestCase):
         self.assertIsNone(self.e._session.process)
 
     def test_failures_and_oversize_response_do_not_poison_next_call(self):
-        for case in ("fail", "large"):
+        for case in ("тест fail", "тест large"):
             with self.subTest(case=case), self.assertRaises(SileroWorkerError):
                 self.e.speak(case, self.vid)
             self.assertIsNone(self.e._session.process)
@@ -106,7 +106,7 @@ class EngineTests(unittest.TestCase):
         done = []
         def speak():
             try:
-                self.e.speak("hang", self.vid)
+                self.e.speak("тест hang", self.vid)
             except SileroWorkerError:
                 done.append(True)
         t = threading.Thread(target=speak)
@@ -175,7 +175,7 @@ class EngineTests(unittest.TestCase):
     def test_timeout_kills_worker(self):
         self.e._deadline = .10
         with self.assertRaises(SileroWorkerError):
-            self.e.speak("hang", self.vid)
+            self.e.speak("тест hang", self.vid)
         self.assertIsNone(self.e._session.process)
 
     def test_documented_ssml_rate_and_untrusted_markup(self):
@@ -185,7 +185,7 @@ class EngineTests(unittest.TestCase):
                 raise RuntimeError("intercept")
         from contextlib import nullcontext
         model = Model()
-        torch = types.SimpleNamespace(inference_mode=nullcontext)
+        torch = types.SimpleNamespace(inference_mode=nullcontext, set_num_threads=lambda n: None)
         literal = '<break time="10s"/> & привет'
         for speed in (0.5, 1, 2):
             with self.assertRaisesRegex(RuntimeError, "intercept"):
@@ -212,11 +212,22 @@ class Tensor:
     def numel(self): return 3
     def data_ptr(self): return ctypes.addressof(self.data)
     def __getattr__(self, k): return lambda *a, **kw: self
+active_threads = 1
+def set_threads(value):
+    global active_threads
+    active_threads = value
+
 class Model:
+    packages = [types.SimpleNamespace(ext_alph=None), types.SimpleNamespace(ext_alph={"ru": {"a":"а"}})]
     def to(self, device): assert device=='cpu'
     def apply_tts(self, speaker, sample_rate, **kw):
         assert speaker in ('baya','aidar') and sample_rate==24000
         assert ('text' in kw) != ('ssml_text' in kw)
+        assert active_threads == min(int(os.environ["LINDOMA_SILERO_CPU_THREADS"]),getattr(os,"process_cpu_count",os.cpu_count)() or 1)
+        set_threads(1)
+        if 'ssml_text' in kw:
+            assert 'ru' not in self.packages[0].ext_alph.keys()
+            assert self.packages[1].ext_alph == {"ru": {"a":"а"}}
         print('third-party stdout',flush=True)
         os.write(1,b'native chatter')
         return Tensor()
@@ -224,8 +235,9 @@ class Importer:
     def __init__(self,f): assert f.read()==b'fixture'
     def load_pickle(self,k1,k2):
         assert (k1,k2)==('tts_models','model')
+        set_threads(1)
         return Model()
-sys.modules['torch']=types.SimpleNamespace(set_num_threads=lambda n: None,
+sys.modules['torch']=types.SimpleNamespace(set_num_threads=set_threads,
     inference_mode=nullcontext, device=str, float32='f32', int16='i16',
     package=types.SimpleNamespace(PackageImporter=Importer))
 sys.argv=sys.argv[1:]
@@ -235,7 +247,7 @@ ns=runpy.run_path(sys.argv[0]); ns['main'].__globals__['OFFICIAL_SHA256']=sys.ar
                                    str(Path(silero_worker.__file__).resolve()), str(model),
                                    hashlib.sha256(b"fixture").hexdigest(), "7", "4096"]
         for vid, speed in (("silero_ru_baya", 1.0), ("silero_ru_aidar", 1.4)):
-            with wave.open(io.BytesIO(self.e.speak("Привет!", vid, speed))) as w:
+            with wave.open(io.BytesIO(self.e.speak("Привет, GG!", vid, speed))) as w:
                 self.assertEqual(w.getframerate(), 24000)
                 self.assertEqual(struct.unpack("<3h", w.readframes(3)), (-32767, 0, 32767))
 

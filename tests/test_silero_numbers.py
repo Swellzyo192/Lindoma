@@ -82,7 +82,7 @@ class ActualWorker(unittest.TestCase):
         # _synthesize -> apply_tts path. Check words at the mock model boundary.
         worker_tests.FramedSynthesis.setUp(self)
         cmd = self.cmd.return_value.copy()
-        needle = '        if text=="systemfailure":'
+        needle = '        if text=="тест systemfailure":'
         self.assertIn(needle, cmd[4])
         cmd[4] = cmd[4].replace(needle, '''        if text != "сорок два":
             raise ValueError("unexpanded or changed number")

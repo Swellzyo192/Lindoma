@@ -45,9 +45,9 @@ class PrepareTest(unittest.TestCase):
             self.assertTrue(self.engine.prepare(SILERO_VOICE_IDS[-1]))
             self.assertEqual(exchange.call_count,1)
             self.assertEqual(json.loads(exchange.call_args.args[1])["text"],"Проверка.")
-            self.engine.speak("Private test text",self.voice)
+            self.engine.speak("Закрытый тестовый текст",self.voice)
             self.cmd.assert_called_once()
-            self.assertNotIn("Private test text",str(self.logger.mock_calls))
+            self.assertNotIn("Закрытый тестовый текст",str(self.logger.mock_calls))
             self.assertEqual({call.kwargs["stage"] for call in self.logger.log.call_args_list},
                              {"hardware_plan","integrity","worker_spawn","warm_probe","total"})
             self.plan.threads=1
@@ -71,7 +71,7 @@ class PrepareTest(unittest.TestCase):
             while self.engine._session.process is None and time.monotonic()<until:
                 time.sleep(.005)
             self.assertFalse(self.engine.prepare(self.voice))
-            with self.assertRaises(SileroWorkerError): self.engine.speak("busy",self.voice)
+            with self.assertRaises(SileroWorkerError): self.engine.speak("занят",self.voice)
             evt.set();th.join(2)
             self.assertFalse(th.is_alive())
             self.assertTrue(errors)
@@ -92,7 +92,7 @@ class PrepareTest(unittest.TestCase):
         with patch.object(self.engine,"_exchange",side_effect=AssertionError("redundant warmup")):
             self.assertTrue(self.engine.prepare(self.voice))
             self.assertEqual(self.engine.active_compute_device,"cuda")
-        self.engine.speak("test",self.voice)
+        self.engine.speak("тест",self.voice)
         self.cmd.assert_called_once()
 
     def test_cis_changes_family_and_respects_frontend(self):
