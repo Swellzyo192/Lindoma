@@ -65,7 +65,6 @@ def test_normal_local_health_and_private_headers(client):
 
 
 def test_nonloopback_peer_is_refused(api_server):
-    # A transport-level peer fixture, not a network request.
     with TestClient(
         api_server.app, base_url="http://127.0.0.1:8080", client=("192.168.1.2", 50000)
     ) as c:

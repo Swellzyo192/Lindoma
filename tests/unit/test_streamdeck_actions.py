@@ -13,8 +13,6 @@ import pytest
 from lindoma.streamdeck import DeckAction, DeckKeyState, DeckLayout, StreamDeckManager
 from lindoma.streamdeck.actions import StreamDeckActionHandler
 
-# ─── Helpers ───────────────────────────────────────────────────
-
 
 def _make_deck(layout: DeckLayout = DeckLayout.OBS_CONTROL) -> StreamDeckManager:
     deck = StreamDeckManager()
@@ -45,9 +43,6 @@ def _make_handler(
         handler.deck.flash_key = MagicMock(return_value=True)
         handler.deck.update_queue_status = MagicMock(return_value=True)
     return handler
-
-
-# ─── Init tests ────────────────────────────────────────────────
 
 
 def test_handler_init_defaults():
@@ -84,9 +79,6 @@ def test_handler_all_optional_deps():
     assert handler.tts is not None
 
 
-# ─── _register_all tests ──────────────────────────────────────
-
-
 def test_register_all_obs_layout():
     """OBS_CONTROL layout: all 15 keys get callbacks."""
     handler = _make_handler(DeckLayout.OBS_CONTROL)
@@ -109,9 +101,6 @@ def test_register_all_mixed_layout():
     handler._register_all()
     mapped = sum(1 for k in handler.deck.key_states if k.action and k.on_press is not None)
     assert mapped == 15
-
-
-# ─── OBS handlers: switch_scene ────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -158,9 +147,6 @@ async def test_switch_scene_obs_error():
     handler.deck.flash_key.assert_called()
 
 
-# ─── OBS handlers: toggle_stream ───────────────────────────────
-
-
 @pytest.mark.asyncio
 async def test_toggle_stream_start():
     """Toggle stream starts streaming."""
@@ -202,9 +188,6 @@ async def test_toggle_stream_api_fallback():
         mock_post.assert_called_once_with("/obs/stream-toggle")
 
 
-# ─── OBS handlers: toggle_recording ────────────────────────────
-
-
 @pytest.mark.asyncio
 async def test_toggle_recording_start():
     """Toggle recording starts recording."""
@@ -231,9 +214,6 @@ async def test_toggle_recording_stop():
     handler.obs.stop_recording.assert_awaited_once()
 
 
-# ─── OBS handlers: toggle_virtual_cam ──────────────────────────
-
-
 @pytest.mark.asyncio
 async def test_toggle_virtual_cam_start():
     """Toggle virtual cam starts."""
@@ -258,9 +238,6 @@ async def test_toggle_virtual_cam_stop():
     handler.obs.stop_virtual_cam.assert_awaited_once()
 
 
-# ─── OBS handlers: mute_mic / toggle_mute ──────────────────────
-
-
 @pytest.mark.asyncio
 async def test_mute_mic():
     """Mute mic calls correct API endpoint."""
@@ -279,9 +256,6 @@ async def test_toggle_mute():
         key = _make_key(handler.deck, 9)
         await handler._handle_toggle_mute(key)
         mock_post.assert_called_once_with("/obs/audio-toggle")
-
-
-# ─── OBS handlers: media play/pause/stop ───────────────────────
 
 
 @pytest.mark.asyncio
@@ -326,9 +300,6 @@ async def test_media_no_param():
     handler.deck.flash_key.assert_not_called()
 
 
-# ─── TTS handlers: speak ───────────────────────────────────────
-
-
 @pytest.mark.asyncio
 async def test_speak_selected():
     """Speak selected text calls /tts/speak."""
@@ -363,12 +334,8 @@ async def test_speak_prompt_no_text():
         key = _make_key(handler.deck, 1)
         key.action = DeckAction.SPEAK_PROMPT
         await handler._handle_speak_prompt(key)
-        # Second call to /tts/speak should not happen
         calls = [c[0][0] for c in mock_json.call_args_list]
         assert "/tts/speak" not in calls
-
-
-# ─── TTS handlers: queue control ───────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -417,9 +384,6 @@ async def test_queue_clear():
         mock_post.assert_called_once_with("/queue/clear")
 
 
-# ─── TTS handlers: volume / speed ──────────────────────────────
-
-
 @pytest.mark.asyncio
 async def test_volume_up():
     """Volume up calls correct API."""
@@ -464,9 +428,6 @@ async def test_speed_down():
         mock_json.assert_called_once_with("/tts/speed", {"delta": -0.1})
 
 
-# ─── TTS handlers: select_voice ────────────────────────────────
-
-
 @pytest.mark.asyncio
 async def test_select_voice():
     """Select voice calls correct API."""
@@ -487,9 +448,6 @@ async def test_select_voice_no_param():
     result = await handler._handle_select_voice(key)
     assert result is None
     handler.deck.flash_key.assert_not_called()
-
-
-# ─── UI handlers ───────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -523,9 +481,6 @@ async def test_reload_config():
         key.action = DeckAction.RELOAD_CONFIG
         await handler._handle_reload_config(key)
         mock_post.assert_called_once_with("/config/reload")
-
-
-# ─── HTTP helpers ──────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -584,9 +539,6 @@ async def test_api_json_failure():
         MockSession.return_value = mock_session
         result = await handler._api_json("/test")
         assert result == {}
-
-
-# ─── Integration: key press dispatch ───────────────────────────
 
 
 def test_key_state_dataclass():

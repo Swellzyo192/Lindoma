@@ -120,7 +120,6 @@ class ChatAppearanceTests(unittest.TestCase):
                     self.assertTrue(card.property("active"))
                     self.assertIn("TESTCODE", dialog._code_label.text())
                     self.assertTrue(dialog._browser_button.isEnabled())
-        # Dynamic properties must change color within a mode as well.
         simple._on_status("Речь", "playing")
         self.assertEqual(foreground(simple._status_label), tokens.SUCCESS.lower())
         dialog.show_error("Остановлено")

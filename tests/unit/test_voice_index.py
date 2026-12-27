@@ -1,6 +1,6 @@
-"""Tests for the community voice index (step B1).
+"""Tests for the community voice index.
 
-Covers the four groups required by the spec:
+Covers:
 - schema validation (every seed voice is valid against the JSON schema and the
   pydantic model),
 - ``filter_voices`` with different parameter combinations,
@@ -88,7 +88,6 @@ class TestLoadVoiceIndex:
             assert v.download_url.startswith(
                 "https://github.com/thewh1teagle/kokoro-onnx/releases/"
             )
-            # one shared model + voices file, not a per-voice download
             assert v.download_size_mb == 0.0
 
 

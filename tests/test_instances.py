@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-# Load instance.py directly to avoid circular import via tts/__init__.py
+# Loaded by path to avoid the circular import through tts/__init__.py.
 import importlib.util
 
 _spec = importlib.util.spec_from_file_location(
@@ -25,10 +25,7 @@ InstanceConfig = _instance_mod.InstanceConfig
 TTSInstance = _instance_mod.TTSInstance
 InstanceManager = _instance_mod.InstanceManager
 
-# voices/model.py has no circular deps — safe import
 from lindoma.voices.model import VoiceSource
-
-# ========== InstancePriority ==========
 
 
 def test_priority_enum_values():
@@ -37,7 +34,6 @@ def test_priority_enum_values():
     assert InstancePriority.NORMAL.value == "normal"
     assert InstancePriority.HIGH.value == "high"
 
-    # All three members exist
     assert len(InstancePriority) == 3
 
 
@@ -46,9 +42,6 @@ def test_priority_by_value():
     assert InstancePriority("low") == InstancePriority.LOW
     assert InstancePriority("normal") == InstancePriority.NORMAL
     assert InstancePriority("high") == InstancePriority.HIGH
-
-
-# ========== InstanceState ==========
 
 
 def test_state_enum_values():
@@ -69,9 +62,6 @@ def test_state_by_value():
     assert InstanceState("speaking") == InstanceState.SPEAKING
     assert InstanceState("paused") == InstanceState.PAUSED
     assert InstanceState("error") == InstanceState.ERROR
-
-
-# ========== InstanceConfig ==========
 
 
 def test_instance_config_defaults():
@@ -106,9 +96,6 @@ def test_instance_config_full():
     assert config.priority == InstancePriority.HIGH
     assert config.language == "ru"
     assert config.enabled is False
-
-
-# ========== TTSInstance ==========
 
 
 def test_instance_creation_edge():
@@ -155,11 +142,10 @@ def test_instance_properties():
     config = InstanceConfig(name="props-test", voice_id="en-US-AriaNeural", source=VoiceSource.EDGE)
     instance = TTSInstance(config)
 
-    # Idle state
     assert instance.is_active is True
     assert instance.is_speaking is False
     assert instance.can_speak is True
-    assert instance.voice is None  # Not populated by InstanceManager yet
+    assert instance.voice is None
 
 
 def test_instance_state_transitions():
@@ -167,19 +153,15 @@ def test_instance_state_transitions():
     config = InstanceConfig(name="state-test", voice_id="en-US-AriaNeural", source=VoiceSource.EDGE)
     instance = TTSInstance(config)
 
-    # Start idle
     assert instance.state == InstanceState.IDLE
     assert instance.can_speak is True
 
-    # Pause from idle — no-op
     instance.pause()
     assert instance.state == InstanceState.IDLE
 
-    # Resume from idle — no-op
     instance.resume()
     assert instance.state == InstanceState.IDLE
 
-    # Stop from idle — no-op
     instance.stop()
     assert instance.state == InstanceState.IDLE
 
@@ -189,23 +171,18 @@ def test_instance_pause_resume():
     config = InstanceConfig(name="pause-test", voice_id="en-US-AriaNeural", source=VoiceSource.EDGE)
     instance = TTSInstance(config)
 
-    # Manually set to speaking
     instance.state = InstanceState.SPEAKING
 
-    # Pause speaking -> paused
     instance.pause()
     assert instance.state == InstanceState.PAUSED
 
-    # Resume paused -> idle
     instance.resume()
     assert instance.state == InstanceState.IDLE
 
-    # Pause again
     instance.state = InstanceState.SPEAKING
     instance.pause()
     assert instance.state == InstanceState.PAUSED
 
-    # Resume
     instance.resume()
     assert instance.state == InstanceState.IDLE
 
@@ -215,11 +192,9 @@ def test_instance_stop():
     config = InstanceConfig(name="stop-test", voice_id="en-US-AriaNeural", source=VoiceSource.EDGE)
     instance = TTSInstance(config)
 
-    # Set to speaking with text
     instance.state = InstanceState.SPEAKING
     instance._current_text = "Hello world"
 
-    # Stop
     instance.stop()
     assert instance.state == InstanceState.IDLE
     assert instance._current_text is None
@@ -275,16 +250,11 @@ def test_instance_unknown_source():
     config = InstanceConfig(
         name="bad-source",
         voice_id="unknown",
-        source=VoiceSource.EDGE,  # Will be replaced
+        source=VoiceSource.EDGE,
     )
     instance = TTSInstance(config)
 
-    # Override source to unknown
     instance.config = replace(instance.config, source=VoiceSource.EDGE)
-    # Just test that valid sources work — unknown source would need a different source enum value
-
-
-# ========== InstanceManager ==========
 
 
 def test_manager_initial_state():
@@ -337,7 +307,6 @@ def test_manager_create_max_instances():
 
     assert len(manager.instance_ids) == 3
 
-    # Next should fail
     try:
         manager.create_instance("v4", "en-US-AriaNeural", VoiceSource.EDGE)
         assert False, "Should have raised"
@@ -350,11 +319,9 @@ def test_manager_get_instance():
     manager = InstanceManager()
     inst = manager.create_instance("v1", "en-US-AriaNeural", VoiceSource.EDGE)
 
-    # Get existing
     found = manager.get_instance(inst.id)
     assert found is inst
 
-    # Get non-existing
     not_found = manager.get_instance("nonexistent")
     assert not_found is None
 
@@ -364,12 +331,10 @@ def test_manager_remove_instance():
     manager = InstanceManager()
     inst = manager.create_instance("v1", "en-US-AriaNeural", VoiceSource.EDGE)
 
-    # Remove existing
     result = manager.remove_instance(inst.id)
     assert result is True
     assert len(manager.instance_ids) == 0
 
-    # Remove non-existing
     result = manager.remove_instance("nonexistent")
     assert result is False
 
@@ -379,7 +344,6 @@ def test_manager_get_or_create_existing():
     manager = InstanceManager()
     inst = manager.create_instance("voice-1", "en-US-AriaNeural", VoiceSource.EDGE)
 
-    # Same name and source should return the same instance
     result = manager.get_or_create_instance("voice-1", "en-US-AriaNeural", VoiceSource.EDGE)
     assert result.id == inst.id
 
@@ -410,7 +374,6 @@ def test_manager_get_available_none():
     manager = InstanceManager()
     inst = manager.create_instance("v1", "en-US-AriaNeural", VoiceSource.EDGE)
 
-    # Mark as speaking
     inst.state = InstanceState.SPEAKING
 
     available = manager.get_available_instance()
@@ -425,7 +388,6 @@ def test_manager_active_count():
 
     assert manager.active_count == 2
 
-    # Make one busy
     list(manager._instances.values())[0].state = InstanceState.SPEAKING
     assert manager.active_count == 1
 
@@ -438,11 +400,9 @@ def test_manager_speaking_count():
 
     assert manager.speaking_count == 0
 
-    # Mark one as speaking
     inst1.state = InstanceState.SPEAKING
     assert manager.speaking_count == 1
 
-    # Mark both as speaking
     inst2.state = InstanceState.SPEAKING
     assert manager.speaking_count == 2
 
@@ -451,8 +411,6 @@ def test_manager_speak_creates_instance():
     """Test speak auto-creates instance when none available."""
     manager = InstanceManager()
 
-    # No instances — should create one
-    # Mock the engine's speak to return bytes
     with patch.object(TTSInstance, "speak", new_callable=AsyncMock, return_value=b"audio"):
 
         async def _speak():
@@ -483,7 +441,7 @@ def test_manager_speak_uses_existing():
         result = asyncio.run(_speak())
 
     assert call_count == 1
-    assert len(manager.instance_ids) == 1  # No new instance created
+    assert len(manager.instance_ids) == 1
 
 
 def test_manager_speak_specific_instance():
@@ -524,7 +482,7 @@ def test_manager_speak_creates_new_when_all_busy():
     """Test speak creates new instance when all existing are busy."""
     manager = InstanceManager()
     inst = manager.create_instance("v1", "en-US-AriaNeural", VoiceSource.EDGE)
-    inst.state = InstanceState.SPEAKING  # Mark busy
+    inst.state = InstanceState.SPEAKING
 
     async def mock_speak(*args, **kwargs):
         return b"audio"
@@ -536,7 +494,7 @@ def test_manager_speak_creates_new_when_all_busy():
 
         result = asyncio.run(_speak())
 
-    assert len(manager.instance_ids) == 2  # New instance created
+    assert len(manager.instance_ids) == 2
 
 
 def test_manager_get_all_statuses():
@@ -551,12 +509,10 @@ def test_manager_get_all_statuses():
     assert all(isinstance(s, dict) for s in statuses)
     assert all("id" in s and "name" in s and "state" in s for s in statuses)
 
-    # Check specific instance
     v1_status = next(s for s in statuses if s["name"] == "v1")
     assert v1_status["source"] == "edge"
     assert v1_status["voice_id"] == "en-US-AriaNeural"
 
-    # Check instance with disabled flag
     manager.create_instance("v3", "en-US-AriaNeural", VoiceSource.EDGE)
     disabled_inst = list(manager._instances.values())[2]
     disabled_inst.config.enabled = False
@@ -565,14 +521,10 @@ def test_manager_get_all_statuses():
     assert v3_status["enabled"] is False
 
 
-# ========== Integration: Instance + Manager ==========
-
-
 def test_lifecycle():
     """Full lifecycle: create, use, manage, destroy."""
     manager = InstanceManager()
 
-    # Create
     inst = manager.create_instance(
         name="lifecycle-test",
         voice_id="en-US-AriaNeural",
@@ -587,16 +539,13 @@ def test_lifecycle():
     assert inst.config.speed == 1.1
     assert inst.config.priority == InstancePriority.HIGH
 
-    # Use (status)
     status = inst.get_status()
     assert status["name"] == "lifecycle-test"
     assert status["priority"] == "high"
 
-    # All instances
     statuses = manager.get_all_statuses()
     assert len(statuses) == 1
 
-    # Remove
     assert manager.remove_instance(inst.id) is True
     assert manager.get_all_statuses() == []
 

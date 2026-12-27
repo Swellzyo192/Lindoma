@@ -1,6 +1,6 @@
 """GUI Twitch-setup button tests: dialog parsing, QProcess args, full flow, stderr.
 
-Covers the four criteria from the step:
+Covers:
 - unit: JSON-line parsing -> dialog shows the right device code;
 - unit: the button launches QProcess with the ``--gui`` flag;
 - integration: device_code -> success -> dialog done + token reloaded from .env;

@@ -96,7 +96,6 @@ def test_only_the_expected_callback_completes_the_sign_in(requests: list[dict[st
         visits.append(threading.Thread(target=visit, daemon=True))
         visits[0].start()
 
-    # A connection that never sends a request must not hold up the browser.
     silent: list[socket.socket] = []
 
     def browser_after_silence(url: str) -> None:

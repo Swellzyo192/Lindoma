@@ -1,11 +1,10 @@
-"""G2 regression: the user-data paths object is the single source of truth.
+"""The user-data paths object is the single source of truth.
 
-Before G2, ten modules each hard-coded their own ``Path.home()`` location, so
-``--portable <root>`` relocated nothing but the bundle. These tests pin the
+These tests pin the
 contract of :class:`lindoma.user_paths.UserDataPaths`:
 
 * portable mode  -> every user-data path lives under the given root;
-* profile mode   -> the historical ``~/.config/lindoma`` / ``~/.cache/lindoma``
+* profile mode   -> the ``~/.config/lindoma`` / ``~/.cache/lindoma``
   layout is preserved exactly (a normal launch must not move anything);
 * the module itself never calls ``Path.home()`` except to build the profile
   fallback, so no consumer can bypass it.
@@ -18,8 +17,6 @@ from pathlib import Path
 import pytest
 
 from lindoma.user_paths import UserDataPaths
-
-# -- portable mode ---------------------------------------------------------
 
 
 class TestPortableMode:
@@ -75,15 +72,12 @@ class TestPortableMode:
         assert up.settings_file.is_relative_to(tmp_path / "spaced root")
 
 
-# -- profile mode (previous behaviour, must not move) ----------------------
-
-
 class TestProfileMode:
     def test_uses_home_config_and_cache(self, tmp_path, monkeypatch):
         fake_home = tmp_path / "home"
         monkeypatch.setattr(Path, "home", lambda: fake_home)
 
-        up = UserDataPaths()  # no root, no portable
+        up = UserDataPaths()
         assert up.portable is False
         assert up.config_dir == fake_home / ".config" / "lindoma"
         assert up.cache_dir == fake_home / ".cache" / "lindoma"
@@ -104,16 +98,11 @@ class TestProfileMode:
         assert up.edge_cache_dir == fake_home / ".cache" / "lindoma"
 
     def test_portable_false_with_root_still_profile(self, tmp_path, monkeypatch):
-        # portable=False must ignore the root and use the profile, even if a
-        # root is passed (defensive: a stray root must not relocate).
         fake_home = tmp_path / "home"
         monkeypatch.setattr(Path, "home", lambda: fake_home)
         up = UserDataPaths(root=tmp_path / "ignored", portable=False)
         assert up.config_dir == fake_home / ".config" / "lindoma"
         assert up.cache_dir == fake_home / ".cache" / "lindoma"
-
-
-# -- the module is the single source of truth ------------------------------
 
 
 class TestNoHomeBypass:
@@ -131,8 +120,7 @@ class TestNoHomeBypass:
             and isinstance(n.func, ast.Attribute)
             and n.func.attr == "home"
         ]
-        # Exactly one Path.home() call — the profile fallback. Any more is a
-        # bypass; docstring/comment mentions are not calls and are ignored.
+        # Path.home() is allowed only in the profile fallback.
         assert len(calls) == 1, (
             "UserDataPaths must build the profile fallback in a single place; "
             f"found {len(calls)} Path.home() calls."

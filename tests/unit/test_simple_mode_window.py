@@ -1,15 +1,15 @@
-"""Simple-mode window smoke tests (step 6, extended in step 8).
+"""Simple-mode window smoke tests.
 
 Skipped in CI when PyQt6 cannot import (module-level skip below).
-Covers: window creates, the step-8 widget set is present (five core widgets
+Covers: window creates, the widget set is present (five core widgets
 plus the recommendation line and the "Calibrate" button), voice list populated
 with the curated set and the default selected, Start/Stop call the
 controller, volume slider forwards to the controller, status bridge updates
 the status line, the recommendation line reflects the scanner, the calibrate
 button runs a calibration and updates the UI, close stops the controller.
 
-Widgets are located by objectName (not by findChildren index) so the step-8
-additions cannot shift the order the core-widget assertions rely on.
+Widgets are located by objectName (not by findChildren index) so added widgets
+cannot shift the order the core-widget assertions rely on.
 """
 
 from __future__ import annotations
@@ -146,7 +146,7 @@ class TestSimpleModeWindow:
         assert sliders == 3, "мастер-громкость + per-voice громкость + per-voice скорость"
         assert combos == 4, "устройство вывода, платформа, фильтры движка и языка"
         assert buttons == 6, "Старт, калибровка, рекомендация, Twitch, каталог и сброс фильтров"
-        assert labels >= 8  # Every adjustable control now has a visible label.
+        assert labels >= 8
         assert all(
             w[k].accessibleName()
             for k in (
@@ -215,7 +215,6 @@ class TestSimpleModeWindow:
     def test_start_passes_selected_device(self, window):
         controller = window._test_controller
         combo = _widgets(window)["output_device"]
-        # index 0 = System default, 1 = Speakers, 2 = CABLE Input (fake list)
         combo.setCurrentIndex(2)
         assert combo.currentData() == "CABLE Input"
         _widgets(window)["channel"].setText("testchan")
@@ -247,7 +246,6 @@ class TestSimpleModeWindow:
         controller = window._test_controller
         start = _widgets(window)["start_stop"]
         _widgets(window)["channel"].setText("testchan")
-        # First click starts, second stops.
         start.click()
         controller.start.assert_called_once()
         start.click()
@@ -300,7 +298,6 @@ class TestSimpleModeWindow:
         monkeypatch.setattr(scanner, "calibrate", fake_calibrate)
         calibrate = _widgets(window)["calibrate"]
         calibrate.click()
-        # Button disables immediately while the background thread runs.
         assert calibrate.isEnabled() is False
         assert _wait_for(lambda: len(calls) == 1, app), "calibrate() не вызван"
         assert _wait_for(
@@ -318,8 +315,6 @@ class TestSimpleModeWindow:
         window.close()
         controller.stop.assert_called_once_with(timeout=0)
 
-    # -- per-voice tuning (slice 1) --
-
     def test_voice_tuning_sliders_have_expected_ranges(self, window):
         w = _widgets(window)
         assert w["voice_volume"].minimum() == 0
@@ -330,8 +325,7 @@ class TestSimpleModeWindow:
     def test_voice_sliders_forward_to_controller(self, window):
         controller = window._test_controller
         w = _widgets(window)
-        # Speed first, then volume: the final set_voice_tuning call must carry
-        # both slider values for the currently selected voice.
+        # Speed first: the last set_voice_tuning call must carry both values.
         w["voice_speed"].setValue(150)  # speed = 1.5
         w["voice_volume"].setValue(70)  # volume = 0.7
         controller.set_voice_tuning.assert_called_with(DEFAULT_VOICE, 0.7, 1.5)

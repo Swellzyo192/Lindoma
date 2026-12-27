@@ -11,8 +11,6 @@ from lindoma.hardware.scanner import (
     SystemInfo,
 )
 
-# ── HardwareProfile enum ────────────────────────────────────────────────────
-
 
 class TestHardwareProfileEnum:
     """HardwareProfile enum values."""
@@ -36,9 +34,6 @@ class TestHardwareProfileEnum:
         assert HardwareProfile.MID in profiles
         assert HardwareProfile.HIGH in profiles
         assert HardwareProfile.ULTRA in profiles
-
-
-# ── SystemInfo dataclass ────────────────────────────────────────────────────
 
 
 class TestSystemInfo:
@@ -104,9 +99,6 @@ class TestSystemInfo:
 
         fields = dataclasses.fields(SystemInfo)
         assert len(fields) == 13
-
-
-# ── recommend() logic ───────────────────────────────────────────────────────
 
 
 class TestRecommendEntry:
@@ -326,9 +318,6 @@ class TestRecommendUltra:
         assert HardwareScanner.recommend(info) == HardwareProfile.MID
 
 
-# ── get_engine_recommendations() ────────────────────────────────────────────
-
-
 class TestGetEngineRecommendations:
     """Recommendations dict for each profile."""
 
@@ -393,9 +382,6 @@ class TestGetEngineRecommendations:
                 assert kokoro[0]["required"] is True
             else:
                 assert len(kokoro) == 0 or kokoro[0]["required"] is False
-
-
-# ── get_system_info_display() ───────────────────────────────────────────────
 
 
 class TestGetSystemInfoDisplay:
@@ -464,7 +450,7 @@ class TestGetSystemInfoDisplay:
         )
         display = HardwareScanner.get_system_info_display(info)
         lines = display.split("\n")
-        assert len(lines) >= 5  # At least CPU, cores, RAM, GPU, OS lines
+        assert len(lines) >= 5
 
     def test_display_no_crash_with_zero_latency(self):
         info = SystemInfo(
@@ -485,9 +471,6 @@ class TestGetSystemInfoDisplay:
         display = HardwareScanner.get_system_info_display(info)
         assert isinstance(display, str)
         assert len(display) > 0
-
-
-# ── scan() integration (mocked) ─────────────────────────────────────────────
 
 
 class TestScanMethod:
@@ -555,9 +538,6 @@ class TestScanMethod:
                                                     info = HardwareScanner.scan()
                                                     profile = HardwareScanner.recommend(info)
                                                     assert profile == HardwareProfile.ULTRA
-
-
-# ── recommend edge cases ────────────────────────────────────────────────────
 
 
 class TestRecommendEdgeCases:
@@ -712,7 +692,6 @@ class TestRecommendEdgeCases:
 
     def test_ultra_requires_all_three(self):
         """Missing any one of GPU/16GB/8cores → drops one level."""
-        # No GPU
         info = SystemInfo(
             cpu_name="CPU",
             cpu_cores=8,
@@ -730,7 +709,6 @@ class TestRecommendEdgeCases:
         )
         assert HardwareScanner.recommend(info) == HardwareProfile.HIGH
 
-        # 7GB RAM + GPU → MID (RAM < 8)
         info = SystemInfo(
             cpu_name="CPU",
             cpu_cores=8,
@@ -748,7 +726,6 @@ class TestRecommendEdgeCases:
         )
         assert HardwareScanner.recommend(info) == HardwareProfile.MID
 
-        # 7 cores
         info = SystemInfo(
             cpu_name="CPU",
             cpu_cores=7,

@@ -1,4 +1,4 @@
-"""Packer reproducibility regressions (red at 172fd0e: broken RECORD regex)."""
+"""Packer reproducibility regressions."""
 
 from __future__ import annotations
 

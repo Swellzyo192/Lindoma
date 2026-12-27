@@ -32,7 +32,7 @@ def test_gate_reports_only_what_exceeds_the_accepted_debt(quality: dict[str, Any
     quality["save"](accepted)
 
     assert compare([known]) == ([], accepted)
-    assert compare([]) == ([], {})  # fixed debt has to leave the list
+    assert compare([]) == ([], {})
     other = finding("a.py", 2, "E1", "problem")
     assert compare([known, other]) == ([other], accepted)
     assert compare([known, known])[0] == [known, known]

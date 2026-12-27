@@ -1,4 +1,4 @@
-"""Slice 1E: setup_twitch --env-file, merge write, atomicity, bat, QProcess.
+"""setup_twitch --env-file, merge write, atomicity, bat, QProcess.
 
 Tests write to a tmp dir.
 """
@@ -42,7 +42,6 @@ def test_env_file_arg_writes_there_and_resolver_reads_it(tmp_path, monkeypatch):
     import lindoma.core.env as ce
     from lindoma.core.env import ResolveResult
 
-    # emulate a successful device-flow: write through the same write function
     st.write_env_atomic(
         target,
         "FOO=bar\n",
@@ -50,9 +49,9 @@ def test_env_file_arg_writes_there_and_resolver_reads_it(tmp_path, monkeypatch):
         confirm=lambda k, o: True,
     )
     text = target.read_text(encoding="utf-8")
-    assert "FOO=bar" in text  # merge: посторонние ключи сохранены
+    assert "FOO=bar" in text
     assert "LINDOMA_TWITCH_TOKEN=tok" in text
-    res = ce.resolve_twitch_env()  # portable: тот же файл
+    res = ce.resolve_twitch_env()
     assert res.source == "primary" and res.token == "tok"
 
 
@@ -95,7 +94,7 @@ def test_bat_passes_args(build_dir_tmp):
     bp.create_setup_twitch_launcher()
     bat = (monkeypatch_dir / "setup_twitch.bat").read_text(encoding="utf-8")
     assert "setup_twitch.py" in bat
-    assert "%*" in bat  # аргументы пробрасываются
+    assert "%*" in bat
 
 
 @pytest.fixture

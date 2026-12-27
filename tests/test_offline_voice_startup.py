@@ -60,7 +60,6 @@ def test_refresh_is_background_caches_result_and_runs_once(tmp_path, monkeypatch
         assert requested.wait(5)
         assert not completion.is_set()
         assert voices.start_edge_refresh() is completion
-        # While the fake transport is blocked, the UI can still read the snapshot.
         assert voices.get_voices_by_source(VoiceSource.EDGE)
         assert voices.get_voice_by_id("en-US-TestNeural") is None
     finally:
@@ -123,8 +122,7 @@ def test_portable_entry_point_opens_offline_on_cold_start(tmp_path):
         "QT_QPA_PLATFORM": "offscreen",
         "LINDOMA_GUI_SMOKE": "1",
     }
-    # Forbid the foreground network call rather than trusting the machine
-    # to be offline. Use the same CLI and window path as the portable launcher.
+    # The network call is forbidden instead of trusting the machine to be offline.
     command = (
         "import sys; import lindoma.core; "
         "from lindoma.tts.edge_engine import EdgeTTSEngine; "

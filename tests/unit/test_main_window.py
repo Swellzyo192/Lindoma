@@ -16,9 +16,6 @@ if TYPE_CHECKING:
     from lindoma.ui.main_window import MainWindow
 
 
-# --- Fixtures / helpers ---
-
-
 @pytest.fixture
 def mock_app():
     """Minimal QApplication for widget tests."""
@@ -42,11 +39,6 @@ def main_window(mock_registry: MagicMock) -> MainWindow:
     from lindoma.ui.main_window import MainWindow
 
     return MainWindow(mock_registry)
-
-
-# ============================================
-# Main workspace
-# ============================================
 
 
 class TestMainWindowInit:
@@ -101,11 +93,6 @@ class TestMainWindowInit:
         assert hasattr(main_window, "_status_dot")
 
 
-# ============================================
-# Style and UI setup
-# ============================================
-
-
 class TestStyleAndUI:
     def test_winui_stylesheet_applied(self, main_window):
         from PyQt6.QtWidgets import QApplication
@@ -126,11 +113,6 @@ class TestStyleAndUI:
 
     def test_status_bar_initial_message(self, main_window):
         assert main_window.status_bar.currentMessage() != ""
-
-
-# ============================================
-# Status management
-# ============================================
 
 
 class TestStatusManagement:
@@ -161,11 +143,6 @@ class TestStatusManagement:
         assert main_window.status_label.styleSheet() == ""
 
 
-# ============================================
-# Chat message handling
-# ============================================
-
-
 class TestChatMessageHandling:
     def test_add_chat_message_calls_queue(self, main_window):
         main_window.queue_panel.add_message = MagicMock()
@@ -180,11 +157,6 @@ class TestChatMessageHandling:
         msg.user = "alice"
         main_window.add_chat_message(msg)
         assert "alice" in main_window.status_label.text()
-
-
-# ============================================
-# MainWindow structural tests
-# ============================================
 
 
 class TestMainWindowStructure:
@@ -205,11 +177,9 @@ class TestMainWindowStructure:
 
         children = main_window.centralWidget().findChildren(QSplitter)
         sizes = children[0].sizes()
-        # setSizes([420, 540]) sets initial desired sizes
-        # actual sizes may differ after layout; check they're non-zero and reasonable
+        # Layout may change the sizes set by setSizes(), so only rough bounds are checked.
         assert sizes[0] > 0
         assert sizes[1] > 0
-        # Splitter sizes are proportional; verify they're reasonable and sum to a positive value
         assert sizes[0] + sizes[1] > 0
 
     def test_splitter_contains_two_panels(self, main_window):

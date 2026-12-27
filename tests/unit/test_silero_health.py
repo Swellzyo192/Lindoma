@@ -35,7 +35,6 @@ def silero(tmp_path: Path) -> Iterator[FakeSilero]:
 
 @pytest.fixture
 def session(monkeypatch: pytest.MonkeyPatch, silero: FakeSilero) -> Session:
-    # The clips of the fake process are real WAV data, not the text.
     monkeypatch.setattr(Speakers, "_read", _read_clip)
     result = Session(monkeypatch, voice=SILERO_VOICE)
     result.controller._engines["silero"] = silero

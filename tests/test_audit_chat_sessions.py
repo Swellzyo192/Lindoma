@@ -61,7 +61,7 @@ async def test_twitch_rotates_after_hourly_rejection_and_resubscribes(
     profile = user_paths.UserDataPaths(tmp_path, portable=True)
     monkeypatch.setattr(user_paths, "_CURRENT", profile)
     if os.name == "nt":
-        # Never use the real Windows vault during a test run.
+        # Never touch the real Windows vault.
         store = twitch_auth.credential_store
         values = {
             store.CLIENT_KEY: "app",  # pragma: allowlist secret
@@ -130,7 +130,6 @@ async def test_real_pytchat_transport_error_uses_bounded_reconnect(monkeypatch, 
     import pytchat
     from pytchat.core.pytchat import PytchatCore
 
-    # Keep real pytchat.get(), processor and status machinery. No live endpoint.
     monkeypatch.setattr(PytchatCore, "_setup", lambda self: setattr(self, "continuation", "test"))
 
     def interrupted(req):
@@ -172,7 +171,7 @@ def test_youtube_obeys_poll_interval_and_idle_stop():
 
 def _refresh_worker(path, barrier, queue):
     def post(body):
-        # Record actual rotations, not merely the number of callers.
+        # Records actual rotations, not the number of callers.
         with path.with_name("rotations").open("a") as out:
             out.write("rotate\n")
         time.sleep(0.15)

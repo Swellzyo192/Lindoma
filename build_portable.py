@@ -283,7 +283,6 @@ def bundle_source_code():
 
 def create_manifest() -> None:
     """Create models manifest.json."""
-    # The helpers come from this checkout, not from an installed Lindoma.
     sys.path.insert(0, str(ROOT / "src"))
     try:
         from lindoma.portable import LindomaPaths, ModelManager, register_core_models

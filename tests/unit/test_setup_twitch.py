@@ -30,9 +30,6 @@ def mod():
     return _load_module()
 
 
-# --- resolve_client_id -------------------------------------------------
-
-
 def test_cli_value_wins(mod, monkeypatch):
     monkeypatch.setenv(mod.vt_key("CLIENT_ID"), "from_env")
     assert mod.resolve_client_id("from_cli") == "from_cli"
@@ -52,9 +49,6 @@ def test_saved_application_is_kept(mod: ModuleType) -> None:
 def test_bundled_application_needs_no_question(mod: ModuleType) -> None:
     assert mod.resolve_client_id() == twitch_pkce.PROJECT_CLIENT_ID
     assert mod.resolve_client_id("  ") == twitch_pkce.PROJECT_CLIENT_ID
-
-
-# --- merge_env_text ----------------------------------------------------
 
 
 def test_merge_creates_missing_keys(mod):
@@ -111,7 +105,7 @@ def test_merge_empty_existing_value_replaced_without_confirm(mod):
 
     text, _, _ = mod.merge_env_text(existing, {key: "cid"}, confirm=confirm)
     assert f"{key}=cid" in text
-    assert calls == []  # an empty old value needs no prompt
+    assert calls == []
 
 
 def test_merge_identical_value_no_confirm(mod):

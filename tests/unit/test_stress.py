@@ -99,9 +99,6 @@ def test_stream_and_test_chat_say_the_same(
     assert spoken == [phrase_text("замок и зам+ок, 2+2", engine, voice, MessageFilter())]
 
 
-# -- dictionary ----------------------------------------------------------------
-
-
 def test_dictionary_is_parsed() -> None:
     text = "Замок = з+амок\n\n  елка=ё\u0301лка  "
     assert parse_dictionary(text) == {"замок": "з+амок", "елка": "+ёлка"}

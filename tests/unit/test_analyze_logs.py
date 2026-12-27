@@ -30,7 +30,6 @@ def write_log(tmp_path: Path, events: list[dict]) -> Path:
 
 def build_events() -> list[dict]:
     events: list[dict] = []
-    # 4 messages at 0/60/120/180 s -> 3 minute span, 1.33 msg/min
     for i, ts in enumerate(
         [
             "2026-12-12T10:00:00.000Z",
@@ -51,7 +50,6 @@ def build_events() -> list[dict]:
                 queue_size=i,
             )
         )
-    # synthesis latencies: 100, 200, 300, 400 -> p50 ~250
     for ms in (100, 200, 300, 400):
         events.append(
             _event(
@@ -62,13 +60,10 @@ def build_events() -> list[dict]:
                 audio_bytes=1000,
             )
         )
-    # playback latencies: 10, 20
     for ms in (10, 20):
         events.append(_event(event="playback_completed", duration_ms=ms, device="default"))
-    # one synthesis failure WITH fallback, one playback failure
     events.append(_event(event="synthesis_failed", error_type="ValueError", fallback_to="piper"))
     events.append(_event(event="playback_failed", error_type="OSError"))
-    # reconnects
     events.append(
         _event(
             event="reconnect_attempt",
@@ -87,7 +82,6 @@ def build_events() -> list[dict]:
             backoff_s=4.0,
         )
     )
-    # health samples climbing 100 -> 120 MB over 3 samples
     for mb in (100.0, 110.0, 120.0):
         events.append(
             _event(
@@ -191,9 +185,6 @@ def test_empty_log(tmp_path: Path):
     assert report["memory"]["leak_suspected"] is False
 
 
-# --- part 3: D1 drop line and accounting ------------------------------------
-
-
 def test_drops_and_accounting_in_report(tmp_path: Path):
     write_log(
         tmp_path,
@@ -246,8 +237,6 @@ def test_drops_and_accounting_in_report(tmp_path: Path):
 
 
 def test_accounting_ignores_filter_drops(tmp_path: Path):
-    # filter/cooldown drops happen BEFORE the queue, so they must not be
-    # subtracted from `received`; only queue_full drops were ever received.
     events: list[dict] = []
     for i in range(10):
         events.append(
@@ -300,15 +289,12 @@ def test_accounting_ignores_filter_drops(tmp_path: Path):
         )
     report = analyze_logs.summarize(events, 0)
     assert report["messages"] == 10
-    # in-flight = received - queue drops (queue_full + stale) - synthesized
-    #            - failed = 10 - 2 - 1 - 5 - 0 = 2
+    # in-flight = received - queue drops - synthesized - failed = 10 - 2 - 1 - 5 - 0 = 2
     text = analyze_logs.render_text(report)
     assert "in-flight/unprocessed 2" in text
 
 
 def test_fallbacks_metric_counts_successful_fallbacks(tmp_path: Path):
-    # A successful fallback emits synthesis_completed{fallback:true} and NO
-    # synthesis_failed — it must still count towards `fallbacks`.
     events = [
         _event(
             event="synthesis_completed",
@@ -327,9 +313,8 @@ def test_fallbacks_metric_counts_successful_fallbacks(tmp_path: Path):
         ),
     ]
     report = analyze_logs.summarize(events, 0)
-    assert report["fallbacks"] == 1  # successful fallback, no synthesis_failed
+    assert report["fallbacks"] == 1
 
-    # A final synthesis failure adds one more.
     events.append(
         _event(
             event="synthesis_failed", error_type="OSError", engine="edge", detail="OSError: down"
@@ -371,7 +356,6 @@ def test_message_age_joined_by_message_id(tmp_path: Path):
         ),
     ]
     report = analyze_logs.summarize(events, 0)
-    # age_at_dequeue = started - received = 2.0s; total = completed - received = 2.5s
     assert report["age_at_dequeue_ms"]["count"] == 1
     assert report["age_at_dequeue_ms"]["p95"] == 2000.0
     assert report["total_latency_ms"]["count"] == 1

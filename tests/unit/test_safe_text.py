@@ -1,4 +1,4 @@
-"""G1 regression - chat-carrying UI surfaces render external text literally.
+"""Chat-carrying UI surfaces render external text literally.
 
 Every QLabel that can carry chat text (user names, messages), voice names or
 status lines is pinned to ``Qt.TextFormat.PlainText`` via
@@ -28,7 +28,6 @@ from PyQt6.QtWidgets import QApplication, QLabel
 
 from lindoma.ui.safe_text import plain, tooltip
 
-# HTML-looking payloads that must render literally, never as markup.
 PAYLOADS = [
     "<img src=x onerror=alert(1)>",
     '<a href="http://evil">link</a>',
@@ -55,13 +54,10 @@ def _assert_plain(label):
     )
 
 
-# ─── the helpers themselves ───────────────────────────────────────
-
-
 class TestSafeTextHelpers:
     def test_plain_pins_plaintext_format(self, qapp):
         label = QLabel("<b>hi</b>")
-        assert label.textFormat() == Qt.TextFormat.AutoText  # Qt default
+        assert label.textFormat() == Qt.TextFormat.AutoText
         plain(label)
         assert label.textFormat() == Qt.TextFormat.PlainText
 
@@ -79,7 +75,6 @@ class TestSafeTextHelpers:
         escaped = tooltip(payload)
         assert "<" not in escaped
         assert ">" not in escaped
-        # escaping is lossless: unescaping restores the original payload
         assert _html.unescape(escaped) == payload
 
     def test_tooltip_leaves_plain_text_unchanged(self):
@@ -87,13 +82,9 @@ class TestSafeTextHelpers:
 
     @pytest.mark.parametrize("payload", PAYLOADS)
     def test_tooltip_of_payload_has_no_bare_angle_brackets(self, payload):
-        # the escaped form contains only &lt; / &gt; entities, never raw < >
         escaped = tooltip(payload)
         assert escaped.count("<") == 0
         assert escaped.count(">") == 0
-
-
-# ─── queue_panel ──────────────────────────────────────────────────
 
 
 class _FakeMsg:
@@ -149,9 +140,6 @@ class TestQueuePanelPlainText:
         _assert_plain(panel.status_label)
 
 
-# ─── voice_picker ─────────────────────────────────────────────────
-
-
 def _fake_voice(name):
     return SimpleNamespace(
         name=name,
@@ -185,9 +173,6 @@ class TestVoiceCardPlainText:
             _assert_plain(lbl)
 
 
-# ─── voice_catalog ────────────────────────────────────────────────
-
-
 class TestVoiceCatalogCardPlainText:
     def _card(self, name):
         from lindoma.ui.voice_catalog import CatalogVoice, VoiceCatalogCard
@@ -219,9 +204,7 @@ class TestVoiceCatalogCardPlainText:
         _assert_plain(card._status_label)
 
 
-# ─── simple_mode ──────────────────────────────────────────────────
-
-FAKE_OUTPUT_DEVICES = None  # built in-fixture from audio_devices.OutputDevice
+FAKE_OUTPUT_DEVICES = None
 
 
 class TestSimpleModePlainText:
@@ -260,9 +243,6 @@ class TestSimpleModePlainText:
     def test_recommendation_label_is_plain(self, window):
         lbl = self._label(window, "recommendation")
         _assert_plain(lbl)
-
-
-# ─── main_window ──────────────────────────────────────────────────
 
 
 class TestMainWindowPlainText:

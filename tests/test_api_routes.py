@@ -7,10 +7,6 @@ import pytest
 from lindoma import __version__
 from lindoma.tts import InstanceState
 
-# ============================================================
-# Core API Routes
-# ============================================================
-
 
 class TestHealthEndpoint:
     """Tests for /api/health endpoint."""
@@ -52,7 +48,6 @@ class TestVoicesEndpoint:
 
     def test_filter_voices_by_language(self, client):
         """Filter voices by language should return matching voices."""
-        # Test with en-US
         response = client.get("/api/voices/en-US")
         assert response.status_code == 200
         data = response.json()
@@ -160,7 +155,6 @@ class TestQueueEndpoints:
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "cleared"
-        # Queue should now be empty
         q = client.get("/api/queue").json()
         assert q == []
 
@@ -245,11 +239,6 @@ class TestStatsEndpoint:
         assert "registered_voices" in data
 
 
-# ============================================================
-# OBS Routes
-# ============================================================
-
-
 class TestOBSStatusEndpoints:
     """Tests for /obs/status endpoints."""
 
@@ -317,11 +306,6 @@ class TestOBSSceneEndpoints:
         assert response.status_code == 400
 
 
-# ============================================================
-# Stream Deck Routes
-# ============================================================
-
-
 class TestDeckStatusEndpoint:
     """Tests for /deck/status endpoint."""
 
@@ -387,11 +371,6 @@ class TestDeckKeyEndpoints:
         assert "keys" in data
 
 
-# ============================================================
-# Instance Management Routes
-# ============================================================
-
-
 class TestInstanceRoutes:
     """Tests for /instances routes (core API layer)."""
 
@@ -436,11 +415,6 @@ class TestInstanceRoutes:
         """Delete non-existent instance should return 404."""
         response = client.delete("/instances/nonexistent-id")
         assert response.status_code == 404
-
-
-# ============================================================
-# Error Handling
-# ============================================================
 
 
 class TestErrorHandling:

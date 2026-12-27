@@ -23,8 +23,9 @@ KickListener = _m.KickListener
 
 
 class _FakeHTTPError(Exception):
-    """G5: stand-in for twitchio.exceptions.HTTPException - carries ``.status``
-    so :func:`_twitch_connect_error` can classify it without a live twitchio.
+    """Stand-in for twitchio.exceptions.HTTPException.
+
+    Carries ``.status`` so :func:`_twitch_connect_error` can classify it without a live twitchio.
     """
 
     def __init__(self, status: int):
@@ -124,7 +125,6 @@ class TestTwitchListener:
             lambda env_path=None, **kw: ta.AuthResult(True, "test_value", "test_id"),
         )
         mock_client = MagicMock()
-        # listen() is a decorator factory: returns a decorator that returns fn
         mock_client.listen = MagicMock(side_effect=lambda name=None: lambda fn: fn)
         mock_client.login = AsyncMock()
         mock_client.http.validate_token = AsyncMock(return_value=MagicMock(user_id="reader1"))
@@ -150,8 +150,6 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_send_message_noop(self):
-        # send is a no-op stub until the message-pump step (twitchio v3
-        # sends via message context, not the client)
         l = TwitchListener()
         result = await l.send_message("hello")
         assert result is None
@@ -168,8 +166,6 @@ class TestTwitchListener:
         await l.disconnect()
         assert l._connected is False
         mock_client.close.assert_called_once()
-
-    # --- G5: connect-error classification + mid-stream revocation ---
 
     def _patch_twitchio(self, monkeypatch, mock_client):
         """Install a fake twitchio whose Client() returns mock_client."""
@@ -258,7 +254,6 @@ class TestTwitchListener:
         mock_client.fetch_users = AsyncMock(return_value=[MagicMock(id="bcast1")])
         mock_client.subscribe_websocket = AsyncMock()
         self._patch_twitchio(monkeypatch, mock_client)
-        # re-install the capturing listen() (patch_twitchio set a no-op one)
         mock_client.listen = MagicMock(side_effect=listen)
 
         l = TwitchListener()
@@ -396,12 +391,10 @@ class TestYouTubeListener:
         l.set_event_listener(ChatEventListener(on_message=received.append))
         await l.connect("https://www.youtube.com/watch?v=jfKfPfyJRdk")
 
-        # pytchat.create receives the id and interruptable=False.
         args, kwargs = fake.create.call_args
         assert args[0] == "jfKfPfyJRdk"
         assert kwargs.get("interruptable") is False
 
-        # Wait for the pump thread to deliver the message.
         for _ in range(200):
             if received:
                 break

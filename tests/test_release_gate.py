@@ -54,7 +54,7 @@ def test_verified_bytes_are_reported_before_smoke(tmp_path):
     expected = hashlib.sha256(data).hexdigest()
     result = _gate("--zip", archive, "--sha256", expected)
     assert f"Archive SHA-256: {expected}; size: {len(data)} bytes" in result.stdout
-    # The fixture is not a real archive: passing the digest is not sufficient.
+    # The fixture is not a real archive, so a matching digest must not be enough.
     assert result.returncode != 0
     assert "GATE: PASS" not in result.stdout
 

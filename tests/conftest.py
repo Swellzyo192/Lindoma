@@ -14,10 +14,7 @@ if TYPE_CHECKING:
 
     from PyQt6.QtWidgets import QApplication
 
-# The portable build leaves dist/Lindoma-Portable/src first on a global
-# PYTHONPATH; without this, the imports below would resolve to that build copy
-# instead of the source tree under test. Pin the repo src ahead of it so the
-# suite always exercises the source, not a build artifact.
+# The portable build leaves dist/Lindoma-Portable/src on PYTHONPATH: the repo src must come first.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from lindoma.core.server import APIServer
@@ -105,8 +102,8 @@ def _hermetic_env(
     monkeypatch.setattr(
         user_paths, "_CURRENT", user_paths.UserDataPaths(root=empty_root, portable=True)
     )
-    # apply_user_paths() rebinds these module constants for the whole process;
-    # registering them here restores them after a test that calls it.
+    # apply_user_paths() rebinds these constants process-wide; registering them restores them
+    # after a test.
     from lindoma.core import audio_devices, message_filters, voice_downloader, voice_settings
 
     isolated = user_paths.current()

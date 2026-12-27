@@ -1,6 +1,6 @@
-"""Tests for the runtime event logger (stabilisation, part 1).
+"""Tests for the runtime event logger.
 
-Covers the four things the spec calls out: rotation, event schema, privacy of
+Covers: rotation, event schema, privacy of
 chat text, and portable-mode placement. Everything runs against a temporary
 ``UserDataPaths`` root so the real profile log is never touched.
 """
@@ -41,11 +41,6 @@ def read_lines(paths: UserDataPaths) -> list[dict]:
         if line.strip():
             out.append(json.loads(line))
     return out
-
-
-# --------------------------------------------------------------------------
-# format and schema
-# --------------------------------------------------------------------------
 
 
 def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
@@ -165,11 +160,6 @@ def test_event_schema(paths: UserDataPaths, emit, event, required):
         assert key in record
 
 
-# --------------------------------------------------------------------------
-# privacy
-# --------------------------------------------------------------------------
-
-
 def test_chat_text_never_appears_verbatim(paths: UserDataPaths):
     marker = "SECRET-MARKER-9f3a2b"
     log = evt.get_logger("test", paths=paths)
@@ -193,11 +183,9 @@ def test_full_text_only_with_optin_and_debug(paths: UserDataPaths, monkeypatch):
     )
     log = evt.get_logger("test", paths=paths)
 
-    # Opt-in alone is not enough: INFO still hashes.
     log.chat_message_received(platform="twitch", channel="c", user="u", text=marker, queue_size=1)
     assert marker not in (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
 
-    # DEBUG + opt-in -> full text is written.
     monkeypatch.setenv("LINDOMA_LOG_LEVEL", "debug")
     evt.reset_logging()
     evt.configure_logging(paths)
@@ -219,7 +207,6 @@ def test_debug_logging_requires_literal_json_true(paths, monkeypatch, nested, va
     evt.configure_logging(paths)
     settings = {"log_full_text": value}
     if nested:
-        # The canonical section takes precedence over a stale legacy opt-in.
         settings = {"logging": settings, "log_full_text": True}
     paths.settings_file.parent.mkdir(parents=True, exist_ok=True)
     paths.settings_file.write_text(json.dumps(settings), encoding="utf-8")
@@ -237,11 +224,6 @@ def test_debug_logging_requires_literal_json_true(paths, monkeypatch, nested, va
         assert marker not in (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
 
 
-# --------------------------------------------------------------------------
-# rotation
-# --------------------------------------------------------------------------
-
-
 def test_rotation_splits_and_caps_backups(paths: UserDataPaths):
     log_path = paths.log_dir / evt.LOG_FILENAME
     handler = logging.handlers.RotatingFileHandler(
@@ -249,7 +231,7 @@ def test_rotation_splits_and_caps_backups(paths: UserDataPaths):
     )
     handler.setFormatter(evt._JsonFormatter())
     payload = "x" * 1000
-    for _ in range(600):  # ~600 KB -> several rotations
+    for _ in range(600):
         record = logging.LogRecord(
             name="t", level=logging.INFO, pathname="", lineno=0, msg="", args=(), exc_info=None
         )
@@ -267,18 +249,13 @@ def test_rotation_splits_and_caps_backups(paths: UserDataPaths):
     assert all(b.stat().st_size <= 200 * 1024 for b in backups)
 
 
-# --------------------------------------------------------------------------
-# level / console
-# --------------------------------------------------------------------------
-
-
 def test_level_from_environment(paths: UserDataPaths, monkeypatch):
     monkeypatch.setenv("LINDOMA_LOG_LEVEL", "WARNING")
     evt.reset_logging()
     evt.configure_logging(paths)
     log = evt.get_logger("test", paths=paths)
-    log.session_started(channel="c", voice="v", platform="twitch")  # INFO - dropped
-    log.playback_failed(error_type="OSError")  # ERROR - kept
+    log.session_started(channel="c", voice="v", platform="twitch")
+    log.playback_failed(error_type="OSError")
     events = [e["event"] for e in read_lines(paths)]
     assert events == ["playback_failed"]
 
@@ -286,11 +263,6 @@ def test_level_from_environment(paths: UserDataPaths, monkeypatch):
 def test_console_handler_is_warning_only(paths: UserDataPaths):
     console = evt._console_handler()
     assert console.level == logging.WARNING
-
-
-# --------------------------------------------------------------------------
-# portable placement
-# --------------------------------------------------------------------------
 
 
 def test_portable_log_lives_inside_root(tmp_path: Path, monkeypatch):
@@ -306,7 +278,7 @@ def test_portable_log_lives_inside_root(tmp_path: Path, monkeypatch):
     portable = UserDataPaths(root=root, portable=True)
     apply_user_paths(portable)
 
-    log = evt.get_logger("test")  # no explicit paths -> uses apply_user_paths
+    log = evt.get_logger("test")
     log.session_started(channel="c", voice="v", platform="twitch")
 
     inside = list(root.rglob(evt.LOG_FILENAME))
@@ -321,11 +293,6 @@ def test_no_logger_is_silent_before_configuration(tmp_path: Path):
     log = evt.get_logger("test", paths=UserDataPaths(root=tmp_path))
     log.session_started(channel="c", voice="v", platform="twitch")
     assert not list(tmp_path.rglob(evt.LOG_FILENAME))
-
-
-# --------------------------------------------------------------------------
-# robustness (review defects 1 and 2)
-# --------------------------------------------------------------------------
 
 
 def test_non_serialisable_field_keeps_the_line(paths: UserDataPaths):
@@ -346,17 +313,12 @@ def test_broken_log_dir_degrades_to_console_only(tmp_path: Path):
 
     evt.reset_logging()
     broken = UserDataPaths(root=root, portable=True)
-    path = evt.configure_logging(broken)  # must not raise
+    path = evt.configure_logging(broken)
     assert path.name == evt.LOG_FILENAME
 
     log = evt.get_logger("test", paths=broken)
-    log.playback_failed(error_type="OSError")  # must not raise either
+    log.playback_failed(error_type="OSError")
     evt.reset_logging()
-
-
-# --------------------------------------------------------------------------
-# review round 2 (non-blocking notes, fixed proactively)
-# --------------------------------------------------------------------------
 
 
 def test_secret_looking_fields_are_redacted(paths: UserDataPaths):
@@ -374,7 +336,7 @@ def test_secret_looking_fields_are_redacted(paths: UserDataPaths):
     line = read_lines(paths)[0]
     for field in ("oauth_token", "client_secret", "api_key", "cookie"):
         assert line[field] == evt.REDACTED, field
-    assert line["channel"] == "twitch"  # innocuous fields survive
+    assert line["channel"] == "twitch"
 
 
 def test_public_helpers_are_exported():
@@ -392,13 +354,9 @@ def test_reset_logging_drops_the_cached_logger(paths: UserDataPaths):
     log.session_started(channel="c", voice="v", platform="twitch")
     assert len(read_lines(paths)) == 1  # nothing appended
 
-    # ...and reconfiguring brings it back.
     evt.configure_logging(paths)
     log.session_started(channel="c", voice="v", platform="twitch")
     assert len(read_lines(paths)) == 2
-
-
-# --- part 3: D1/D2/R1 observation --------------------------------------------
 
 
 def test_synthesis_failed_logs_type_not_raw_detail(paths: UserDataPaths):
@@ -428,7 +386,7 @@ def test_message_dropped_hashes_text(paths: UserDataPaths):
     assert line["reason"] == "queue_full"
     assert line["user"] == "bob"
     assert line["text_length"] == len("привет мир")
-    assert "text" not in line  # plaintext never reaches the log
+    assert "text" not in line
 
 
 def test_system_health_reports_dropped_by_reason(paths: UserDataPaths):

@@ -30,8 +30,6 @@ from lindoma.plugins.hooks import (
 from lindoma.plugins.loader import PluginLoader
 from lindoma.plugins.registry import PluginRegistry
 
-# ==================== PluginMetadata ====================
-
 
 class TestPluginMetadata:
     def test_defaults(self):
@@ -45,9 +43,6 @@ class TestPluginMetadata:
         meta = PluginMetadata(id="test", name="Test", version="1.0.0")
         with pytest.raises(Exception):
             meta.id = "new"
-
-
-# ==================== PluginConfig ====================
 
 
 class TestPluginConfig:
@@ -89,9 +84,6 @@ class TestPluginConfig:
     def test_from_dict(self):
         config = PluginConfig.from_dict({"k": 42})
         assert config.get("k") == 42
-
-
-# ==================== Plugin Base ====================
 
 
 class TestPluginBase:
@@ -157,9 +149,6 @@ class TestCustomPlugin:
         assert plugin.config.get("enabled_count") == 1
 
 
-# ==================== Hooks ====================
-
-
 class TestHookContext:
     def test_creation(self):
         ctx = HookContext(hook_type=HookType.PRE_SPEAK)
@@ -170,7 +159,7 @@ class TestHookContext:
         ctx = HookContext(hook_type=HookType.POST_SPEAK, data={"a": 1})
         new_ctx = ctx.with_data(b=2)
         assert new_ctx.data == {"a": 1, "b": 2}
-        assert ctx.data == {"a": 1}  # original unchanged
+        assert ctx.data == {"a": 1}
 
     def test_get(self):
         ctx = HookContext(hook_type=HookType.PRE_SPEAK, data={"k": "v"})
@@ -212,7 +201,6 @@ class TestHookCallback:
 
 class TestHookRegistry:
     def setup_method(self):
-        # Clear global registry
         from lindoma.plugins import hooks
 
         hooks._hook_registry.clear()
@@ -273,9 +261,6 @@ class TestHookRegistry:
         assert results_list[0].output == "async_result"
 
 
-# ==================== PluginLoader ====================
-
-
 class TestPluginLoader:
     def test_discover_empty(self):
         loader = PluginLoader(search_dirs=[])
@@ -321,9 +306,6 @@ class TestPluginLoader:
             assert "mp" in found
             assert found["mp"].name == "Manifest Plugin"
             assert found["mp"].version == "2.0.0"
-
-
-# ==================== PluginRegistry ====================
 
 
 class TestPluginRegistry:
@@ -482,9 +464,6 @@ class TestPluginRegistry:
             assert len(registry.get_plugins()) == 2
 
 
-# ==================== Integration ====================
-
-
 class TestPluginIntegration:
     def test_full_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -495,25 +474,19 @@ class TestPluginIntegration:
                 encoding="utf-8",
             )
             registry = PluginRegistry(search_dirs=[tmpdir])
-            # Discover
             registry.discover()
             assert "fp" in registry._metadata
-            # Load
             plugin = registry.load("fp")
             assert plugin.state == PluginState.LOADED
-            # Enable
             plugin = registry.enable("fp")
             assert plugin.state == PluginState.ENABLED
             assert registry.active_count == 1
-            # Hook
             called = []
             registry.register_hook("fp", HookType.POST_SPEAK, lambda ctx: called.append(1))
             registry.dispatch(HookType.POST_SPEAK, HookContext(hook_type=HookType.POST_SPEAK))
             assert len(called) == 1
-            # Disable
             plugin = registry.disable("fp")
             assert plugin.state == PluginState.DISABLED
-            # Status report
             report = registry.get_status_report()
             assert report[0]["status"] == "inactive"
 
@@ -530,7 +503,6 @@ class TestPluginIntegration:
             registry.load("hu")
             registry.register_hook("hu", HookType.PRE_SPEAK, lambda ctx: None)
             registry.disable("hu")
-            # Hook should be removed; check only for hu's hooks
             from lindoma.plugins import hooks
 
             hooks_results = hooks.call_hooks(

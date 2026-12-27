@@ -30,9 +30,6 @@ def client(server):
     return TestClient(server.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 50000))
 
 
-# ─── /obs/status ───────────────────────────────────────────────
-
-
 class TestObsStatus:
     def test_returns_html(self, client):
         resp = client.get("/obs/status")
@@ -56,9 +53,6 @@ class TestObsStatus:
         resp = client.get("/obs/status")
         assert "setInterval" in resp.text
         assert "REFRESH_MS" in resp.text
-
-
-# ─── /obs/speak ────────────────────────────────────────────────
 
 
 class TestObsSpeak:
@@ -93,9 +87,6 @@ class TestObsSpeak:
         assert resp.status_code == 200
 
 
-# ─── /obs/hotkey ───────────────────────────────────────────────
-
-
 class TestObsHotkey:
     def test_triggers_hotkey(self, client: TestClient) -> None:
         data = {"hotkey": "MyHotkey"}
@@ -113,9 +104,6 @@ class TestObsHotkey:
         data = {"hotkey": ""}
         resp = client.post("/obs/hotkey", json=data)
         assert resp.status_code == 400
-
-
-# ─── /obs/scene ────────────────────────────────────────────────
 
 
 class TestObsScene:

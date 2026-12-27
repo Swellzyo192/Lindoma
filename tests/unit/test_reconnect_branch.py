@@ -1,7 +1,4 @@
-"""part 3 item 10 — reconnect branch: mid-stream disconnect visible in the log.
-
-In part 2 the branch was not covered.
-"""
+"""Reconnect branch: mid-stream disconnect visible in the log."""
 
 from __future__ import annotations
 
@@ -45,8 +42,7 @@ async def test_midstream_drop_emits_reconnect_attempt() -> None:
     ctl = SimpleModeController(listener_factory=lambda: listener, reconnect_delay=0.01)
     ctl._log = log
 
-    # One drop is enough; cancel the supervision loop instead of racing it with
-    # a stop event (the loop breaks on stop before it can log the drop).
+    # The loop breaks on stop before logging the drop, so it is cancelled by timeout instead.
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(ctl._supervise(listener, "chan", asyncio.Event()), 0.2)
 
@@ -59,7 +55,7 @@ async def test_midstream_drop_emits_reconnect_attempt() -> None:
 
 
 def test_queue_full_drop_is_logged() -> None:
-    """D1: queue overflow writes message_dropped(reason=queue_full)."""
+    """Queue overflow writes message_dropped(reason=queue_full)."""
     import asyncio
 
     from lindoma.core.runtime import SimpleModeController
@@ -76,9 +72,7 @@ def test_queue_full_drop_is_logged() -> None:
             self.message = message
 
     handler(_Msg("a", "первое"))
-    handler(_Msg("b", "второе"))  # вытесняет "первое"
+    handler(_Msg("b", "второе"))
     drops = [e for e in log.events if e["event"] == "message_dropped"]
     assert drops and drops[0]["reason"] == "queue_full"
     assert drops[0]["user"] == "a"
-    # Plaintext hashing happens in the logger (covered by test_logger); here we
-    # only assert the runtime emits the drop with the right reason.

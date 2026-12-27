@@ -23,8 +23,7 @@ def test_portable_bootstrap_uses_checkout_in_isolated_python(tmp_path):
     )
     shutil.copytree(ROOT / "scripts", source / "scripts")
     shutil.copytree(ROOT / "docs", source / "docs")
-    # -I -S mimics what the build helper needs from a clean CPython:
-    # no app installed, no PYTHONPATH, and no user site.
+    # -I -S mimics a clean CPython: no installed app, PYTHONPATH or user site.
     runner = """
 import runpy, sys
 build = runpy.run_path(sys.argv[1])
@@ -50,7 +49,6 @@ for step in ('create_directory_structure', 'bundle_source_code',
     (archive,) = dist.glob("Lindoma-Portable-v*.zip")
     with zipfile.ZipFile(archive) as zip_file:
         names = set(zip_file.namelist())
-    # The archive is unpacked over the previous version, with the settings of the user.
     assert "Lindoma-Portable/config/settings.json" not in names
     assert {
         "Lindoma-Portable/LICENSE",
@@ -76,8 +74,7 @@ def test_profile_path_does_not_depend_on_package_location(tmp_path):
         "USERPROFILE": str(home),
         "PYTHONDONTWRITEBYTECODE": "1",
     }
-    # Isolate application logic from machine-specific installed prerequisites.
-    # Assert at the mkdir boundary so this regression also catches root/admin.
+    # Fails at the mkdir boundary, so the regression is caught for root/admin too.
     runner = """
 from pathlib import Path
 from lindoma import cli
@@ -114,7 +111,7 @@ def test_setup_json_round_trips_without_utf8_stdout(tmp_path):
         "PYTHONPATH": str(ROOT / "src"),
         "PYTHONIOENCODING": "cp1252",
     }
-    # Pass only ASCII command line text to subprocesses on every locale.
+    # Only ASCII on the command line, for every locale.
     runner = r"""
 from lindoma.core.setup_twitch import gui_emit
 gui_emit('polling', message='\u0416\u0434\u0443')

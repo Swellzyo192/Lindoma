@@ -1,4 +1,4 @@
-"""Step 8 — deterministic tests for hardware calibration.
+"""Deterministic tests for hardware calibration.
 
 No real engines, no network, no real timing assertions: fake engines return a
 pre-built WAV of a known duration, and the recommendation logic is exercised by
@@ -21,10 +21,6 @@ from lindoma.hardware.scanner import (
     HardwareProfile,
     HardwareScanner,
 )
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def make_wav(seconds: float = 2.0, framerate: int = 22050) -> bytes:
@@ -60,8 +56,6 @@ class FakeEngine:
 def make_calibration(
     piper_rtf=None, edge_rtf=None, piper_ok=True, edge_ok=True, piper_peak=100.0, edge_peak=80.0
 ) -> Calibration:
-    # Always materialise both measurements so a failed engine (ok=False,
-    # rtf=None) is still present for the recommendation / reason logic.
     measurements = {
         "piper": EngineMeasurement(
             engine="piper",
@@ -89,11 +83,6 @@ def make_calibration(
     )
 
 
-# ---------------------------------------------------------------------------
-# calibrate() with fake engines
-# ---------------------------------------------------------------------------
-
-
 def test_calibrate_piper_only_measures_and_computes_metrics():
     eng = FakeEngine(make_wav(2.0))
     cal = scanner.calibrate(engines={"piper": eng}, save=False, internet=False)
@@ -107,9 +96,7 @@ def test_calibrate_piper_only_measures_and_computes_metrics():
     assert m.wall_time_s is not None and m.wall_time_s > 0
     assert m.rtf is not None and m.rtf > 0
     assert m.latency_ms == pytest.approx(m.wall_time_s * 1000.0)
-    # psutil is a declared dependency, so peak RSS must be recorded
     assert m.peak_rss_mb is not None and m.peak_rss_mb > 0
-    # the fake engine was driven with the calibration phrase + piper voice
     assert ("ensure", scanner.CALIBRATION_PIPER_VOICE) in eng.calls
     assert ("speak", scanner.CALIBRATION_PHRASE, scanner.CALIBRATION_PIPER_VOICE, 1.0) in eng.calls
 
@@ -134,22 +121,15 @@ def test_calibrate_engine_failure_is_captured():
     assert m.ok is False
     assert m.error is not None and "fake synthesis failure" in m.error
     assert m.wall_time_s is not None and m.wall_time_s >= 0
-    # recommendation still resolves (fallback) instead of raising
     assert cal.recommended_engine in ("piper", "edge")
 
 
 def test_calibrate_sets_recommendation_from_measurements():
-    # fast piper -> piper recommended
     cal = scanner.calibrate(
         engines={"piper": FakeEngine(make_wav(2.0))}, save=False, internet=False
     )
     assert cal.recommended_engine == "piper"
     assert cal.reason
-
-
-# ---------------------------------------------------------------------------
-# Persistence
-# ---------------------------------------------------------------------------
 
 
 def test_calibration_roundtrips_through_disk(tmp_path):
@@ -180,11 +160,6 @@ def test_load_calibration_corrupt_file_returns_none(tmp_path):
     path = tmp_path / "bad.json"
     path.write_text("{not json", encoding="utf-8")
     assert scanner.load_calibration(path) is None
-
-
-# ---------------------------------------------------------------------------
-# recommend_engine() logic (directly constructed, fully deterministic)
-# ---------------------------------------------------------------------------
 
 
 def test_recommend_piper_when_rtf_acceptable():
@@ -223,19 +198,12 @@ def test_recommend_piper_when_ok_but_rtf_unmeasured():
 
 
 def test_recommend_threshold_boundary():
-    # RTF exactly at the threshold is still acceptable (<=)
     cal = make_calibration(piper_rtf=scanner.RTF_GOOD, edge_rtf=0.1)
     engine, _ = scanner.recommend_engine(cal)
     assert engine == "piper"
-    # just above the threshold -> edge
     cal2 = make_calibration(piper_rtf=scanner.RTF_GOOD + 0.01, edge_rtf=0.1)
     engine2, _ = scanner.recommend_engine(cal2)
     assert engine2 == "edge"
-
-
-# ---------------------------------------------------------------------------
-# current_recommendation() (reads on-disk calibration)
-# ---------------------------------------------------------------------------
 
 
 def test_current_recommendation_without_calibration(monkeypatch):
@@ -251,11 +219,6 @@ def test_current_recommendation_uses_stored_calibration(monkeypatch):
     engine, reason = scanner.current_recommendation()
     assert engine == "edge"
     assert "0.70" in reason
-
-
-# ---------------------------------------------------------------------------
-# get_engine_recommendations() — no fabricated numbers, real ones when given
-# ---------------------------------------------------------------------------
 
 
 FABRICATED = ["0% CPU", "1-3% CPU", "1500+", "178 голосов", "8GB+", "54 голоса"]

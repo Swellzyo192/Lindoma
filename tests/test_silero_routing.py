@@ -24,7 +24,6 @@ def test_index_is_complete_and_local_only():
     rows = filter_voices(engine="silero")
     assert {v.voice_id for v in rows} == set(SILERO_VOICE_IDS)
     assert all(v.language == "ru" and v.license == "CC-BY-NC-SA-4.0" for v in rows)
-    # No per-card URL for a PyTorch package. Only the pinned installer may fetch it.
     assert all(v.download_url is None for v in rows)
 
 
