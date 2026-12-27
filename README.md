@@ -2,31 +2,20 @@
 
 **Multi-engine TTS chat reader for streamers**
 
-Reads Twitch or YouTube live chat and speaks the messages — locally with
-Piper or Kokoro (fully offline) or in the cloud with Edge TTS (315 voices,
-automatic Piper fallback when the network drops).
-
-An optional local Russian Silero v5.6 engine is installed separately. See [Silero installation, licensing and validation](docs/silero.md).
+Reads Twitch or YouTube live chat and speaks the messages: offline with Piper, Kokoro
+or Silero, or in the cloud with Edge TTS, which falls back to Piper when the network drops.
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![CI](https://github.com/Swellzyo192/Lindoma/actions/workflows/ci.yml/badge.svg)
 ![Release](https://img.shields.io/github/v/release/Swellzyo192/Lindoma?label=release)
 
-## Latest Release
-
-**v0.5.1** (2026-12-25) — [GitHub Release](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.1):
-no crackling during speech, settings restored between launches, a stricter link
-filter, Russian Silero voices. The release page lists the archive SHA-256.
-
-**v0.4.1** — withdrawn, never published; see v0.4.2.
-
 ## Download
 
-Portable build (bundled Python, no install):
-[Lindoma-Portable-v0.5.1.zip — release v0.5.1](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.1).
-Current version: **0.5.1**. System requirements: Windows 10/11 x64,
-internet for the Edge engine; Piper/Kokoro work offline.
+The portable build for Windows 10/11 x64 needs no installation and brings its own Python:
+[all releases](https://github.com/Swellzyo192/Lindoma/releases). Each release page lists the
+changes and the SHA-256 of the archive. Unpack it and start `Lindoma.exe`; updating and the
+Windows warning about an unsigned program are described in [PORTABLE.md](PORTABLE.md).
 
 ## About the name
 
@@ -38,38 +27,25 @@ translation is claimed.
 
 The desktop uses PyQt6 with Windows 11 / WinUI 3-inspired light and dark Fluent themes,
 not a native WinUI framework port. Appearance settings offer five accent palettes and
-are saved per profile. See the [GUI controls and validation matrix](docs/gui-controls.md).
+are saved per profile. See the [manual interface checklist](docs/gui-controls.md).
 
-## Features (proven)
+## Features
 
-Every claim below is backed by a slice script or the test suite:
-
-- **Twitch chat → Piper** — local, fully offline speech synthesis
-  (`scripts/test_vertical_slice.py`, live-verified).
-- **Twitch chat → Edge TTS** — cloud engine with automatic fallback to Piper
-  on network errors (`scripts/test_edge_slice.py`, live-verified).
-- **YouTube live chat → TTS** — `pytchat` live-chat reader (daemon pump
-  thread), covered by the listener unit tests and verified against a real
-  live stream.
-- **315 Edge voices** — the real `edge_tts.list_voices()` catalog, cached on
-  disk at `~/.cache/lindoma/edge_voices.json`.
-- **17 curated Piper voices** — ONNX models, auto-downloaded on first use.
-- **54 Kokoro voices** — local `kokoro-onnx` engine, in the voice catalog and
-  selectable in simple mode.
-- **386 original voices** — 315 Edge + 54 Kokoro + 17 Piper; the catalog's
-  **Selected** button syncs the simple-mode voice dropdown.
-- **Real queue with pause/resume/skip/clear** — the simple-mode queue is live:
-  pause holds the worker between messages, skip drops the next message without
-  interrupting playback, clear drains the queue. Covered by headless tests.
-- **Per-voice volume and speed** — each voice carries its own volume (0–100%)
-  and speed (0.5–2.0×), saved to `settings.json` and applied at synthesis and
-  playback.
-- **Device Code Flow authorization** — `scripts/setup_twitch.py`: browser
-  activation code → credential storage, no manual OAuth wrangling.
-- **Experimental HTTP API, local only** — desktop mode does not start a
-  listener. Use `python -m lindoma.cli --headless` only for local testing.
-  Direct loopback, Host and Origin checks do not authenticate a caller; do
-  not publish the port, forward it, or put it behind a reverse proxy. See
+- **Twitch and YouTube live chat**: paste a channel name or a link.
+- **Twitch sign-in** through the browser, without registering an application.
+- **454 voices** in six engines, see [Engines](#engines), and
+  [own Piper and Kokoro voices](docs/model-downloads.md#own-voices).
+- **Queue** with pause, skip and clear. Skip stops the message that is being spoken.
+- **Filters**: links, repeated messages of one user, blocked words, length and age of a message.
+- **Test chat** to try a voice without a stream, and a history of the last 100 messages.
+- **Volume and speed** of each voice, a separate output device for OBS.
+- **Stress dictionary** for the Russian voices of Piper, Kokoro RU and Silero.
+- **Interface** in Russian and English, light and dark.
+- **Experimental: voice effect** through an RVC model on a separate local server.
+- **Experimental: HTTP API and mobile panel**, local only. The desktop mode does not start a
+  listener; use `python -m lindoma.cli --headless` for local testing. Loopback, Host and
+  Origin checks do not authenticate a caller: do not publish or forward the port and do not
+  put it behind a reverse proxy. See
   [security boundaries and release checks](docs/security-hardening.md).
 
 ## Not ready yet
@@ -83,19 +59,23 @@ Every claim below is backed by a slice script or the test suite:
 - Hotkeys, sound-alerts, OBS-live — the next extended-mode slices, not
   implemented yet
 
-The simple-mode GUI and hardware calibration are wired in and covered by the
-test suite. The remaining experimental code (OBS/Stream Deck adapters, the
+The remaining experimental code (OBS/Stream Deck adapters, the
 HTTP API's `/obs/*` wiring, Docker files) is marked experimental in its module
 docstring — treat it as work in progress.
 
 ## Engines
 
-| Engine   | Type                 | Voices             | Offline |
-|----------|----------------------|--------------------|---------|
-| Piper    | local (ONNX)         | 17 curated voices  | yes     |
-| Kokoro   | local (ONNX)         | 54 voices          | yes     |
-| Edge TTS | cloud (Microsoft)    | 315 (live catalog) | no      |
-| Silero v5.6 RU | local CPU (optional) | 5 Russian voices | yes, after setup |
+| Engine | Runs | Voices | Languages | Size | Licence of the voices |
+|--------|------|--------|-----------|------|-----------------------|
+| Piper | offline | 17 | several | one model per voice | set by each voice |
+| Kokoro | offline | 54 | several, no Russian | 337 MiB | Apache-2.0 |
+| Kokoro RU | offline | 3 | Russian | 265 MiB | OpenRAIL |
+| Silero v5.6 RU | offline | 5 | Russian | separate CPU runtime | CC BY-NC-SA 4.0, **non-commercial** |
+| Silero CIS | offline | 60 | 20, including Russian | 124 MiB and the runtime | MIT |
+| Edge TTS | Microsoft cloud | 315 | many | no download | service of Microsoft |
+
+Offline engines need the internet once, to download the voice in the **Catalog**.
+Installation, licences and use without internet for Silero: [docs/silero.md](docs/silero.md).
 
 ## Installation
 
@@ -122,28 +102,17 @@ The Twitch chat listener reads the chat via EventSub websocket (twitchio 3.x).
 Anonymous chat reading is **not** supported by twitchio 3.x — a user access
 token with the `user:read:chat` scope is required.
 
-**Recommended: automatic setup via Device Code Flow** (`scripts/setup_twitch.py`):
+**In the application:** press **Sign in to Twitch** («Войти в Twitch») and approve the access
+in the browser. Lindoma has its own registered application, so no Client ID is needed. If the
+browser cannot return to Lindoma, use the sign-in with a code; the window also accepts an own
+Client ID of a **Public** application from <https://dev.twitch.tv/console/apps>.
 
-1. Register an application at <https://dev.twitch.tv/console/apps>
-   (use Client Type **Public**, name it something like **Lindoma**; the Client ID is not a secret).
-2. Run the setup script:
+**From the console:** `python scripts/setup_twitch.py`. It keeps the previous credentials
+unless you confirm the replacement (`--yes` confirms it in advance).
 
-   ```bash
-   python scripts/setup_twitch.py --client-id <your-client-id>
-   ```
-
-   Open the activation URL and approve access in your browser. Lindoma
-   checks authorization before saving the tokens and expiry together.
-   On Windows it uses Windows Credential Manager for the current Windows
-   user and machine, without a plaintext fallback. On POSIX it uses the
-   active profile’s private `.env` (mode 0600). The tokens are never printed. The chat listener uses the stored refresh token when
-   access expires or Twitch rejects the current access token.
-
-   **In Simple Mode, use «Настроить Twitch».** On first setup, enter the
-   public app's Client ID, then open the authorization page. The dialog
-   confirms success only when validation and saving have completed.
-   Command-line setup keeps the previous credentials unless you confirm
-   replacement (`--yes` approves replacing the whole credential set).
+On Windows the tokens are stored in the Windows Credential Manager of the current user, on
+POSIX in the private `.env` of the profile (mode 0600). They are never printed. Lindoma renews
+them when they expire or Twitch rejects them.
 
 **Manual alternative:** supply a complete pair of process environment
 variables, `LINDOMA_TWITCH_CLIENT_ID` and `LINDOMA_TWITCH_TOKEN` (user token
@@ -151,7 +120,7 @@ with `user:read:chat`). Those credentials override persisted credentials
 and are not rewritten or automatically renewed. Do not commit credentials.
 On POSIX a user-owned private `.env` is also supported.
 
-**Existing Windows plaintext profile:** sign in again using «Настроить Twitch»,
+**Existing Windows plaintext profile:** sign in again with **Sign in to Twitch**,
 or explicitly import the previous local file with
 `python -m lindoma.core.setup_twitch --migrate-legacy PATH_TO_OLD_ENV`.
 For a portable profile launch `setup_twitch.bat --migrate-legacy PATH_TO_OLD_ENV`
@@ -188,9 +157,9 @@ Lindoma/
 ├── src/lindoma/
 │   ├── core/        # app entry, .env loader
 │   ├── chat/        # listeners: Twitch (EventSub) + YouTube (pytchat)
-│   ├── tts/         # engine adapters: piper_engine.py, edge_engine.py, kokoro_engine.py
+│   ├── tts/         # engine adapters: Piper, Edge, Kokoro, Kokoro RU, Silero
 │   ├── voices/      # voice model + registry
-│   ├── ui/          # PyQt6 GUI — simple mode wired, covered by tests
+│   ├── ui/          # PyQt6 desktop interface
 │   ├── obs/         # experimental OBS adapter (not proven)
 │   ├── streamdeck/  # experimental Stream Deck adapter (not proven)
 │   └── hardware/    # hardware calibration — measured, covered by tests
@@ -281,7 +250,7 @@ ruff check src/
 
 Lindoma can send its TTS output to a **specific output device** instead of the
 system default, so a streamer can capture the voice in OBS separately from the
-game audio. Pick the device in the simple-mode **Output device** dropdown (the
+game audio. Pick the device in the **Output device** list of the Stream page (the
 first entry, *System default*, keeps the OS default). The selection is saved to
 `~/.config/lindoma/settings.json` and re-applied at startup; if the saved device
 disappears, Lindoma falls back to the default and warns in the status line. The
