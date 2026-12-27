@@ -52,7 +52,8 @@ from lindoma.core.speech import (
     Speaker,
     Speech,
 )
-from lindoma.core.speech_text import spoken_text
+from lindoma.core.speech_text import checked_prefix, spoken_text
+from lindoma.core.text_limits import MAX_RAW_CHAT
 from lindoma.core.voice_effect import EffectError, SessionEffect
 from lindoma.core.voice_options import (
     CURATED_VOICES,
@@ -799,22 +800,31 @@ class SimpleModeController:
     def _filter_text(self, user: str, message: str) -> str | None:
         """Return the text to speak, or None for junk and spam."""
         limit = self._max_text or self._filter.settings.stream_text_limit
-        text = clamp_text(message, limit)
+        if len(message) > MAX_RAW_CHAT:
+            self._note_drop("input_length", "", "")
+            return None
+        text = clamp_text(message, MAX_RAW_CHAT)
         if not text:
             return None
         decision = self._filter.check(user, text)
         if decision.action == "skip":
-            self._note_drop(decision.reason_code, user, text)
+            shown = clamp_text(text, limit)
+            self._note_drop(decision.reason_code, user, shown)
             self._emit(
                 tr(
-                    f"отфильтровано ({decision.reason}): {user}: {text}",
-                    f"skipped ({decision.reason}): {user}: {text}",
+                    f"отфильтровано ({decision.reason}): {user}: {shown}",
+                    f"skipped ({decision.reason}): {user}: {shown}",
                 ),
                 "info",
             )
             return None
+        try:
+            prefix = checked_prefix(decision.text, limit, self._filter)
+        except SileroInputError as exc:
+            self._note_drop(exc.code, user, clamp_text(text, limit))
+            return None
         self._filter.mark_seen(user)
-        return decision.text
+        return prefix
 
     def _enqueue(self, queue: asyncio.Queue[QueueItem | None], user: str, text: str) -> None:
         """Add the message; a full queue loses its oldest one."""

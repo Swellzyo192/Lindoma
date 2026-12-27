@@ -75,12 +75,45 @@ def test_unreadable_messages_are_skipped_with_a_reason(monkeypatch: pytest.Monke
     assert not [text for text, kind in session.statuses if kind == "error"]
 
 
-def test_stream_limit_cuts_before_the_filter(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = FilterSettings(cooldown_seconds=0.0, stream_text_limit=3, swear_words=["крол"])
+def test_stream_limit_filters_full_message_before_cutting(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = FilterSettings(cooldown_seconds=0.0, stream_text_limit=3, swear_words=["маяк"])
     with Session(monkeypatch, settings=settings) as session:
-        session.push("да крол")
-        assert wait_for(lambda: session.controller.played == 1)
+        session.push("да маяк", "да всё")
+        assert wait_for(lambda: "да " in session.speakers.finished)
     assert session.speakers.finished == ["да "]
+    assert session.controller.drop_counts == {"blocked_word": 1}
+
+
+def test_stream_limit_bounds_replacement(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = FilterSettings(
+        cooldown_seconds=0.0,
+        stream_text_limit=3,
+        swear_words=["маяк"],
+        swear_mode="replace",
+        swear_replacement="скрыто",
+    )
+    with Session(monkeypatch, settings=settings) as session:
+        session.push("маяк тут")
+        assert wait_for(lambda: session.controller.played == 1)
+    assert session.speakers.finished == ["скр"]
+
+
+def test_stream_limit_rechecks_prefix_after_cutting(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = FilterSettings(cooldown_seconds=0.0, stream_text_limit=1, swear_words=["е"])
+    with Session(monkeypatch, settings=settings) as session:
+        session.push("е\u0308лка", "да")
+        assert wait_for(lambda: session.controller.played == 1)
+    assert session.speakers.finished == ["д"]
+    assert session.controller.drop_counts == {"blocked_word": 1}
+
+
+def test_stream_rejects_oversized_raw_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = FilterSettings(cooldown_seconds=0.0)
+    with Session(monkeypatch, settings=settings) as session:
+        session.push("а" * 4097, "дальше")
+        assert wait_for(lambda: "дальше" in session.speakers.finished)
+    assert session.engine.spoken == ["дальше"]
+    assert session.controller.drop_counts == {"input_length": 1}
 
 
 @pytest.mark.parametrize("platform", ["twitch", "youtube"])

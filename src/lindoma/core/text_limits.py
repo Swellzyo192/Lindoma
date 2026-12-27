@@ -2,6 +2,8 @@
 
 DEFAULT_TEXT_LIMIT = 500
 MAX_TEXT_LIMIT = 1000
+# Bound the original input before scanning it against the word list.
+MAX_RAW_CHAT = 4096
 
 
 def is_text_limit(value: object) -> bool:
