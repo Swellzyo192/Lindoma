@@ -501,14 +501,12 @@ class TestScanMethod:
     @patch.object(HardwareScanner, "_gpu_name", return_value="No GPU")
     @patch.object(HardwareScanner, "_gpu_vram", return_value=0.0)
     @patch.object(HardwareScanner, "_gpu_available", return_value=False)
-    @patch.object(HardwareScanner, "_check_internet", return_value=True)
-    @patch.object(HardwareScanner, "_ping_latency", return_value=10.0)
     def test_scan_with_realistic_low_end(self, *_mocks):
         info = HardwareScanner.scan()
         assert info.gpu_available is False
         assert info.ram_total_gb == 8.0
-        assert info.internet_available is True
-        assert info.internet_latency_ms == 10.0
+        assert info.internet_available is None
+        assert info.internet_latency_ms is None
 
     def test_scan_recommends_correctly(self):
         """scan() → recommend() pipeline works end-to-end."""
@@ -525,19 +523,9 @@ class TestScanMethod:
                                         with patch.object(
                                             HardwareScanner, "_gpu_available", return_value=True
                                         ):
-                                            with patch.object(
-                                                HardwareScanner,
-                                                "_check_internet",
-                                                return_value=True,
-                                            ):
-                                                with patch.object(
-                                                    HardwareScanner,
-                                                    "_ping_latency",
-                                                    return_value=5.0,
-                                                ):
-                                                    info = HardwareScanner.scan()
-                                                    profile = HardwareScanner.recommend(info)
-                                                    assert profile == HardwareProfile.ULTRA
+                                            info = HardwareScanner.scan()
+                                            profile = HardwareScanner.recommend(info)
+                                            assert profile == HardwareProfile.ULTRA
 
 
 class TestRecommendEdgeCases:

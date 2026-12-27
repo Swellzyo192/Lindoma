@@ -15,7 +15,6 @@ import io
 import json
 import os
 import platform
-import re
 import subprocess
 import threading
 import time
@@ -71,7 +70,7 @@ class SystemInfo:
     gpu_available: bool
     os_name: str
     os_version: str
-    internet_available: bool
+    internet_available: bool | None
     internet_latency_ms: float | None
 
 
@@ -159,8 +158,8 @@ class HardwareScanner:
             gpu_available=HardwareScanner._gpu_available(),
             os_name=platform.system(),
             os_version=platform.version(),
-            internet_available=HardwareScanner._check_internet(),
-            internet_latency_ms=HardwareScanner._ping_latency(),
+            internet_available=None,
+            internet_latency_ms=None,
         )
 
     @staticmethod
@@ -281,33 +280,6 @@ class HardwareScanner:
         return HardwareScanner._gpu_vram() > 0
 
     @staticmethod
-    def _check_internet() -> bool:
-        try:
-            import urllib.request
-
-            urllib.request.urlopen("https://www.google.com", timeout=5)
-            return True
-        except Exception:
-            return False
-
-    @staticmethod
-    def _ping_latency() -> float | None:
-        try:
-            result = subprocess.run(
-                ["ping", "-n", "1", "-w", "2000", "8.8.8.8"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            if result.returncode == 0:
-                match = re.search(r"time=(\d+)", result.stdout)
-                if match:
-                    return float(match.group(1))
-        except Exception:
-            pass
-        return None
-
-    @staticmethod
     def recommend(info: SystemInfo) -> HardwareProfile:
         """Recommend hardware profile based on system specs."""
         has_gpu = info.gpu_available and info.gpu_vram_gb >= 2
@@ -387,10 +359,6 @@ class HardwareScanner:
                 else "GPU: Нет"
             ),
             f"OS: {info.os_name} {info.os_version}",
-            f"Интернет: {'✓' if info.internet_available else '✗'}"
-            f" ({info.internet_latency_ms:.0f}ms)"
-            if info.internet_latency_ms
-            else "",
         ]
         return "\n".join(lines)
 
@@ -458,7 +426,6 @@ def _measure_engine(
     engine: Any,
     voice_id: str,
     phrase: str,
-    ensure: bool = False,
 ) -> EngineMeasurement:
     """Synthesise ``phrase`` with ``engine`` and measure the real performance.
 
@@ -466,14 +433,6 @@ def _measure_engine(
     psutil while synthesis runs) and latency (time to first audio — for these
     blocking engines that equals the synthesis wall-time).
     """
-    if ensure and hasattr(engine, "ensure_voice"):
-        try:
-            engine.ensure_voice(voice_id)
-        except Exception as exc:  # noqa: BLE001 — surfaced via .error
-            return EngineMeasurement(
-                engine=name, voice_id=voice_id, ok=False, error=f"ensure_voice: {exc}"
-            )
-
     proc = psutil.Process() if psutil is not None else None
     samples: list[int] = []
     stop = threading.Event()
@@ -533,16 +492,13 @@ def _measure_engine(
 def _build_calibrate_engines(internet: bool | None = None) -> dict[str, Any]:
     """Build the default engines for calibration.
 
-    Piper is always included (local). Edge is included only when the internet
-    is reachable (or ``internet`` is forced by the caller).
+    Piper is always included (local). Edge requires explicit opt-in.
     """
     engines: dict[str, Any] = {}
     from lindoma.tts.piper_engine import PiperEngine
 
     engines["piper"] = PiperEngine()
-    if internet is None:
-        internet = HardwareScanner._check_internet()
-    if internet:
+    if internet is True:
         from lindoma.tts.edge_engine import EdgeTTSEngine
 
         engines["edge"] = EdgeTTSEngine()
@@ -559,7 +515,7 @@ def calibrate(
     """Measure every engine on a fixed phrase and persist the real numbers.
 
     ``engines`` maps engine name -> engine object (inject fakes in tests). When
-    omitted, the real Piper (+ Edge if online) engines are built. Results are
+    omitted, the real Piper (+ Edge if explicitly requested) engines are built. Results are
     written to ``path`` as JSON unless ``save=False``.
     """
     path = Path(path) if path is not None else calibration_path()
@@ -569,11 +525,11 @@ def calibrate(
     measurements: dict[str, EngineMeasurement] = {}
     if "piper" in engines:
         measurements["piper"] = _measure_engine(
-            "piper", engines["piper"], CALIBRATION_PIPER_VOICE, phrase, ensure=True
+            "piper", engines["piper"], CALIBRATION_PIPER_VOICE, phrase
         )
     if "edge" in engines:
         measurements["edge"] = _measure_engine(
-            "edge", engines["edge"], CALIBRATION_EDGE_VOICE, phrase, ensure=False
+            "edge", engines["edge"], CALIBRATION_EDGE_VOICE, phrase
         )
 
     calibration = Calibration(

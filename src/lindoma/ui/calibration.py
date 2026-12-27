@@ -6,7 +6,7 @@ from threading import Thread
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QPushButton, QVBoxLayout, QWidget
 
 from lindoma.hardware import scanner
 from lindoma.ui.cards import label, name_widget
@@ -41,12 +41,16 @@ class CalibrationPanel(QWidget):
         self.start_button.setToolTip(
             tooltip(
                 tr(
-                    "Сравнить Piper и Edge (если доступен интернет); Silero и Kokoro "
+                    "Проверить установленный Piper; Edge — только по выбору. Silero и Kokoro "
                     "не оцениваются. Выбранный голос не изменится.",
-                    "Compare Piper and Edge (if online); Silero and Kokoro are not measured. "
+                    "Measure installed Piper; optional Edge. Silero and Kokoro are not measured. "
                     "The selected voice does not change.",
                 )
             )
+        )
+        self.cloud = QCheckBox(tr("Проверить также Edge (Microsoft)", "Also test Edge (Microsoft)"))
+        self.cloud.setToolTip(
+            tr("Отправит тестовую фразу Microsoft", "Sends a fixed test phrase to Microsoft")
         )
         self.start_button.clicked.connect(self.start)
         self.apply_button = QPushButton(tr("Применить рекомендацию", "Apply recommendation"))
@@ -55,7 +59,7 @@ class CalibrationPanel(QWidget):
         self.failed.connect(self.show_failure)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        for widget in (self.text, self.start_button, self.apply_button):
+        for widget in (self.text, self.cloud, self.start_button, self.apply_button):
             layout.addWidget(widget)
 
     def start(self) -> None:
@@ -63,11 +67,15 @@ class CalibrationPanel(QWidget):
             return
         self._set_busy(busy=True)
         self.notice.emit(tr("Калибрую движки…", "Calibrating the engines…"), "stopped")
-        Thread(target=self._measure, daemon=True, name="lindoma-calibration").start()
+        cloud = self.cloud.isChecked()
+        self.cloud.setChecked(False)
+        Thread(
+            target=self._measure, kwargs={"cloud": cloud}, daemon=True, name="lindoma-calibration"
+        ).start()
 
-    def _measure(self) -> None:
+    def _measure(self, *, cloud: bool) -> None:
         try:
-            result = scanner.calibrate()
+            result = scanner.calibrate(internet=True) if cloud else scanner.calibrate()
         except (OSError, RuntimeError, ValueError) as exc:
             self.failed.emit(str(exc))
         else:
@@ -90,5 +98,6 @@ class CalibrationPanel(QWidget):
         self.busy_changed.emit()
 
     def set_enabled(self, *, enabled: bool) -> None:
+        self.cloud.setEnabled(enabled)
         self.start_button.setEnabled(enabled)
         self.apply_button.setEnabled(enabled)
