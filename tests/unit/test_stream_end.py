@@ -86,11 +86,23 @@ def _live(text: str) -> dict[str, object]:
     return {"liveChatContinuation": chat}
 
 
+@pytest.mark.parametrize(
+    "final_answer",
+    [
+        None,
+        {
+            "liveChatContinuation": {
+                "continuations": [{"playerSeekContinuationData": {"continuation": "local"}}],
+            },
+        },
+    ],
+)
 @pytest.mark.asyncio
 async def test_youtube_chat_without_contents_is_the_end_of_a_read_broadcast(
     monkeypatch: pytest.MonkeyPatch,
+    final_answer: dict[str, object] | None,
 ) -> None:
-    _answer(monkeypatch, _live("last"), None)
+    _answer(monkeypatch, _live("last"), final_answer)
     seen: list[ChatMessage] = []
     listener = YouTubeListener()
     listener.set_event_listener(ChatEventListener(on_message=seen.append))
@@ -113,5 +125,26 @@ async def test_youtube_chat_that_never_had_contents_is_an_error(
     try:
         assert not await asyncio.wait_for(listener.wait_disconnected(), 3)
         assert listener.fatal_disconnect_reason
+    finally:
+        await listener.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_malformed_continuation_is_not_a_finished_broadcast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    malformed: dict[str, object] = {"liveChatContinuation": {"continuations": [{"": {}}]}}
+    _answer(monkeypatch, _live("last"), malformed)
+    listener = YouTubeListener()
+    seen: list[ChatMessage] = []
+    listener.set_event_listener(ChatEventListener(on_message=seen.append))
+    await listener.connect(VIDEO)
+    try:
+        assert not await asyncio.wait_for(listener.wait_disconnected(), 3)
+        assert (
+            listener.fatal_disconnect_reason
+            == "YouTube-чат: ошибка опроса: FailedExtractContinuation"
+        )
+        assert [message.message for message in seen] == ["last"]
     finally:
         await listener.disconnect()
