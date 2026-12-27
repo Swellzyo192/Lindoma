@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
 import shutil
 import socket
@@ -11,12 +12,21 @@ import stat
 import threading
 import time
 from functools import partial
-from http.client import HTTPException, HTTPResponse
+from http.client import HTTPException, HTTPResponse, HTTPSConnection
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import (
+    BaseHandler,
+    HTTPRedirectHandler,
+    HTTPSHandler,
+    ProxyHandler,
+    Request,
+    build_opener,
+)
+
+from typing_extensions import override
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -33,6 +43,8 @@ _WRONG_SIZE = (
     "the file size does not match the expected one.",
 )
 CHUNK_SIZE = 64 * 1024
+_MAX_ADDRESSES = 4
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _PUBLISH_LOCK = threading.RLock()
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
@@ -198,11 +210,60 @@ def _status_error(status: int, host: str) -> DownloadError:
     )
 
 
-def open_trusted(url: str, origins: frozenset[str]) -> HTTPResponse:
+def _is_public(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address):  # it can carry a private IPv4 address
+        carried = ipaddress.IPv4Address(ip.packed[-4:]) if ip in _NAT64 else ip.ipv4_mapped
+        ip = carried or ip
+    return ip.is_global and not ip.is_multicast
+
+
+def _connect_to_public(host: str, port: int, timeout: float | None) -> socket.socket:
+    """Connect to an address that was checked, without a second DNS request."""
+    found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    addresses = [str(entry[4][0]) for entry in found]
+    if not all(_is_public(address) for address in addresses):
+        reason = (
+            f"{host} находится в локальной сети, такие адреса запрещены.",
+            f"{host} is in a local network, such addresses are not allowed.",
+        )
+        raise DownloadError(*reason)
+    error: OSError = socket.gaierror(f"no address of {host}")
+    for address in addresses[:_MAX_ADDRESSES]:
+        try:
+            return socket.create_connection((address, port), timeout)
+        except OSError as exc:
+            error = exc
+    raise error
+
+
+class _PublicConnection(HTTPSConnection):
+    @override
+    def connect(self) -> None:
+        connection = _connect_to_public(self.host, self.port, self.timeout)
+        context = ssl.create_default_context()
+        self.sock = context.wrap_socket(connection, server_hostname=self.host)
+
+
+class _PublicHTTPS(HTTPSHandler):
+    @override
+    def https_open(self, req: Request) -> HTTPResponse:
+        return self.do_open(_PublicConnection, req)
+
+
+def open_public(url: str) -> HTTPResponse:
+    """Open the site of a user. A proxy would hide the address, so it is not used."""
+    host = urlsplit(url).hostname or ""
+    return open_trusted(url, frozenset({host}), ProxyHandler({}), _PublicHTTPS())
+
+
+def open_trusted(url: str, origins: frozenset[str], *handlers: BaseHandler) -> HTTPResponse:
     """Open HTTPS with timeout, trusted redirects, and default cert verification."""
     host = urlsplit(url).hostname or ""
     try:
-        return build_opener(TrustedModelRedirect(origins)).open(url, timeout=READ_TIMEOUT)
+        return build_opener(TrustedModelRedirect(origins), *handlers).open(
+            url, timeout=READ_TIMEOUT
+        )
     except HTTPError as exc:
         raise _status_error(exc.code, host) from None
     except (OSError, HTTPException) as exc:

@@ -1,4 +1,4 @@
-"""Dialog that adds Piper voices of the user: from Hugging Face repositories and from files."""
+"""Dialog that adds voices of the user: from a repository, a site or files."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -24,28 +25,54 @@ from PyQt6.QtWidgets import (
 from typing_extensions import override
 
 from lindoma.core.community_voices import (
-    add_repository,
     community_voices,
     import_voice,
     remove_local_voice,
     remove_repository,
 )
+from lindoma.core.own_kokoro import (
+    KOKORO_LANGUAGES,
+    STYLE_SUFFIXES,
+    StyleFile,
+    import_style,
+    language_by_name,
+)
+from lindoma.core.voice_site import add_link
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
+from lindoma.ui.languages import language_code, language_label
 from lindoma.ui.safe_text import plain
+from lindoma.ui.voice_packs import KOKORO_PACK
+from lindoma.voices.engines import ENGINES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from PyQt6.QtGui import QShowEvent
 
 _REMOVE = Qt.ItemDataRole.UserRole
 _REMOVED_TEXT = Qt.ItemDataRole.UserRole + 1
+_SHOWN_ERRORS = 3
 
 
 class _Request(QObject):
     """Outlives the dialog, so that a late answer has a receiver."""
 
     finished = pyqtSignal(int, str)  # number of voices, error
+
+
+def _run_imports(imports: dict[str, Callable[[], str]]) -> tuple[int, str]:
+    """Return the number of added voices and the errors by file name."""
+    errors: list[str] = []
+    for name, add in imports.items():
+        try:
+            add()
+        except (OSError, RuntimeError, ValueError) as exc:
+            errors.append(f"{name}: {error_text(exc)}")
+    shown = errors[:_SHOWN_ERRORS]
+    if hidden := len(errors) - len(shown):
+        shown.append(tr(f"и ещё файлов: {hidden}", f"and {hidden} more"))
+    return len(imports) - len(errors), "\n".join(shown)
 
 
 class CommunityDialog(QDialog):
@@ -68,15 +95,15 @@ class CommunityDialog(QDialog):
         layout.addWidget(
             self._text(
                 tr(
-                    "Вставьте ссылку на репозиторий с голосами Piper: они появятся первыми "
-                    "в каталоге, скачать их можно там.",
-                    "Paste a link to a repository with Piper voices: they appear first in the "
-                    "catalog and are downloaded there.",
+                    "Вставьте ссылку на голоса Piper: репозиторий Hugging Face или каталог .json "
+                    "на сайте. Они появятся первыми в каталоге, скачать их можно там.",
+                    "Paste a link to Piper voices: a Hugging Face repository or a .json catalog "
+                    "on a site. They appear first in the catalog and are downloaded there.",
                 )
             )
         )
         self._url = QLineEdit()
-        self._url.setAccessibleName(tr("Ссылка на репозиторий", "Repository link"))
+        self._url.setAccessibleName(tr("Ссылка на голоса", "Link to voices"))
         self._url.setPlaceholderText("https://huggingface.co/rhasspy/piper-voices")
         self._url.setMaxLength(300)
         self._add = QPushButton(tr("Добавить", "Add"))
@@ -89,10 +116,12 @@ class CommunityDialog(QDialog):
         layout.addWidget(
             self._text(
                 tr(
-                    "Или выберите файл .onnx, рядом с которым лежит .onnx.json. "
+                    "Или выберите файлы: голос Piper (.onnx, рядом .onnx.json) или голос "
+                    "Kokoro (.npy, .npz, .bin; если модель не из каталога, вместе с её .onnx). "
                     "Lindoma сделает свою копию.",
-                    "Or choose an .onnx file with its .onnx.json next to it. "
-                    "Lindoma makes its own copy.",
+                    "Or choose files: a Piper voice (.onnx with its .onnx.json) or a Kokoro "
+                    "voice (.npy, .npz, .bin; with its .onnx if the model is not from the "
+                    "catalog). Lindoma makes its own copy.",
                 )
             )
         )
@@ -129,6 +158,16 @@ class CommunityDialog(QDialog):
         label.setWordWrap(True)
         return label
 
+    def _show_status(self, text: str) -> None:
+        self._status.setText(text)
+        self._fit_height()
+
+    def _fit_height(self) -> None:
+        """Qt does not count the lines of wrapped labels in the smallest size of a window."""
+        layout = self.layout()
+        if layout is not None:
+            self.setMinimumHeight(layout.minimumHeightForWidth(self.minimumWidth()))
+
     def _show_repositories(self) -> None:
         self._repositories.clear()
         voices = community_voices(self._directory).values()
@@ -144,8 +183,9 @@ class CommunityDialog(QDialog):
             )
         for voice in voices:
             if voice.is_local_file:
+                title = f"{voice.name} · {ENGINES[voice.engine].title}"
                 self._add_row(
-                    tr(f"{voice.name} · из файла", f"{voice.name} · from a file"),
+                    tr(f"{title} · из файла", f"{title} · from a file"),
                     partial(remove_local_voice, voice.id),
                     tr(
                         "Копия голоса удалена, исходный файл остался.",
@@ -172,7 +212,7 @@ class CommunityDialog(QDialog):
 
         def read() -> tuple[int, str]:
             try:
-                return add_repository(text, directory, self._check_stopped), ""
+                return add_link(text, directory, self._check_stopped), ""
             except (OSError, RuntimeError, ValueError) as exc:
                 return 0, error_text(exc)
 
@@ -180,28 +220,65 @@ class CommunityDialog(QDialog):
 
     def _on_import(self) -> None:
         names, _filter = QFileDialog.getOpenFileNames(
-            self, tr("Модели Piper", "Piper models"), "", "Piper (*.onnx)"
+            self,
+            tr("Голоса Piper и Kokoro", "Piper and Kokoro voices"),
+            "",
+            f"Piper, Kokoro (*.onnx {' '.join(f'*{suffix}' for suffix in STYLE_SUFFIXES)})",
         )
         if names:
             self.import_files([Path(name) for name in names])
 
     def import_files(self, paths: list[Path]) -> None:
-        directory = self._directory
+        """Import style files with the model among them, or Piper voices."""
+        styles = [path for path in paths if path.suffix in STYLE_SUFFIXES]
+        models = [path for path in paths if path not in styles]
+        if styles and len(models) > 1:
+            self._show_status(
+                tr(
+                    "К голосам Kokoro выберите только одну модель .onnx.",
+                    "Choose only one .onnx model for the Kokoro voices.",
+                )
+            )
+            return
+        imports: dict[str, Callable[[], str]] = {}
+        for path in styles:
+            language = language_by_name(path.stem) or self._ask_language(path.name)
+            if language is None:
+                return
+            imports[path.name] = partial(
+                import_style,
+                StyleFile(path, language, models[0] if models else None),
+                self._directory,
+                self._check_stopped,
+                package_installed=KOKORO_PACK.is_installed(KOKORO_PACK.directory()),
+            )
+        if not styles:
+            for path in models:
+                imports[path.name] = partial(
+                    import_voice, path, self._directory, self._check_stopped
+                )
+        self._run(
+            partial(_run_imports, imports), tr("Проверяем и копируем…", "Checking and copying…")
+        )
 
-        def copy() -> tuple[int, str]:
-            errors: list[str] = []
-            for path in paths:
-                try:
-                    import_voice(path, directory, self._check_stopped)
-                except (OSError, RuntimeError, ValueError) as exc:
-                    errors.append(f"{path.name}: {error_text(exc)}")
-            return len(paths) - len(errors), "\n".join(errors)
-
-        self._run(copy, tr("Проверяем и копируем…", "Checking and copying…"))
+    def _ask_language(self, name: str) -> str | None:
+        """Ask for the language of a Kokoro voice: its phonemes depend on it."""
+        languages = {
+            f"{language_label(language_code(code))} · {code}": code
+            for code in KOKORO_LANGUAGES.values()
+        }
+        choice, accepted = QInputDialog.getItem(
+            self,
+            tr("Язык голоса", "Language of the voice"),
+            tr(f"На каком языке говорит {name}?", f"Which language does {name} speak?"),
+            list(languages),
+            editable=False,
+        )
+        return languages[choice] if accepted else None
 
     def _run(self, work: Callable[[], tuple[int, str]], status: str) -> None:
         self._set_busy(busy=True)
-        self._status.setText(status)
+        self._show_status(status)
         request = _Request()
         request.finished.connect(self._on_added)
         pool = QThreadPool.globalInstance()
@@ -217,9 +294,9 @@ class CommunityDialog(QDialog):
         added = tr(f"Добавлено в каталог голосов: {count}", f"Voices added to the catalog: {count}")
         failed = tr(f"Не добавлено: {error}", f"Not added: {error}")
         if count and error:
-            self._status.setText(f"{added}\n{failed}")
+            self._show_status(f"{added}\n{failed}")
         else:
-            self._status.setText(added if count else failed)
+            self._show_status(added if count else failed)
         if not count:
             return
         self._url.clear()
@@ -232,12 +309,18 @@ class CommunityDialog(QDialog):
             return
         try:
             item.data(_REMOVE)(self._directory)
-        except OSError as exc:
-            self._status.setText(tr(f"Не убрано: {exc}", f"Not removed: {exc}"))
+        except (OSError, RuntimeError) as exc:
+            reason = error_text(exc)
+            self._show_status(tr(f"Не убрано: {reason}", f"Not removed: {reason}"))
             return
-        self._status.setText(item.data(_REMOVED_TEXT))
+        self._show_status(item.data(_REMOVED_TEXT))
         self._show_repositories()
         self.changed.emit()
+
+    @override
+    def showEvent(self, a0: QShowEvent | None) -> None:
+        super().showEvent(a0)
+        self._fit_height()
 
     @override
     def done(self, result: int) -> None:

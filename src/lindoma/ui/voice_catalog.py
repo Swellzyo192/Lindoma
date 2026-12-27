@@ -40,7 +40,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from lindoma.core import voice_downloader
+from lindoma.core import own_kokoro, voice_downloader
 from lindoma.core.community_voices import (
     CommunityVoice,
     community_voices,
@@ -207,13 +207,15 @@ def _community_entry(voice: CommunityVoice) -> CatalogVoice:
     return CatalogVoice(
         id=voice.id,
         name=voice.name,
-        engine="piper",
+        engine=voice.engine,
         language=voice.language,
         gender="",
         quality="",
         size_mb=voice.model_size / 1e6,
         origin=tr("Файл с этого компьютера", "A file from this computer")
         if voice.is_local_file
+        else voice.url.removeprefix("https://").split("/", maxsplit=1)[0]
+        if voice.is_from_site
         else f"huggingface.co/{voice.repository}",
     )
 
@@ -233,11 +235,16 @@ def _label(labels: dict[str, tuple[str, str]], code: str) -> str:
     return tr(*labels[code]) if code in labels else code
 
 
+def _pack_of(entry: CatalogVoice) -> VoicePack | None:
+    """Own voices are not a part of the package of their engine."""
+    return None if entry.origin else pack_for(entry.engine)
+
+
 def _group_packages(entries: Iterable[CatalogVoice]) -> list[list[CatalogVoice]]:
     """Put the voices of one package together: they share one card and one download."""
     groups: dict[str, list[CatalogVoice]] = {}
     for entry in entries:
-        pack = pack_for(entry.engine)
+        pack = _pack_of(entry)
         groups.setdefault(pack.key if pack is not None else entry.id, []).append(entry)
     return list(groups.values())
 
@@ -611,7 +618,7 @@ class VoiceCatalogCard(QFrame):
         super().__init__(parent)
         self._voice = voice
         self._package = list(package) or [voice]
-        self._pack = pack_for(voice.engine)
+        self._pack = _pack_of(voice)
         self._piper_engine = piper_engine
         self._edge_engine = edge_engine
         self._kokoro_engine = kokoro_engine
@@ -1174,10 +1181,11 @@ class VoiceCatalogWindow(QMainWindow):
 
     def _community_entries(self) -> list[CatalogVoice]:
         directory = self._community_directory()
+        ready = {voice.id for voice in own_kokoro.installed_voices(directory, with_package=True)}
         entries: list[CatalogVoice] = []
         for voice in community_voices(directory).values():
             entry = _community_entry(voice)
-            entry.is_local = is_voice_installed(voice.id, directory)
+            entry.is_local = voice.id in ready or is_voice_installed(voice.id, directory)
             # A damaged copy of a file cannot be downloaded again.
             if entry.is_local or not voice.is_local_file:
                 entries.append(entry)

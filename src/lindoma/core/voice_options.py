@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
+from lindoma.core import own_kokoro, voice_downloader
 from lindoma.core.community_voices import custom_name
-from lindoma.core.voice_downloader import installed_piper_voices, is_voice_installed
+from lindoma.core.voice_downloader import installed_piper_voices, is_voice_installed, own_voice
 from lindoma.voices.engines import ENGINES, engine_by_prefix
 from lindoma.voices.index import load_voice_index
 
@@ -71,8 +72,9 @@ def find_engine_name(voice_id: str, live_edge_ids: Collection[str] = ()) -> str:
     """
     if engine_by_prefix(voice_id) or voice_id in _CURATED_ENGINES:
         return resolve_engine_name(voice_id)
-    if is_voice_installed(voice_id):
-        return "piper"
+    own = own_voice(voice_id)
+    if own or is_voice_installed(voice_id):
+        return own.engine if own else "piper"
     if voice_id in live_edge_ids:
         return "edge"
     entry = _index().get(voice_id)
@@ -108,13 +110,16 @@ def list_voice_options(
     live_edge: Mapping[str, Voice], is_ready: Callable[[str], bool]
 ) -> list[VoiceOption]:
     """List Edge voices and the installed local ones without a network request."""
+    has_kokoro = is_ready("kokoro")
+    own = own_kokoro.installed_voices(voice_downloader.PIPER_CACHE_DIR, with_package=has_kokoro)
     found: list[tuple[str, Iterable[str]]] = [
         ("edge", sorted(_index_ids("edge") | live_edge.keys())),
         ("piper", installed_piper_voices()),
         ("silero", ENGINES["silero"].voice_ids() if is_ready("silero") else ()),
         ("silero_cis", ENGINES["silero_cis"].voice_ids() if is_ready("silero_cis") else ()),
         ("kokoro_ru", ENGINES["kokoro_ru"].voice_ids() if is_ready("kokoro_ru") else ()),
-        ("kokoro", sorted(_index_ids("kokoro")) if is_ready("kokoro") else ()),
+        ("kokoro", sorted(_index_ids("kokoro")) if has_kokoro else ()),
+        ("kokoro", (voice.id for voice in own)),
     ]
     options: dict[str, VoiceOption] = {}
     for engine, voice_ids in found:
