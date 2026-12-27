@@ -98,6 +98,19 @@ def test_missing_voice_is_selected_once_it_appears(make_window: MakeWindow) -> N
     window.close()
 
 
+def test_voice_survives_a_failed_listing(make_window: MakeWindow) -> None:
+    save_session(voice_id="b")
+    window = make_window(voices=("a", DEFAULT_VOICE, "b"))
+    working = window.voice.controller
+    window.voice.controller = MagicMock(list_voices=MagicMock(side_effect=OSError))
+    window.refresh_voices()
+    assert window.voice.saved_choice() == ""
+    window.voice.controller = working
+    window.refresh_voices()
+    assert window._selected_voice_id() == "b"
+    window.close()
+
+
 @pytest.mark.parametrize("choice", ["a", DEFAULT_VOICE])
 def test_choosing_a_voice_replaces_the_missing_one(make_window: MakeWindow, choice: str) -> None:
     save_session(voice_id="b")

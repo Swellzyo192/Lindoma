@@ -56,6 +56,11 @@ def test_no_alnum_skipped(text):
     assert d.reason == "нет букв/цифр"
 
 
+@pytest.mark.parametrize("text", ["①②③", "²", "½ ⑦"])
+def test_skip_digits_that_engines_do_not_speak(text: str) -> None:
+    assert MessageFilter(FilterSettings()).check("u", text).reason_code == "no_alphanumeric"
+
+
 @pytest.mark.parametrize("text", ["привет", "123", "a", "да 4", "о_о", "))привет(("])
 def test_no_alnum_kept(text):
     f, _ = make_filter()

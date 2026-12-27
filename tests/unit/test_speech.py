@@ -62,6 +62,22 @@ def test_only_a_cloud_voice_is_replaced_by_the_fallback() -> None:
         local.synthesize("hello")
 
 
+def test_phrase_after_a_slow_one_waits_for_the_engine() -> None:
+    finish = threading.Event()
+
+    class SlowOnce:
+        def speak(self, text: str, _voice_id: str, **_options: float) -> bytes:
+            if text == "slow":
+                finish.wait(5)
+            return text.encode()
+
+    speaker = Speaker(ENGINES["piper"], SlowOnce(), "voice", synthesis_timeout_s=0.5)
+    with pytest.raises(TimeoutError):
+        speaker.synthesize("slow", speed=1.0)
+    threading.Timer(0.1, finish.set).start()
+    assert speaker.synthesize("next", speed=1.0).wav == b"next"
+
+
 class OneMessageListener:
     """Delivers one message as soon as the session connects."""
 

@@ -155,7 +155,9 @@ class VoiceSection(Card):
             for option in options:
                 self._add(option)
             found = self._find(wanted)
-            if found is not None and missing:
+            if found is None:
+                self.missing = wanted
+            elif missing:
                 self.missing = ""
             self.list.setCurrentItem(found or self._find(DEFAULT_VOICE))
         self._fill_filters()
