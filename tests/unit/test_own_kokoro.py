@@ -333,3 +333,17 @@ def test_window_asks_for_an_unknown_language(
     assert window.cards() == []
     dialog.close()
     window.close()
+
+
+def test_failed_espeak_check_is_repeated(
+    package: Path, cache: Path, calls: list[tuple[object, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert cache.is_dir()
+    engine = kokoro_engine.KokoroEngine(package)
+    check = Mock(side_effect=[RuntimeError("path"), RuntimeError("path"), None])
+    monkeypatch.setattr(kokoro_engine, "set_data_path", check)
+    for _attempt in range(2):
+        with pytest.raises(RuntimeError, match="path"):
+            engine.speak("hello", "af_heart")
+    assert not calls
+    assert engine.speak("hello", "af_heart")

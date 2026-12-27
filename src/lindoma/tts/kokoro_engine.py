@@ -288,8 +288,9 @@ class KokoroEngine(BaseEngine):
                 from kokoro_onnx import Kokoro
 
                 self._loaded = None
-                self._loaded = (key, Kokoro(str(model), str(styles)))
+                kokoro = Kokoro(str(model), str(styles))
                 set_data_path()
+                self._loaded = (key, kokoro)
             return self._loaded[1]
 
     def list_voices(self) -> list[Voice]:
