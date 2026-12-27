@@ -15,8 +15,6 @@ _MARKUP = re.compile(r"[*^]+")
 _MARKUP_BETWEEN_DIGITS = re.compile(r"(?<=\d)[*^]+(?=\d)")
 _VARIATION_SELECTORS = "\ufe0e\ufe0f"
 
-# The models read other letters only next to "а-я" or a letter the CIS model turns into it;
-# "ё" does not count.
 _CYRILLIC = "а-я"
 _NATIVE_LETTERS = {
     "silero_cis_aze_": "abdefijklmnopqrstuvxzçış",
@@ -64,6 +62,8 @@ def normalize_silero_text(text: str) -> str:
 def _can_read(text: str, voice_id: str) -> bool:
     language = voice_id.rpartition("_")[0] + "_"
     letters = _CYRILLIC + _NATIVE_LETTERS.get(language, "")
+    if language in _RUSSIAN_VOICES:
+        letters += "ё"
     return re.search(f"[{letters}]", text.lower()) is not None
 
 

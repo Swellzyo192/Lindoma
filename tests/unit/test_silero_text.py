@@ -69,7 +69,6 @@ def test_invisible_characters_do_not_split_a_word(invisible: str) -> None:
         ("https://example.com/abc", "no_speech"),
         ("!!!", "no_speech"),
         ("lol GG", "unreadable"),
-        ("ё", "unreadable"),
         ("а" * 1001, "input_length"),
         ("7" * 500, "expanded_length"),
     ],
@@ -78,6 +77,22 @@ def test_unspeakable_text_has_a_code(text: str, code: str) -> None:
     with pytest.raises(SileroInputError) as error:
         prepare_silero_speech(text, VOICE)
     assert error.value.code == code
+
+
+@pytest.mark.parametrize("voice", [VOICE, "silero_cis_ru_aigul"])
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("ё", "ё"),
+        ("Ё", "Ё"),
+        ("ёё", "ёё"),
+        ("ЁЁ", "ЁЁ"),
+        ("GG, ё!", "GG, ё!"),
+        ("е\u0308", "ё"),
+    ],
+)
+def test_russian_voices_accept_yo(text: str, expected: str, voice: str) -> None:
+    assert prepare_silero_speech(text, voice) == expected
 
 
 def test_limit_matches_the_worker() -> None:
