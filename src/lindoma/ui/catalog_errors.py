@@ -98,7 +98,7 @@ def install_failure_text(code: str, stage: str | None=None, host: str | None=Non
         "size": ("Размер файла не совпал с ожидаемым. Файл отклонён.", "File size did not match expectations. The file was rejected."),
         "truncated": ("Файл получен не полностью. Проверьте сеть и повторите.", "Incomplete download. Check the connection and retry."),
         "integrity": ("Контрольная сумма не совпала. Непроверенный файл не принят.", "Checksum mismatch. The unverified file was rejected."),
-        "offline_kit_invalid": ("Файлы комплекта отсутствуют или не прошли проверку. Распакуйте полный исходный ZIP заново в отдельную папку. Сетевая загрузка не запускалась.", "Bundled files are missing or failed verification. Extract the complete original ZIP into a separate folder. No network download was started."),
+        "offline_kit_invalid": ("Файлы комплекта отсутствуют или не прошли проверку. Проверьте, что выбрана папка полного комплекта для вашей платформы. Сетевая загрузка не запускалась.", "Package files are missing or failed verification. Select a complete folder for your platform. No network download was started."),
         "offline_kit_platform": ("Этот комплект предназначен для Windows x64. Активация остановлена, сеть не использовалась.", "This kit is for Windows x64. Activation was stopped without using the network."),
         "offline": ("Сетевые загрузки отключены. Проверьте автономный режим в настройках.", "Network downloads are disabled. Check offline mode in Settings."),
         "permission": ("Доступ к файлу запрещён. Проверьте права на папку данных.", "File access denied. Check data folder permissions."),

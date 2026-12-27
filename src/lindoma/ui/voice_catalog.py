@@ -274,6 +274,7 @@ class _SileroInstallOptions(TypedDict, total=False):
     voice_id: str
     legacy_cache: Path
     offline_kit: Path
+    from_folder: Path
     local_model: Path
 
 
@@ -289,6 +290,7 @@ class _DownloadThread(DownloadMailbox):
         self.download_url = download_url
         self.local_model: Path | None = None
         self.offline_kit: Path | None = None
+        self.from_folder: Path | None = None
         from lindoma.core.logger import get_logger
         self._diagnostic_log = get_logger("catalog_install")
         voice_id = key[1]
@@ -372,6 +374,8 @@ class _DownloadThread(DownloadMailbox):
                         options["legacy_cache"] = profile.cache_dir / "silero"
                 if self.offline_kit is not None:
                     options["offline_kit"] = self.offline_kit
+                if self.from_folder is not None:
+                    options["from_folder"] = self.from_folder
                 if self.local_model is not None:
                     options["local_model"] = self.local_model
                 install(directory, accept_license=True, on_stage=self._on_stage, **options,
@@ -441,7 +445,9 @@ class _CatalogDownloads(QObject):
         target = cache_dir if cache_dir is not None else voice_downloader.PIPER_CACHE_DIR
         return Path(target).resolve(), voice_id
 
-    def start(self, key: tuple[Path, str], url: str | None, *, local_model: Path | str | None=None, offline_kit: Path | str | None=None) -> bool:
+    def start(self, key: tuple[Path, str], url: str | None, *, local_model: Path | str | None=None, offline_kit: Path | str | None=None, from_folder: Path | None=None) -> bool:
+        if from_folder is not None and (key[1] not in (_SILERO_PACK, _CIS_PACK) or url is not None or offline_kit is not None or local_model is not None):
+            return False
         if offline_kit is not None and (key[1] != _SILERO_PACK or local_model is not None):
             return False
         if local_model is not None and key[1] not in (_SILERO_PACK, _CIS_PACK):
@@ -454,6 +460,7 @@ class _CatalogDownloads(QObject):
             return False
         self._results.pop(key,None)
         thread = _DownloadThread(key, url, self)
+        thread.from_folder = from_folder
         if offline_kit is not None:
             thread.offline_kit = Path(offline_kit)
         if local_model is not None:
@@ -1234,6 +1241,14 @@ class VoicePackageCard(VoiceCatalogCard):
             self.local_model_button.clicked.connect(self._pick_official_model)
             self.layout().addWidget(self.local_model_button)
             self.local_model_button.setEnabled(self._downloads.snapshot(self._transfer_key) is None)
+        if _package_id(self._voice) in ("silero56", "silero_cis"):
+            self.folder_button = QPushButton(tr("Установить из папки без сети…", "Install offline from folder…"))
+            self.folder_button.setAccessibleName(self.folder_button.text())
+            self.folder_button.setToolTip(tr("Выберите полный комплект файлов модели и среды CPU.", "Select a complete model and CPU runtime folder."))
+            self.folder_button.setObjectName("silero-offline-folder")
+            self.folder_button.clicked.connect(self._pick_cpu_folder)
+            self.layout().addWidget(self.folder_button)
+            self.folder_button.setEnabled(self._downloads.snapshot(self._transfer_key) is None)
         self._expand(False)
         result = self._downloads.last_result(self._transfer_key)
         if result is not None and not result[0] and self._downloads.snapshot(self._transfer_key) is None:
@@ -1250,6 +1265,24 @@ class VoicePackageCard(VoiceCatalogCard):
         idle = self._downloads.snapshot(self._transfer_key) is None
         self._kit_terms.setEnabled(idle)
         self._download_btn.setEnabled(idle and self._kit_terms.isChecked())
+
+    def _pick_cpu_folder(self) -> None:
+        if self._downloads.snapshot(self._transfer_key) is not None:
+            return
+        terms = "MIT" if _package_id(self._voice) == "silero_cis" else "CC BY-NC-SA 4.0"
+        message = tr("Лицензия модели: {0}. Проверить и установить комплект для CPU? Недостающие файлы не будут скачаны.",
+                     "Model licence: {0}. Verify and install this CPU package? Missing files will not be downloaded.").format(terms)
+        if terms != "MIT":
+            message += tr(" Только некоммерческое использование.", " Noncommercial use only.")
+        if QMessageBox.question(self, tr("Установка без сети", "Offline installation"), message,
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        folder = QFileDialog.getExistingDirectory(self, tr("Папка с комплектом Silero", "Silero package folder"), "",
+                                                   QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks)
+        if folder:
+            self._downloads.start(self._transfer_key, None, from_folder=Path(folder))
+            self._restore_download()
 
     def _pick_official_model(self) -> None:
         if self._downloads.snapshot(self._transfer_key) is not None:
@@ -1282,6 +1315,8 @@ class VoicePackageCard(VoiceCatalogCard):
 
         if hasattr(self, "local_model_button"):
             self.local_model_button.setEnabled(self._downloads.snapshot(self._transfer_key) is None)
+        if hasattr(self, "folder_button"):
+            self.folder_button.setEnabled(self._downloads.snapshot(self._transfer_key) is None)
 
     def _on_job_completed(self, key: tuple[Path, str], error: str | None) -> None:
         super()._on_job_completed(key, error)
@@ -1289,6 +1324,8 @@ class VoicePackageCard(VoiceCatalogCard):
             self._sync_kit_action()
         if key == self._transfer_key and hasattr(self, "local_model_button"):
             self.local_model_button.setEnabled(True)
+        if key == self._transfer_key and hasattr(self, "folder_button"):
+            self.folder_button.setEnabled(True)
 
     def _download_key(self) -> tuple[Path, str]:
         if _package_id(self._voice) == "kokoro_ru_shared":
