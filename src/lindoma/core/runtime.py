@@ -834,6 +834,8 @@ class SimpleModeController:
         """Add the message; a full queue loses its oldest one."""
         msg_id = next(self._message_ids)
         received_at = self._pause_clock.now()
+        if queue.full():
+            self._drop_removed(queue)
         dropped = queue.get_nowait() if queue.full() else None
         if dropped is not None:
             self._note_drop(
@@ -857,6 +859,13 @@ class SimpleModeController:
         )
         self._last_message_at = time.perf_counter()
         self._idle_emitted = False
+
+    def _drop_removed(self, queue: asyncio.Queue[QueueItem | None]) -> None:
+        """Free the places of the messages the user removed."""
+        for _place in range(queue.qsize()):
+            item = queue.get_nowait()
+            if item is None or item.message_id in self._messages:
+                queue.put_nowait(item)
 
     @property
     def _limit_reached(self) -> bool:
