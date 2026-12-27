@@ -131,7 +131,7 @@ def _safe_event(source: object) -> dict[str, object] | None:
         if isinstance(device, str) and device in {"cpu", "cuda", "directml"}:
             exported["compute_device"] = device
     if kind in {"manual_tts_stage", "silero_prepare_stage"}:
-        stages = ({"engine_ready", "synthesis", "plugin", "playback_return", "prepare", "request_to_play", "first_write"}
+        stages = ({"engine_ready", "synthesis", "plugin", "playback_return", "prepare", "request_to_play", "first_write", "mixed_prepare"}
                   if kind == "manual_tts_stage" else {"hardware_plan", "model_load", "integrity", "worker_spawn", "gpu_probe", "warm_probe", "total"})
         for key, allowed in {"stage": stages, "outcome": {"ok", "error", "cancelled", "busy"},
                              "compute_device": {"cpu", "cuda", "directml"}}.items():

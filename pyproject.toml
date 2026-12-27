@@ -66,4 +66,4 @@ markers = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-lindoma = ["ui/*.qss", "assets/*", "ui/static/*.html", "voices/*.json", "voices/demos/*.wav", "voices/demos/*.txt", "tts/assets/*.json"]
+lindoma = ["ui/*.qss", "assets/*", "ui/static/*.html", "voices/*.json", "voices/demos/*.wav", "voices/demos/*.txt", "tts/assets/*.json", "tts/assets/cmudict-v1.bin", "tts/assets/CMUDICT-LICENSE.txt"]

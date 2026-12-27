@@ -30,7 +30,10 @@ def valid_prefix(prefix: str) -> bool:
 
 
 def load(path: Path | None = None) -> MentionSettings:
-    data = read_settings(path or current().settings_file)
+    return from_settings(read_settings(path or current().settings_file))
+
+
+def from_settings(data: SettingsData) -> MentionSettings:
     mode, prefix = data.get("mention_mode", "for"), data.get("mention_prefix", "")
     if not isinstance(mode, str) or mode not in MODES:
         return MentionSettings()

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from lindoma.core.message_filters import FilterSettings, MessageFilter
-from scripts.experiments.mixed_ru_en.adapter import Adapted, Lexicon, MixedInputError, VOICES, adapt, checked_speech
+from lindoma.tts.mixed_ru_en import Adapted, Lexicon, MixedInputError, VOICES, adapt, checked_speech
 
 VOICE = "silero_ru_baya"
 
@@ -77,10 +77,11 @@ class MixedEnglishExperiment(unittest.TestCase):
         self.assertNotRegex(spoken, r"[A-Za-z0-9]")
         self.assertEqual(self.adapt("thank you! through").text, "сэнк ю! тру")
         self.assertEqual(self.adapt("CS2 RTX4090").text, "си эс два эр ти экс 4090")
+        self.assertEqual(self.adapt("русский-game").text, "русский - гейм")
 
     def test_protected_unknown_and_bounded_input(self) -> None:
         for value in ("visit https://example.org/path", "me@example.com", "a@localhost",
-                      "example.com", "пример.рф", "foo\u200bbar"):
+                      "example.com", "пример.рф", "foo\u200bbar", "example．invalid", "https：／／example.com"):
             with self.subTest(value=value), self.assertRaises(MixedInputError):
                 self.adapt(value)
         self.assertIn("зэд кью экс ви", self.adapt("привет Zqxv").text)

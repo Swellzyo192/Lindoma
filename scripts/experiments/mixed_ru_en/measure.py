@@ -19,7 +19,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "src"))
-from adapter import ASSET, Lexicon, adapt, checked_speech
+from lindoma.tts.mixed_ru_en import ASSET, Lexicon, adapt, checked_speech
 from lindoma.core.message_filters import FilterSettings, MessageFilter
 from lindoma.tts import silero_worker as sw
 

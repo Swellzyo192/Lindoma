@@ -1,26 +1,33 @@
-"""Opt-in RU/EN pronunciation experiment. Not installed or called by the app."""
+"""Bounded local Russian-accented English preparation for Silero v5.6."""
 from __future__ import annotations
 
 import hashlib
-import re
 import struct
 import unicodedata as ud
+from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
-from lindoma.core.message_filters import MessageFilter
+from lindoma.core.email_spans import email_spans
+from lindoma.core.message_filters import FilteredSynthesis, MessageFilter
+from lindoma.core.text_limits import MAX_RAW_CHAT, MAX_TEXT_LIMIT
 from lindoma.tts.silero_text import prepare_silero_speech
 
-ASSET = Path(__file__).with_name("cmudict-v1.bin")
+ASSET = Path(__file__).with_name("assets") / "cmudict-v1.bin"
 ASSET_SIZE = 4012417
 ASSET_SHA256 = "595075318518c2893a50b878b74c538e9074147b5f5eab5df93572de3eabf3c8"
 KEY_COUNT = 126052
 VOICES = frozenset("silero_ru_" + v for v in ("aidar", "baya", "kseniya", "xenia", "eugene"))
-PHONES = dict(pair.split(":") for pair in (
-    "AA:а AE:э AH:а AO:о AW:ау AY:ай B:б CH:ч D:д DH:з EH:э ER:ёр EY:эй F:ф G:г HH:х "
-    "IH:и IY:и JH:дж K:к L:л M:м N:н NG:нг OW:оу OY:ой P:п R:р S:с SH:ш T:т "
-    "TH:с UH:у UW:у V:в W:у Y:й Z:з ZH:ж"
-).split())
+PHONES: dict[str, str] = {
+    "AA": "а", "AE": "э", "AH": "а", "AO": "о", "AW": "ау", "AY": "ай",
+    "B": "б", "CH": "ч", "D": "д", "DH": "з", "EH": "э", "ER": "ёр",
+    "EY": "эй", "F": "ф", "G": "г", "HH": "х", "IH": "и", "IY": "и",
+    "JH": "дж", "K": "к", "L": "л", "M": "м", "N": "н", "NG": "нг",
+    "OW": "оу", "OY": "ой", "P": "п", "R": "р", "S": "с", "SH": "ш",
+    "T": "т", "TH": "с", "UH": "у", "UW": "у", "V": "в", "W": "у",
+    "Y": "й", "Z": "з", "ZH": "ж",
+}
 LETTER_NAMES = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
     ("эй", "би", "си", "ди", "и", "эф", "джи", "эйч", "ай", "джей", "кей", "эл",
      "эм", "эн", "оу", "пи", "кью", "ар", "эс", "ти", "ю", "ви", "дабл ю", "экс", "уай", "зэд"),
@@ -37,17 +44,13 @@ COMMON = {
     "thank": "сэнк", "you": "ю", "through": "тру", "though": "зоу", "enough": "инаф",
     "queue": "кью", "world": "уорлд", "fox": "фокс",
 }
-# The standalone experiment refuses suspected addresses; production must reuse
-# the platform's link handling policy and check before AND after rewriting.
-_PROTECTED = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]{0,15}://|\bwww\.|[\w.+-]+@[\w.-]+"
-                        r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}\b|\b[\w-]+\.(?:рф|рус)\b)")
-_TOKEN = re.compile(r"[@#]?[\w]+(?:['’-][\w]+)*|['’][a-zA-Z]+", re.UNICODE)
-_ASCII = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)*|'+[A-Za-z]+")
 _RU = frozenset("абвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
 
 
 class MixedInputError(ValueError):
-    pass
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
 
 
 class Lexicon:
@@ -63,8 +66,8 @@ class Lexicon:
             raise MixedInputError("lexicon_invalid")
         if data[:4] != b"CMU1" or struct.unpack_from("<I", data, 4)[0] != KEY_COUNT:
             raise MixedInputError("lexicon_invalid")
-        self.data = data
-        self.payload = 8 + KEY_COUNT * 4
+        self.data: bytes = data
+        self.payload: int = 8 + KEY_COUNT * 4
 
     def variants(self, word: str) -> tuple[str, ...]:
         if not word.isascii() or len(word) > 64:
@@ -86,12 +89,97 @@ class Lexicon:
         return ()
 
 
+@lru_cache(maxsize=1)
+def load_lexicon() -> Lexicon:
+    return Lexicon()
+
+
 @dataclass(frozen=True)
 class Adapted:
     text: str
     dictionary: int = 0
     aliases: int = 0
     unknown: int = 0
+
+
+def _word_char(char: str) -> bool:
+    return char.isalnum() or char == "_" or ud.category(char).startswith("M")
+
+
+def _ascii_word(word: str) -> bool:
+    stripped = word.lstrip("'")
+    return bool(stripped and stripped.isascii() and all(part.isalpha() for part in stripped.split("'")))
+
+
+def _spans(text: str) -> Iterator[tuple[int, int]]:
+    pos = 0
+    while pos < len(text):
+        start = pos
+        if text[pos] in "@#'’" and pos + 1 < len(text) and _word_char(text[pos + 1]):
+            pos += 1
+        if not _word_char(text[pos]):
+            pos += 1
+            continue
+        while pos < len(text):
+            if _word_char(text[pos]):
+                pos += 1
+            elif text[pos] in "'’-" and pos + 1 < len(text) and _word_char(text[pos + 1]):
+                pos += 1
+            else:
+                break
+        yield start, pos
+
+
+def _segments(word: str) -> Iterator[tuple[str, bool]]:
+    start = 0
+    while start < len(word):
+        separator = word[start] in "-_0123456789"
+        end = start + 1
+        while end < len(word) and (word[end] in "-_0123456789") == separator:
+            end += 1
+        yield word[start:end], separator
+        start = end
+
+
+def _digit_groups(word: str) -> Iterator[str]:
+    start = 0
+    while start < len(word):
+        if not word[start].isdecimal():
+            start += 1
+            continue
+        end = start + 1
+        while end < len(word) and word[end].isdecimal():
+            end += 1
+        yield word[start:end]
+        start = end
+
+
+def _possible_domain(text: str) -> bool:
+    # Refuse residual dotted address-like tokens instead of spelling unrecognized URLs.
+    pos = 0
+    while pos < len(text):
+        start = pos
+        while pos < len(text) and (text[pos].isalnum() or text[pos] in ".-"):
+            pos += 1
+        labels = text[start:pos].strip(".").split(".")
+        tld = labels[-1]
+        if (len(labels) >= 2 and 2 <= len(tld) <= 63
+                and ((tld.isascii() and tld.isalpha()) or tld.casefold() in {"рф", "рус"})
+                and all(label and all(c.isalnum() or c == "-" for c in label) for label in labels)):
+            return True
+        if pos == start:
+            pos += 1
+    return False
+
+
+def _validate_source(text: str) -> None:
+    if len(text) > MAX_TEXT_LIMIT:
+        raise MixedInputError("input_length")
+    if any(ud.category(c) == "Cf" for c in text):
+        raise MixedInputError("format_control")
+    address_view = ud.normalize("NFKC", text).replace("。", ".").replace("｡", ".")
+    if "://" in address_view or next(email_spans(address_view), None) is not None or _possible_domain(address_view):
+        raise MixedInputError("protected_input")
 
 
 def adapt(text: str, voice: str, lexicon: Lexicon | None, *, enabled: bool = False) -> Adapted:
@@ -102,13 +190,8 @@ def adapt(text: str, voice: str, lexicon: Lexicon | None, *, enabled: bool = Fal
     """
     if not enabled or voice not in VOICES:
         return Adapted(text)
-    if len(text) > 1000:
-        raise MixedInputError("input_length")
+    _validate_source(text)
     text = ud.normalize("NFC", text)
-    if _PROTECTED.search(text):
-        raise MixedInputError("protected_input")
-    if any(ud.category(c) == "Cf" for c in text):
-        raise MixedInputError("format_control")
     if lexicon is None:
         raise MixedInputError("lexicon_unavailable")
     dictionary = aliases = unknown = 0
@@ -130,9 +213,8 @@ def adapt(text: str, voice: str, lexicon: Lexicon | None, *, enabled: bool = Fal
             return " ".join(LETTER_NAMES[c] for c in word.upper())
         return "неизвестное слово"
 
-    def token(match: re.Match[str]) -> str:
+    def token(raw: str) -> str:
         nonlocal aliases, unknown
-        raw = match.group()
         word = raw.removeprefix("@").removeprefix("#").replace("’", "'")
         prefix = raw[:1] if raw.startswith(("@", "#")) else ""
         if not any(c.isalpha() and c not in _RU for c in word):
@@ -140,57 +222,61 @@ def adapt(text: str, voice: str, lexicon: Lexicon | None, *, enabled: bool = Fal
         if word in ALIASES or word.lower() in COMMON:
             aliases += 1
             return prefix + (ALIASES[word] if word in ALIASES else COMMON[word.lower()])
-        # A token containing non-ASCII letters (e.g. a confusable or another
-        # script) is not English. Never drop it or rewrite only its Latin bits.
-        if not word.isascii():
-            unknown += 1
-            digits = " ".join(re.findall(r"\d+", word))
-            return prefix + "неизвестное слово" + (" " + digits if digits else "")
-        if _ASCII.fullmatch(word):
+        if _ascii_word(word):
             return prefix + english(word)
-        pieces = re.split(r"([-_0-9]+)", word)
-        rendered = []
-        for piece in pieces:
-            if not piece:
-                continue
-            if _ASCII.fullmatch(piece):
-                rendered.append(english(piece))
-            elif re.fullmatch(r"[-_0-9]+", piece):
+        rendered: list[str] = []
+        for piece, separator in _segments(word):
+            if separator:
                 rendered.append(piece.replace("_", " "))
+            elif _ascii_word(piece):
+                rendered.append(english(piece))
+            elif all(c in _RU or ud.category(c).startswith("M") for c in piece):
+                rendered.append(piece)
             else:
+                # An inseparably mixed or unsupported-script token is not English.
                 unknown += 1
-                rendered.append("неизвестное слово")
+                digits = " ".join(_digit_groups(piece))
+                rendered.append("неизвестное слово" + (" " + digits if digits else ""))
         # Separate letters from attached numeric identifiers prior to the
         # existing Russian number normalizer.
         return prefix + " ".join(rendered)
 
-    result = _TOKEN.sub(token, text)
-    if len(result) > 1000:
+    parts: list[str] = []
+    previous = 0
+    for start, end in _spans(text):
+        parts.extend((text[previous:start], token(text[start:end])))
+        previous = end
+    result = "".join(parts) + text[previous:]
+    if len(result) > MAX_TEXT_LIMIT:
         raise MixedInputError("expanded_length")
     return Adapted(result, dictionary, aliases, unknown)
 
 
+def prepare_approved(text: str, voice: str, policy: MessageFilter, *,
+                     platform: str | None, lexicon: Lexicon | None = None) -> tuple[str, bool]:
+    """Adapt approved speech through the same exact final moderation as Silero."""
+    if voice not in VOICES:
+        return policy.checked_silero_text(text, voice, platform=platform)
+    _validate_source(text)
+    resource = lexicon if lexicon is not None else load_lexicon()
+
+    def prepare(value: str, selected: str) -> str:
+        return prepare_silero_speech(adapt(value, selected, resource, enabled=True).text, selected)
+
+    return policy.checked_silero_text(text, voice, platform=platform, prepare=prepare)
+
+
 def checked_speech(text: str, voice: str, lexicon: Lexicon | None, policy: MessageFilter,
                    *, enabled: bool = False, platform: str | None = None) -> str:
-    """Standalone acceptance seam, not a new production filtering entry point."""
+    """Acceptance seam for original synthetic input; use the shared preparation."""
     if not enabled or voice not in VOICES:
         return policy.checked_silero_text(text, voice, platform=platform)[0]
-    if len(text) > 4096:
+    if len(text) > MAX_RAW_CHAT:
         raise MixedInputError("input_length")
     decision = policy.check_content(text, platform=platform)
     if decision.action == "skip":
         raise MixedInputError("moderated")
-
-    def prepare(value: str) -> str:
-        return prepare_silero_speech(adapt(value, voice, lexicon, enabled=True).text, voice)
-
-    spoken = prepare(decision.text)
-    checked = policy.check_content(spoken, platform=platform)
-    if checked.action == "skip":
-        raise MixedInputError("moderated")
-    if checked.text != spoken:
-        spoken = prepare(checked.text)
-    final = policy.check_content(spoken, platform=platform)
-    if final.action == "skip" or final.text != spoken:
-        raise MixedInputError("moderated")
-    return spoken
+    try:
+        return prepare_approved(decision.text, voice, policy, platform=platform, lexicon=lexicon)[0]
+    except FilteredSynthesis:
+        raise MixedInputError("moderated") from None

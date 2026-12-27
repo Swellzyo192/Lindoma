@@ -11,6 +11,7 @@ from lindoma import user_paths
 from lindoma.core.server import APIServer
 from lindoma.voices import VoiceRegistry
 from lindoma.voices.index import load_voice_index
+from lindoma.tts.mixed_ru_en import ASSET, Lexicon, adapt
 
 
 def main() -> None:
@@ -41,6 +42,9 @@ def main() -> None:
     assert silero_ids == expected_v56 | expected_cis, sorted(
         silero_ids ^ (expected_v56 | expected_cis)
     )
+    assert ASSET.is_relative_to(package)
+    assert ASSET.with_name("CMUDICT-LICENSE.txt").is_file()
+    assert adapt("hello", "silero_ru_baya", Lexicon(), enabled=True).text == "хэлоу"
     registry = VoiceRegistry(cache_dir=str(user_paths.current().registry_cache_dir))
     server = APIServer(registry=registry)
     with TestClient(

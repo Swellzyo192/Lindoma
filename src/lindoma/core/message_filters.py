@@ -378,6 +378,10 @@ def load_filter_settings(path: Path | None = None, *, strict: bool = False) -> F
     return _parse_filter_settings(raw, strict=strict)
 
 
+def filter_settings_from_data(data: SettingsData, *, strict: bool = True) -> FilterSettings:
+    return _parse_filter_settings(data.get("filters", {}), strict=strict)
+
+
 def _parse_filter_settings(raw: object, *, strict: bool) -> FilterSettings:
     if strict:
         _validate_policy(raw)
@@ -560,7 +564,8 @@ class MessageFilter:
             return FilterDecision("skip", "", reason, "replacement_invalid")
         return FilterDecision("keep", output, "")
 
-    def checked_silero_text(self, text: str, voice: str, *, platform: str | None) -> tuple[str, bool]:
+    def checked_silero_text(self, text: str, voice: str, *, platform: str | None,
+                            prepare: Callable[[str, str], str] | None = None) -> tuple[str, bool]:
         """Return the exact checked input and whether moderation replaced any text."""
         from lindoma.tts.silero_text import normalize_silero_text, prepare_silero_speech, SileroInputError
         from lindoma.tts.silero_engine import SileroTextError
@@ -577,12 +582,13 @@ class MessageFilter:
                 raise FilteredSynthesis(decision.reason_code)
             # Numeric spellings can themselves match blocked words. A replacement
             # is also expanded and checked, with no second cooldown or recursion.
-            spoken = prepare_silero_speech(decision.text, voice)
+            frontend = prepare or prepare_silero_speech
+            spoken = frontend(decision.text, voice)
             expanded = self.check_content(spoken, platform=platform)
             if expanded.action == "skip":
                 raise FilteredSynthesis(expanded.reason_code)
             replaced = raw != text or decision.text != normalized or expanded.text != spoken
-            normalized = prepare_silero_speech(expanded.text, voice)
+            normalized = frontend(expanded.text, voice)
             final = self.check_content(normalized, platform=platform)
             if final.action == "skip" or final.text != normalized:
                 raise FilteredSynthesis(final.reason_code if final.action == "skip" else "replacement_invalid")

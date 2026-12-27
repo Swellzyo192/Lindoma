@@ -263,3 +263,10 @@ BAT, setup CLI и реальный Lindoma.exe через встроенный p
 одноразовым локальным marker после начала Qt event loop. Никаких логинов или
 живого звука этот smoke не заменяет. Лицензионные сведения:
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+The sandbox Test Chat's optional **English with a Russian accent (test)** setting
+applies only to the five Silero v5.6 RU voices and defaults to off. Its exact
+indexed CMUdict resource and license ship in `src/lindoma/tts/assets/`; no model
+or dictionary download is needed for this option. Silero itself still needs its
+verified runtime and model. The setting is stored with the user's profile; it
+does not change live chat or cloud consent. See THIRD-PARTY-NOTICES.md.

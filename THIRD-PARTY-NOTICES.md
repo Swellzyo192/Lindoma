@@ -38,3 +38,13 @@ Voice weights are separately licensed; the base portable ZIP ships no Silero
 weights. In particular Silero v5.6 RU weights carry CC BY-NC-SA 4.0, and
 Kokoro-RU weights have their own OpenRAIL terms; see model-specific notices.
 An optional verified offline kit needs its separate notices and license acceptance.
+
+The experimental local English pronunciation resource is derived from
+[CMUdict, revision 74790861](https://github.com/cmusphinx/cmudict/tree/74790861f652b15e4ac49015a90074ad62a27690).
+It is repacked into a deterministic indexed table retaining the full tested
+vocabulary and pronunciation variants. The original redistribution terms and
+disclaimer are included alongside the resource as
+`src/lindoma/tts/assets/CMUDICT-LICENSE.txt` in the source/portable and as
+`lindoma/tts/assets/CMUDICT-LICENSE.txt` in the wheel.
+The derived data SHA-256 is
+`595075318518c2893a50b878b74c538e9074147b5f5eab5df93572de3eabf3c8`.

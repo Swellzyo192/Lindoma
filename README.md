@@ -242,3 +242,15 @@ using a voice on a monetized stream or redistributing it.
 - [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) — local Kokoro TTS
 - [TwitchIO](https://github.com/TwitchIO/TwitchIO) — Twitch EventSub client
 - [pytchat](https://github.com/taizan-hokuto/pytchat) — YouTube live-chat reader
+
+### Experimental Russian-accented English (Test Chat)
+
+In the sandbox, the five Silero v5.6 RU voices can optionally pronounce English
+words locally with a Russian accent. Enable **English with a Russian accent
+(test)** in Test Chat. It is off by default and does not affect stream speech,
+other voices, or cloud consent. The bundled pronunciation dictionary does not
+require a download. Unknown short ASCII names are spelled; long or unsupported
+words use a neutral placeholder. Addresses remain subject to the link/email
+filter; residual suspicious addresses and over-limit phrases are refused.
+This is not translation or native bilingual synthesis. Listening, live
+integration and editable pronunciation aliases are future acceptance work.

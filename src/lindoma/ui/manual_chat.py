@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING, Protocol, NotRequired, TypedDict, cast
@@ -23,6 +24,7 @@ from lindoma.tts.accent_config import AccentNotReadyError
 from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError, SileroWorkerError, SILERO_VOICE_IDS, CIS_VOICE_IDS
 from lindoma.ui.silero_status import silero_failure_message, log_silero_failure
 from lindoma.tts.errors import KokoroModelNotReady
+from lindoma.tts import mixed_ru_en
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -36,12 +38,16 @@ from lindoma.ui.speed_control import SpeedControl
 
 from lindoma.core import mention_speech
 from lindoma.core.filter_presets import TEST_CHAT_SCOPE
-from lindoma.core.message_filters import FilteredSynthesis, MessageFilter, load_filter_settings
+from lindoma.core.message_filters import (FilteredSynthesis, MessageFilter, filter_settings_from_data,
+                                          load_filter_settings)
+from lindoma.core.settings_store import SettingsData, read_settings, update_settings
+from lindoma.user_paths import current
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, MAX_RAW_CHAT, text_limit
 
 MAX_TEXT = DEFAULT_TEXT_LIMIT
 MAX_HISTORY = 40
 _ENGINES = {"piper", "kokoro", "silero", "edge"}
+_MIXED_OPTION = "test_mixed_ru_en"
 
 
 def _metric(engine: str, stage: str, started: float, outcome: str="ok", *, finished: float | None=None) -> None:
@@ -79,13 +85,21 @@ class _CancellableSpeechEngine(_SpeechEngine, Protocol):
     def cancel(self) -> None: ...
 
 
+@dataclass(frozen=True)
+class _PreparedSpeech:
+    spoken: str
+    display: str
+    replaced: bool
+    allow_retry: bool
+
+
 class _SpeechJob(QObject):
     """Cancel/finish one audition under the application's existing audio lease."""
 
-    completed = pyqtSignal(str, bool)
+    completed = pyqtSignal(str, bool, object)
     missing_output = pyqtSignal(str)
     playing = pyqtSignal()
-    _result = pyqtSignal(str, bool)
+    _result = pyqtSignal(str, bool, object)
 
     def __init__(self, output: PreviewController) -> None:
         super().__init__(output)
@@ -95,7 +109,8 @@ class _SpeechJob(QObject):
         self._disposed = False
         self._result.connect(self._finish)
 
-    def start(self, engine_factory: Callable[[str], object], source: str, voice_id: str, text: str, speed: float, trim: float, device: str | None, *, allow_retry: bool=False) -> bool:
+    def start(self, engine_factory: Callable[[str], object], source: str, voice_id: str, text: str, speed: float, trim: float, device: str | None, *, allow_retry: bool=False,
+              prepare: Callable[[], _PreparedSpeech] | None = None) -> bool:
         if self.cancel_event is not None:
             return False
         cancel = self.output.begin(self, self._interrupt)
@@ -106,6 +121,9 @@ class _SpeechJob(QObject):
 
         def run() -> None:
             played = False
+            prepared: _PreparedSpeech | None = None
+            spoken = text
+            retry = allow_retry
             status = tr('Фраза озвучена.', 'Phrase played.')
             def fallback(_code: str) -> None:
                 nonlocal status
@@ -123,6 +141,12 @@ class _SpeechJob(QObject):
                             self.missing_output.emit(device)
                             status = tr("Выбранный аудиовыход недоступен. Выберите другой выход.", "The selected audio output is unavailable. Choose another device.")
                             return
+                    if prepare is not None:
+                        with _timed(source, "mixed_prepare", cancel):
+                            prepared = prepare()
+                        spoken, retry = prepared.spoken, prepared.allow_retry
+                        if cancel.is_set():
+                            return
                     with _timed(source, "engine_ready", cancel):
                         engine = cast(_SpeechEngine, engine_factory(source))
                     # Piper.speak only accepts already-installed models. Never
@@ -131,10 +155,10 @@ class _SpeechJob(QObject):
                     if not cancel.is_set():
                         opts: dict[str, bool | Event] = {"cancel_event": cancel} if source == "silero" else {}
                         # Only use a spelling already approved by this request’s policy.
-                        if allow_retry and source == "silero" and isinstance(engine, SileroEngine):
+                        if retry and source == "silero" and isinstance(engine, SileroEngine):
                             opts["allow_typographic_retry"] = True
                         with _timed(source, "synthesis", cancel):
-                            audio = engine.speak(text, voice_id, speed=speed, **opts)
+                            audio = engine.speak(spoken, voice_id, speed=speed, **opts)
                         if not cancel.is_set():
                             with _timed(source, "plugin", cancel):
                                 audio = process_audio(audio, scope="test", cancel=cancel, on_fallback=fallback)
@@ -156,6 +180,18 @@ class _SpeechJob(QObject):
                             finally:
                                 if first_accepted is not None:
                                     _metric(source, "first_write", request_start, finished=first_accepted)
+            except FilteredSynthesis:
+                status = tr("Фраза скрыта фильтром озвучки.", "Phrase blocked by the speech filter.")
+            except mixed_ru_en.MixedInputError as exc:
+                if exc.code in {"lexicon_invalid", "lexicon_unavailable"}:
+                    status = tr("Словарь произношений отсутствует или повреждён. Переустановите приложение.",
+                                "The pronunciation dictionary is missing or damaged. Reinstall the application.")
+                elif exc.code in {"input_length", "expanded_length"}:
+                    status = tr("Фраза после преобразования слишком длинная. Сократите текст.",
+                                "The adapted phrase is too long. Shorten the text.")
+                else:
+                    status = tr("Фраза содержит непроверенный адрес или невидимые знаки. Озвучка отменена.",
+                                "The phrase contains an unverified address or invisible characters. Nothing was sent.")
             except PerformanceUnavailable:
                 status = tr("Выбранное вычислительное устройство недоступно. Проверьте Настройки → Производительность.",
                             "The selected compute device is unavailable. Check Settings → Performance.")
@@ -175,7 +211,7 @@ class _SpeechJob(QObject):
                 self._engine = None
                 try:
                     stopped = cancel.is_set()
-                    self._result.emit(tr('Остановлено.', 'Stopped.') if stopped else status, played and not stopped)
+                    self._result.emit(tr('Остановлено.', 'Stopped.') if stopped else status, played and not stopped, prepared)
                 except RuntimeError:
                     pass  # QApplication has already been destroyed.
 
@@ -203,10 +239,10 @@ class _SpeechJob(QObject):
         else:
             self.stop()
 
-    def _finish(self, message: str, played: bool=False) -> None:
+    def _finish(self, message: str, played: bool=False, prepared: _PreparedSpeech | None = None) -> None:
         self.cancel_event = None
         self.output.finish(self)
-        self.completed.emit(message, played)
+        self.completed.emit(message, played, prepared)
         if self._disposed:
             self.deleteLater()
 
@@ -253,6 +289,7 @@ class ManualChat(QWidget):
         self._warm_suppressed = False
         self._prepared.connect(self._finish_prepare)
         self._settings_path = settings_path
+        self._mixed_enabled = read_settings(settings_path or current().settings_file).get(_MIXED_OPTION) is True
         self._text_limit = load_filter_settings(settings_path).test_text_limit
         self._choices: dict[str, Voice] = {}
         self._build()
@@ -322,6 +359,14 @@ class ManualChat(QWidget):
         self.cloud_ok.setAccessibleName(tr('Разрешить отправку фразы в облачный Edge TTS', 'Allow sending this phrase to cloud Edge TTS'))
         self.cloud_ok.setVisible(False)
         layout.addWidget(self.cloud_ok)
+        self.mixed_ok = QCheckBox(tr("Английские слова по-русски (тест)", "English with a Russian accent (test)"))
+        self.mixed_ok.setObjectName("manual-mixed-ru-en")
+        self.mixed_ok.setToolTip(tr("Только Silero v5.6 RU. Приближённое произношение, не перевод. Неизвестные короткие имена читаются по буквам; длинные или неподдерживаемые слова заменяются нейтральной фразой.",
+                                    "Silero v5.6 RU only. Approximate pronunciation, not translation. Unknown short names are spelled out; long or unsupported words use a neutral phrase."))
+        self.mixed_ok.setChecked(self._mixed_enabled)
+        self.mixed_ok.setVisible(False)
+        self.mixed_ok.toggled.connect(self._save_mixed)
+        layout.addWidget(self.mixed_ok)
         self.catalog_button = QPushButton(tr('Установить голос из каталога…', 'Install a voice from the catalog…'))
         self.catalog_button.clicked.connect(lambda _checked=False: self.open_catalog.emit())
         self.catalog_button.setVisible(False)
@@ -497,6 +542,7 @@ class ManualChat(QWidget):
         cloud = voice is not None and str(voice.source) == "edge"
         self.cloud_ok.setChecked(False)
         self.cloud_ok.setVisible(cloud)
+        self.mixed_ok.setVisible(bool(voice and str(voice.source) == "silero" and voice.id in mixed_ru_en.VOICES))
         self.catalog_button.setVisible(not (voice and (cloud or voice.is_local)))
         hint = (tr('Облачная озвучка: текст будет отправлен в Microsoft.', 'Cloud speech: your text will be sent to Microsoft.') if cloud else
                 tr('Доверенный пакет Silero содержит исполняемый код с правами вашего пользователя.', 'Trusted Silero package contains executable code with your user permissions.') if voice and voice.id.startswith('silero_custom_') else
@@ -606,6 +652,7 @@ class ManualChat(QWidget):
         self.retry_scan.setVisible(self._scan_failed)
         self.retry_scan.setEnabled(self._scan_failed and not self._scanning and not own)
         self.cloud_ok.setEnabled(not own and not cloud_blocked)
+        self.mixed_ok.setEnabled(bool(not own and voice and voice.is_local and str(voice.source) == "silero" and voice.id in mixed_ru_en.VOICES))
         if not own:
             too_long = tr("Фраза длиннее лимита. Сократите текст или измените лимит в настройках.",
                           "The phrase is too long. Shorten it or change the limit in Settings.")
@@ -644,6 +691,24 @@ class ManualChat(QWidget):
                     text = tr('Готово к озвучке.', 'Ready to speak.') if ready else tr('Выберите голос и введите фразу.', 'Choose a voice and enter a phrase.')
                 self.status.setText(text)
 
+    def _set_mixed_checked(self, enabled: bool) -> None:
+        self._mixed_enabled = enabled
+        self.mixed_ok.blockSignals(True)
+        self.mixed_ok.setChecked(enabled)
+        self.mixed_ok.blockSignals(False)
+
+    def _save_mixed(self, enabled: bool) -> None:
+        def update(data: SettingsData) -> None:
+            data[_MIXED_OPTION] = enabled
+        try:
+            update_settings(self._settings_path or current().settings_file, update)
+        except (OSError, ValueError, RecursionError):
+            self._set_mixed_checked(self._mixed_enabled)
+            self.status.setText(tr("Не удалось сохранить настройку произношения. Попробуйте ещё раз.",
+                                   "Could not save the pronunciation setting. Try again."))
+            return
+        self._mixed_enabled = enabled
+
     def _draft_edited(self, *_: object) -> None:
         self._edited_during_playback = True
 
@@ -657,24 +722,44 @@ class ManualChat(QWidget):
         if not voice or not text or len(self.input.text()) > self._text_limit:
             return
         try:
-            settings = load_filter_settings(self._settings_path, strict=True)
-        except (OSError, ValueError):
+            snapshot = read_settings(self._settings_path or current().settings_file, strict=True)
+            settings = filter_settings_from_data(snapshot)
+        except (OSError, ValueError, RecursionError):
             self.status.setText(tr("Настройки фильтра не прочитаны. Исправьте или восстановите settings.json. Озвучка отменена.",
                                    "Could not read the chat filters. Repair or restore settings.json. Nothing was sent."))
             return
+        if len(self.input.text()) > settings.test_text_limit:
+            self.set_text_limit(settings.test_text_limit)
+            return
+        self._set_mixed_checked(snapshot.get(_MIXED_OPTION) is True)
+        mixed = self._mixed_enabled and str(voice.source) == "silero" and voice.id in mixed_ru_en.VOICES
         checker = MessageFilter(settings)
         decision = checker.check_content(text, platform=TEST_CHAT_SCOPE)
         replaced = decision.text != text
         spoken = decision.text
         allow_retry = False
+        prepare: Callable[[], _PreparedSpeech] | None = None
         try:
             if decision.action == "skip":
                 raise FilteredSynthesis(decision.reason_code)
             spoken, masked = mention_speech.checked_speech(
-                spoken, mention_speech.load(self._settings_path), checker,
+                spoken, mention_speech.from_settings(snapshot), checker,
                 russian=mention_speech.is_russian_voice(voice.id, voice.language), platform=TEST_CHAT_SCOPE)
             replaced = replaced or masked
-            if str(voice.source) == "silero":
+            if mixed:
+                approved = spoken
+                approved_display = spoken if masked else decision.text
+                was_replaced = replaced
+                selected_voice = voice.id
+
+                def prepare_mixed() -> _PreparedSpeech:
+                    final, additional = mixed_ru_en.prepare_approved(
+                        approved, selected_voice, checker, platform=TEST_CHAT_SCOPE)
+                    return _PreparedSpeech(final, final if additional else approved_display,
+                                           was_replaced or additional,
+                                           checker.allows_silero_retry(final, selected_voice, platform=TEST_CHAT_SCOPE))
+                prepare = prepare_mixed
+            elif str(voice.source) == "silero":
                 spoken, additional = checker.checked_silero_text(spoken, voice.id, platform=TEST_CHAT_SCOPE)
                 replaced = replaced or additional
                 allow_retry = checker.allows_silero_retry(spoken, voice.id, platform=TEST_CHAT_SCOPE)
@@ -686,7 +771,7 @@ class ManualChat(QWidget):
             return
         if self.job.start(self.registry._get_engine, str(voice.source), voice.id, spoken,
                           self.speed.value(), self.volume.value() / 100.0,
-                          self._effective_device(), allow_retry=allow_retry):
+                          self._effective_device(), allow_retry=allow_retry, prepare=prepare):
             self._edited_during_playback = False
             self._submitted = (self.input.text(), voice.name, spoken, replaced)
             self.input.selectAll()
@@ -705,10 +790,12 @@ class ManualChat(QWidget):
             self.status.setText(tr('Останавливаю. Незавершённая фраза не будет воспроизведена.', 'Stopping. The unfinished phrase will not play.'))
             self._sync()
 
-    def _done(self, message: str, played: bool=False) -> None:
+    def _done(self, message: str, played: bool=False, prepared: _PreparedSpeech | None = None) -> None:
         submitted, self._submitted = self._submitted, None
         if played and submitted:
             draft, name, spoken, replaced = submitted
+            if prepared is not None:
+                spoken, replaced = prepared.display, prepared.replaced
             self.history.appendPlainText(f"{name}: {spoken if replaced else draft.strip()}")
             if replaced:
                 message += " " + tr("Фильтр заменил текст.", "The speech filter replaced text.")

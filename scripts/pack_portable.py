@@ -81,6 +81,8 @@ def _staging_allowed(rel: str) -> bool:
             p.suffix in {".exe", ".dll", ".pyd", ".zip", "._pth", ".txt"}
             or parts[1] == "LICENSE"
         )
+    if rel == "src/lindoma/tts/assets/cmudict-v1.bin":
+        return True
     if parts[:2] == ("src", "lindoma"):
         return p.suffix in {".py", ".json", ".png", ".ico", ".html", ".qss", ".svg", ".txt", ".wav", ".mp3"}
     return parts[:2] == ("vendor", "site-packages")
@@ -146,6 +148,18 @@ def _factory(root):
     # A manually repacked, used profile must not publish credentials or URLs.
     if (root / "config/settings.json").exists():
         raise ValueError("Portable staging must not contain settings.json")
+    if (root / "src/lindoma/tts/mixed_ru_en.py").is_file():
+        assets = root / "src/lindoma/tts/assets"
+        for name, expected in (
+            ("cmudict-v1.bin", "595075318518c2893a50b878b74c538e9074147b5f5eab5df93572de3eabf3c8"),
+            ("CMUDICT-LICENSE.txt", "bd4ce8e44170a5f9f481310ca85c51de3c4f851a65e679b40e603b143bd3542a"),
+        ):
+            path = assets / name
+            if not path.is_file() or _bad_link(path):
+                raise ValueError("Missing bundled pronunciation resource")
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                    raise ValueError("Invalid bundled pronunciation resource")
     models = root / "models/manifest.json"
     expected = {"models": {key: dict(zip(
         ("name", "type", "size_mb", "url", "filename"), v
