@@ -307,7 +307,7 @@ No extra hardware or virtual cable needed.
 
 1. In Lindoma, leave **Output device** on *System default* (or your headphones).
 2. In OBS, add a source → **+** → **Application Audio Capture**.
-3. Select the **Lindoma.exe** process (or the Lindoma window).
+3. Select the **pythonw.exe** process of the Lindoma window: `Lindoma.exe` only starts it.
 4. OBS captures only Lindoma's audio, separate from Desktop Audio (the game).
 
 ### Variant 3 — Audio Monitor (advanced)

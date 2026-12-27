@@ -103,6 +103,8 @@ class Speaker:
         return Speech(wav, fell_back, monotonic_ms(started))
 
     def _speak(self, text: str, options: dict[str, float]) -> bytes:
+        # A call that ran out of time still occupies the engine.
+        self.wait_until_idle()
         return run_bounded(
             lambda: self.engine.speak(text, self.voice_id, **options),
             SYNTHESIS,

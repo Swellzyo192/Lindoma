@@ -17,7 +17,7 @@ def process_write(path, key, ready, start):
     start.wait(10)
 
     def write(state):
-        time.sleep(0.06)
+        time.sleep(0.02)
         state[key] = True
 
     update_settings(path, write)

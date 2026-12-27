@@ -76,6 +76,7 @@ class MainWindow(QMainWindow):
         self._close_timer.setInterval(100)
         self._close_timer.timeout.connect(self._retry_close)
         self._setup_ui()
+        self.setMinimumSize(480, 360)
         fit_initial(self, 960, 720)
         theme_manager().changed.connect(self._retint_status)
 

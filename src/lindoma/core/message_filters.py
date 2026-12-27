@@ -356,7 +356,8 @@ class MessageFilter:
         return decision if decision.action == "skip" else self._check_words(decision.text)
 
     def _check_shape(self, text: str) -> FilterDecision:
-        if not any(ch.isalnum() for ch in text):
+        # Not isalnum(): engines are silent on "①" and "²" or fail on them.
+        if not any(ch.isalpha() or ch.isdecimal() for ch in text):
             return FilterDecision.skip("no_alphanumeric")
         if _URL_RE.search(text):
             if self._settings.link_mode != LINK_MODE_REPLACE:
