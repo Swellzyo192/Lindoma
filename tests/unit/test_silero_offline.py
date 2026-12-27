@@ -102,7 +102,7 @@ def test_incomplete_folder_installs_nothing(
 def test_too_long_path_stops_before_the_download(
     tmp_path: Path, network: Mock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(silero_assets, "_LONGEST_FILE", 300)
+    monkeypatch.setattr(silero_assets, "_LONGEST_TORCH_PATH", 300)
     with pytest.raises(SileroError, match="слишком длинный"):
         silero_assets.install(tmp_path, PACKAGE, accept_license=True)
     network.assert_not_called()

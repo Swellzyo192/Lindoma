@@ -57,9 +57,7 @@ TORCH_ORIGINS = frozenset({"download-r2.pytorch.org", "download.pytorch.org"})
 PYPI_ORIGINS = frozenset({"files.pythonhosted.org"})
 _MAX_DOWNLOAD = 500 * 1024**2
 _STAGE_PREFIX = "runtime-"
-_GENERATION = re.compile(r"runtime-(?:[0-9a-f]{8}|[0-9a-f]{32})\Z")
-# The longest path in the torch wheel; Windows allows 259 characters with the folder.
-_LONGEST_FILE = 130
+_LONGEST_TORCH_PATH = 130
 _INSTALL_LOCK = threading.Lock()
 
 
@@ -127,7 +125,7 @@ def _generation(cache_dir: Path) -> Path | None:
             name = handle.read(64).decode("ascii").strip()
     except (OSError, UnicodeError):
         name = ""
-    if not _GENERATION.fullmatch(name):
+    if not name.startswith(_STAGE_PREFIX) or not name.removeprefix(_STAGE_PREFIX).isalnum():
         return None
     return _private_dir(cache_dir / name)
 
@@ -534,9 +532,8 @@ def _install_wheels(exe: Path, wheels: list[_Artifact], downloads: _Downloads) -
 
 def _check_path_length(root: Path) -> None:
     """Fail before the download when the files of the runtime cannot be created."""
-    # The random part of the name is as long as the one of a real runtime.
     with tempfile.TemporaryDirectory(prefix=_STAGE_PREFIX, dir=root) as name:
-        probe = Path(name) / "Lib" / "site-packages" / ("x" * _LONGEST_FILE)
+        probe = Path(name) / "Lib" / "site-packages" / ("x" * _LONGEST_TORCH_PATH)
         try:
             probe.parent.mkdir(parents=True)
             probe.touch()
