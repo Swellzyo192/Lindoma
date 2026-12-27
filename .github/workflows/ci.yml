@@ -5,6 +5,7 @@ on:
     branches: [main]
     tags: ["v*"]  # creates a release, see the last job
   pull_request:
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 jobs:

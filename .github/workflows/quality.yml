@@ -2,6 +2,7 @@ name: Quality
 
 on:
   pull_request:
+    paths-ignore: ["**.md"]
   schedule:
     - cron: "17 5 * * 1"  # new vulnerabilities appear without any commits
   workflow_dispatch:
