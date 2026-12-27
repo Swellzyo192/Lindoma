@@ -13,6 +13,7 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
+from onnx_models import KOKORO_INPUTS, onnx_model
 
 pytest.importorskip("PyQt6.QtWidgets")
 from PyQt6.QtWidgets import QApplication, QInputDialog
@@ -44,9 +45,10 @@ class _Kokoro:
     """Stand in for ``kokoro_onnx.Kokoro``."""
 
     calls: list[tuple[object, str]]
+    loaded: list[str]
 
     def __init__(self, model: str, _voices: str) -> None:
-        self.model = model
+        self.loaded.append(model)
 
     def create(
         self, _text: str, voice: object, speed: float, lang: str
@@ -59,6 +61,7 @@ class _Kokoro:
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, str]]:
     monkeypatch.setattr(_Kokoro, "calls", [], raising=False)
+    monkeypatch.setattr(_Kokoro, "loaded", [], raising=False)
     monkeypatch.setitem(sys.modules, "kokoro_onnx", SimpleNamespace(Kokoro=_Kokoro))
     return _Kokoro.calls
 
@@ -105,8 +108,9 @@ def _npz(**styles: NDArray[Any]) -> bytes:
     return content.getvalue()
 
 
-def _import(source: Path, cache: Path, language: str = "en-gb") -> str:
-    return own_kokoro.import_style(source, language, cache, Mock())
+def _import(source: Path, cache: Path, language: str = "en-gb", model: Path | None = None) -> str:
+    file = own_kokoro.StyleFile(source, language, model)
+    return own_kokoro.import_style(file, cache, Mock(), package_installed=True)
 
 
 def test_language_comes_from_a_kokoro_name() -> None:
@@ -193,7 +197,12 @@ def test_stopped_or_unpublished_import_leaves_nothing(
     source: Path, cache: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with pytest.raises(InterruptedError):
-        own_kokoro.import_style(source, "it", cache, Mock(side_effect=[None, InterruptedError]))
+        own_kokoro.import_style(
+            own_kokoro.StyleFile(source, "it"),
+            cache,
+            Mock(side_effect=[None, InterruptedError]),
+            package_installed=True,
+        )
     assert list(cache.iterdir()) == []
     monkeypatch.setattr(type(cache), "replace", Mock(side_effect=PermissionError))
     with pytest.raises(PermissionError):
@@ -211,8 +220,71 @@ def test_changed_style_and_missing_package_are_not_used(
         KokoroEngine(tmp_path / "empty").ensure_voice(voice_id)
     path = cv.style_path(voice_id, cache)
     path.write_bytes(path.read_bytes()[::-1])
-    with pytest.raises(KokoroModelNotReady, match="повреждён"):
+    with pytest.raises(KokoroModelNotReady, match="повреждены"):
         KokoroEngine(package).speak("Hi", voice_id)
+
+
+@pytest.fixture
+def model(tmp_path: Path) -> Path:
+    path = tmp_path / "other.onnx"
+    path.write_bytes(onnx_model(inputs=KOKORO_INPUTS))
+    return path
+
+
+def test_own_model_is_shared_and_needs_no_package(
+    source: Path, cache: Path, model: Path, tmp_path: Path
+) -> None:
+    first = _import(source, cache, model=model)
+    second = _import(source.rename(source.with_name("af_two.npy")), cache, "en-us", model)
+    options = {option.id for option in list_voice_options({}, lambda _engine: False)}
+    assert {first, second} <= options
+    assert len(list(cache.glob("kokoro-*.onnx"))) == 1
+
+    cv.remove_local_voice(first, cache)
+    KokoroEngine(tmp_path / "empty").ensure_voice(second)
+    [copy] = cache.glob("kokoro-*.onnx")
+    copy.write_bytes(copy.read_bytes()[::-1])
+    with pytest.raises(KokoroModelNotReady, match="повреждены"):
+        KokoroEngine(tmp_path / "empty").ensure_voice(second)
+    cv.remove_local_voice(second, cache)
+    assert [path.suffix for path in cache.iterdir() if path.suffix in {".onnx", ".npy"}] == []
+
+
+@pytest.fixture
+def other_voice(source: Path, cache: Path, model: Path) -> str:
+    """Import a voice with its model before ``calls`` replaces kokoro_onnx."""
+    return _import(source, cache, model=model)
+
+
+def test_each_voice_speaks_through_its_model(
+    other_voice: str, package: Path, calls: list[tuple[object, str]]
+) -> None:
+    engine = KokoroEngine(package)
+    for voice_id in (other_voice, other_voice, "af_heart", other_voice):
+        engine.speak("Hi", voice_id)
+    assert [language for _style, language in calls] == ["en-gb", "en-gb", "en-us", "en-gb"]
+    own, official, again = _Kokoro.loaded
+    assert own == again
+    assert official == str(package / "model")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"not a model",
+        onnx_model(),
+        onnx_model(inputs=KOKORO_INPUTS | {"style": (1, 128)}),
+        onnx_model(inputs=KOKORO_INPUTS, weights_file="../../private.bin"),
+        onnx_model(inputs=KOKORO_INPUTS, domain="my.operators"),
+    ],
+    ids=["garbage", "piper", "other-style-size", "external-data", "custom-operator"],
+)
+def test_other_models_leave_nothing(content: bytes, source: Path, cache: Path, model: Path) -> None:
+    (cache / "private.bin").write_bytes(bytes(8))
+    model.write_bytes(content)
+    with pytest.raises(DownloadError, match="как модель Kokoro"):
+        _import(source, cache, model=model)
+    assert [path.name for path in cache.iterdir()] == ["private.bin"]
 
 
 def _add(dialog: CommunityDialog, *files: Path) -> str:

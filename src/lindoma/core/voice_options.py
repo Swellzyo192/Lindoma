@@ -110,15 +110,16 @@ def list_voice_options(
     live_edge: Mapping[str, Voice], is_ready: Callable[[str], bool]
 ) -> list[VoiceOption]:
     """List Edge voices and the installed local ones without a network request."""
-    own = own_kokoro.installed_voices(voice_downloader.PIPER_CACHE_DIR)
-    kokoro = [*sorted(_index_ids("kokoro")), *(voice.id for voice in own)]
+    has_kokoro = is_ready("kokoro")
+    own = own_kokoro.installed_voices(voice_downloader.PIPER_CACHE_DIR, with_package=has_kokoro)
     found: list[tuple[str, Iterable[str]]] = [
         ("edge", sorted(_index_ids("edge") | live_edge.keys())),
         ("piper", installed_piper_voices()),
         ("silero", ENGINES["silero"].voice_ids() if is_ready("silero") else ()),
         ("silero_cis", ENGINES["silero_cis"].voice_ids() if is_ready("silero_cis") else ()),
         ("kokoro_ru", ENGINES["kokoro_ru"].voice_ids() if is_ready("kokoro_ru") else ()),
-        ("kokoro", kokoro if is_ready("kokoro") else ()),
+        ("kokoro", sorted(_index_ids("kokoro")) if has_kokoro else ()),
+        ("kokoro", (voice.id for voice in own)),
     ]
     options: dict[str, VoiceOption] = {}
     for engine, voice_ids in found:

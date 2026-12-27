@@ -1179,7 +1179,7 @@ class VoiceCatalogWindow(QMainWindow):
 
     def _community_entries(self) -> list[CatalogVoice]:
         directory = self._community_directory()
-        ready = {voice.id for voice in own_kokoro.installed_voices(directory)}
+        ready = {voice.id for voice in own_kokoro.installed_voices(directory, with_package=True)}
         entries: list[CatalogVoice] = []
         for voice in community_voices(directory).values():
             entry = _community_entry(voice)

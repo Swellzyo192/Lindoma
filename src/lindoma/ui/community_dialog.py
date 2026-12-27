@@ -31,10 +31,10 @@ from lindoma.core.community_voices import (
     remove_local_voice,
     remove_repository,
 )
-from lindoma.core.model_transport import DownloadError
 from lindoma.core.own_kokoro import (
     KOKORO_LANGUAGES,
     STYLE_SUFFIXES,
+    StyleFile,
     import_style,
     language_by_name,
 )
@@ -58,6 +58,17 @@ class _Request(QObject):
     """Outlives the dialog, so that a late answer has a receiver."""
 
     finished = pyqtSignal(int, str)  # number of voices, error
+
+
+def _run_imports(imports: dict[str, Callable[[], str]]) -> tuple[int, str]:
+    """Return the number of added voices and the errors by file name."""
+    errors: list[str] = []
+    for name, add in imports.items():
+        try:
+            add()
+        except (OSError, RuntimeError, ValueError) as exc:
+            errors.append(f"{name}: {error_text(exc)}")
+    return len(imports) - len(errors), "\n".join(errors)
 
 
 class CommunityDialog(QDialog):
@@ -102,9 +113,11 @@ class CommunityDialog(QDialog):
             self._text(
                 tr(
                     "Или выберите файлы: голос Piper (.onnx, рядом .onnx.json) или голос "
-                    "Kokoro (.npy, .npz, .bin). Lindoma сделает свою копию.",
+                    "Kokoro (.npy, .npz, .bin; если модель не из каталога, вместе с её .onnx). "
+                    "Lindoma сделает свою копию.",
                     "Or choose files: a Piper voice (.onnx with its .onnx.json) or a Kokoro "
-                    "voice (.npy, .npz, .bin). Lindoma makes its own copy.",
+                    "voice (.npy, .npz, .bin; with its .onnx if the model is not from the "
+                    "catalog). Lindoma makes its own copy.",
                 )
             )
         )
@@ -212,36 +225,37 @@ class CommunityDialog(QDialog):
             self.import_files([Path(name) for name in names])
 
     def import_files(self, paths: list[Path]) -> None:
-        languages: dict[Path, str] = {}
-        for path in paths:
-            if path.suffix in STYLE_SUFFIXES:
-                language = language_by_name(path.stem) or self._ask_language(path.name)
-                if language is None:
-                    return
-                languages[path] = language
-
-        def copy() -> tuple[int, str]:
-            errors: list[str] = []
-            for path in paths:
-                try:
-                    self._import_file(path, languages.get(path))
-                except (OSError, RuntimeError, ValueError) as exc:
-                    errors.append(f"{path.name}: {error_text(exc)}")
-            return len(paths) - len(errors), "\n".join(errors)
-
-        self._run(copy, tr("Проверяем и копируем…", "Checking and copying…"))
-
-    def _import_file(self, path: Path, kokoro_language: str | None) -> None:
-        if kokoro_language is None:
-            import_voice(path, self._directory, self._check_stopped)
-            return
-        if not KOKORO_PACK.is_installed(KOKORO_PACK.directory()):
-            reason = (
-                "сначала установите пакет Kokoro в каталоге голосов.",
-                "install the Kokoro package in the voice catalog first.",
+        """Import style files with the model among them, or Piper voices."""
+        styles = [path for path in paths if path.suffix in STYLE_SUFFIXES]
+        models = [path for path in paths if path not in styles]
+        if styles and len(models) > 1:
+            self._show_status(
+                tr(
+                    "К голосам Kokoro выберите только одну модель .onnx.",
+                    "Choose only one .onnx model for the Kokoro voices.",
+                )
             )
-            raise DownloadError(*reason)
-        import_style(path, kokoro_language, self._directory, self._check_stopped)
+            return
+        imports: dict[str, Callable[[], str]] = {}
+        for path in styles:
+            language = language_by_name(path.stem) or self._ask_language(path.name)
+            if language is None:
+                return
+            imports[path.name] = partial(
+                import_style,
+                StyleFile(path, language, models[0] if models else None),
+                self._directory,
+                self._check_stopped,
+                package_installed=KOKORO_PACK.is_installed(KOKORO_PACK.directory()),
+            )
+        if not styles:
+            for path in models:
+                imports[path.name] = partial(
+                    import_voice, path, self._directory, self._check_stopped
+                )
+        self._run(
+            partial(_run_imports, imports), tr("Проверяем и копируем…", "Checking and copying…")
+        )
 
     def _ask_language(self, name: str) -> str | None:
         """Ask for the language of a Kokoro voice: its phonemes depend on it."""

@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from lindoma.core import voice_downloader
-from lindoma.core.community_voices import style_path
+from lindoma.core.community_voices import kokoro_model_path, style_path
 from lindoma.core.model_transport import KOKORO_ORIGINS, looks_installed, matches_digest
-from lindoma.core.own_kokoro import KOKORO_LANGUAGES, has_style, installed_voices
+from lindoma.core.own_kokoro import KOKORO_LANGUAGES, has_files, installed_voices, uses_package
 from lindoma.core.voice_files import all_match, file_path, install_files
 from lindoma.core.voice_pins import KOKORO_MODEL, KOKORO_STYLES
 from lindoma.tts._base_types import BaseEngine
@@ -30,6 +30,7 @@ from lindoma.voices.model import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from kokoro_onnx import Kokoro
     from numpy.typing import NDArray
 
     from lindoma.core.community_voices import CommunityVoice
@@ -149,7 +150,7 @@ def _build_kokoro_voice(voice_id: str, is_local: bool) -> Voice:
     )
 
 
-def _build_own_voice(voice: CommunityVoice, *, is_local: bool) -> Voice:
+def _build_own_voice(voice: CommunityVoice) -> Voice:
     return Voice(
         id=voice.id,
         name=voice.name,
@@ -158,7 +159,7 @@ def _build_own_voice(voice: CommunityVoice, *, is_local: bool) -> Voice:
         language_name=voice.language,
         quality=VoiceQuality.HIGH,
         gender=VoiceGender.NEUTRAL,
-        is_local=is_local,
+        is_local=True,
     )
 
 
@@ -182,7 +183,7 @@ def pcm_wav(pcm: bytes, sample_rate: int) -> bytes:
 
 
 _NOT_READY = "Установите общий пакет Kokoro в каталоге голосов."
-_DAMAGED = "Файл голоса повреждён или удалён. Добавьте голос ещё раз в окне «Свои голоса»."
+_DAMAGED = "Файлы голоса повреждены или удалены. Добавьте голос ещё раз в окне «Свои голоса»."
 
 
 class KokoroModelNotReady(FileNotFoundError):
@@ -194,7 +195,7 @@ class KokoroEngine(BaseEngine):
 
     def __init__(self, cache_dir: Path | str | None = None):
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
-        self._engine = None
+        self._loaded: tuple[str, Kokoro] | None = None  # with the SHA-256 of the model
         self._load_lock = threading.Lock()
 
     @property
@@ -254,44 +255,50 @@ class KokoroEngine(BaseEngine):
 
     def ensure_voice(self, voice_id: str | None = None) -> None:
         """Ensure the shared assets, rejecting unknown voice IDs before a fetch."""
-        if voice_id is not None and voice_id not in KOKORO_VOICE_IDS:
-            self._own_style(voice_id)
-        if not self.is_ready():
+        own = self._own_voice(voice_id) if voice_id is not None else None
+        if (own is None or uses_package(own)) and not self.is_ready():
             raise KokoroModelNotReady(_NOT_READY)
 
     @staticmethod
-    def _own_style(voice_id: str) -> tuple[NDArray[np.float32], str]:
-        """Return the checked style of an own voice and the language of its phonemes."""
+    def _own_voice(voice_id: str) -> CommunityVoice | None:
+        """Return an own voice with intact files, None for a voice of the package."""
+        if voice_id in KOKORO_VOICE_IDS:
+            return None
         voice = voice_downloader.own_voice(voice_id)
         if voice is None or not voice.kokoro_language:
             raise ValueError(f"Unknown Kokoro voice: {voice_id!r}")
-        directory = voice_downloader.PIPER_CACHE_DIR
-        if not has_style(voice, directory, matches_digest):
+        if not has_files(voice, voice_downloader.PIPER_CACHE_DIR, matches_digest):
             raise KokoroModelNotReady(_DAMAGED)
-        return np.load(style_path(voice_id, directory)), voice.kokoro_language
+        return voice
 
-    def _ensure_engine(self):
-        """Lazily load (and memoize) the ``kokoro_onnx.Kokoro`` instance."""
-        if self._engine is not None:
-            return self._engine
+    def _load(self, own: CommunityVoice | None) -> Kokoro:
+        """Keep one model in memory; the model of another voice replaces it."""
+        if own is None or uses_package(own):
+            key, model, styles = KOKORO_MODEL.sha256, self._model_path(), self._voices_path()
+        else:
+            directory = voice_downloader.PIPER_CACHE_DIR
+            key = own.model_sha256
+            model = kokoro_model_path(key, directory)
+            styles = style_path(own.id, directory)
         with self._load_lock:
-            if self._engine is not None:
-                return self._engine
-            if not all_match(self._cache_dir, (KOKORO_STYLES, KOKORO_MODEL), matches_digest):
-                raise KokoroModelNotReady(_NOT_READY)
-            model_path, voices_path = self._model_path(), self._voices_path()
-            from kokoro_onnx import Kokoro
+            if self._loaded is None or self._loaded[0] != key:
+                if key == KOKORO_MODEL.sha256 and not all_match(
+                    self._cache_dir, (KOKORO_STYLES, KOKORO_MODEL), matches_digest
+                ):
+                    raise KokoroModelNotReady(_NOT_READY)
+                from kokoro_onnx import Kokoro
 
-            self._engine = Kokoro(str(model_path), str(voices_path))
-            return self._engine
+                self._loaded = None
+                self._loaded = (key, Kokoro(str(model), str(styles)))
+            return self._loaded[1]
 
     def list_voices(self) -> list[Voice]:
         """List the voices of the package and the own ones, flagged with model presence."""
         is_local = self._is_model_downloaded()
-        own = installed_voices(voice_downloader.PIPER_CACHE_DIR)
+        own = installed_voices(voice_downloader.PIPER_CACHE_DIR, with_package=is_local)
         return [
             *(_build_kokoro_voice(vid, is_local) for vid in KOKORO_VOICE_IDS),
-            *(_build_own_voice(voice, is_local=is_local) for voice in own),
+            *(_build_own_voice(voice) for voice in own),
         ]
 
     def _synthesize_wav(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
@@ -299,12 +306,14 @@ class KokoroEngine(BaseEngine):
         if speed <= 0:
             raise ValueError(f"speed must be positive, got {speed}")
         speed = max(MIN_SPEED, min(MAX_SPEED, speed))
-        if voice_id in KOKORO_VOICE_IDS:
+        own = self._own_voice(voice_id)
+        if own is None:
             voice, lang = voice_id, kokoro_lang(voice_id)
         else:
-            voice, lang = self._own_style(voice_id)
+            voice = np.load(style_path(voice_id, voice_downloader.PIPER_CACHE_DIR))
+            lang = own.kokoro_language
 
-        audio, sr = self._ensure_engine().create(text, voice=voice, speed=speed, lang=lang)
+        audio, sr = self._load(own).create(text, voice=voice, speed=speed, lang=lang)
         return pcm_wav(to_pcm(audio), sr)
 
     def speak(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:

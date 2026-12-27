@@ -316,13 +316,13 @@ def _check_config(path: Path) -> str:
     return language if _LANGUAGE.fullmatch(language) else ""
 
 
-class _Session(Protocol):
+class Session(Protocol):
     """The part of ``onnxruntime.InferenceSession`` in use; the original has no full types."""
 
     def get_inputs(self) -> Sequence[Any]: ...
 
 
-def _input_names(session: _Session) -> set[str]:
+def _input_names(session: Session) -> set[str]:
     return {item.name for item in session.get_inputs()}
 
 
@@ -483,19 +483,38 @@ def style_path(voice_id: str, directory: Path) -> Path:
     return checked_cache_path(directory, f"{voice_id}.npy")
 
 
+def kokoro_model_path(model_sha256: str, directory: Path) -> Path:
+    """Return the place of an own Kokoro model; several voices can share it."""
+    return checked_cache_path(directory, f"kokoro-{model_sha256[:32]}.onnx")
+
+
+def _files_of(voice: CommunityVoice, directory: Path) -> list[Path]:
+    if voice.engine == "kokoro":
+        return [
+            kokoro_model_path(voice.model_sha256, directory),
+            style_path(voice.id, directory),
+        ]
+    config, model = _pair_paths(voice.id, directory)
+    return [model, config]
+
+
 def remove_local_voice(voice_id: str, directory: Path) -> None:
     """Delete the copy of an imported voice; the original file is not touched."""
-    config, model = _pair_paths(voice_id, directory)
+    voices = community_voices(directory)
+    voice = voices.pop(voice_id, None)
+    if voice is None:
+        return
+    shared = {path for other in voices.values() for path in _files_of(other, directory)}
     try:
-        model.unlink(missing_ok=True)
-        style_path(voice_id, directory).unlink(missing_ok=True)
+        for path in _files_of(voice, directory):  # the model first: only it can be locked
+            if path not in shared:
+                path.unlink(missing_ok=True)
     except PermissionError as exc:  # Windows locks a file in use
         reason = (
             "голос сейчас используется. Остановите озвучку или перезапустите Lindoma.",
             "the voice is in use. Stop the stream or restart Lindoma.",
         )
         raise DownloadError(*reason) from exc
-    config.unlink(missing_ok=True)
 
     def forget(voices: dict[str, CommunityVoice]) -> None:
         voices.pop(voice_id, None)

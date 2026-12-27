@@ -2165,7 +2165,6 @@
 "reportUnusedImport:e98b1ef8c905": 1
 },
 "src/lindoma/tts/kokoro_engine.py": {
-"ANN202:84a76a1bbebc": 1,
 "ANN204:6fbce58356e8": 1,
 "EM102:1adca30790d2": 1,
 "EM102:9da23aaacda8": 1,

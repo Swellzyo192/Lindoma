@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
 import pytest
+from onnx_models import onnx_model
 
 pytest.importorskip("PyQt6.QtWidgets")
 from PyQt6.QtWidgets import QApplication, QLabel
@@ -35,42 +36,6 @@ CONFIG = {
     "num_speakers": 1,
     "phoneme_id_map": {"_": [0], "a": [3]},
 }
-
-
-def _varint(number: int) -> bytes:
-    head = b""
-    while number > 127:
-        head += bytes([number & 127 | 128])
-        number >>= 7
-    return head + bytes([number])
-
-
-def _field(number: int, value: int | str | bytes) -> bytes:
-    """Encode one protobuf field; the onnx package is not a dependency."""
-    if isinstance(value, int):
-        return _varint(number << 3) + _varint(value)
-    content = value.encode() if isinstance(value, str) else value
-    return _varint(number << 3 | 2) + _varint(len(content)) + content
-
-
-def _tensor(name: str) -> bytes:
-    return _field(1, name) + _field(2, _field(1, _field(1, 1) + _field(2, _field(1, _field(1, 2)))))
-
-
-def onnx_model(*, weights_file: str = "", domain: str = "") -> bytes:
-    """Build a model with the inputs of Piper that copies one tensor to the output."""
-    source = "weights" if weights_file else "scales"
-    node = _field(1, source) + _field(2, "output") + _field(4, "Identity") + _field(7, domain)
-    graph = _field(1, node) + _field(2, "graph")
-    if weights_file:
-        location = _field(1, "location") + _field(2, weights_file)
-        weights = _field(1, 2) + _field(2, 1) + _field(8, "weights")
-        graph += _field(5, weights + _field(13, location) + _field(14, 1))
-    for name in ("input", "input_lengths", "scales"):
-        graph += _field(11, _tensor(name))
-    graph += _field(12, _tensor("output"))
-    model = _field(1, 8) + _field(7, graph) + _field(8, _field(2, 17))
-    return model + (_field(8, _field(1, domain) + _field(2, 1)) if domain else b"")
 
 
 @pytest.fixture
