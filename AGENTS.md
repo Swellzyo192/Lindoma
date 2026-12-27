@@ -24,7 +24,9 @@ Commits and pull requests:
 
 - One topic each. Dry text: what changed, with numbers as before -> after.
 - No obvious remarks and no mention of AI tools.
+- Branch from a fresh `main`, merge with a merge commit, then delete the branch.
 - Never force-push `main` or replace its tree. Conflicts are resolved in the branch.
+- A change the user can see gets a line in `CHANGELOG.md` under `[Unreleased]`.
 
 Before you say that a task is done:
 
@@ -48,3 +50,33 @@ the files in `.github/CODEOWNERS` need an approval of the owner.
 `quality-baseline.json` lists old problems. They are tied to the text of the source
 line, so a line you change has to become clean. After a merge conflict in that file,
 take the version of the target branch and run `python scripts/quality.py fix`.
+
+Versions:
+
+- `0.5.4` is for fixes, `0.6.0` for new features.
+- The version is in `pyproject.toml` and `src/lindoma/__init__.py`. Change both.
+
+| | Version in the code | Tag | CI creates |
+|---|---|---|---|
+| Candidate | `0.5.4rc1` | `v0.5.4-rc1` | a public prerelease |
+| Final | `0.5.4` | `v0.5.4` | a draft |
+
+Releases are tagged on `main`, by a maintainer:
+
+1. Candidate: a pull request sets the version `0.5.4rc1`. After the merge:
+
+       git switch main && git pull --ff-only
+       git tag v0.5.4-rc1 && git push origin v0.5.4-rc1
+
+2. Test the ZIP on Windows, outside `Temp`, because Windows deletes files there: every
+   settings page, a voice of each engine, live Twitch and YouTube, Skip, Pause and Clear,
+   unpacking over the previous version. An error is fixed in a pull request and needs `rc2`.
+3. Final: a pull request sets the version `0.5.4` and moves the notes from `[Unreleased]`
+   to `## [0.5.4] - YYYY-MM-DD`. Nothing else changes after the last candidate. After the
+   merge, tag `v0.5.4` the same way.
+4. Check the SHA-256 of the ZIP in the draft, start it, then publish:
+
+       gh release edit v0.5.4 --draft=false --latest
+
+Never move or reuse a pushed tag, or replace the files of a published release: take the next
+number. Between the first candidate and the final, `main` takes only fixes for that release.
