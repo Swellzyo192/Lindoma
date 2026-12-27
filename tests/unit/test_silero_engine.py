@@ -243,10 +243,12 @@ class Tensor:
     def __getattr__(self, k): return lambda *a, **kw: self
 class Model:
     speakers = ('aidar', 'baya')
+    packages = [types.SimpleNamespace(ext_alph=None)]
     def to(self, device): assert device=='cpu'
     def apply_tts(self, speaker, sample_rate, **kw):
         assert speaker in ('baya','aidar') and sample_rate==24000
         assert ('text' in kw) != ('ssml_text' in kw)
+        if 'ssml_text' in kw: 'ru' in self.packages[0].ext_alph.keys()  # as the real model
         print('third-party stdout',flush=True)
         os.write(1,b'native chatter')
         return Tensor()
