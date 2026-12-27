@@ -1,14 +1,14 @@
 """Tests for lindoma/voices/model.py."""
+
 import pytest
+
 from lindoma.voices.model import (
     Voice,
     VoiceFilter,
-    VoiceSource,
-    VoiceQuality,
     VoiceGender,
+    VoiceQuality,
+    VoiceSource,
 )
-
-
 
 
 class TestVoiceSource:
@@ -38,8 +38,6 @@ class TestVoiceSource:
             VoiceSource.from_string("unknown")
 
 
-
-
 class TestVoiceQuality:
     def test_neural_member(self):
         assert VoiceQuality.NEURAL.value == "neural"
@@ -61,8 +59,6 @@ class TestVoiceQuality:
             VoiceQuality.from_string("unknown")
 
 
-
-
 class TestVoiceGender:
     def test_male_member(self):
         assert VoiceGender.MALE.value == "male"
@@ -79,8 +75,6 @@ class TestVoiceGender:
     def test_from_string_invalid(self):
         with pytest.raises(ValueError):
             VoiceGender.from_string("unknown")
-
-
 
 
 class TestVoice:
@@ -222,8 +216,6 @@ class TestVoice:
         assert cloud_voice.is_local is False
 
 
-
-
 class TestVoiceFilter:
     def test_defaults(self):
         f = VoiceFilter()
@@ -233,7 +225,7 @@ class TestVoiceFilter:
         assert f.gender is None
         assert f.query is None
         assert f.show_local_only is False
-        assert f.sort == "popularity"
+        assert f.sort == "recommended"
 
     def test_custom_filter(self):
         f = VoiceFilter(
@@ -253,5 +245,5 @@ class TestVoiceFilter:
         assert f.show_local_only is True
         assert f.sort == "rating"
 
-    def test_default_sort_is_popularity(self):
-        assert VoiceFilter().sort == "popularity"
+    def test_default_sort_is_recommended(self) -> None:
+        assert VoiceFilter().sort == "recommended"

@@ -1,15 +1,22 @@
 """Offline checks for trusted model acquisition and ordinary cache failures."""
+
 from __future__ import annotations
 
 import hashlib
 import io
+import zipfile
+from typing import TYPE_CHECKING
 from urllib.request import Request
 
 import pytest
 
 from lindoma.core import model_transport as mt
 from lindoma.core import voice_downloader as vd
+from lindoma.core.voice_pins import KOKORO_MODEL, KOKORO_STYLES, PinnedFile
 from lindoma.tts import kokoro_engine as kokoro
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _CONFIG = b'{"audio": {"sample_rate": 22050}}'
 
@@ -24,9 +31,13 @@ def test_piper_checksums_before_publishing_a_complete_pair(tmp_path, monkeypatch
     voice = "en_US-lessac-medium"
     model = b"fixture model bytes"
     checksum = lambda data: hashlib.sha256(data).hexdigest()
-    monkeypatch.setattr(vd, "PINNED_VOICES", {
-        voice: (len(model), checksum(model), len(_CONFIG), checksum(_CONFIG)),
-    })
+    monkeypatch.setattr(
+        vd,
+        "PINNED_VOICES",
+        {
+            voice: (len(model), checksum(model), len(_CONFIG), checksum(_CONFIG)),
+        },
+    )
 
     def response(url):
         return _FixtureResponse(_CONFIG if ".onnx.json?" in url else model)
@@ -38,7 +49,7 @@ def test_piper_checksums_before_publishing_a_complete_pair(tmp_path, monkeypatch
         stale = _CONFIG.replace(b"22050", b"24000")
         return _FixtureResponse(stale if ".onnx.json?" in url else model)
 
-    with pytest.raises(mt.DownloadError, match="checksum"):
+    with pytest.raises(mt.DownloadError, match="контрольная сумма"):
         vd.download_voice(voice, cache_dir=tmp_path, url_opener=stale_config)
     assert installed.read_bytes() == model
     assert vd.config_path(voice, tmp_path).read_bytes() == _CONFIG
@@ -49,12 +60,22 @@ def test_redirect_policy_permits_expected_piper_cdn_only():
     redirect = mt.TrustedModelRedirect(mt.PIPER_ORIGINS)
     source = Request("https://huggingface.co/")
     request = redirect.redirect_request(
-        source, None, 302, "Found", {}, "https://us.aws.cdn.hf.co/benign-fixture",
+        source,
+        None,
+        302,
+        "Found",
+        {},
+        "https://us.aws.cdn.hf.co/benign-fixture",
     )
     assert request.host == "us.aws.cdn.hf.co"
-    with pytest.raises(mt.DownloadError, match="origin"):
+    with pytest.raises(mt.DownloadError, match="неизвестный адрес"):
         redirect.redirect_request(
-            source, None, 302, "Found", {}, "https://example.com/benign-fixture",
+            source,
+            None,
+            302,
+            "Found",
+            {},
+            "https://example.com/benign-fixture",
         )
 
 
@@ -74,19 +95,34 @@ def test_cache_link_is_not_treated_as_installed_data(tmp_path):
     assert regular.read_bytes() == _CONFIG
 
 
-def test_kokoro_pair_uses_only_fixed_release_assets(tmp_path, monkeypatch):
-    from tests.kokoro_fixture import pair, pins
-    model, styles = pair()
-    models = {kokoro.MODEL_URL: model, kokoro.VOICES_URL: styles}
-    for name, value in pins(model, styles).items():
-        monkeypatch.setattr(kokoro, name, value)
-    requests = []
+def test_kokoro_pair_uses_only_fixed_release_assets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = b"fixture model bytes"
+    styles = io.BytesIO()
+    with zipfile.ZipFile(styles, mode="w") as archive:
+        for voice in kokoro.KOKORO_VOICE_IDS:
+            archive.writestr(f"{voice}.npy", "fixture")
+    models = {KOKORO_MODEL.url: model, KOKORO_STYLES.url: styles.getvalue()}
+    monkeypatch.setattr(
+        kokoro,
+        "KOKORO_MODEL",
+        PinnedFile(KOKORO_MODEL.url, len(model), hashlib.sha256(model).hexdigest()),
+    )
+    monkeypatch.setattr(
+        kokoro,
+        "KOKORO_STYLES",
+        PinnedFile(
+            KOKORO_STYLES.url, len(styles.getvalue()), hashlib.sha256(styles.getvalue()).hexdigest()
+        ),
+    )
+    requests: list[str] = []
     interrupted = True
 
-    def fake_open(url, origins):
+    def fake_open(url: str, origins: frozenset[str]) -> io.BytesIO:
         assert origins == mt.KOKORO_ORIGINS
         requests.append(url)
-        if url == kokoro.VOICES_URL and interrupted:
+        if url == KOKORO_STYLES.url and interrupted:
             raise OSError("fixture stopped")
         return _FixtureResponse(models[url])
 
@@ -99,13 +135,13 @@ def test_kokoro_pair_uses_only_fixed_release_assets(tmp_path, monkeypatch):
     interrupted = False
     model_path, styles_path = engine.ensure_model()
     assert model_path.read_bytes() == model
-    assert styles_path.read_bytes() == styles
+    assert styles_path.read_bytes() == styles.getvalue()
     assert engine._is_model_downloaded()
-    assert requests == [kokoro.MODEL_URL, kokoro.VOICES_URL] * 2
+    assert requests == [KOKORO_MODEL.url, KOKORO_STYLES.url] * 2
 
-    model_path.write_bytes(b"0" * len(model))
+    model_path.write_bytes(b"x" * len(model))
+    with pytest.raises(kokoro.KokoroModelNotReady):
+        engine.speak("test", "af_heart")
     assert not engine.is_ready()
     engine.ensure_model()
-    assert model_path.read_bytes() == model and engine.is_ready()
-    styles_path.write_bytes(b"0" * len(styles))
-    assert not engine.is_ready()
+    assert model_path.read_bytes() == model

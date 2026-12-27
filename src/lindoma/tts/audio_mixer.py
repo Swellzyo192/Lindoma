@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
-from dataclasses import dataclass
-from enum import Enum
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from enum import Enum, auto
+from typing import Optional
 
 from lindoma.tts.audio_utils import mix_audio_streams
 from lindoma.tts.types import AudioMixResult
@@ -12,25 +15,28 @@ from lindoma.tts.types import AudioMixResult
 
 class DuckMode(Enum):
     """How to handle overlapping speech."""
-    MIX = "mix"        # Sum all streams
-    DUCK = "duck"      # Lower non-high priority by 70%
-    PREEMPT = "preempt" # Stop lower priority, play high priority
+
+    MIX = "mix"
+    DUCK = "duck"
+    PREEMPT = "preempt"
 
 
 @dataclass
 class MixSlot:
     """A single audio stream being mixed."""
+
     instance_id: str
     audio: bytes
     volume: float
-    priority: str  # "high", "normal", "low"
-    started_at: float  # monotonic time
+    priority: str
+    started_at: float
     finished: bool = False
 
 
 @dataclass
 class MixRequest:
     """A speak request that produces an audio mix."""
+
     instance_id: str
     text: str
     voice_id: str
@@ -43,7 +49,7 @@ class MixRequest:
 class AudioMixer:
     """Mixes concurrent PCM audio streams with ducking."""
 
-    def __init__(self, duck_mode: DuckMode = DuckMode.MIX, duck_factor: float = 0.3) -> None:
+    def __init__(self, duck_mode: DuckMode = DuckMode.MIX, duck_factor: float = 0.3):
         self.duck_mode = duck_mode
         self.duck_factor = duck_factor
         self._slots: list[MixSlot] = []
@@ -79,7 +85,7 @@ class AudioMixer:
 
         has_high = any(s.priority == "high" for s in active)
 
-        audio_streams: list[tuple[bytes, float]] = []
+        audio_streams = []
         for slot in active:
             vol = slot.volume
             if has_high and slot.priority != "high" and self.duck_mode == DuckMode.DUCK:

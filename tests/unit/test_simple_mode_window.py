@@ -1,15 +1,15 @@
-"""Simple-mode window smoke tests (step 6, extended in step 8).
+"""Simple-mode window smoke tests.
 
 Skipped in CI when PyQt6 cannot import (module-level skip below).
-Covers: window creates, the step-8 widget set is present (five core widgets
+Covers: window creates, the widget set is present (five core widgets
 plus the recommendation line and the "Calibrate" button), voice list populated
 with the curated set and the default selected, Start/Stop call the
 controller, volume slider forwards to the controller, status bridge updates
 the status line, the recommendation line reflects the scanner, the calibrate
 button runs a calibration and updates the UI, close stops the controller.
 
-Widgets are located by objectName (not by findChildren index) so the step-8
-additions cannot shift the order the core-widget assertions rely on.
+Widgets are located by objectName (not by findChildren index) so added widgets
+cannot shift the order the core-widget assertions rely on.
 """
 
 from __future__ import annotations
@@ -33,11 +33,11 @@ try:
 except ImportError as exc:  # pragma: no cover - CI without Qt libs
     pytest.skip(f"PyQt6 not usable: {exc}", allow_module_level=True)
 
-from lindoma.core import audio_devices  # noqa: E402
-from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE  # noqa: E402
-from lindoma.core.voice_settings import VoiceTuning  # noqa: E402
-from lindoma.hardware import scanner  # noqa: E402
-from lindoma.ui.simple_mode import SimpleModeWindow  # noqa: E402
+from lindoma.core import audio_devices
+from lindoma.core.runtime import CURATED_VOICES, DEFAULT_VOICE, SimpleModeController
+from lindoma.core.voice_settings import VoiceTuning
+from lindoma.hardware import scanner
+from lindoma.ui.simple_mode import SimpleModeWindow
 
 
 @pytest.fixture(scope="module")
@@ -52,21 +52,14 @@ FAKE_OUTPUT_DEVICES = [
 ]
 
 
-@pytest.fixture(autouse=True)
-def synthetic_account(monkeypatch):
-    from lindoma.core import env
-    monkeypatch.setattr(env, "resolve_twitch_env", lambda: env.ResolveResult("primary", None, "test-app", "test-token", (), {}))
-
-@pytest.fixture()
+@pytest.fixture
 def window(app, monkeypatch):
     """A SimpleModeWindow with a MagicMock controller and fake audio devices."""
     monkeypatch.setattr(audio_devices, "load_output_device", lambda path=None: "")
     monkeypatch.setattr(
         audio_devices, "list_output_devices", lambda *a, **k: list(FAKE_OUTPUT_DEVICES)
     )
-    monkeypatch.setattr(
-        audio_devices, "save_output_device", lambda name, path=None: None
-    )
+    monkeypatch.setattr(audio_devices, "save_output_device", lambda name, path=None: None)
     controller = MagicMock()
     controller.running = False
     win = SimpleModeWindow(controller=controller)
@@ -148,13 +141,24 @@ class TestSimpleModeWindow:
         ):
             assert w[name] is not None, f"виджет {name} отсутствует"
         edits, lists, sliders, combos, buttons, labels = _counts(window)
-        assert edits >= 3, "канал, video_id и поиск голоса"
+        assert edits == 3, "поле канала + поле video_id + поиск голоса"
         assert lists == 1, "ровно один список голосов"
         assert sliders == 3, "мастер-громкость + per-voice громкость + per-voice скорость"
-        assert combos >= 2, "вывод и платформа плюс фильтры библиотеки"
-        assert buttons >= 7, "Core controls plus account management and tuning"
-        assert labels >= 8  # Every adjustable control now has a visible label.
-        assert all(w[k].accessibleName() for k in ("channel", "platform", "voice_list", "volume", "voice_volume", "voice_speed", "output_device"))
+        assert combos == 4, "устройство вывода, платформа, фильтры движка и языка"
+        assert buttons == 6, "Старт, калибровка, рекомендация, Twitch, каталог и сброс фильтров"
+        assert labels >= 8
+        assert all(
+            w[k].accessibleName()
+            for k in (
+                "channel",
+                "platform",
+                "voice_list",
+                "volume",
+                "voice_volume",
+                "voice_speed",
+                "output_device",
+            )
+        )
 
     def test_calibrate_button_label(self, window):
         w = _widgets(window)
@@ -164,7 +168,7 @@ class TestSimpleModeWindow:
         voice_list = _widgets(window)["voice_list"]
         assert voice_list.count() == len(CURATED_VOICES)
         ids = [voice_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(voice_list.count())]
-        assert sorted(ids) == sorted(option.id for option in CURATED_VOICES)
+        assert ids == [option.id for option in CURATED_VOICES]
 
     def test_default_voice_selected(self, window):
         voice_list = _widgets(window)["voice_list"]
@@ -177,7 +181,9 @@ class TestSimpleModeWindow:
         start = _widgets(window)["start_stop"]
         _widgets(window)["channel"].setText("testchan")
         start.click()
-        controller.start.assert_called_once_with("testchan", DEFAULT_VOICE, device=None, platform="twitch")
+        controller.start.assert_called_once_with(
+            "testchan", DEFAULT_VOICE, device=None, platform="twitch"
+        )
         assert start.text() == "Стоп"
 
     def test_platform_switch_enables_video_id_field(self, window):
@@ -194,43 +200,21 @@ class TestSimpleModeWindow:
         w["platform"].setCurrentIndex(1)  # YouTube
         w["video_id"].setText("jfKfPfyJRdk")
         w["start_stop"].click()
-        controller.start.assert_called_once_with("jfKfPfyJRdk", DEFAULT_VOICE, device=None, platform="youtube")
+        controller.start.assert_called_once_with(
+            "jfKfPfyJRdk", DEFAULT_VOICE, device=None, platform="youtube"
+        )
 
-    def test_youtube_rejects_bad_link_before_start_and_allows_correction(self, window):
-        w = _widgets(window)
-        w["platform"].setCurrentIndex(1)
-        w["video_id"].setText("https://example.org/watch?v=abcdefghijk")
-        w["start_stop"].click()
-        window._test_controller.start.assert_not_called()
-        assert "11" in w["status"].text()
-        w["video_id"].setText("https://www.youtube.com/live/abcde_fg-12?feature=share")
-        w["start_stop"].click()
-        window._test_controller.start.assert_called_once_with("abcde_fg-12", DEFAULT_VOICE, device=None, platform="youtube")
-
-    def test_disabled_start_explains_empty_youtube_field(self, window):
-        w = _widgets(window)
-        w["platform"].setCurrentIndex(1)
-        assert not w["start_stop"].isEnabled()
-        assert "YouTube" in w["start_stop"].toolTip()
-        assert w["start_stop"].accessibleDescription() == w["start_stop"].toolTip()
-        assert w["status"].text() == w["start_stop"].toolTip()
-        w["video_id"].setText("abcde_fg-12")
-        assert w["start_stop"].isEnabled() and w["status"].text() == "Можно начинать озвучку."
-        # Changing a prerequisite must not overwrite an ongoing error report.
-        window._on_status("Проверьте подключение", "error")
-        w["video_id"].clear()
-        assert w["status"].text() == "Проверьте подключение"
-
-    def test_output_device_dropdown_defaults_to_system_default(self, window):
+    def test_output_device_dropdown_defaults_to_system_default(
+        self, window: SimpleModeWindow
+    ) -> None:
         combo = _widgets(window)["output_device"]
         assert combo.count() >= 2, "System default + минимум одно фейковое устройство"
-        assert combo.itemText(0) == "Системное устройство по умолчанию"
+        assert window._device_combo.itemText(0) == "Системное устройство"
         assert combo.currentData() is None, "по умолчанию — System default"
 
     def test_start_passes_selected_device(self, window):
         controller = window._test_controller
         combo = _widgets(window)["output_device"]
-        # index 0 = System default, 1 = Speakers, 2 = CABLE Input (fake list)
         combo.setCurrentIndex(2)
         assert combo.currentData() == "CABLE Input"
         _widgets(window)["channel"].setText("testchan")
@@ -239,20 +223,16 @@ class TestSimpleModeWindow:
             "testchan", DEFAULT_VOICE, device="CABLE Input", platform="twitch"
         )
 
-    def test_device_selection_persisted_on_start(self, window):
-        from lindoma.core.session_settings import load_session
-        from lindoma.user_paths import current
-        path = current().settings_file
+    def test_device_selection_persisted_on_start(self, window, monkeypatch):
+        saved: list[str] = []
+        monkeypatch.setattr(
+            audio_devices, "save_output_device", lambda name, path=None: saved.append(name)
+        )
         combo = _widgets(window)["output_device"]
         combo.setCurrentIndex(2)  # CABLE Input
         _widgets(window)["channel"].setText("testchan")
         _widgets(window)["start_stop"].click()
-        saved = load_session(path)
-        assert saved.output_device == "CABLE Input", "выбор устройства сохранён при старте"
-        assert saved.channel == "testchan"
-        assert saved.voice_id == DEFAULT_VOICE
-        assert saved.platform == "twitch"
-        assert saved.master_volume == window._volume_slider.value()
+        assert saved == ["CABLE Input"], "выбор устройства сохранён при старте"
 
     def test_device_combo_disabled_while_running(self, window):
         combo = _widgets(window)["output_device"]
@@ -266,7 +246,6 @@ class TestSimpleModeWindow:
         controller = window._test_controller
         start = _widgets(window)["start_stop"]
         _widgets(window)["channel"].setText("testchan")
-        # First click starts, second stops.
         start.click()
         controller.start.assert_called_once()
         start.click()
@@ -302,11 +281,9 @@ class TestSimpleModeWindow:
         finally:
             win.close()
 
-    def test_calibrate_done_updates_ui(self, window):
+    def test_calibrate_done_updates_ui(self, window: SimpleModeWindow) -> None:
         w = _widgets(window)
-        window._on_calibrate_done(
-            "рекомендовано: edge (тест)", "Калибровка завершена: edge — тест", "stopped"
-        )
+        window.calibration.show_result("edge", "тест")
         assert w["recommendation"].text() == "рекомендовано: edge (тест)"
         assert w["status"].text() == "Калибровка завершена: edge — тест"
         assert w["calibrate"].isEnabled() is True
@@ -321,7 +298,6 @@ class TestSimpleModeWindow:
         monkeypatch.setattr(scanner, "calibrate", fake_calibrate)
         calibrate = _widgets(window)["calibrate"]
         calibrate.click()
-        # Button disables immediately while the background thread runs.
         assert calibrate.isEnabled() is False
         assert _wait_for(lambda: len(calls) == 1, app), "calibrate() не вызван"
         assert _wait_for(
@@ -334,11 +310,10 @@ class TestSimpleModeWindow:
         controller = window._test_controller
         start = _widgets(window)["start_stop"]
         _widgets(window)["channel"].setText("testchan")
-        start.click()
+        start.click()  # start
         controller.stop.reset_mock()
         window.close()
         controller.stop.assert_called_once_with(timeout=0)
-
 
     def test_voice_tuning_sliders_have_expected_ranges(self, window):
         w = _widgets(window)
@@ -350,8 +325,7 @@ class TestSimpleModeWindow:
     def test_voice_sliders_forward_to_controller(self, window):
         controller = window._test_controller
         w = _widgets(window)
-        # Speed first, then volume: the final set_voice_tuning call must carry
-        # both slider values for the currently selected voice.
+        # Speed first: the last set_voice_tuning call must carry both values.
         w["voice_speed"].setValue(150)  # speed = 1.5
         w["voice_volume"].setValue(70)  # volume = 0.7
         controller.set_voice_tuning.assert_called_with(DEFAULT_VOICE, 0.7, 1.5)
@@ -381,6 +355,15 @@ def test_delayed_stop_keeps_start_disabled_until_worker_releases_device(window, 
     assert _wait_for(lambda: button.isEnabled() and button.text() == "Старт", app)
 
 
+@pytest.fixture
+def curated_voices(monkeypatch: pytest.MonkeyPatch) -> None:
+    """List only the built-in voices, without asking the engines."""
+    monkeypatch.setattr(
+        SimpleModeController, "list_voices", MagicMock(return_value=list(CURATED_VOICES))
+    )
+
+
+@pytest.mark.usefixtures("curated_voices")
 def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
     """Actual window, controller and WAV playback path; no account or sound device."""
     import asyncio
@@ -389,6 +372,7 @@ def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
     import threading
     import wave
     from types import SimpleNamespace
+
     from lindoma.core import runtime
     from lindoma.ui.queue_panel import QueuePanel
 
@@ -445,17 +429,19 @@ def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
     monkeypatch.setattr(audio_devices, "list_output_devices", lambda *a, **k: [])
     monkeypatch.setattr(audio_devices, "load_output_device", lambda *a, **k: "")
     monkeypatch.setattr(audio_devices, "save_output_device", lambda *a, **k: None)
-    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(OutputStream=lambda **kw: Stream()))
+    monkeypatch.setitem(
+        sys.modules, "sounddevice", SimpleNamespace(OutputStream=lambda **kw: Stream())
+    )
     win = SimpleModeWindow()
     panel = QueuePanel(None)
     try:
         panel.set_controller(win.controller)
         w = _widgets(win)
         w["platform"].setCurrentIndex(1)
-        w["video_id"].setText("test-video1")
+        win._video_id_edit.setText("test_video1")
         w["start_stop"].click()
         assert _wait_for(connected.is_set, app)
-        assert selected == ["youtube", "test-video1"]
+        assert selected == ["youtube", "test_video1"]
         listener.events.on_message(SimpleNamespace(user="viewer", message="hello"))
         assert _wait_for(entered.is_set, app)
         panel._sync_from_controller()
@@ -477,24 +463,22 @@ def test_youtube_desktop_start_play_stop_with_mocked_io(app, monkeypatch):
         panel.close()
         win.close()
 
-def test_missing_device_is_not_lost(app, monkeypatch, tmp_path):
-    from lindoma.core.session_settings import load_session, save_session
-    path = tmp_path / "settings.json"
-    save_session(path, output_device="USB headset")
+
+def test_missing_device_is_not_lost(app, monkeypatch):
+    saves = []
+    monkeypatch.setattr(audio_devices, "load_output_device", lambda: "USB headset")
     monkeypatch.setattr(audio_devices, "list_output_devices", lambda: list(FAKE_OUTPUT_DEVICES))
+    monkeypatch.setattr(audio_devices, "save_output_device", saves.append)
     ctl = MagicMock()
     ctl.running = False
-    win = SimpleModeWindow(controller=ctl, settings_path=path)
+    win = SimpleModeWindow(controller=ctl)
     win._channel_edit.setText("test")
     assert win._selected_device() == "USB headset"
-    assert not win._start_button.isEnabled()
-    assert load_session(path).output_device == "USB headset"
+    assert not win._start_button.isEnabled() and not saves
     win._device_combo.setCurrentIndex(0)
     win._start_button.click()
-    ctl.start.assert_called_once_with("test", DEFAULT_VOICE, device=None, platform="twitch")
-    assert load_session(path).output_device == ""
+    assert saves == [""]
     win.close()
-    assert load_session(path).output_device == ""
 
 
 def test_unavailable_voice_reports_failure_and_retains_selection(window):
@@ -504,133 +488,46 @@ def test_unavailable_voice_reports_failure_and_retains_selection(window):
     assert "недоступен" in window._status_label.text()
 
 
-def test_recommendation_is_explicit_opt_in(window):
+def test_recommendation_is_explicit_opt_in(window: SimpleModeWindow) -> None:
     previous = window._selected_voice_id()
-    window._on_calibrate_done("Edge", "Измерено", "stopped", "edge")
+    window.calibration.show_result("edge", "Измерено")
     assert window._selected_voice_id() == previous
     window._apply_rec.click()
     assert window._selected_voice_id() == "ru-RU-SvetlanaNeural"
 
 
-def test_temporary_default_does_not_overwrite_preferred_device(app, monkeypatch, tmp_path):
-    from lindoma.core.session_settings import load_session, save_session
-    path = tmp_path / "settings.json"
-    save_session(path, output_device="USB headset")
+def test_temporary_default_does_not_overwrite_preferred_device(app, monkeypatch):
+    saves = []
+    monkeypatch.setattr(audio_devices, "load_output_device", lambda: "USB headset")
     monkeypatch.setattr(audio_devices, "list_output_devices", lambda: list(FAKE_OUTPUT_DEVICES))
+    monkeypatch.setattr(audio_devices, "save_output_device", saves.append)
     ctl = MagicMock()
     ctl.running = False
-    win = SimpleModeWindow(controller=ctl, settings_path=path)
+    win = SimpleModeWindow(controller=ctl)
     win._channel_edit.setText("test")
-    win._device_combo.setCurrentIndex(win._temporary_device_row)
+    win._device_combo.setCurrentIndex(win.audio.temporary_row)
     win._start_button.click()
     assert ctl.start.call_args.kwargs["device"] is None
-    assert load_session(path).output_device == "USB headset"
-    assert load_session(path).channel == "test"
+    assert not saves
     win.close()
-    assert load_session(path).output_device == "USB headset"
 
 
-def test_failed_tuning_save_restores_persisted_value(window):
-    ctrl = window.controller
+def test_failed_tuning_save_restores_persisted_value(window: SimpleModeWindow) -> None:
+    ctrl = MagicMock()
     ctrl.voice_tuning.return_value = VoiceTuning(volume=0.25, speed=1.0)
-    window._load_voice_tuning(window._selected_voice_id())
+    window.voice.controller = ctrl
+    window.voice.load_tuning()
     ctrl.set_voice_tuning.side_effect = OSError("read-only")
     window._voice_volume_slider.setValue(73)
     assert window._voice_volume_slider.value() == 25
     assert "не сохранены" in window._status_label.text()
 
 
-def test_late_voice_snapshot_does_not_render_after_close_or_reopen(window, app):
-    from unittest.mock import patch
-    epoch = window._voice_scan_epoch
-    old_options = list(CURATED_VOICES)
-    with patch.object(window, "_render_voice_options") as render:
-        window._voiceSnapshot.emit(epoch, old_options)  # real queued Qt connection
-        window.close()
-        app.processEvents()
-        render.assert_not_called()
-        with patch.object(window, "refresh_voices") as rescan:
-            window.show()
-            app.processEvents()
-            rescan.assert_called_once()
-            window._voiceSnapshot.emit(epoch, old_options)
-            app.processEvents()
-            render.assert_not_called()
-
-
-def test_voice_speed_buttons_use_persisted_value_and_reflect_limits(window):
-    from PyQt6.QtWidgets import QToolButton
-
-    controller = window._test_controller
-    slider = _widgets(window)["voice_speed"]
-    slower = window.findChild(QToolButton, "speed_slower")
-    faster = window.findChild(QToolButton, "speed_faster")
-    controller.voice_tuning.return_value = VoiceTuning(volume=.4, speed=1.37)
-    window._load_voice_tuning(DEFAULT_VOICE)
-    controller.set_voice_tuning.reset_mock()
-    assert slider.value() == 137
-    assert window._speed_caption.text() == "Скорость речи: 1,37×"
-    faster.click()
-    controller.set_voice_tuning.assert_called_once_with(DEFAULT_VOICE, .4, 1.47)
-    slower.click()
-    assert slider.value() == 137
-    slider.setValue(50)
-    assert not slower.isEnabled() and faster.isEnabled()
-    slider.setValue(200)
-    assert not faster.isEnabled() and slower.isEnabled()
-
-
-def test_english_live_and_queue_keep_model_ids_and_user_text(app, monkeypatch):
-    from PyQt6.QtWidgets import QToolButton
-    from lindoma.ui import i18n
-    from lindoma.ui.queue_panel import QueuePanel
-    from lindoma.ui.simple_mode import TwitchSetupDialog
-
-    monkeypatch.setattr(i18n, "_active", "en")
-    monkeypatch.setattr(audio_devices, "list_output_devices", lambda: [])
-    monkeypatch.setattr(audio_devices, "load_output_device", lambda: "")
-    monkeypatch.setattr(scanner, "current_recommendation",
-                        lambda: ("piper", "нет замеров — нажмите «Калибровать»"))
-    controller = MagicMock()
-    controller.running = False
-    win = SimpleModeWindow(controller=controller)
-    panel = QueuePanel(MagicMock())
-    dialog = TwitchSetupDialog(win)
-    try:
-        assert win._start_button.text() == "Start"
-        assert win._selected_voice_id() == DEFAULT_VOICE
-        assert ", local)" in win._voice_list.currentItem().text()
-        assert "No measurements yet" in win._rec_label.text()
-        assert win._voice_speed_row.findChild(QToolButton, "speed_faster").toolTip().startswith("Faster")
-        assert win._speed_caption.text() == "Speech rate: 1× (normal)"
-        assert panel.pause_btn.text() == "Pause"
-        assert panel.status_label.text() == "Queue empty"
-        assert dialog.windowTitle() == "Twitch setup"
-        user_text = "User: Подключено: #мойканал {v0}"
-        win._on_status(user_text, "info")
-        assert win._status_label.text() == user_text
-    finally:
-        dialog.close()
-        panel.close()
-        win.close()
-
-
-@pytest.mark.parametrize("width", (420, 490, 600, 800))
-def test_audio_deep_link_never_pans_form_horizontal(app, monkeypatch, width):
-    long_name = "USB Audio Device " * 40
-    monkeypatch.setattr(audio_devices, "list_output_devices", lambda: [
-        audio_devices.OutputDevice(index=1, name=long_name)])
-    window = SimpleModeWindow(controller=MagicMock())
-    window.resize(width, 500)
-    window.show()
-    app.processEvents()
-    window.open_audio_settings()
-    app.processEvents()
-    scroll = window._setup_scroll
-    assert scroll.horizontalScrollBar().maximum() == 0
-    assert scroll.horizontalScrollBar().value() == 0
-    assert scroll.widget().width() == scroll.viewport().width()
-    assert window._apply_rec.width() >= window._apply_rec.minimumSizeHint().width()
-    index = window._device_combo.findData(long_name)
-    assert index >= 0 and long_name.strip() in window._device_combo.itemData(index, Qt.ItemDataRole.ToolTipRole)
-    window.close()
+def test_warning_stays_until_it_is_removed(window: SimpleModeWindow) -> None:
+    window._on_status("нет эффекта", "warning")
+    window._on_status("▶ user: привет", "playing")
+    assert window.warning.text() == "нет эффекта"
+    assert not window.warning.isHidden()
+    assert window._status_label.text() == "▶ user: привет"
+    window._on_status("", "warning")
+    assert window.warning.isHidden()

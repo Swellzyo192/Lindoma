@@ -1,21 +1,24 @@
-"""Initial sizes are Qt logical pixels, bounded to the owner's current work area."""
+"""Initial window sizes that fit the screen."""
 
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QWidget
+from typing import TYPE_CHECKING
 
 from PyQt6.QtWidgets import QApplication
 
+if TYPE_CHECKING:
+    from PyQt6.QtWidgets import QWidget
+
+FRAME_WIDTH = 24
+FRAME_HEIGHT = 56
+
 
 def fit_initial(window: QWidget, width: int, height: int) -> None:
-    owner = window.parentWidget()
-    screen = owner.screen() if owner is not None else window.screen()
-    if screen is None:
-        screen = QApplication.primaryScreen()
+    """Resize the window, but not beyond the work area of its owner's screen."""
+    owner = window.parentWidget() or window
+    screen = owner.screen() or QApplication.primaryScreen()
     if screen is not None:
-        available = screen.availableGeometry()
-        # Leave space for the non-client frame and taskbar. Do not divide by DPR:
-        # Qt already reports the work area in device-independent units.
-        width = min(width, max(1, available.width() - 24))
-        height = min(height, max(1, available.height() - 56))
+        area = screen.availableGeometry()
+        width = min(width, max(1, area.width() - FRAME_WIDTH))
+        height = min(height, max(1, area.height() - FRAME_HEIGHT))
     window.resize(width, height)

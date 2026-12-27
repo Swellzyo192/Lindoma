@@ -1,477 +1,553 @@
-"""Opt-in Piper sources and local imports; no code/plugins, no automatic fetches."""
+"""Voices that the user adds: Piper from Hugging Face, a site or files, Kokoro from files.
+
+The list lives next to the models in ``community_voices.json``. A voice gets an id
+of its own, so that it never takes the place of a pinned voice of the same name.
+"""
+
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
-from typing import NotRequired, TypedDict, cast
-
-from .model_transport import CancelCheck, ProgressCallback
-
-
-class Artifact(TypedDict):
-    url: str
-    bytes: int
-    sha256: NotRequired[str]
-    git_blob: NotRequired[str]
-
-
-class CatalogVoice(TypedDict):
-    id: str
-    name: str
-    language: str
-    origin: str
-    model: Artifact
-    config: Artifact
-
-
-class InstalledVoice(TypedDict):
-    id: str
-    name: str
-    language: str
-    origin: str
-    model_hash: str
-    config_hash: str
-    model_size: int
-    config_size: int
-
-
-class VoiceRecord(TypedDict):
-    id: str
-    name: str
-    language: str
-    origin: str
-    model: NotRequired[Artifact]
-    config: NotRequired[Artifact]
-    model_hash: NotRequired[str]
-    config_hash: NotRequired[str]
-    model_size: NotRequired[int]
-    config_size: NotRequired[int]
-
-
-class CatalogState(TypedDict, total=False):
-    sources: dict[str, list[CatalogVoice]]
-    installed: dict[str, InstalledVoice]
-
 import hashlib
-import io
 import json
-import os
 import re
-import stat
+import shutil
 import tempfile
-from html.parser import HTMLParser
+import time
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from urllib.parse import urljoin
+from typing import TYPE_CHECKING, Any, Protocol, cast
+from urllib.parse import urljoin, urlsplit
 
-from .community_transport import transfer, url_parts
-from .model_transport import checked_cache_path, PIPER_ORIGINS
-from .settings_store import read_settings, update_settings
-from .standalone_onnx import validate as validate_onnx
+from lindoma.core.model_transport import (
+    MAX_MODEL_BYTES,
+    MIB,
+    PIPER_ORIGINS,
+    DownloadError,
+    checked_cache_path,
+    ensure_https_origin,
+    open_public,
+    publish_pair,
+    stream_artifact,
+)
+from lindoma.core.settings_store import read_settings, update_settings
 
-MIB = 1024**2
-MODEL_MAX, CONFIG_MAX = 500*MIB, MIB
-SOURCE_MAX = 3*MIB
-MAX_VOICES, MAX_SOURCES = 2000, 16
-TAG = "lindoma.piper-catalog.v1"
-_HASH = re.compile(r"[a-f0-9]{64}")
-_GIT = re.compile(r"[a-f0-9]{40}")
-_HF_REPO = re.compile(r"/([A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,80})/?")
-_LANGUAGE = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z]{2,4})?")
-CUSTOM = re.compile(r"userpiper-[a-f0-9]{40}")
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator, Sequence
 
+    from lindoma.core.voice_downloader import ProgressCallback
 
-def directory(cache_dir: Path | str | None=None) -> Path:
-    if cache_dir is None:
-        from lindoma.user_paths import current
-        cache_dir = current().piper_cache_dir
-    return Path(cache_dir)
-
-
-def _state_path(root: Path | str | None) -> Path:
-    return checked_cache_path(directory(root), "community-voices.json")
-
-
-def _shape(st: dict[str, object]) -> CatalogState:
-    sources, installed = st.get('sources', {}), st.get('installed', {})
-    if (not isinstance(sources, dict) or not isinstance(installed, dict)
-            or len(sources)>MAX_SOURCES or len(installed)>MAX_VOICES):
-        raise ValueError("Повреждён файл пользовательских каталогов.")
-    count=0
-    for url, rows in sources.items():
-        p = url_parts(url)
-        if not isinstance(rows, list) or len(rows) > MAX_VOICES:
-            raise ValueError("Неверный список голосов в сохранённом каталоге.")
-        hf=p.hostname=='huggingface.co' and _HF_REPO.fullmatch(p.path) is not None
-        count+=len(rows)
-        if count>MAX_VOICES: raise ValueError('Слишком много сохранённых записей.')
-        for row in rows:
-            parsed = _row(row,url,hf=hf)
-            if parsed['id'] != row.get('id') or parsed['origin'] != row.get('origin'):
-                raise ValueError("Неверная запись каталога.")
-    for vid,e in installed.items():
-        if (not CUSTOM.fullmatch(vid) or not isinstance(e, dict) or e.get('id')!=vid
-                or not all(isinstance(e.get(k),str) and _HASH.fullmatch(e[k]) for k in ('model_hash','config_hash'))
-                or not all(type(e.get(k)) is int and 0<e[k]<=lim for k,lim in [('model_size',MODEL_MAX),('config_size',CONFIG_MAX)])):
-            raise ValueError("Неверная запись установленного голоса.")
-        _text(e.get('name')); _text(e.get('origin'),253); _text(e.get('language'),16)
-    return cast(CatalogState, st)
+HUB = "https://huggingface.co/"
+ID_PREFIX = "custom-"
+MAX_CONFIG_BYTES = MIB
+MAX_LISTING_BYTES = 8 * MIB
+_BAD_LISTING = (
+    "Hugging Face вернул непонятный список файлов.",
+    "Hugging Face returned an unreadable list of files.",
+)
+_BAD_MODEL = (
+    "модель не загружается как голос Piper.",
+    "the model does not load as a Piper voice.",
+)
+_MAX_VOICES = 1000
+_MAX_URL = 300
+_IMPORT_PREFIX = ".voice-import-"
+_ABANDONED_AFTER = 3600  # seconds; a running import takes less
+_REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
+_PATH = re.compile(
+    r"(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,120}/){0,8}[A-Za-z0-9_-][A-Za-z0-9._-]{0,120}"
+)
+_FILE_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,115}\.[a-z]+")
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_LANGUAGE = re.compile(r"[a-z]{2,3}")
+_ESPEAK_VOICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_+-]{0,40}")
+_PIPER_INPUTS = {"input", "input_lengths", "scales"}
 
 
-def snapshot(root: Path | str | None) -> CatalogState:
+@dataclass(frozen=True)
+class CommunityVoice:
+    """One ``.onnx`` + ``.onnx.json`` pair at a fixed commit of a repository.
+
+    ``repository`` can also be the address of a site catalog, which has no commit.
+    A voice from a file of the user has neither a repository nor a commit.
+    A Kokoro voice is a pair of a model and a style file, which takes the place of the config.
+    """
+
+    repository: str
+    commit: str
+    path: str
+    language: str
+    model_size: int
+    model_sha256: str
+    config_size: int
+    # Hugging Face gives no SHA-256 for a small file; it is known after the installation.
+    config_sha256: str = ""
+    kokoro_language: str = ""
+
+    def __post_init__(self) -> None:
+        if not (
+            self._has_valid_source()
+            and _PATH.fullmatch(self.path)
+            and (self.path.endswith(".onnx") or self._is_kokoro_file())
+            and (not self.language or _LANGUAGE.fullmatch(self.language))
+            and 0 < self.model_size <= MAX_MODEL_BYTES
+            and _SHA256.fullmatch(self.model_sha256)
+            and 0 < self.config_size <= MAX_CONFIG_BYTES
+            and (not self.config_sha256 or _SHA256.fullmatch(self.config_sha256))
+        ):
+            message = "Недопустимая запись голоса."
+            raise ValueError(message)
+
+    def _is_kokoro_file(self) -> bool:
+        return self.is_local_file and _ESPEAK_VOICE.fullmatch(self.kokoro_language) is not None
+
+    def _has_valid_source(self) -> bool:
+        if self.is_local_file:
+            return not self.commit and "/" not in self.path and self.pin is not None
+        if self.is_from_site:
+            return not self.commit and self.pin is not None and is_site_link(self.repository)
+        return bool(_REPOSITORY.fullmatch(self.repository) and _COMMIT.fullmatch(self.commit))
+
+    @property
+    def is_local_file(self) -> bool:
+        return not self.repository
+
+    @property
+    def is_from_site(self) -> bool:
+        return self.repository.startswith("https://")
+
+    @property
+    def name(self) -> str:
+        return self.path.rsplit("/", 1)[-1].rpartition(".")[0]
+
+    @property
+    def engine(self) -> str:
+        return "kokoro" if self.kokoro_language else "piper"
+
+    @property
+    def id(self) -> str:
+        source = f"{self.repository}/{self.path}:{self.model_sha256}"
+        if self.is_local_file:
+            source += f":{self.config_sha256}"
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        return f"{ID_PREFIX}{self.name[:60]}-{digest[:10]}"
+
+    @property
+    def url(self) -> str:
+        if self.is_from_site:
+            return urljoin(self.repository, f"/{self.path}")
+        return f"{HUB}{self.repository}/resolve/{self.commit}/{self.path}"
+
+    @property
+    def pin(self) -> tuple[int, str, int, str] | None:
+        """The model and config pins, in the order of ``PINNED_VOICES``."""
+        if not self.config_sha256:
+            return None
+        return self.model_size, self.model_sha256, self.config_size, self.config_sha256
+
+
+def is_site_link(url: str) -> bool:
+    """Accept a public form of an address: https, no password, no other port."""
     try:
-        path = _state_path(root)
-        if not path.exists(): return {}
-        info = path.stat()
-        if info.st_size > 16*MIB: return {}
-        return _cached_snapshot(path,info.st_size,info.st_mtime_ns,info.st_ctime_ns,info.st_ino)
-    except (OSError,ValueError,TypeError,AttributeError,RecursionError):
+        ensure_https_origin(url, frozenset({urlsplit(url).hostname or ""}))
+    except (DownloadError, ValueError):
+        return False
+    return len(url) <= _MAX_URL
+
+
+def custom_name(voice_id: str) -> str | None:
+    """Return the file name inside a custom voice id, None for any other id."""
+    if not voice_id.startswith(ID_PREFIX):
+        return None
+    return voice_id.removeprefix(ID_PREFIX).rsplit("-", 1)[0]
+
+
+def _state_path(directory: Path) -> Path:
+    return checked_cache_path(directory, "community_voices.json")
+
+
+def _parse_state(data: dict[str, Any]) -> dict[str, CommunityVoice]:
+    """Skip the entries that a foreign edit has made unusable."""
+    voices: dict[str, CommunityVoice] = {}
+    records: Any = data.get("voices")
+    if not isinstance(records, list):
+        return voices
+    for record in cast("list[Any]", records):
+        try:
+            voice = CommunityVoice(**record)
+        except (TypeError, ValueError):
+            continue
+        voices[voice.id] = voice
+    return voices
+
+
+def community_voices(directory: Path) -> dict[str, CommunityVoice]:
+    """Every voice of the added repositories by its id, installed or not."""
+    try:
+        return _parse_state(read_settings(_state_path(directory)))
+    except (OSError, ValueError):
         return {}
 
 
-from functools import lru_cache
-@lru_cache(maxsize=4)
-def _cached_snapshot(path: Path,size: int,mtime: int,ctime: int,ino: int) -> CatalogState:
-    # All callers treat the cached snapshot as read-only.
-    return _shape(read_settings(path))
-
-
-def _update(root: Path | str | None, edit: Callable[[CatalogState], None]) -> None:
-    path=_state_path(root)
-    if path.exists() and path.stat().st_size>16*MIB: raise ValueError("Файл каталога слишком велик.")
-    def guarded(st: dict[str, object]) -> None:
-        edit(_shape(st))
-        if len(json.dumps(st,ensure_ascii=False,indent=2).encode())>16*MIB:
-            raise ValueError("Слишком большой каталог.")
-    update_settings(path,guarded)
-
-
-def _text(value: object, limit: int=96) -> str:
-    if not isinstance(value, str) or not value.strip() or len(value)>limit or not all(c.isprintable() for c in value):
-        raise ValueError("Недопустимый текст в каталоге.")
-    return value.strip()
-
-
-def _language(value: object) -> str:
-    return value.lower() if isinstance(value,str) and _LANGUAGE.fullmatch(value) else "und"
-
-
-def _id(model_hash: str, config_hash: str) -> str:
-    return 'userpiper-'+hashlib.sha256((model_hash+':'+config_hash).encode('ascii')).hexdigest()[:40]
-
-
-def _artifact(obj: object, base: str, suffix: str, cap: int, *, git: bool=False) -> Artifact:
-    if not isinstance(obj,dict): raise ValueError("В записи нет файла модели/конфигурации.")
-    url=urljoin(base,_text(obj.get('url'),2048))
-    p=url_parts(url)
-    if p.hostname!=url_parts(base).hostname or not p.path.lower().endswith(suffix):
-        raise ValueError("Файлы должны находиться на сайте каталога и иметь ожидаемое расширение.")
-    size=obj.get('bytes')
-    if type(size) is not int or not 1<=size<=cap:
-        raise ValueError("Некорректный размер файла.")
-    digest=obj.get('sha256','')
-    if isinstance(digest,str) and _HASH.fullmatch(digest):
-        return {'url':url,'bytes':size,'sha256':digest}
-    blob=obj.get('git_blob','')
-    if git and isinstance(blob,str) and _GIT.fullmatch(blob):
-        return {'url':url,'bytes':size,'git_blob':blob}
-    raise ValueError("Для каждого файла нужен SHA-256.")
-
-
-def _row(obj: object, base: str, *, hf: bool=False) -> CatalogVoice:
-    if not isinstance(obj,dict):
-        raise ValueError("Некорректная запись каталога.")
-    mo=_artifact(obj.get('model'),base,'.onnx',MODEL_MAX)
-    co=_artifact(obj.get('config'),base,'.onnx.json',CONFIG_MAX,git=hf)
-    return {"id": _id(mo["sha256"], co.get("sha256") or co["git_blob"]),
-            "name": _text(obj.get("name")), "language": _language(obj.get("language")),
-            "model": mo, "config": co, "origin": cast(str, url_parts(base).hostname)}
-
-
-class _Discovery(HTMLParser):
-    href: str | None = None
-    def handle_starttag(self,tag: str,attrs: list[tuple[str, str | None]]) -> None:
-        attributes = dict(attrs)
-        if tag=='link' and 'lindoma-voices' in (attributes.get('rel') or '').lower().split():
-            self.href=attributes.get('href')
-
-
-def _document(url: str, hosts: Collection[str | None],check: CancelCheck, *, allow_query: bool=False) -> tuple[bytes, str]:
-    out=io.BytesIO()
-    final=transfer(url,out.write,limit=SOURCE_MAX,hosts=hosts,check=check,allow_query=allow_query)
-    return out.getvalue(),final
-
-
-def _hf_rows(repo: str, doc: object) -> list[CatalogVoice]:
-    if not isinstance(doc,dict) or not _GIT.fullmatch(str(doc.get('sha',''))) or not isinstance(doc.get('siblings'),list):
-        raise ValueError("Hugging Face не вернул метаданные ревизии.")
-    files={f['rfilename']:f for f in doc['siblings'] if isinstance(f,dict) and isinstance(f.get('rfilename'),str)}
-    base='https://huggingface.co/'+repo+'/resolve/'+doc['sha']+'/'
-    rows: list[CatalogVoice] = []
-    for path, model in files.items():
-        if not path.endswith('.onnx') or path+'.json' not in files: continue
-        if not all(re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9._-]{0,120}',s) for s in path.split('/')): continue
-        cfg=files[path+'.json']
-        def asset(f: dict[str, object],p: str) -> dict[str, object]:
-            lfs=f.get('lfs') or {}
-            if not isinstance(lfs,dict): lfs={}
-            return {'url':base+p,'bytes':f.get('size'), 'sha256':lfs.get('sha256',''), 'git_blob':f.get('blobId','')}
-        name=path.rsplit('/',1)[-1][:-5]
-        try:
-            rows.append(_row(dict(name=name,language=name.split('-')[0],
-                                  model=asset(model,path),config=asset(cfg,path+'.json')),base,hf=True))
-        except ValueError:
-            continue
-        if len(rows)>MAX_VOICES: raise ValueError("Слишком много голосов в каталоге.")
-    return rows
-
-
-def fetch_source(url: str,check: CancelCheck=lambda: None) -> list[CatalogVoice]:
-    p=url_parts(url)
-    hf=_HF_REPO.fullmatch(p.path) if p.hostname=='huggingface.co' else None
-    if hf:
-        raw,_=_document("https://huggingface.co/api/models/"+hf[1]+"?blobs=true",{p.hostname},check,allow_query=True)
-        rows=_hf_rows(hf[1],json.loads(raw))
-    else:
-        raw,base=_document(url,{p.hostname},check)
-        if raw.lstrip().startswith(b'<'):
-            parser=_Discovery()
-            parser.feed(raw.decode('utf-8-sig'))
-            if not parser.href: raise ValueError('Сайт не объявляет каталог: нужна ссылка JSON или репозиторий Piper на Hugging Face.')
-            base=urljoin(base,parser.href)
-            if url_parts(base).hostname!=p.hostname:
-                raise ValueError("Манифест должен находиться на том же сайте.")
-            raw,base=_document(base,{p.hostname},check)
-        doc=json.loads(raw)
-        if not isinstance(doc,dict) or doc.get('format')!=TAG or not isinstance(doc.get('voices'),list):
-            raise ValueError("Неподдерживаемый каталог. Нужен формат "+TAG)
-        if len(doc['voices'])>MAX_VOICES: raise ValueError("Слишком много голосов.")
-        rows=[_row(v,base) for v in doc['voices']]
-    unique={v['id']:v for v in rows}
-    if not unique: raise ValueError("Не найдено автономных пар Piper .onnx + .onnx.json.")
-    return list(unique.values())
-
-
-def save_source(root: Path | str | None,url: str,rows: list[CatalogVoice]) -> None:
-    def edit(state: CatalogState) -> None:
-        sources=state.setdefault('sources',{})
-        sources[url]=rows
-        if len(sources)>MAX_SOURCES or sum(len(s) for s in sources.values())>MAX_VOICES:
-            raise ValueError("Лимит: 16 источников и 2 000 голосов.")
-        if len(json.dumps(state,ensure_ascii=False,indent=2).encode())>16*MIB:
-            raise ValueError("Слишком большой каталог.")
-    _update(root,edit)
-
-
-def remove_source(root: Path | str | None,url: str) -> None:
-    def edit(state: CatalogState) -> None:
-        state.get('sources',{}).pop(url,None)
-    _update(root,edit)
-
-
-def records(root: Path | str | None, *, installed_only: bool=False) -> dict[str, VoiceRecord]:
-    st=snapshot(root)
-    rows: dict[str, VoiceRecord] = {}
-    if not installed_only:
-        for entries in st.get('sources',{}).values():
-            for e in entries:
-                if isinstance(e,dict) and CUSTOM.fullmatch(str(e.get('id',''))):
-                    rows[e['id']]=cast(VoiceRecord, e)
-    for vid,e in st.get('installed',{}).items():
-        if isinstance(e,dict) and CUSTOM.fullmatch(vid):
-            rows[vid]=cast(VoiceRecord, {**rows.get(vid,{}),**e})
-    return rows
-
-
-def installed_pin(root: Path | str | None, vid: str) -> tuple[int, str, int, str] | None:
-    row=snapshot(root).get('installed',{}).get(vid)
-    if not row:
+def community_pin(voice_id: str, directory: Path) -> tuple[int, str, int, str] | None:
+    if not voice_id.startswith(ID_PREFIX):
         return None
-    return (row['model_size'],row['model_hash'],row['config_size'],row['config_hash'])
+    voice = community_voices(directory).get(voice_id)
+    return voice.pin if voice else None
 
 
-def _copy_local(src: Path,dest: Path,cap: int,check: CancelCheck) -> tuple[int, str]:
-    before=src.lstat()
-    if not stat.S_ISREG(before.st_mode) or not 0<before.st_size<=cap:
-        raise ValueError("Ожидается обычный файл допустимого размера.")
-    digest=hashlib.sha256()
-    n=0
-    fd=os.open(src,os.O_RDONLY | getattr(os,"O_BINARY",0) | getattr(os,"O_NOFOLLOW",0) | getattr(os,"O_NONBLOCK",0))
-    with os.fdopen(fd,'rb') as f,dest.open('xb') as out:
-        actual=os.fstat(f.fileno())
-        if not stat.S_ISREG(actual.st_mode) or not os.path.samestat(before,actual):
-            raise ValueError("Файл изменился во время импорта.")
-        while chunk:=f.read(262144):
-            check(); n+=len(chunk)
-            if n>cap: raise ValueError("Файл слишком велик.")
-            digest.update(chunk);out.write(chunk)
-    return n,digest.hexdigest()
+def _update(directory: Path, edit: Callable[[dict[str, CommunityVoice]], None]) -> None:
+    def write(data: dict[str, Any]) -> None:
+        voices = _parse_state(data)
+        edit(voices)
+        if len(voices) > _MAX_VOICES:
+            reason = (
+                f"в списке может быть не больше {_MAX_VOICES} голосов.",
+                f"the list can hold at most {_MAX_VOICES} voices.",
+            )
+            raise DownloadError(*reason)
+        data["voices"] = [asdict(voice) for voice in voices.values()]
+
+    directory.mkdir(parents=True, exist_ok=True)
+    update_settings(_state_path(directory), write)
 
 
-def _config(path: Path) -> str:
-    doc=json.loads(path.read_bytes())
-    if not isinstance(doc,dict) or not isinstance(doc.get('audio'),dict):
-        raise ValueError("Не конфигурация Piper.")
-    rate=doc['audio'].get('sample_rate')
-    if type(rate) is not int or not 8000<=rate<=192000 or not isinstance(doc.get('phoneme_id_map'),dict) or not doc['phoneme_id_map']:
-        raise ValueError("В конфигурации Piper нет sample_rate или phoneme_id_map.")
-    kind=doc.get("phoneme_type","espeak")
-    espeak=doc.get("espeak")
-    if (kind not in ("espeak","text") or not isinstance(espeak,dict)
-            or not isinstance(espeak.get("voice"),str)
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_+-]{0,40}",espeak["voice"])):
-        raise ValueError("Поддерживаются только автономные Piper espeak/text без внешних словарей.")
-    if any(type(doc.get(key)) is not int or not 1<=doc[key]<=65536 for key in ("num_symbols","num_speakers")):
-        raise ValueError("Некорректная конфигурация Piper.")
-    if any(not isinstance(ids,list) or not 1<=len(ids)<=128 or
-           any(type(i) is not int or not 0<=i<doc["num_symbols"] for i in ids) for ids in doc["phoneme_id_map"].values()):
-        raise ValueError("Некорректная карта фонем.")
-    language=doc.get('language',{})
-    return _language(language.get('code')) if isinstance(language,dict) else 'und'
+def parse_repository(text: str) -> str:
+    """Accept ``owner/name`` and any page of the repository on huggingface.co."""
+    repository = "/".join(text.strip().removeprefix(HUB).split("/")[:2])
+    if not _REPOSITORY.fullmatch(repository):
+        reason = (
+            "нужна ссылка на каталог .json или https://huggingface.co/автор/репозиторий.",
+            "a link to a .json catalog or https://huggingface.co/author/repository is needed.",
+        )
+        raise DownloadError(*reason)
+    return repository
 
 
-def _publish(root: Path,model: Path,cfg: Path,*,vid: str | None,name: str,language: str,origin: str,check: CancelCheck) -> str:
-    def digest(p: Path) -> str:
-        with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
-    a,b=digest(model),digest(cfg)
-    language_cfg=_config(cfg)
-    validate_onnx(model)
-    check()
-    voice_key = vid or _id(a, b)
-    receipt: InstalledVoice = {"id": voice_key, "name": _text(name),
-        "language": language_cfg if language == "und" else language, "origin": origin,
-        "model_hash": a, "config_hash": b, "model_size": model.stat().st_size,
-        "config_size": cfg.stat().st_size}
-    # No existing pair is overwritten. Checked immutable content names and a
-    # stable settings write lock coordinate simultaneous imports from two apps.
-    def edit(st: CatalogState) -> None:
-        entries=st.setdefault('installed',{})
-        if voice_key not in entries and len(entries)>=MAX_VOICES: raise ValueError("Лимит локальных голосов исчерпан.")
-        dst=checked_cache_path(root,voice_key+'.onnx'); conf=checked_cache_path(root,voice_key+'.onnx.json')
-        if dst.exists() or conf.exists():
-            if not (dst.is_file() and conf.is_file() and digest(dst)==a and digest(conf)==b):
-                raise ValueError("Другая или неполная пара уже существует; файлы не изменены.")
-        else:
-            cfg.rename(conf)
-            try: model.rename(dst)
-            except BaseException:
-                conf.unlink(missing_ok=True)
-                raise
-        entries[voice_key]=receipt
-    _update(root,edit)
-    return voice_key
-
-
-def import_models(root: Path | str | None, models: Sequence[Path | str], check: CancelCheck=lambda:None) -> tuple[list[str], list[str]]:
-    """Continue after per-file errors, reporting each result; limit each batch."""
-    root=directory(root); root.mkdir(parents=True,exist_ok=True)
-    if not 1<=len(models)<=32: raise ValueError("Выберите от 1 до 32 ONNX-файлов.")
-    successes: list[str] = []; errors: list[str] = []
-    _state_path(root)
-    for original in dict.fromkeys(map(Path,models)):
+def _voices_of(repository: str, listing: dict[str, Any]) -> list[CommunityVoice]:
+    """Take the complete Piper pairs with acceptable names and sizes."""
+    try:
+        files = {file["rfilename"]: file for file in listing["siblings"]}
+        commit = listing["sha"]
+    except (KeyError, TypeError) as exc:
+        raise DownloadError(*_BAD_LISTING) from exc
+    voices: list[CommunityVoice] = []
+    for path, model in files.items():
+        config = files.get(f"{path}.json")
+        if config is None:
+            continue
+        language = path.rsplit("/", 1)[-1].split("_")[0]
         try:
+            voices.append(
+                CommunityVoice(
+                    repository=repository,
+                    commit=commit,
+                    path=path,
+                    language=language if _LANGUAGE.fullmatch(language) else "",
+                    model_size=model["size"],
+                    model_sha256=model["lfs"]["sha256"],
+                    config_size=config["size"],
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return voices
+
+
+def add_repository(
+    text: str, directory: Path, check_cancelled: Callable[[], None] | None = None
+) -> int:
+    """Save the list of voices of a repository; models are not downloaded."""
+    repository = parse_repository(text)
+    with tempfile.TemporaryDirectory(prefix="lindoma-listing-") as work:
+        listing = Path(work) / "listing.json"
+        stream_artifact(
+            f"{HUB}api/models/{repository}?blobs=true",
+            listing,
+            origins=frozenset({"huggingface.co"}),
+            max_bytes=MAX_LISTING_BYTES,
+            check_cancelled=check_cancelled,
+        )
+        try:
+            content: dict[str, Any] = json.loads(listing.read_bytes())
+        except (ValueError, RecursionError) as exc:
+            raise DownloadError(*_BAD_LISTING) from exc
+    found = _voices_of(repository, content)
+    if not found:
+        reason = (
+            "в репозитории нет голосов Piper: пар .onnx и .onnx.json.",
+            "the repository has no Piper voices: pairs of .onnx and .onnx.json.",
+        )
+        raise DownloadError(*reason)
+    save_repository(repository, found, directory)
+    return len(found)
+
+
+def save_repository(repository: str, found: list[CommunityVoice], directory: Path) -> None:
+    """Replace the voices of the repository; the installed ones keep their pins."""
+
+    def merge(voices: dict[str, CommunityVoice]) -> None:
+        _forget(voices, repository, directory)
+        for voice in found:
+            voices.setdefault(voice.id, voice)
+
+    _update(directory, merge)
+
+
+def _forget(voices: dict[str, CommunityVoice], repository: str, directory: Path) -> None:
+    """Drop the voices that are not installed."""
+    for voice in list(voices.values()):
+        if voice.repository == repository and not _files_of(voice, directory)[0].is_file():
+            del voices[voice.id]
+
+
+def remove_repository(repository: str, directory: Path) -> None:
+    _update(directory, lambda voices: _forget(voices, repository, directory))
+
+
+def _is_count(value: object, low: int, high: int) -> bool:
+    return type(value) is int and low <= value <= high
+
+
+def _check_config(path: Path) -> str:
+    """Accept only a self-contained eSpeak or text config; return its language."""
+    try:
+        config = json.loads(path.read_bytes())
+        symbols = config["num_symbols"]
+        valid = (
+            config.get("phoneme_type", "espeak") in ("espeak", "text")
+            and _ESPEAK_VOICE.fullmatch(config["espeak"]["voice"]) is not None
+            and _is_count(config["audio"]["sample_rate"], 8000, 192000)
+            and _is_count(symbols, 1, 65536)
+            and _is_count(config["num_speakers"], 1, 65536)
+            and len(config["phoneme_id_map"]) > 0
+            and all(
+                _is_count(number, 0, symbols - 1)
+                for numbers in config["phoneme_id_map"].values()
+                for number in numbers
+            )
+        )
+        language = config["espeak"]["voice"].split("-")[0]
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as exc:
+        reason = (
+            "файл .onnx.json не похож на конфигурацию Piper.",
+            "the .onnx.json file does not look like a Piper configuration.",
+        )
+        raise DownloadError(*reason) from exc
+    if not valid:
+        reason = (
+            "конфигурация Piper не поддерживается: нужны фонемы espeak или text.",
+            "this Piper configuration is not supported: espeak or text phonemes are needed.",
+        )
+        raise DownloadError(*reason)
+    return language if _LANGUAGE.fullmatch(language) else ""
+
+
+class Session(Protocol):
+    """The part of ``onnxruntime.InferenceSession`` in use; the original has no full types."""
+
+    def get_inputs(self) -> Sequence[Any]: ...
+
+
+def _input_names(session: Session) -> set[str]:
+    return {item.name for item in session.get_inputs()}
+
+
+def _check_model(model: Path, config: Path) -> None:
+    """Load the pair once. The model is alone in its folder, so it cannot use other files."""
+    from piper_tts.voice import PiperVoice
+
+    try:
+        voice = PiperVoice.load(model, config)
+    except Exception as exc:
+        raise DownloadError(*_BAD_MODEL) from exc
+    if not _input_names(voice.session).issuperset(_PIPER_INPUTS):
+        raise DownloadError(*_BAD_MODEL)
+
+
+def install_community_voice(
+    voice: CommunityVoice,
+    directory: Path,
+    on_progress: ProgressCallback | None = None,
+    check_cancelled: Callable[[], None] | None = None,
+) -> None:
+    """Download, check and publish one voice of an added repository or site."""
+    origins, opener = PIPER_ORIGINS, None
+    if voice.is_from_site:
+        origins, opener = frozenset({urlsplit(voice.url).hostname or ""}), open_public
+    config_dest, model_dest = _pair_paths(voice.id, directory)
+    with tempfile.TemporaryDirectory(prefix=".voice-download-", dir=directory) as work:
+        model = Path(work) / "model" / "model.onnx"
+        config = Path(work) / "model.onnx.json"
+        model.parent.mkdir()
+        stream_artifact(
+            f"{voice.url}.json",
+            config,
+            origins=origins,
+            url_opener=opener,
+            max_bytes=MAX_CONFIG_BYTES,
+            expected_size=voice.config_size,
+            expected_sha256=voice.config_sha256 or None,
+            check_cancelled=check_cancelled,
+        )
+        language = _check_config(config)
+        stream_artifact(
+            voice.url,
+            model,
+            origins=origins,
+            url_opener=opener,
+            expected_size=voice.model_size,
+            expected_sha256=voice.model_sha256,
+            on_progress=on_progress,
+            check_cancelled=check_cancelled,
+        )
+        _check_model(model, config)
+        installed = replace(
+            voice,
+            language=language or voice.language,
+            config_sha256=hashlib.sha256(config.read_bytes()).hexdigest(),
+        )
+        if check_cancelled is not None:
+            check_cancelled()
+        publish_pair(config, model, config_dest, model_dest)
+    _update(directory, lambda voices: voices.update({installed.id: installed}))
+
+
+def check_file_name(source: Path) -> None:
+    if not _FILE_NAME.fullmatch(source.name):
+        reason = (
+            "в имени файла допустимы латинские буквы, цифры, точка, дефис и подчёркивание.",
+            "a file name can have Latin letters, digits, dots, hyphens and underscores.",
+        )
+        raise DownloadError(*reason)
+
+
+@contextmanager
+def import_folder(directory: Path) -> Generator[Path]:
+    """Give a private folder on the disk of the voices; nothing of it stays after the import."""
+    directory.mkdir(parents=True, exist_ok=True)
+    _delete_abandoned_imports(directory)
+    with tempfile.TemporaryDirectory(prefix=_IMPORT_PREFIX, dir=directory) as work:
+        yield Path(work)
+
+
+def copy_file(source: Path, destination: Path, max_bytes: int, check: Callable[[], None]) -> str:
+    """Copy a file of the user and return the SHA-256 of the copy."""
+    if not source.is_file():
+        reason = (f"нет файла {source.name}.", f"there is no file {source.name}.")
+        raise DownloadError(*reason)
+    digest = hashlib.sha256()
+    written = 0
+    with source.open("rb") as original, destination.open("xb") as copy:
+        while chunk := original.read(MIB):
             check()
-            if original.suffix.lower()!='.onnx':
-                raise ValueError("Нужен файл .onnx.")
-            companion=original.with_name(original.name+'.json')
-            if not companion.is_file():
-                raise ValueError("Рядом нет "+original.name+".json")
-            with tempfile.TemporaryDirectory(dir=root,prefix='.import-') as name:
-                m=Path(name)/'model'; c=Path(name)/'config'
-                _copy_local(companion,c,CONFIG_MAX,check)
-                _copy_local(original,m,MODEL_MAX,check)
-                successes.append(_publish(root,m,c,vid=None,name=original.stem,language='und',origin='local',check=check))
-        except InterruptedError:
-            errors.append("Остановлено пользователем. Уже добавленные пары сохранены.")
-            break
-        except (OSError,ValueError,RecursionError) as err:
-            errors.append(f"{original.name}: {err}")
-    return successes,errors
+            written += len(chunk)
+            if written > max_bytes:
+                reason = (
+                    f"файл {source.name} больше {max_bytes // MIB} МБ.",
+                    f"the file {source.name} is larger than {max_bytes // MIB} MB.",
+                )
+                raise DownloadError(*reason)
+            digest.update(chunk)
+            copy.write(chunk)
+    return digest.hexdigest()
 
 
-
-def import_rc4_pair(root: Path | str | None, source_root: Path | str, legacy_id: str, *, confirmed: bool=False, check: CancelCheck=lambda: None) -> str:
-    """Explicit, offline migration of one installed RC4 Piper pair.
-
-    Never add donor catalogs at startup, reuse unchecked files or enable an
-    imported voice. Verify the donor's full receipt on staged files, then
-    apply the existing standalone graph/config admission checks and publish
-    under the content-derived local ID. The donor remains untouched.
-    """
-    if confirmed is not True:
-        raise PermissionError("RC4 voice import requires explicit confirmation.")
-    if type(legacy_id) is not str or not re.fullmatch(r"custom-[A-Za-z0-9_-][A-Za-z0-9._-]{0,59}-[0-9a-f]{10}", legacy_id):
-        raise ValueError("Invalid RC4 voice identifier.")
-    source = Path(source_root)
-    root = directory(root)
-    if getattr(source, "is_junction", lambda: False)() or getattr(root, "is_junction", lambda: False)():
-        raise ValueError("Invalid community cache directory.")
-    manifest = checked_cache_path(source, "community_voices.json")
-    original_model = checked_cache_path(source, legacy_id + ".onnx")
-    original_config = checked_cache_path(source, legacy_id + ".onnx.json")
-    _state_path(root)
-    root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=root, prefix=".rc4-import-") as work:
-        staged = Path(work)
-        _copy_local(manifest, staged / "receipt.json", 16*MIB, check)
-        try:
-            document = json.loads((staged / "receipt.json").read_bytes())
-        except (ValueError, RecursionError):
-            raise ValueError("Invalid RC4 voice receipt.") from None
-        rows = document.get("voices") if isinstance(document, dict) else None
-        if type(rows) is not list or len(rows) > 1000:
-            raise ValueError("Invalid RC4 voice receipt.")
-        matches = []
-        for record in rows:
-            if type(record) is not dict:
-                continue
-            repo, path, commit = (record.get(k) for k in ("repository", "path", "commit"))
-            digest, config_digest = (record.get(k) for k in ("model_sha256", "config_sha256"))
-            size, config_size = (record.get(k) for k in ("model_size", "config_size"))
-            if (not all(type(v) is str for v in (repo, path, commit, digest, config_digest))
-                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}", repo)
-                or not re.fullmatch(r"(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,120}/){0,8}[A-Za-z0-9_-][A-Za-z0-9._-]{0,120}", path)
-                or not path.endswith(".onnx") or not _GIT.fullmatch(commit)
-                or not _HASH.fullmatch(digest) or not _HASH.fullmatch(config_digest)
-                or type(size) is not int or not 1 <= size <= MODEL_MAX
-                or type(config_size) is not int or not 1 <= config_size <= CONFIG_MAX):
-                continue
-            name = path.rsplit("/", 1)[-1].removesuffix(".onnx")
-            suffix = hashlib.sha256(f"{repo}/{path}:{digest}".encode()).hexdigest()[:10]
-            if f"custom-{name[:60]}-{suffix}" == legacy_id:
-                matches.append((name, size, digest, config_size, config_digest))
-        if len(matches) != 1:
-            raise ValueError("RC4 installed pair must have exactly one complete receipt.")
-        name, size, digest, config_size, config_digest = matches[0]
-        if _copy_local(original_config, staged / "config", config_size, check) != (config_size, config_digest):
-            raise ValueError("RC4 configuration fingerprint mismatch.")
-        if _copy_local(original_model, staged / "model", size, check) != (size, digest):
-            raise ValueError("RC4 model fingerprint mismatch.")
-        return _publish(root, staged / "model", staged / "config", vid=None,
-                        name=name[:96], language="und", origin="rc4-import", check=check)
+def import_voice(source: Path, directory: Path, check_cancelled: Callable[[], None]) -> str:
+    """Copy a ``.onnx`` with its ``.onnx.json``, check the copy, publish it; return its id."""
+    check_file_name(source)
+    with import_folder(directory) as work:
+        model = work / "model" / "model.onnx"
+        config = work / "model.onnx.json"
+        model.parent.mkdir()
+        config_sha256 = copy_file(
+            source.with_name(f"{source.name}.json"), config, MAX_CONFIG_BYTES, check_cancelled
+        )
+        language = _check_config(config)
+        model_sha256 = copy_file(source, model, MAX_MODEL_BYTES, check_cancelled)
+        _check_model(model, config)
+        voice = CommunityVoice(
+            repository="",
+            commit="",
+            path=source.name,
+            language=language,
+            model_size=model.stat().st_size,
+            model_sha256=model_sha256,
+            config_size=config.stat().st_size,
+            config_sha256=config_sha256,
+        )
+        check_cancelled()
+        pair = _pair_paths(voice.id, directory)
+        save_local_voice(voice, directory, lambda: publish_pair(config, model, *pair))
+    return voice.id
 
 
-def install_remote(root: Path | str | None,vid: str,*,check: CancelCheck=lambda:None,on_progress: ProgressCallback | None=None) -> str:
-    root=directory(root); state=snapshot(root)
-    match=next(((url,row) for url,rows in state.get('sources',{}).items()
-                for row in rows if row.get('id')==vid),None)
-    if not match: raise ValueError("Источник голоса больше не подключён.")
-    url,row=match; p=url_parts(url)
-    hf=p.hostname=='huggingface.co' and _HF_REPO.fullmatch(p.path) is not None
-    row=_row(row,url,hf=hf)
-    if row['id']!=vid: raise ValueError("Манифест изменился. Обновите каталог.")
-    hosts=PIPER_ORIGINS if hf else {p.hostname}
-    total=row['model']['bytes']+row['config']['bytes']; done=0
-    with tempfile.TemporaryDirectory(dir=root,prefix='.external-') as name:
-        for key, asset in (('config', row['config']), ('model', row['model'])):
-            h=hashlib.sha256() if 'sha256' in asset else hashlib.sha1(b'blob '+str(asset['bytes']).encode()+b'\0',usedforsecurity=False)
-            with (Path(name)/key).open('xb') as target:
-                def write(data: bytes) -> None:
-                    target.write(data); h.update(data)
-                def progress(n: int) -> None:
-                    if on_progress: on_progress(100*(done+n)/total,(done+n)/MIB,total/MIB)
-                transfer(asset['url'],write,limit=asset['bytes'],expected=asset['bytes'],
-                         hosts=hosts,check=check,progress=progress)
-            if h.hexdigest()!=(asset.get('sha256') or asset['git_blob']):
-                raise ValueError("Контрольная сумма файла не совпала.")
-            done+=asset['bytes']
-        return _publish(root,Path(name)/'model',Path(name)/'config',vid=vid,name=row['name'],
-                        language=row['language'],origin=cast(str, p.hostname),check=check)
+def save_local_voice(voice: CommunityVoice, directory: Path, publish: Callable[[], object]) -> None:
+    """Record the voice and publish its checked files, or do neither."""
+    is_new = voice.id not in community_voices(directory)
+    # The record goes first: files without it would be a voice that the window cannot remove.
+    _update(directory, lambda voices: voices.update({voice.id: voice}))
+    try:
+        publish()
+    except OSError:
+        if is_new:
+            remove_local_voice(voice.id, directory)
+        raise
+
+
+def _delete_abandoned_imports(directory: Path) -> None:
+    """Delete the working folders that a killed program has left."""
+    for folder in directory.glob(f"{_IMPORT_PREFIX}*"):
+        if time.time() - folder.stat().st_mtime > _ABANDONED_AFTER:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _pair_paths(voice_id: str, directory: Path) -> tuple[Path, Path]:
+    """Return the config and the model, in the order of ``publish_pair``."""
+    return (
+        checked_cache_path(directory, f"{voice_id}.onnx.json"),
+        checked_cache_path(directory, f"{voice_id}.onnx"),
+    )
+
+
+def style_path(voice_id: str, directory: Path) -> Path:
+    return checked_cache_path(directory, f"{voice_id}.npy")
+
+
+def kokoro_model_path(model_sha256: str, directory: Path) -> Path:
+    """Several voices can share one model."""
+    return checked_cache_path(directory, f"kokoro-{model_sha256[:32]}.onnx")
+
+
+def _files_of(voice: CommunityVoice, directory: Path) -> list[Path]:
+    if voice.engine == "kokoro":
+        return [
+            kokoro_model_path(voice.model_sha256, directory),
+            style_path(voice.id, directory),
+        ]
+    config, model = _pair_paths(voice.id, directory)
+    return [model, config]
+
+
+def remove_local_voice(voice_id: str, directory: Path) -> None:
+    """Delete the copy of an imported voice; the original file is not touched."""
+    voices = community_voices(directory)
+    voice = voices.pop(voice_id, None)
+    if voice is None:
+        return
+    shared = {path for other in voices.values() for path in _files_of(other, directory)}
+    try:
+        for path in _files_of(voice, directory):  # the model first: only it can be locked
+            if path not in shared:
+                path.unlink(missing_ok=True)
+    except PermissionError as exc:
+        reason = (
+            "голос сейчас используется. Остановите озвучку или перезапустите Lindoma.",
+            "the voice is in use. Stop the stream or restart Lindoma.",
+        )
+        raise DownloadError(*reason) from exc
+
+    def forget(voices: dict[str, CommunityVoice]) -> None:
+        voices.pop(voice_id, None)
+
+    _update(directory, forget)

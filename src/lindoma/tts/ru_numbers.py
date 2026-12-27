@@ -57,11 +57,6 @@ _SCALES = (
     ("миллион", "миллиона", "миллионов"),
     ("миллиард", "миллиарда", "миллиардов"),
 )
-# The entry point for Silero passes 1000 (the model's text/frame policy).
-# A direct frontend caller may request another bounded budget, but cannot
-# run regex passes on an unbounded input or request arbitrarily long output.
-MAX_INPUT_LENGTH = 4096
-MAX_OUTPUT_LENGTH = 4096
 _MAX_CARDINAL_DIGITS = 12
 _MIN_PHONE_DIGITS = 10
 _THOUSAND = 1000
@@ -198,15 +193,14 @@ _NEUTER = frozenset({"очко", "место", "слово", "сообщение
 
 _GROUPED = r"[1-9]\d{0,2}(?: \d{3}(?!\d))+"
 _SUFFIX = "|".join(["-[йяюехм]", "-ом", *(f"-?{tail}" for tail in (*_GLUED_SUFFIXES, "ти", "ми"))])
-# One token takes the whole dotted, slashed or timed run, so a version or an
-# address is never read as a decimal fraction plus a remainder.
+# One token takes a whole dotted, slashed or timed run, so a version or an address
+# is not read as a decimal fraction.
 _TOKEN = re.compile(
     r"(?P<label>№\s*)?(?P<currency>[$€₽]\s?)?(?P<sign>(?<![\w+\-−])[-+−])?"
     rf"(?P<number>(?:{_GROUPED}|\d+)(?:[-–]{_GROUPED}|[.,:/\-–−]\d+)*)"
     rf"(?:\s*(?P<unit>[%$€₽]|(?i:руб|р)\b)|(?P<suffix>(?i:{_SUFFIX}))(?!\w))?"
     r"(?P<plus>\+)?"
 )
-# "+7 999 123-45-67" and "89991234567".
 _PHONE = re.compile(
     r"(?<![\w+.,:/-])(\+7|8)[ -]?\(?(\d{3})\)?[ -]?(\d{3})[ -]?(\d{2})[ -]?(\d{2})(?![\w-])"
 )
@@ -302,7 +296,7 @@ def _suffixed(number: int, suffix: str, following: str) -> str | None:
     if few or suffix in _GENITIVE_SUFFIXES:
         return _genitive(number) if number in range(1, 100) else None
     if suffix == "е" and number and number % 10 == 0 and following not in _NEUTER_AFTER_ORDINAL:
-        return _ordinal(number, "ые")  # "90-е", "2000-е"
+        return _ordinal(number, "ые")
     return _ordinal(number, _ORDINAL_SUFFIXES.get(suffix, suffix))
 
 
@@ -314,11 +308,6 @@ def _day(day: int, previous: str) -> str | None:
 
 def _parse_date(number: str) -> date | None:
     """Accept DD.MM.YYYY and YYYY-MM-DD."""
-    # Do not reinterpret a range/code, e.g. 2026-01-1 or 5-6-2027,
-    # as a calendar date. Accept only the documented exact formats.
-    if not (re.fullmatch(r"[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}", number)
-            or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", number)):
-        return None
     try:
         day, month, year = number.split(".") if "." in number else reversed(number.split("-"))
         parsed = date(int(year), int(month), int(day))
@@ -341,11 +330,7 @@ def _calendar_part(value: int, previous: str, following: str) -> str | None:
 
 
 def _integer(digits: str, previous: str, following: str) -> str:
-    # Long identifiers and leading-zero codes are not quantities. Do not
-    # feed them through int(), infer a date, or introduce a gender suffix.
-    if len(digits) > _MAX_CARDINAL_DIGITS or (len(digits) > 1 and digits.startswith("0")):
-        return _spell_digits(digits)
-    calendar = _calendar_part(int(digits), previous, following)
+    calendar = None if digits[0] == "0" else _calendar_part(int(digits), previous, following)
     if calendar:
         return calendar
     if following in _NEUTER:
@@ -375,7 +360,7 @@ def _is_decimal(number: str) -> bool:
     whole, _, fraction = number.replace(",", ".").partition(".")
     if not (whole.isdecimal() and fraction.isdecimal()):
         return False
-    return len(whole) <= _MAX_CARDINAL_DIGITS and (len(whole) == 1 or whole[0] != "0")
+    return str(int(whole)) == whole
 
 
 def _literal(number: str) -> str:
@@ -414,12 +399,6 @@ def _with_unit(number: str, unit: str) -> str:
 def _write_thousands(match: re.Match[str]) -> str:
     """Turn "10к" into "10000" and "2.5кк" into "2500000", but keep "4к видео"."""
     whole, fraction, letters = match.groups(default="")
-    # "007к" and very long sequences stay literal codes rather than being
-    # multiplied and stripped of their leading zeros.
-    if (len(whole) > _MAX_CARDINAL_DIGITS
-            or (len(whole) > 1 and whole.startswith("0"))
-            or match.string[: match.start()].rstrip().endswith("№")):
-        return match[0]
     screen = _next_word(match.string, match.end()).startswith(_SCREEN_WORDS)
     if screen and match[0][:-1] in _SCREEN_SIZES:
         return f"{whole} ка"
@@ -427,9 +406,6 @@ def _write_thousands(match: re.Match[str]) -> str:
 
 
 def _speak_phone(match: re.Match[str]) -> str:
-    if match.string[: match.start()].rstrip().endswith("№"):
-        # Explicit identifier, not a phone number.
-        return match[0]
     country, *groups = match.groups()
     code = "плюс семь" if country == "+7" else "восемь"
     return ", ".join([code, *map(_cardinal, groups)])
@@ -459,15 +435,11 @@ def _speak(match: re.Match[str], text: str) -> str:
         spoken = _with_unit(number, unit.lower())
     elif suffix and number.isdecimal():
         tail = suffix.lower().removeprefix("-")
-        if (len(number) > _MAX_CARDINAL_DIGITS
-                or (len(number) > 1 and number.startswith("0"))):
-            spoken = _spell_digits(number) + suffix
-        else:
-            spoken = _suffixed(int(number), tail, following) or _cardinal(number) + suffix
+        spoken = _suffixed(int(number), tail, following) or _cardinal(number) + suffix
     elif match["sign"] == "+" and number.isdecimal() and len(number) >= _MIN_PHONE_DIGITS:
         spoken = _spell_digits(number)
     elif text[: match.start()][-1:].isalpha() and not number.isdecimal():
-        spoken = _literal(number) + suffix  # "v2.0" is a version, "2.0" is a fraction
+        spoken = _literal(number) + suffix  # "v2.0" is a version, "2.0" is a fraction.
     else:
         spoken = _number(number, previous, following) + suffix
     label = "номер " if match["label"] else ""
@@ -488,23 +460,14 @@ def _pieces(text: str) -> Iterator[str]:
     yield text[end:]
 
 
-def expand_ru_numbers(text: object, *, max_length: int) -> str:
+def expand_ru_numbers(text: str, *, max_length: int) -> str:
     """Return ``text`` with numbers as words; ExpandedLengthError past ``max_length``."""
-    if not isinstance(text, str):
-        raise ValueError("input_type")
-    if type(max_length) is not int or not 1 <= max_length <= MAX_OUTPUT_LENGTH:
-        raise ValueError("input_length")
-    if len(text) > MAX_INPUT_LENGTH:
-        raise ValueError("input_length")
     result: list[str] = []
     total = 0
-    # Canonicalize Unicode decimal digits once, including before the two
-    # special-case substitutions, so leading zeros in any script survive.
-    text = "".join(str(unicodedata.decimal(char)) if char.isdecimal() else char for char in text)
     text = _THOUSANDS.sub(_write_thousands, _PHONE.sub(_speak_phone, text))
     for piece in _pieces(text):
         total += len(piece)
         if total > max_length:
-            raise ExpandedLengthError("expanded_length")
+            raise ExpandedLengthError
         result.append(piece)
     return "".join(result)

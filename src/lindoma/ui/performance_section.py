@@ -1,0 +1,103 @@
+"""The settings section with the pace of the speech."""
+
+from __future__ import annotations
+
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from lindoma.core.queue_settings import (
+    MAX_PAUSE_S,
+    MAX_QUEUE_SIZE,
+    QueueSettings,
+    load_queue_settings,
+    save_queue_settings,
+)
+from lindoma.ui.cards import Card, caption, label
+from lindoma.ui.i18n import tr
+from lindoma.ui.style_state import set_style_state
+
+
+class PerformanceSection(QWidget):
+    """Edits the queue options; a running session keeps the ones it started with."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        saved = load_queue_settings()
+        self.pause = QDoubleSpinBox()
+        self.pause.setDecimals(1)
+        self.pause.setSingleStep(0.1)
+        self.pause.setRange(0, MAX_PAUSE_S)
+        self.pause.setSpecialValueText(tr("нет", "none"))
+        self.pause.setValue(saved.pause_s)
+        self.size_limit = QSpinBox()
+        self.size_limit.setRange(1, MAX_QUEUE_SIZE)
+        self.size_limit.setValue(saved.size)
+        self.prepare_ahead = QCheckBox(tr("Готовить речь заранее", "Prepare speech ahead"))
+        self.prepare_ahead.setChecked(saved.prepare_ahead)
+        self.save_button = QPushButton(tr("Сохранить", "Save"))
+        self.save_button.setProperty("role", "accent")
+        self.save_button.clicked.connect(self.save)
+        self.status = label(
+            tr("Действует со следующего запуска озвучки.", "Applied on the next start of speech."),
+            "muted",
+        )
+        layout = QVBoxLayout(self)
+        layout.addWidget(self._queue_card())
+        layout.addWidget(self.save_button)
+        layout.addWidget(self.status)
+        layout.addStretch()
+
+    def _queue_card(self) -> Card:
+        card = Card(tr("Очередь сообщений", "Message queue"))
+        form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        rows: tuple[tuple[str, QWidget], ...] = (
+            (tr("Пауза между сообщениями, с", "Pause between messages, s"), self.pause),
+            (tr("Сообщений в очереди", "Messages in the queue"), self.size_limit),
+        )
+        for text, editor in rows:
+            form.addRow(caption(text, editor), editor)
+        full = tr(
+            "Когда очередь заполнена, новое сообщение вытесняет самое старое.",
+            "When the queue is full, a new message replaces the oldest one.",
+        )
+        ahead = tr(
+            "Следующее сообщение готовится, пока звучит текущее, и начинается без ожидания. "
+            "Выключите, если игра в это время теряет кадры.",
+            "The next message is prepared while the current one plays and starts without a wait. "
+            "Turn it off if the game drops frames meanwhile.",
+        )
+        card.body.addLayout(form)
+        card.body.addWidget(label(full, "muted"))
+        card.body.addWidget(self.prepare_ahead)
+        card.body.addWidget(label(ahead, "muted"))
+        return card
+
+    def save(self) -> None:
+        settings = QueueSettings(
+            pause_s=self.pause.value(),
+            prepare_ahead=self.prepare_ahead.isChecked(),
+            size=self.size_limit.value(),
+        )
+        role = "success"
+        text = tr(
+            "Сохранено. Действует со следующего запуска озвучки.",
+            "Saved. Applied on the next start of speech.",
+        )
+        try:
+            save_queue_settings(settings)
+        except OSError:
+            role = "error"
+            text = tr(
+                "Не удалось сохранить. Проверьте файл настроек.",
+                "Could not save. Check the settings file.",
+            )
+        set_style_state(self.status, "role", role)
+        self.status.setText(text)

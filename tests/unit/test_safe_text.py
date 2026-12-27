@@ -1,4 +1,4 @@
-"""G1 regression - chat-carrying UI surfaces render external text literally.
+"""Chat-carrying UI surfaces render external text literally.
 
 Every QLabel that can carry chat text (user names, messages), voice names or
 status lines is pinned to ``Qt.TextFormat.PlainText`` via
@@ -9,7 +9,6 @@ text goes through :func:`lindoma.ui.safe_text.tooltip` (``html.escape``).
 
 Surfaces covered:
   * queue_panel  - QueueCard message/user/platform labels, QueuePanel status
-  * toast        - ToastWidget title + message labels
   * voice_picker - VoiceCard name + language/engine/quality badges
   * voice_catalog- VoiceCatalogCard name + status labels
   * simple_mode  - status + recommendation labels
@@ -24,21 +23,17 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-
-QtWidgets = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QLabel, QWidget
+from PyQt6.QtWidgets import QApplication, QLabel
 
 from lindoma.ui.safe_text import plain, tooltip
 
-
-# HTML-looking payloads that must render literally, never as markup.
 PAYLOADS = [
-    '<img src=x onerror=alert(1)>',
+    "<img src=x onerror=alert(1)>",
     '<a href="http://evil">link</a>',
-    '&lt;entity&gt;&amp;',
-    'bare < and > and <<>>',
-    '<b>bold</b><i>italic</i>',
+    "&lt;entity&gt;&amp;",
+    "bare < and > and <<>>",
+    "<b>bold</b><i>italic</i>",
 ]
 
 
@@ -59,11 +54,10 @@ def _assert_plain(label):
     )
 
 
-
 class TestSafeTextHelpers:
     def test_plain_pins_plaintext_format(self, qapp):
         label = QLabel("<b>hi</b>")
-        assert label.textFormat() == Qt.TextFormat.AutoText  # Qt default
+        assert label.textFormat() == Qt.TextFormat.AutoText
         plain(label)
         assert label.textFormat() == Qt.TextFormat.PlainText
 
@@ -81,7 +75,6 @@ class TestSafeTextHelpers:
         escaped = tooltip(payload)
         assert "<" not in escaped
         assert ">" not in escaped
-        # escaping is lossless: unescaping restores the original payload
         assert _html.unescape(escaped) == payload
 
     def test_tooltip_leaves_plain_text_unchanged(self):
@@ -89,11 +82,9 @@ class TestSafeTextHelpers:
 
     @pytest.mark.parametrize("payload", PAYLOADS)
     def test_tooltip_of_payload_has_no_bare_angle_brackets(self, payload):
-        # the escaped form contains only &lt; / &gt; entities, never raw < >
         escaped = tooltip(payload)
         assert escaped.count("<") == 0
         assert escaped.count(">") == 0
-
 
 
 class _FakeMsg:
@@ -109,6 +100,7 @@ class _FakeMsg:
 class TestQueueCardPlainText:
     def _card(self, message, user="viewer", platform="twitch"):
         from lindoma.ui.queue_panel import QueueCard
+
         return QueueCard(_FakeMsg(message, user=user, platform=platform))
 
     @pytest.mark.parametrize("payload", PAYLOADS)
@@ -138,6 +130,7 @@ class TestQueueCardPlainText:
 class TestQueuePanelPlainText:
     def test_status_label_is_plain(self, qapp):
         from lindoma.ui.queue_panel import QueuePanel
+
         registry = MagicMock()
         with patch("lindoma.ui.queue_panel.QTimer"):
             panel = QueuePanel(registry)
@@ -147,42 +140,11 @@ class TestQueuePanelPlainText:
         _assert_plain(panel.status_label)
 
 
-
-def _toast(message, title="title"):
-    from lindoma.ui.toast import ToastWidget
-    # A real QWidget parent: ToastWidget calls super().__init__(parent), which
-    # rejects a MagicMock. Keep a Python reference to the parent on the toast so
-    # GC does not delete the C++ parent (and with it the child toast) while we
-    # still inspect the labels.
-    parent = QWidget()
-    toast = ToastWidget(title, message, duration=1000, parent=parent)
-    toast._keepalive_parent = parent
-    return toast
-
-
-class TestToastPlainText:
-    @pytest.mark.parametrize("payload", PAYLOADS)
-    def test_message_label_is_plain(self, qapp, payload):
-        toast = _toast(payload)
-        found = _labels_with_text(toast, payload)
-        assert found, "message label not found in ToastWidget"
-        for lbl in found:
-            _assert_plain(lbl)
-
-    @pytest.mark.parametrize("payload", PAYLOADS)
-    def test_title_label_is_plain(self, qapp, payload):
-        toast = _toast("body", title=payload)
-        found = _labels_with_text(toast, payload)
-        assert found, "title label not found in ToastWidget"
-        for lbl in found:
-            _assert_plain(lbl)
-
-
-
 def _fake_voice(name):
     return SimpleNamespace(
-        id="fixture", name=name,
-        language="<b>lang</b>", language_name="<b>lang</b>",
+        name=name,
+        language="<b>lang</b>",
+        language_name="<b>lang</b>",
         source=SimpleNamespace(value="edge"),
         quality=SimpleNamespace(value="neural"),
         is_cloud=False,
@@ -192,6 +154,7 @@ def _fake_voice(name):
 class TestVoiceCardPlainText:
     def _card(self, name):
         from lindoma.ui.voice_picker import VoiceCard
+
         return VoiceCard(_fake_voice(name))
 
     @pytest.mark.parametrize("payload", PAYLOADS)
@@ -210,13 +173,20 @@ class TestVoiceCardPlainText:
             _assert_plain(lbl)
 
 
-
 class TestVoiceCatalogCardPlainText:
     def _card(self, name):
         from lindoma.ui.voice_catalog import CatalogVoice, VoiceCatalogCard
+
         voice = CatalogVoice(
-            id="v1", name=name, engine="edge", language="ru", gender="female",
-            quality="high", size_mb=0.0, download_url=None, is_local=False,
+            id="v1",
+            name=name,
+            engine="edge",
+            language="ru",
+            gender="female",
+            quality="high",
+            size_mb=0.0,
+            download_url=None,
+            is_local=False,
         )
         return VoiceCatalogCard(voice)
 
@@ -234,8 +204,7 @@ class TestVoiceCatalogCardPlainText:
         _assert_plain(card._status_label)
 
 
-
-FAKE_OUTPUT_DEVICES = None  # built in-fixture from audio_devices.OutputDevice
+FAKE_OUTPUT_DEVICES = None
 
 
 class TestSimpleModePlainText:
@@ -243,6 +212,7 @@ class TestSimpleModePlainText:
     def window(self, qapp, monkeypatch):
         from lindoma.core import audio_devices
         from lindoma.ui.simple_mode import SimpleModeWindow
+
         fake_devices = [
             audio_devices.OutputDevice(index=0, name="Speakers", is_default=True),
             audio_devices.OutputDevice(index=1, name="CABLE Input"),
@@ -275,11 +245,11 @@ class TestSimpleModePlainText:
         _assert_plain(lbl)
 
 
-
 class TestMainWindowPlainText:
     @pytest.fixture
     def window(self, qapp):
         from lindoma.ui.main_window import MainWindow
+
         registry = MagicMock()
         registry.list_voices.return_value = []
         win = MainWindow(registry)

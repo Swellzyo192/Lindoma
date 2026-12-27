@@ -1,11 +1,12 @@
 """Tests for OBS /obs/* HTTP endpoints."""
+
+from pathlib import Path
+
 import pytest
-import json
 from fastapi.testclient import TestClient
 
 from lindoma.core.server import APIServer
 from lindoma.voices.registry import VoiceRegistry
-from pathlib import Path
 
 
 @pytest.fixture
@@ -14,8 +15,10 @@ def server(test_cache):
     registry = VoiceRegistry(test_cache)
     server = APIServer(registry)
     server.obs._connected = True
+
     async def _true(*a, **k):
         return True
+
     server.obs.trigger_hotkey = _true
     server.obs.switch_scene = _true
     return server
@@ -25,8 +28,6 @@ def server(test_cache):
 def client(server):
     """Create a test client for the API server."""
     return TestClient(server.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 50000))
-
-
 
 
 class TestObsStatus:
@@ -54,62 +55,55 @@ class TestObsStatus:
         assert "REFRESH_MS" in resp.text
 
 
-
-
 class TestObsSpeak:
-    def test_posts_to_queue(self, client):
-        data = json.dumps({
+    def test_posts_to_queue(self, client: TestClient) -> None:
+        data = {
             "text": "OBS test message",
             "voice": "en-US-AriaNeural",
             "volume": 0.8,
             "priority": "high",
-        }).encode()
-        resp = client.post("/obs/speak", data=data, headers={"Content-Type": "application/json"})
+        }
+        resp = client.post("/obs/speak", json=data)
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "queued"
         assert "request_id" in body
 
-    def test_queue_size_increases(self, client):
-        data = json.dumps({
+    def test_queue_size_increases(self, client: TestClient) -> None:
+        data = {
             "text": "OBS test",
             "voice": "en-US-AriaNeural",
-        }).encode()
-        resp = client.post("/obs/speak", data=data, headers={"Content-Type": "application/json"})
+        }
+        resp = client.post("/obs/speak", json=data)
         body = resp.json()
         assert "OBS speak queued" in body["message"]
 
-    def test_minimal_fields(self, client):
-        data = json.dumps({
+    def test_minimal_fields(self, client: TestClient) -> None:
+        data = {
             "text": "Minimal",
             "voice": "en-US-AriaNeural",
-        }).encode()
-        resp = client.post("/obs/speak", data=data, headers={"Content-Type": "application/json"})
+        }
+        resp = client.post("/obs/speak", json=data)
         assert resp.status_code == 200
 
 
-
-
 class TestObsHotkey:
-    def test_triggers_hotkey(self, client):
-        data = json.dumps({"hotkey": "MyHotkey"})
-        resp = client.post("/obs/hotkey", data=data, headers={"Content-Type": "application/json"})
+    def test_triggers_hotkey(self, client: TestClient) -> None:
+        data = {"hotkey": "MyHotkey"}
+        resp = client.post("/obs/hotkey", json=data)
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "triggered"
         assert body["hotkey"] == "MyHotkey"
 
-    def test_missing_hotkey_returns_400(self, client):
-        data = json.dumps({})
-        resp = client.post("/obs/hotkey", data=data, headers={"Content-Type": "application/json"})
+    def test_missing_hotkey_returns_400(self, client: TestClient) -> None:
+        resp = client.post("/obs/hotkey", json={})
         assert resp.status_code == 400
 
-    def test_empty_hotkey_returns_400(self, client):
-        data = json.dumps({"hotkey": ""})
-        resp = client.post("/obs/hotkey", data=data, headers={"Content-Type": "application/json"})
+    def test_empty_hotkey_returns_400(self, client: TestClient) -> None:
+        data = {"hotkey": ""}
+        resp = client.post("/obs/hotkey", json=data)
         assert resp.status_code == 400
-
-
 
 
 class TestObsScene:
@@ -120,15 +114,14 @@ class TestObsScene:
         assert "scene" in body
         assert "connected" in body
 
-    def test_switch_scene(self, client):
-        data = json.dumps({"scene": "TestScene"})
-        resp = client.post("/obs/scene", data=data, headers={"Content-Type": "application/json"})
+    def test_switch_scene(self, client: TestClient) -> None:
+        data = {"scene": "TestScene"}
+        resp = client.post("/obs/scene", json=data)
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "switched"
         assert body["scene"] == "TestScene"
 
-    def test_missing_scene_returns_400(self, client):
-        data = json.dumps({})
-        resp = client.post("/obs/scene", data=data, headers={"Content-Type": "application/json"})
+    def test_missing_scene_returns_400(self, client: TestClient) -> None:
+        resp = client.post("/obs/scene", json={})
         assert resp.status_code == 400

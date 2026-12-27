@@ -21,28 +21,22 @@ import logging
 import socket
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import partial
 from pathlib import Path
-from collections.abc import Awaitable, Mapping
-from typing import Any, Callable, Optional, TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from websockets.asyncio.client import ClientConnection
+from typing import Any, Optional
 
 from lindoma.voices.registry import VoiceRegistry
 
 logger = logging.getLogger(__name__)
 
 
-
 OBS_DEFAULT_PORT = 4455
 OBS_PROTOCOL_VERSION = 5
 
 
-
-# Treat chat and API fields as text; loopback does not make their contents trusted.
 BROWSER_SOURCE_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -239,7 +233,6 @@ setInterval(update, REFRESH_MS);
 """
 
 
-
 def _loopback_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     """Return a literal loopback address, without resolving any network name."""
     if not isinstance(host, str):
@@ -249,7 +242,7 @@ def _loopback_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Addres
         return ipaddress.IPv4Address("127.0.0.1")
     if value.startswith("[") and value.endswith("]"):
         value = value[1:-1]
-    if "%" in value:  # no zone/scope in a loopback WebSocket URI
+    if "%" in value:
         return None
     try:
         address = ipaddress.ip_address(value)
@@ -260,7 +253,7 @@ def _loopback_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Addres
 
 async def _open_loopback_websocket(
     address: ipaddress.IPv4Address | ipaddress.IPv6Address, port: int
-) -> ClientConnection:
+):
     """Use a pre-connected literal socket: no proxy, DNS, or redirect hops."""
     from websockets.asyncio.client import connect
 
@@ -273,8 +266,7 @@ async def _open_loopback_websocket(
         sock.setblocking(False)
         endpoint = (str(address), port, 0, 0) if ipv6 else (str(address), port)
         await asyncio.wait_for(asyncio.get_running_loop().sock_connect(sock, endpoint), 5.0)
-        # With a pre-connected socket the client uses that connection directly
-        # and rejects redirects instead of dialing another host.
+        # A pre-connected socket makes the client reject redirects instead of dialing another host.
         return await connect(
             f"ws://{uri_host}:{port}",
             sock=sock,
@@ -298,16 +290,16 @@ class OBSConnection:
     auto_reconnect: bool = False
     reconnect_delay: float = 5.0
 
-    _ws: ClientConnection | None = None
+    _ws: Any = None
     _connected: bool = False
     _closed: bool = False
-    _listener_task: asyncio.Task[None] | None = None
-    _reconnect_task: asyncio.Task[None] | None = None
+    _listener_task: asyncio.Task | None = None
+    _reconnect_task: asyncio.Task | None = None
     _reconnect_attempts: int = 0
-    _current_scene_name: Optional[str] = None
+    _current_scene_name: str | None = None
     _scenes_cache: list = field(default_factory=list)
-    _subscribed_events: set[str] = field(default_factory=set)
-    _event_handlers: dict[str, list[Callable[[dict[str, object]], object]]] = field(default_factory=dict)
+    _subscribed_events: set = field(default_factory=set)
+    _event_handlers: dict[str, list[Callable]] = field(default_factory=dict)
     _request_futures: dict[str, asyncio.Future] = field(default_factory=dict)
     _request_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _connect_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -315,7 +307,9 @@ class OBSConnection:
     async def connect(self) -> bool:
         """Open legacy local control only; never send credentials."""
         if self.password:
-            logger.warning("Authenticated OBS control is unsupported; keep OBS authentication enabled")
+            logger.warning(
+                "Authenticated OBS control is unsupported; keep OBS authentication enabled"
+            )
             return False
         address = _loopback_address(self.host)
         if address is None or type(self.port) is not int or not 1 <= self.port <= 65535:
@@ -347,12 +341,11 @@ class OBSConnection:
                 await self.disconnect()
                 raise
             except Exception:
-                # Do not log request content, names supplied by remote peers, or secrets.
                 logger.warning("Could not establish OBS legacy loopback control")
                 await self.disconnect()
                 return False
 
-    async def disconnect(self) -> None:
+    async def disconnect(self):
         """Close the current connection and cancel pending requests."""
         self._closed = True
         self._connected = False
@@ -378,7 +371,7 @@ class OBSConnection:
                 self._request_futures.clear()
             self._subscribed_events.clear()
 
-    async def _listener(self, ws: ClientConnection) -> None:
+    async def _listener(self, ws):
         """Background listener for incoming legacy messages."""
         try:
             async for msg in ws:
@@ -410,12 +403,11 @@ class OBSConnection:
                 self._connected = False
                 self._closed = True
                 self._subscribed_events.clear()
-                # Wake a request immediately when its transport is gone.
                 for future in self._request_futures.values():
                     if not future.done():
                         future.set_exception(ConnectionError("OBS connection closed"))
 
-    async def _dispatch_event(self, event_type: str, data: dict[str, object]) -> None:
+    async def _dispatch_event(self, event_type: str, data: dict):
         """Dispatch event to all registered handlers."""
         if event_type == OBSEvent.CURRENT_SCENE_CHANGED:
             self._current_scene_name = data.get("sceneName")
@@ -429,36 +421,37 @@ class OBSConnection:
             except Exception:
                 logger.exception("Error in OBS event handler: %s", event_type)
 
-
     async def subscribe_all_events(self) -> bool:
         all_events = [e.value for e in OBSEvent]
-        result = await self._send_request("SubscribeToOBSEvents", {"eventSubscriptions": all_events})
+        result = await self._send_request(
+            "SubscribeToOBSEvents", {"eventSubscriptions": all_events}
+        )
         if result is not None:
             self._subscribed_events = set(all_events)
         return result is not None
 
-    def on(self, event: OBSEvent, handler: Callable[[dict[str, object]], object]) -> None:
+    def on(self, event: OBSEvent, handler: Callable):
         """Register an event handler.
 
         Example:
             obs.on(OBSEvent.CURRENT_SCENE_CHANGED, my_handler)
+
         """
         self._event_handlers.setdefault(event.value, []).append(handler)
 
-    def off(self, event: OBSEvent, handler: Callable[[dict[str, object]], object]) -> None:
+    def off(self, event: OBSEvent, handler: Callable):
         """Remove an event handler."""
         handlers = self._event_handlers.get(event.value, [])
         if handler in handlers:
             handlers.remove(handler)
 
-
-    async def send_request(self, request_type: str, data: dict | None = None) -> Optional[dict]:
+    async def send_request(self, request_type: str, data: dict = None) -> dict | None:
         """Send a request and await the response. Returns None on error."""
         if not self._connected:
             return None
         return await self._send_request(request_type, data)
 
-    async def _send_request(self, request_type: str, data: dict | None = None) -> Optional[dict]:
+    async def _send_request(self, request_type: str, data: dict | None = None) -> dict | None:
         ws = self._ws
         if ws is None or self._closed:
             return None
@@ -481,7 +474,7 @@ class OBSConnection:
             await ws.send(json.dumps(payload))
             result = await asyncio.wait_for(future, timeout=5.0)
             return result
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning("OBS request timeout: %s", request_type)
             return None
         except Exception:
@@ -491,8 +484,7 @@ class OBSConnection:
             async with self._request_lock:
                 self._request_futures.pop(request_id, None)
 
-
-    async def get_current_scene(self) -> Optional[str]:
+    async def get_current_scene(self) -> str | None:
         """Get current program scene name."""
         result = await self.send_request("GetCurrentProgramScene")
         if result:
@@ -540,7 +532,6 @@ class OBSConnection:
         result = await self.send_request("CreateScene", {"sceneName": scene_name})
         return result is not None
 
-
     async def get_media_sources(self) -> list[dict]:
         """Get all media input sources across all scenes."""
         scenes = await self.get_scenes()
@@ -550,11 +541,13 @@ class OBSConnection:
             for item in items:
                 source = item.get("sceneItemSource", {})
                 if source.get("inputKind") == "media_input":
-                    media_sources.append({
-                        "scene": scene.get("name"),
-                        "source": source.get("sourceName"),
-                        "item_id": item.get("sceneItemId"),
-                    })
+                    media_sources.append(
+                        {
+                            "scene": scene.get("name"),
+                            "source": source.get("sourceName"),
+                            "item_id": item.get("sceneItemId"),
+                        }
+                    )
         return media_sources
 
     async def media_play(self, source_name: str) -> bool:
@@ -581,35 +574,46 @@ class OBSConnection:
 
     async def set_media_volume(self, source_name: str, volume: float) -> bool:
         """Set media source volume (0.0-1.0, <0.01 means mute)."""
-        return await self.send_request(
-            "SetInputVolume",
-            {"inputName": source_name, "inputMuted": volume < 0.01},
-        ) is not None
+        return (
+            await self.send_request(
+                "SetInputVolume",
+                {"inputName": source_name, "inputMuted": volume < 0.01},
+            )
+            is not None
+        )
 
     async def set_media_volume_db(self, source_name: str, volume_db: float) -> bool:
         """Set media source volume in dB."""
-        return await self.send_request(
-            "SetInputVolumeDb",
-            {"inputName": source_name, "inputVolumeDb": volume_db},
-        ) is not None
+        return (
+            await self.send_request(
+                "SetInputVolumeDb",
+                {"inputName": source_name, "inputVolumeDb": volume_db},
+            )
+            is not None
+        )
 
     async def set_media_volume_pct(self, source_name: str, volume_pct: float) -> bool:
         """Set media source volume as percentage."""
-        return await self.send_request(
-            "SetInputVolumePercent",
-            {"inputName": source_name, "inputVolumePercent": volume_pct},
-        ) is not None
+        return (
+            await self.send_request(
+                "SetInputVolumePercent",
+                {"inputName": source_name, "inputVolumePercent": volume_pct},
+            )
+            is not None
+        )
 
     async def toggle_media_mute(self, source_name: str) -> bool:
         """Toggle mute on a media source."""
         result = await self.send_request("GetInputPropertiesList", {"inputName": source_name})
         props = result.get("properties", {}) if result else {}
         is_muted = props.get("mute", False)
-        return await self.send_request(
-            "SetInputMute",
-            {"inputName": source_name, "inputMuted": not is_muted},
-        ) is not None
-
+        return (
+            await self.send_request(
+                "SetInputMute",
+                {"inputName": source_name, "inputMuted": not is_muted},
+            )
+            is not None
+        )
 
     async def trigger_hotkey(self, hotkey_name: str) -> bool:
         """Trigger an OBS hotkey by name (OBS 30+ protocol v5)."""
@@ -617,16 +621,18 @@ class OBSConnection:
         if result:
             return True
 
-        # Fallback: find by key sequence
         hotkeys = await self.get_all_hotkeys()
         for hk in hotkeys:
             if hk.get("hotkeyName") == hotkey_name:
                 seq = hk.get("keySequence", {}).get("keydowns", [])
                 if seq:
-                    return await self.send_request(
-                        "TriggerHotkeyBySequence",
-                        {"keySequence": {"keydowns": seq}},
-                    ) is not None
+                    return (
+                        await self.send_request(
+                            "TriggerHotkeyBySequence",
+                            {"keySequence": {"keydowns": seq}},
+                        )
+                        is not None
+                    )
         return False
 
     async def get_all_hotkeys(self) -> list[dict]:
@@ -634,13 +640,12 @@ class OBSConnection:
         result = await self.send_request("GetHotkeyList")
         return result.get("hotkeys", []) if result else []
 
-
     async def get_transitions(self) -> list[dict]:
         """List available transitions."""
         result = await self.send_request("GetTransitionList")
         return result.get("transitions", []) if result else []
 
-    async def get_current_transition(self) -> Optional[str]:
+    async def get_current_transition(self) -> str | None:
         """Get current transition type."""
         result = await self.send_request("GetCurrentProgramSceneTransition")
         return result.get("transitionName") if result else None
@@ -652,7 +657,6 @@ class OBSConnection:
             {"transitionName": transition_name},
         )
         return result is not None
-
 
     async def start_stream(self) -> bool:
         """Start streaming."""
@@ -704,10 +708,13 @@ class OBSConnection:
         result = await self.send_request("GetRecordingStatus")
         return result.get("recording", False) if result else False
 
-
     async def create_browser_source(
-        self, scene_name: str, source_name: str, url: str,
-        width: int = 420, height: int = 600,
+        self,
+        scene_name: str,
+        source_name: str,
+        url: str,
+        width: int = 420,
+        height: int = 600,
     ) -> bool:
         """Create a browser source in a scene."""
         items = await self.get_scene_items(scene_name)
@@ -716,31 +723,42 @@ class OBSConnection:
             for item in (items or [])
         ):
             return False
-        result = await self.send_request("CreateSceneSource", {
-            "sceneName": scene_name,
-            "sourceName": source_name,
-            "sourceSettings": {
-                "url": url, "width": width, "height": height, "render": True,
-            }
-        })
-        return result is not None
-
-    async def update_browser_source(
-        self, scene_name: str, source_name: str, url: str,
-    ) -> bool:
-        """Update browser source URL."""
-        return await self.send_request(
-            "SetSceneSourceSettings",
+        result = await self.send_request(
+            "CreateSceneSource",
             {
                 "sceneName": scene_name,
                 "sourceName": source_name,
-                "sourceSettings": {"url": url, "render": True},
-                "_force": True,
+                "sourceSettings": {
+                    "url": url,
+                    "width": width,
+                    "height": height,
+                    "render": True,
+                },
             },
-        ) is not None
+        )
+        return result is not None
 
+    async def update_browser_source(
+        self,
+        scene_name: str,
+        source_name: str,
+        url: str,
+    ) -> bool:
+        """Update browser source URL."""
+        return (
+            await self.send_request(
+                "SetSceneSourceSettings",
+                {
+                    "sceneName": scene_name,
+                    "sourceName": source_name,
+                    "sourceSettings": {"url": url, "render": True},
+                    "_force": True,
+                },
+            )
+            is not None
+        )
 
-    async def get_source_visible(self, scene_name: str, source_name: str) -> Optional[bool]:
+    async def get_source_visible(self, scene_name: str, source_name: str) -> bool | None:
         """Check if a source is visible in a scene."""
         items = await self.get_scene_items(scene_name)
         for item in items or []:
@@ -756,13 +774,12 @@ class OBSConnection:
                 return await self.toggle_scene_item(scene_name, item["sceneItemId"], visible)
         return False
 
-
     @property
     def connected(self) -> bool:
         return self._connected
 
     @property
-    def current_scene(self) -> Optional[str]:
+    def current_scene(self) -> str | None:
         return self._current_scene_name
 
     @property
@@ -797,9 +814,9 @@ class OBSConnection:
         return result
 
 
-
 class OBSEvent(str, Enum):
     """OBS WebSocket event types."""
+
     CURRENT_SCENE_CHANGED = "CurrentProgramSceneChanged"
     SCENE_LIST_CHANGED = "SceneListChanged"
     SCENE_ITEM_ACTIVE = "SceneItemActiveChanged"
@@ -826,6 +843,7 @@ class OBSEvent(str, Enum):
 
 class TriggerAction(str, Enum):
     """Actions a trigger can fire."""
+
     SPEAK = "speak"
     SPEAK_TEXT = "speak_text"
     SWITCH_SCENE = "switch_scene"
@@ -839,6 +857,7 @@ class TriggerAction(str, Enum):
 @dataclass
 class OBSAction:
     """A trigger action with parameters."""
+
     action: TriggerAction
     params: dict = field(default_factory=dict)
 
@@ -863,13 +882,14 @@ class OBSAction:
 @dataclass
 class OBSTrigger:
     """A trigger that fires on OBS events."""
+
     id: str
     name: str
     event: OBSEvent
     actions: list[OBSAction]
     enabled: bool = True
     cooldown: float = 0.0
-    condition: Optional[str] = None  # scene_name must match
+    condition: str | None = None  # scene_name must match
 
     def validate(self) -> tuple[bool, str]:
         if not self.actions:
@@ -881,21 +901,19 @@ class OBSTrigger:
         return True, ""
 
 
-
 class OBSTriggerEngine:
     """Event-driven trigger engine for OBS events → Lindoma actions."""
 
-    def __init__(self, obs: OBSConnection, settings: Mapping[str, object] | None = None) -> None:
+    def __init__(self, obs: OBSConnection, settings: dict = None):
         self.obs = obs
         self.settings = settings or {}
         self.triggers: dict[str, OBSTrigger] = {}
-        self._trigger_callbacks: dict[str, Callable[[dict[str, object]], Awaitable[None]]] = {}
+        self._trigger_callbacks: dict[str, Callable] = {}
         self._last_fired: dict[str, float] = {}
         self._enabled = True
-        self._action_handlers: dict[TriggerAction, Callable[[OBSTrigger, OBSAction], Awaitable[object]]] = {}
+        self._action_handlers: dict[TriggerAction, Callable] = {}
 
-    def register_handler(self, action: TriggerAction,
-                         handler: Callable[[OBSTrigger, OBSAction], Awaitable[object]]) -> None:
+    def register_handler(self, action: TriggerAction, handler: Callable):
         """Register a handler for a trigger action."""
         self._action_handlers[action] = handler
 
@@ -920,7 +938,7 @@ class OBSTriggerEngine:
             self.obs.off(trigger.event, callback)
         return trigger is not None
 
-    def get_trigger(self, trigger_id: str) -> Optional[OBSTrigger]:
+    def get_trigger(self, trigger_id: str) -> OBSTrigger | None:
         return self.triggers.get(trigger_id)
 
     def list_triggers(self) -> list[dict]:
@@ -937,7 +955,7 @@ class OBSTriggerEngine:
             for t in self.triggers.values()
         ]
 
-    async def _on_event(self, trigger: OBSTrigger, data: dict[str, object]) -> None:
+    async def _on_event(self, trigger: OBSTrigger, data: dict):
         if not self._enabled or not trigger.enabled or self.triggers.get(trigger.id) is not trigger:
             return
 
@@ -960,7 +978,7 @@ class OBSTriggerEngine:
         if self.triggers.get(trigger.id) is trigger:
             self._last_fired[trigger.id] = time.time()
 
-    async def _execute_action(self, trigger: OBSTrigger, action: OBSAction) -> None:
+    async def _execute_action(self, trigger: OBSTrigger, action: OBSAction):
         params = action.params
 
         handler = self._action_handlers.get(action.action)
@@ -987,7 +1005,13 @@ class OBSTriggerEngine:
             scene = params.get("scene")
             if scene:
                 result = await self.obs.switch_scene(scene)
-                logger.info("[trigger:%s] switch_scene: %s→%s %s", trigger.name, self.obs.current_scene, scene, "OK" if result else "FAIL")
+                logger.info(
+                    "[trigger:%s] switch_scene: %s→%s %s",
+                    trigger.name,
+                    self.obs.current_scene,
+                    scene,
+                    "OK" if result else "FAIL",
+                )
         elif action.action == TriggerAction.TOGGLE_MEDIA:
             media = params.get("media_name", "")
             if media:
@@ -1008,62 +1032,89 @@ class OBSTriggerEngine:
                 await asyncio.sleep(params.get("flash_duration", 2.0))
                 await self.obs.switch_scene(revert)
 
-    def enable_all(self) -> None:
+    def enable_all(self):
         self._enabled = True
 
-    def disable_all(self) -> None:
+    def disable_all(self):
         self._enabled = False
 
 
-
-def create_default_triggers(obs: OBSConnection, settings: Mapping[str, object] | None = None) -> OBSTriggerEngine:
+def create_default_triggers(obs: OBSConnection, settings: dict = None) -> OBSTriggerEngine:
     """Create sensible default triggers."""
     engine = OBSTriggerEngine(obs, settings)
 
-    engine.add_trigger(OBSTrigger(
-        id="stream_start_greeting",
-        name="Stream Start Greeting",
-        event=OBSEvent.STREAM_START,
-        actions=[OBSAction(TriggerAction.SPEAK_TEXT, {
-            "text": "Привет всем! Стрим начался!",
-            "voice": "ru-RU-DmitryNeural",
-            "volume": 1.0,
-        })],
-        cooldown=30.0,
-    ))
+    engine.add_trigger(
+        OBSTrigger(
+            id="stream_start_greeting",
+            name="Stream Start Greeting",
+            event=OBSEvent.STREAM_START,
+            actions=[
+                OBSAction(
+                    TriggerAction.SPEAK_TEXT,
+                    {
+                        "text": "Привет всем! Стрим начался!",
+                        "voice": "ru-RU-DmitryNeural",
+                        "volume": 1.0,
+                    },
+                )
+            ],
+            cooldown=30.0,
+        )
+    )
 
-    engine.add_trigger(OBSTrigger(
-        id="stream_stop_farewell",
-        name="Stream Stop Farewell",
-        event=OBSEvent.STREAM_STOP,
-        actions=[OBSAction(TriggerAction.SPEAK_TEXT, {
-            "text": "Стрим завершён. Спасибо за просмотр!",
-            "voice": "ru-RU-DmitryNeural",
-            "volume": 1.0,
-        })],
-        cooldown=60.0,
-    ))
+    engine.add_trigger(
+        OBSTrigger(
+            id="stream_stop_farewell",
+            name="Stream Stop Farewell",
+            event=OBSEvent.STREAM_STOP,
+            actions=[
+                OBSAction(
+                    TriggerAction.SPEAK_TEXT,
+                    {
+                        "text": "Стрим завершён. Спасибо за просмотр!",
+                        "voice": "ru-RU-DmitryNeural",
+                        "volume": 1.0,
+                    },
+                )
+            ],
+            cooldown=60.0,
+        )
+    )
 
-    engine.add_trigger(OBSTrigger(
-        id="scene_change_announce",
-        name="Scene Change Announcement",
-        event=OBSEvent.CURRENT_SCENE_CHANGED,
-        actions=[OBSAction(TriggerAction.SPEAK_TEXT, {
-            "text": "Сцена изменена на: {scene_name}",
-            "voice": "ru-RU-DmitryNeural",
-            "volume": 0.7,
-        })],
-    ))
+    engine.add_trigger(
+        OBSTrigger(
+            id="scene_change_announce",
+            name="Scene Change Announcement",
+            event=OBSEvent.CURRENT_SCENE_CHANGED,
+            actions=[
+                OBSAction(
+                    TriggerAction.SPEAK_TEXT,
+                    {
+                        "text": "Сцена изменена на: {scene_name}",
+                        "voice": "ru-RU-DmitryNeural",
+                        "volume": 0.7,
+                    },
+                )
+            ],
+        )
+    )
 
-    engine.add_trigger(OBSTrigger(
-        id="recording_start_notify",
-        name="Recording Start Notification",
-        event=OBSEvent.RECORDING_START,
-        actions=[OBSAction(TriggerAction.SPEAK_TEXT, {
-            "text": "Запись началась",
-            "voice": "ru-RU-DmitryNeural",
-            "volume": 0.5,
-        })],
-    ))
+    engine.add_trigger(
+        OBSTrigger(
+            id="recording_start_notify",
+            name="Recording Start Notification",
+            event=OBSEvent.RECORDING_START,
+            actions=[
+                OBSAction(
+                    TriggerAction.SPEAK_TEXT,
+                    {
+                        "text": "Запись началась",
+                        "voice": "ru-RU-DmitryNeural",
+                        "volume": 0.5,
+                    },
+                )
+            ],
+        )
+    )
 
     return engine

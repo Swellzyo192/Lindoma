@@ -1,7 +1,6 @@
-"""
-Step 4 - edge-tts slice: real voice catalog -> MP3 -> WAV -> sound.
+"""edge-tts check: real voice catalog -> MP3 -> WAV -> sound.
 
-Reworked in step 6: shares play_wav / NETWORK_ERRORS / synthesize_with_fallback
+Shares play_wav / synthesize_with_fallback
 with lindoma.core.runtime, so the fallback logic lives in ONE place.
 
 Run from the repo root:
@@ -30,13 +29,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from lindoma.core.runtime import (  # noqa: E402
-    NETWORK_ERRORS,
+from lindoma.core.runtime import (
     play_wav,
     synthesize_with_fallback,
 )
-from lindoma.tts.edge_engine import EdgeTTSEngine  # noqa: E402
-from lindoma.tts.piper_engine import PiperEngine  # noqa: E402
+from lindoma.tts.edge_engine import EdgeTTSEngine
+from lindoma.tts.piper_engine import PiperEngine
 
 DEFAULT_VOICE = "ru-RU-SvetlanaNeural"
 TEST_TEXT = "Привет! Это тест движка Edge TTS в Lindoma"
@@ -50,8 +48,7 @@ def describe_wav(wav_bytes: bytes) -> str:
     with wave.open(io.BytesIO(wav_bytes)) as w:
         dur = w.getnframes() / w.getframerate()
         return (
-            f"{dur:.2f}s, {w.getframerate()} Hz, {w.getnchannels()} ch, "
-            f"{w.getsampwidth() * 8} bit"
+            f"{dur:.2f}s, {w.getframerate()} Hz, {w.getnchannels()} ch, {w.getsampwidth() * 8} bit"
         )
 
 
@@ -70,7 +67,8 @@ def pick_piper_fallback_voice() -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Edge TTS vertical slice")
     parser.add_argument(
-        "--voice", default=None,
+        "--voice",
+        default=None,
         help="Edge voice ShortName (default: first Russian voice)",
     )
     parser.add_argument("--text", default=TEST_TEXT)
@@ -99,7 +97,7 @@ def main() -> int:
         wav, fell_back = synthesize_with_fallback(
             edge, PiperEngine(), args.text, voice_id, fallback_voice, speed=args.speed
         )
-    except NETWORK_ERRORS as exc:
+    except OSError as exc:
         log("edge", f"network error: {type(exc).__name__}: {exc}")
         log("edge", "fallback failed too")
         raise

@@ -5,11 +5,12 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from collections.abc import Mapping
+from typing import Any
 
 
 class PluginState(Enum):
     """Lifecycle state of a plugin."""
+
     DISCOVERED = auto()
     LOADED = auto()
     ENABLED = auto()
@@ -19,6 +20,7 @@ class PluginState(Enum):
 
 class PluginStatus(Enum):
     """Human-readable status."""
+
     UNKNOWN = "unknown"
     ACTIVE = "active"
     INACTIVE = "inactive"
@@ -29,6 +31,7 @@ class PluginStatus(Enum):
 @dataclass(frozen=True)
 class PluginMetadata:
     """Immutable metadata about a plugin."""
+
     id: str
     name: str
     version: str
@@ -40,13 +43,14 @@ class PluginMetadata:
 
 @dataclass
 class PluginConfig:
-    """Mutable plugin configuration. Consumers narrow values before using them."""
-    data: dict[str, object] = field(default_factory=dict)
+    """Mutable configuration for a plugin."""
 
-    def get(self, key: str, default: object = None) -> object:
+    data: dict[str, Any] = field(default_factory=dict)
+
+    def get(self, key: str, default: Any = None) -> Any:
         return self.data.get(key, default)
 
-    def set(self, key: str, value: object) -> None:
+    def set(self, key: str, value: Any) -> None:
         self.data[key] = value
 
     def has(self, key: str) -> bool:
@@ -61,11 +65,11 @@ class PluginConfig:
     def clear(self) -> None:
         self.data.clear()
 
-    def to_dict(self) -> dict[str, object]:
+    def to_dict(self) -> dict[str, Any]:
         return dict(self.data)
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, object]) -> PluginConfig:
+    def from_dict(cls, data: dict[str, Any]) -> PluginConfig:
         return cls(data=dict(data))
 
 
@@ -79,7 +83,7 @@ class Plugin:
     - get_status() -> PluginStatus: Return current status
     """
 
-    def __init__(self, metadata: PluginMetadata) -> None:
+    def __init__(self, metadata: PluginMetadata):
         self.metadata = metadata
         self.state = PluginState.DISCOVERED
         self.config = PluginConfig()
@@ -97,8 +101,6 @@ class Plugin:
     def error(self) -> Exception | None:
         return self._error
 
-    # ---- Lifecycle hooks (override in subclasses) ----
-
     def on_enable(self) -> None:
         """Called when the plugin is enabled."""
         self.state = PluginState.ENABLED
@@ -112,7 +114,6 @@ class Plugin:
         self._error = error
         self.state = PluginState.ERROR
 
-
     def get_status(self) -> PluginStatus:
         """Return the current status."""
         if self._error:
@@ -122,7 +123,6 @@ class Plugin:
         if self.state == PluginState.DISABLED:
             return PluginStatus.INACTIVE
         return PluginStatus.UNKNOWN
-
 
     def __repr__(self) -> str:
         return f"<Plugin:{self.name} state={self.state.value}>"

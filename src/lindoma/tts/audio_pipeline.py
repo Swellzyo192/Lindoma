@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Optional
 
 from lindoma.tts.audio_mixer import AudioMixer, DuckMode
 from lindoma.tts.types import AudioMixResult, AudioRoute, InstancePriority, VoiceSource
@@ -25,13 +26,15 @@ class PipelineState(Enum):
 @dataclass
 class PipelineEvent:
     """An event emitted by the pipeline."""
-    type: str  # "route_enqueued", "instance_selected", "speaking", "mixed", "error"
-    data: dict[str, object] = field(default_factory=dict)
+
+    type: str
+    data: dict = field(default_factory=dict)
 
 
 @dataclass
 class PipelineStatus:
     """Live status of the audio pipeline."""
+
     state: PipelineState = PipelineState.IDLE
     queue_size: int = 0
     active_instances: int = 0
@@ -53,12 +56,12 @@ class AudioPipeline:
         instance_manager: InstanceManager,
         duck_mode: DuckMode = DuckMode.MIX,
         max_concurrent: int = 3,
-    ) -> None:
+    ):
         self.im = instance_manager
         self.mixer = AudioMixer(duck_mode=duck_mode)
         self.max_concurrent = max_concurrent
         self._status = PipelineStatus()
-        self._on_event: Optional[Callable[[PipelineEvent], None]] = None
+        self._on_event: Callable[[PipelineEvent], None] | None = None
 
     @property
     def status(self) -> PipelineStatus:
@@ -75,10 +78,9 @@ class AudioPipeline:
     def set_event_callback(self, callback: Callable[[PipelineEvent], None]) -> None:
         self._on_event = callback
 
-    def _emit(self, event_type: str, data: dict[str, object] | None = None) -> None:
+    def _emit(self, event_type: str, data: dict = None) -> None:
         if self._on_event:
             self._on_event(PipelineEvent(type=event_type, data=data or {}))
-
 
     async def speak(
         self,
@@ -88,7 +90,7 @@ class AudioPipeline:
         volume: float = 1.0,
         speed: float = 1.0,
         priority: InstancePriority = InstancePriority.NORMAL,
-        instance_id: Optional[str] = None,
+        instance_id: str | None = None,
     ) -> AudioMixResult:
         """Route a speak request through the pipeline.
 
@@ -117,7 +119,7 @@ class AudioPipeline:
 
     async def process_queue(self, max_items: int = 5) -> list[AudioMixResult]:
         """Process items from the routing queue."""
-        results: list[AudioMixResult] = []
+        results = []
         for _ in range(max_items):
             route = self.im.dequeue()
             if not route:

@@ -10,20 +10,20 @@ import pytest
 from lindoma.tts.audio_mixer import AudioMixer, DuckMode, MixSlot
 from lindoma.tts.audio_pipeline import (
     AudioPipeline,
-    PipelineState,
     PipelineEvent,
+    PipelineState,
     PipelineStatus,
 )
-from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
+from lindoma.tts.audio_utils import apply_volume as _apply_volume
+from lindoma.tts.audio_utils import mix_pcm_streams as _mix_pcm_streams
 from lindoma.tts.instance import InstanceManager
 from lindoma.tts.types import (
+    AudioMixResult,
+    AudioRoute,
     InstancePriority,
     InstanceState,
-    AudioRoute,
-    AudioMixResult,
 )
 from lindoma.voices.model import VoiceSource as VS
-
 
 
 class TestApplyVolume:
@@ -45,7 +45,6 @@ class TestApplyVolume:
         assert result == b"\x00\x00"
 
 
-
 class TestMixPCMSstreams:
     def test_empty(self):
         assert _mix_pcm_streams([]) == b""
@@ -56,11 +55,10 @@ class TestMixPCMSstreams:
         assert len(result) == len(audio)
 
     def test_mixed_length(self):
-        a1 = b"\x01\x00" * 5  # 10 bytes
-        a2 = b"\x01\x00" * 3  # 6 bytes
+        a1 = b"\x01\x00" * 5
+        a2 = b"\x01\x00" * 3
         result = _mix_pcm_streams([(a1, 1.0), (a2, 1.0)])
-        assert len(result) == 10  # padded to max
-
+        assert len(result) == 10
 
 
 class TestAudioMixer:
@@ -104,9 +102,7 @@ class TestAudioMixer:
 
         result = mixer.mix()
         assert result.active_count == 2
-        # Mixed audio should reflect ducking of normal stream
         assert len(result.mixed_audio) == 10
-
 
 
 class TestAudioPipeline:
@@ -121,9 +117,9 @@ class TestAudioPipeline:
         assert s.active_instances == 0
 
     def test_status_reflects_queue(self):
-        self.im.enqueue(AudioRoute(
-            text="test", voice_id="v1", source=VS.EDGE, priority=InstancePriority.NORMAL
-        ))
+        self.im.enqueue(
+            AudioRoute(text="test", voice_id="v1", source=VS.EDGE, priority=InstancePriority.NORMAL)
+        )
         s = self.pipeline.status
         assert s.queue_size == 1
 
@@ -140,8 +136,6 @@ class TestAudioPipeline:
     def test_process_queue_with_items(self):
         self.im.create_instance("p1", "v1", VS.EDGE)
         self.im.enqueue(AudioRoute("hello", "v1", VS.EDGE, priority=InstancePriority.NORMAL))
-        # This will fail because edge-tts needs network, but pipeline flow is tested
-        # We verify the queue is consumed
         assert self.im.queue_size == 1
 
     def test_pipeline_status_report(self):
@@ -168,7 +162,6 @@ class TestAudioPipeline:
         pipeline = AudioPipeline(self.im, duck_mode=DuckMode.DUCK)
         assert pipeline.mixer.duck_mode == DuckMode.DUCK
         assert pipeline.mixer.duck_factor == 0.3
-
 
 
 class TestPipelineIntegration:

@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Generate short audio previews for every voice in the community voice index.
 
-Step B2 - preview pipeline for the voice catalog.
-
 Reads ``src/lindoma/voices/voice_index.json`` through ``load_voice_index()``,
 synthesises a ~3-5 second sample with the matching engine and writes it to
 ``previews/<voice_id>.wav`` as 16 kHz / 16-bit / mono WAV:
@@ -27,21 +25,18 @@ import edge_tts
 import numpy as np
 import soundfile
 
-from lindoma.voices.index import VoiceMetadata, load_voice_index
 from lindoma.user_paths import UserDataPaths
+from lindoma.voices.index import VoiceMetadata, load_voice_index
 
-#: Spoken once per voice; ~3-5 seconds of speech at a normal rate.
 SAMPLE_TEXT = "This is a short preview of how this voice sounds."
 TARGET_SAMPLE_RATE = 16000
-TARGET_SAMPLE_WIDTH = 2  # bytes -> 16-bit
-TARGET_CHANNELS = 1      # mono
+TARGET_SAMPLE_WIDTH = 2
+TARGET_CHANNELS = 1
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PREVIEWS_DIR = REPO_ROOT / "previews"
 DEFAULT_CACHE_DIR = UserDataPaths().piper_cache_dir
 
-
-# --- Engine seams (unit tests patch these) ----------------------------------
 
 def download_voice(voice_id: str, cache_dir: Path) -> Path:
     """Make sure the Piper model for ``voice_id`` exists; download it if not."""
@@ -86,12 +81,11 @@ def _mp3_to_wav(mp3_bytes: bytes) -> bytes:
     return buf.getvalue()
 
 
-
 def convert_to_target(wav_bytes: bytes) -> bytes:
     """Normalise arbitrary WAV bytes to 16 kHz / 16-bit / mono."""
     data, src_rate = soundfile.read(io.BytesIO(wav_bytes), dtype="float32")
     data = np.asarray(data, dtype="float32")
-    if data.ndim > 1:  # downmix to mono
+    if data.ndim > 1:
         data = data.mean(axis=1)
     if data.size and src_rate != TARGET_SAMPLE_RATE:
         n_out = int(round(data.size * TARGET_SAMPLE_RATE / src_rate))
@@ -103,7 +97,6 @@ def convert_to_target(wav_bytes: bytes) -> bytes:
     buf = io.BytesIO()
     soundfile.write(buf, data, TARGET_SAMPLE_RATE, format="WAV", subtype="PCM_16")
     return buf.getvalue()
-
 
 
 def _generate_one(

@@ -1,4 +1,5 @@
 """Compatibility entry point for source and existing portable launchers."""
+
 from lindoma.core.setup_twitch import (
     SCOPES,
     default_env_path,

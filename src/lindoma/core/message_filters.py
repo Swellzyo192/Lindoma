@@ -1,4 +1,4 @@
-"""Chat-message hygiene filters (step A2).
+"""Chat-message hygiene filters.
 
 Filters run in the controller BEFORE a message is enqueued, so junk and spam
 never reach the TTS queue. All settings live in ``~/.config/lindoma/settings.json``
@@ -12,8 +12,8 @@ Filters, applied in order:
 3. **per-user cooldown** - skip repeat messages from the same user that arrive
    within the cooldown window (default 5 s). The window is measured from the
    last *accepted* message, so ignored repeats do not push it forward.
-4. **swear** - configurable word list (default empty = nothing blocked);
-   skip or replace each hit with ``***``.
+4. **swear** - the user's word list and the enabled presets of the chat platform
+   (both empty by default); skip or replace each hit with the user's phrase.
 
 Everything is headless and injectable: :class:`MessageFilter` takes a ``clock``
 callable (default ``time.monotonic``) so tests drive the cooldown with a fake
@@ -26,57 +26,61 @@ import math
 import re
 import time
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import chain
 from pathlib import Path
-from typing import SupportsFloat, SupportsIndex, TypeGuard, cast
+from typing import Any, cast
 
-from lindoma.core import filter_presets
-from lindoma.core.filter_presets import TEST_CHAT_SCOPE, match_spans
-from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, text_limit
-from lindoma.core.settings_store import SettingsData, read_settings, update_settings
+from lindoma.core.filter_presets import PRESET_IDS, allow_stress, preset_pattern
+from lindoma.core.language import tr
+from lindoma.core.settings_store import (
+    SettingsFormatError,
+    load_settings,
+    read_settings,
+    update_settings,
+)
+from lindoma.core.text_limits import (
+    DEFAULT_TEXT_LIMIT,
+    MAX_TEXT_LIMIT,
+    is_text_limit,
+    text_limit,
+)
 from lindoma.user_paths import UserDataPaths
 
-# Profile-mode default via the user-data paths object; portable mode overrides
-# it by re-pointing this module constant (see lindoma.cli).
+# Portable mode re-points this constant (see lindoma.cli).
 SETTINGS_PATH = UserDataPaths().settings_file
 
 DEFAULT_COOLDOWN_SECONDS = 5.0
 DEFAULT_MAX_MESSAGE_AGE_S = 20.0
-MAX_FILTER_SECONDS = 3600.0
-# Match the RC4 on-disk contract; never ignore the tail of a saved policy.
-MAX_FILTER_WORDS = 1000
-MAX_FILTER_WORD_LENGTH = 100
 LINK_MODE_SKIP = "skip"
 LINK_MODE_REPLACE = "replace"
 LINK_REPLACEMENT = "ссылка"
 SWEAR_MODE_SKIP = "skip"
 SWEAR_MODE_REPLACE = "replace"
 SWEAR_REPLACEMENT = "***"
+MAX_FILTER_SECONDS = 3600.0
+MAX_SWEAR_WORDS = 1000
+MAX_SWEAR_WORD_LENGTH = 100
 MAX_REPLACEMENT_LENGTH = 80
-_MAX_REPLACED_MESSAGE = 4096
+_BAD_FORMAT = "Неверный формат фильтров чата в файле настроек."
 
-# Endings that are recognised without a path.
 _BARE_TLDS = (
     "com|net|org|info|biz|ru|su|рф|рус|ua|by|kz|uk|de|eu|tv|gg|cc|xyz|top|app|"
     "site|online|shop|store|casino|bet"
 )
-# Endings that are also everyday words or parts of project names ("gg.win",
-# "socket.io") only count when a path follows.
+# These endings are also everyday words or project names ("socket.io"): links only with a path.
 _PATH_TLDS = (
     "io|me|be|gl|ly|to|co|ai|im|gd|la|us|fr|it|es|pl|cz|nl|cn|jp|br|tr|am|ge|kg|uz|"
     "win|live|link|club|fun|pro|dev|page|space|website|world|today|vip|games|game|media|"
     "news|blog|cloud|life|team|chat|stream|video|wiki|москва|онлайн|сайт"
 )
-# A URL: http(s)://..., www...., or a domain with a known ending. A match never
-# starts inside a dotted sequence (including hyphen labels), which bounds work on
-# long non-domain chat messages.
+# Never start after "word.": that keeps long dotted text linear.
 _URL_RE = re.compile(
     r"(?:https?://|www\.)\S+"
-    r"|(?<![\w-])(?<![\w-]\.)(?!(?:asp|ado|vb)\.net(?![\w.-]))(?:[\w-]+\.)+"
-    rf"(?:(?:{_BARE_TLDS})(?![\w-]|\.[\w-])(?::\d+)?(?:[/?#]\S*)?"
+    r"|(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+    r"|(?<![\w-])(?<!\w\.)(?!(?:asp|ado|vb)\.net(?![\w.-]))(?:[\w-]+\.)+"
+    rf"(?:(?:{_BARE_TLDS})(?![\w-])(?::\d+)?(?:[/?#]\S*)?"
     rf"|(?:{_PATH_TLDS})(?::\d+)?/\S+)",
     re.IGNORECASE,
 )
@@ -87,341 +91,208 @@ class FilterSettings:
     """Tunable message-hygiene settings (all under ``filters`` in settings.json)."""
 
     cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
-    # Stale-skip policy: a message older than this on dequeue is dropped
-    # (reason=stale) instead of synthesized, so the streamer hears FRESH chat.
-    # Zero explicitly disables age expiry (the bounded queue limit still applies).
+    # 0 keeps messages of any age.
     max_message_age_s: float = DEFAULT_MAX_MESSAGE_AGE_S
-    link_mode: str = LINK_MODE_SKIP  # "skip" | "replace"
+    link_mode: str = LINK_MODE_SKIP
     swear_words: list[str] = field(default_factory=list)
-    swear_mode: str = SWEAR_MODE_SKIP  # "skip" | "replace"
-    preset_ids: list[str] = field(default_factory=list)  # independently enabled by chat platform
+    swear_mode: str = SWEAR_MODE_SKIP
     swear_replacement: str = SWEAR_REPLACEMENT
+    preset_ids: list[str] = field(default_factory=list)
     stream_text_limit: int = DEFAULT_TEXT_LIMIT
     test_text_limit: int = DEFAULT_TEXT_LIMIT
+
+
+class FilterSettingsError(ValueError):
+    """A value is out of range; ``field`` is its name in FilterSettings."""
+
+    def __init__(self, field: str) -> None:
+        self.field = field
+        super().__init__(field)
+
+
+SKIP_REASONS = {
+    "no_alphanumeric": ("нет букв/цифр", "no letters or digits"),
+    "link": ("ссылка", "a link"),
+    "cooldown": ("кулдаун", "the viewer writes too often"),
+    "blocked_word": ("мат", "a blocked word"),
+    "blocked_preset": ("словарь платформы", "a word from a preset"),
+    "replacement_invalid": ("недопустимая замена", "the replacement phrase cannot be used"),
+    "no_speech": ("нечего произнести", "nothing to say"),
+    "unreadable": ("нет букв, которые читает этот голос", "no letters that this voice reads"),
+    "input_length": ("слишком длинное сообщение", "the message is too long"),
+    "expanded_length": (
+        "слишком длинное после чтения чисел",
+        "too long after the numbers are spelled out",
+    ),
+}
+
+
+def skip_reason(code: str) -> str:
+    return tr(*SKIP_REASONS[code])
 
 
 @dataclass
 class FilterDecision:
     """Outcome of running one message through the filters."""
 
-    action: str  # "keep" | "skip"
-    text: str  # text to enqueue (possibly replaced); "" when skipped
-    reason: str  # human-readable why (for the "filtered (reason)" log)
-    _reason_code: str | None = None
+    action: str
+    text: str
+    reason: str
+    reason_code: str = "accepted"
 
-    @property
-    def reason_code(self) -> str:
-        """Stable bounded diagnostic category, independent of UI translation."""
-        if self._reason_code is not None:
-            return self._reason_code
-        return {
-            "нет букв/цифр": "no_alphanumeric",
-            "ссылка": "link",
-            "кулдаун": "cooldown",
-            "словарь платформы": "blocked_preset",
-            "мат": "blocked_word",
-        }.get(self.reason, "filter" if self.action == "skip" else "accepted")
+    @classmethod
+    def skip(cls, code: str) -> FilterDecision:
+        return cls("skip", "", skip_reason(code), code)
 
 
+def _without_disguise(text: str) -> str:
+    """Compose letters and drop stress marks and invisible characters."""
+    composed = unicodedata.normalize("NFC", text).replace("\u0301", "")
+    return "".join(char for char in composed if unicodedata.category(char) != "Cf")
 
 
-_Span = tuple[int, int]
-_MappedText = tuple[str, list[_Span]]
-_WordHits = tuple[Iterator[_Span], Iterator[_Span]]
-
-
-def _matching_copy(text: str) -> _MappedText:
-    """Match disguised spellings while keeping the original speech untouched.
-
-    Canonical clusters keep original character spans. Invisible format
-    characters and explicit acute stress marks are ignored by matching only;
-    a replacement covers the entire matched source span, not an offset in the
-    shorter normalized string. Keep composed letters (e.g. ё and й) intact.
-    """
-    parts: list[str] = []
-    spans: list[_Span] = []
-    pending: list[str] = []
-    left = 0
-
-    def flush(right: int) -> None:
-        if pending:
-            folded = unicodedata.normalize("NFC", "".join(pending))
-            parts.append(folded)
-            spans.extend([(left, right)] * len(folded))
-
-    for pos, char in enumerate(text):
-        if char == "\u0301" or unicodedata.category(char) == "Cf":
-            continue
-        if pending and not unicodedata.category(char).startswith("M"):
-            # NFC also joins Hangul jamo across non-mark boundaries.
-            separate = unicodedata.normalize("NFC", "".join(pending)) + unicodedata.normalize("NFC", char)
-            if unicodedata.normalize("NFC", separate) == separate:
-                flush(pos)
-                pending.clear()
-                left = pos
-        pending.append(char)
-    flush(len(text))
-    return "".join(parts), spans
-
-
-def _source_spans(matches: Iterable[_Span], spans: Sequence[_Span]) -> Iterator[_Span]:
-    for left, right in matches:
-        if 0 <= left < right <= len(spans):
-            yield spans[left][0], spans[right - 1][1]
-
-
-@lru_cache(maxsize=4)
-def _literal_pattern(words: tuple[str, ...]) -> re.Pattern[str] | None:
-    # Longest first: shorter hits at the same offset cannot extend the union
-    # of covered spans. A lookahead retains intersections at DIFFERENT offsets.
-    # This yields at most one hit per input character, even with 1000 rules.
-    terms = {_matching_copy(word)[0] for word in words}
-    terms.discard("")
-    alternatives = "|".join(re.escape(term) for term in sorted(terms, key=lambda x: (-len(x), x)))
-    return re.compile(r"(?=(" + alternatives + r"))", re.IGNORECASE) if alternatives else None
-
-
-def _manual_spans(text: str, words: Iterable[str]) -> Iterator[_Span]:
-    pattern = _literal_pattern(tuple(words))
-    if pattern is not None:
-        yield from (match.span(1) for match in pattern.finditer(text))
-
-
-_RUSSIAN_VOWELS = frozenset("АЕЁИОУЫЭЮЯаеёиоуыэюя")
-
-
-def _stress_marker_positions(text: str) -> Iterator[int]:
-    """Find one valid prefix stress mark in each maximal word-or-plus run.
-
-    Python's Unicode word characters are exactly alphanumeric characters and
-    underscore. Preserve the previous boundary semantics: a run containing
-    Latin, other Cyrillic letters, digits, underscore or multiple plus signs
-    is invalid as a whole; never restart the scan inside that run. Combining
-    marks are boundaries, not word characters. A marker must precede a Russian
-    vowel immediately. Each character is inspected once.
-    """
-    mark: int | None = None
-    valid = True
-    for pos, char in enumerate(text):
-        if char == "+":
-            if mark is not None:
-                valid = False
-            else:
-                mark = pos
-        elif char.isalnum() or char == "_":
-            russian = "А" <= char <= "Я" or "а" <= char <= "я" or char in "Ёё"
-            if not russian or (mark is not None and pos == mark + 1 and char not in _RUSSIAN_VOWELS):
-                valid = False
-        else:
-            if valid and mark is not None and pos > mark + 1:
-                yield mark
-            mark, valid = None, True
-    if valid and mark is not None and len(text) > mark + 1:
-        yield mark
-
-
-def _stressless_copy(text: str, spans: Sequence[_Span]) -> _MappedText | None:
-    """Matching-only alias; attach each removed prefix mark to its vowel span."""
-    if "+" not in text:
+@lru_cache(maxsize=8)
+def _words_pattern(words: tuple[str, ...]) -> re.Pattern[str] | None:
+    """Match any of the user's words anywhere in the text, the longest first."""
+    plain = [_without_disguise(word) for word in words]
+    longest_first = sorted((word for word in plain if word), key=len, reverse=True)
+    if not longest_first:
         return None
-    marks = set(_stress_marker_positions(text))
-    if not marks:
-        return None
-    parts: list[str] = []
-    offsets: list[_Span] = []
-    prefix: int | None = None
-    for pos, (char, (left, right)) in enumerate(zip(text, spans)):
-        if pos in marks:
-            prefix = left
-            continue
-        parts.append(char)
-        offsets.append((min(prefix, left) if prefix is not None else left, right))
-        prefix = None
-    return "".join(parts), offsets
+    patterns = (allow_stress(re.escape(word)) for word in longest_first)
+    return re.compile("|".join(patterns), re.IGNORECASE)
 
 
-def _word_hits(text: str, settings: FilterSettings, platform: str | None) -> _WordHits:
-    plain, spans = _matching_copy(text)
-
-    def hits(copy: str, offsets: Sequence[_Span]) -> _WordHits:
-        return (
-            _source_spans(match_spans(copy, settings.preset_ids, platform), offsets),
-            _source_spans(_manual_spans(copy, settings.swear_words), offsets),
-        )
-
-    original = hits(plain, spans)
-    alias = _stressless_copy(plain, spans)
-    if alias is None:
-        return original
-    # Do not replace the original matcher: literal rules including '+' must
-    # still work. The union also rechecks custom replacement phrases.
-    normalized = hits(*alias)
-    return chain(original[0], normalized[0]), chain(original[1], normalized[1])
+def _word_patterns(settings: FilterSettings, platform: str | None) -> dict[str, re.Pattern[str]]:
+    """Return the active word patterns by the reason code of a hit."""
+    patterns = {
+        "blocked_word": _words_pattern(tuple(settings.swear_words)),
+        "blocked_preset": preset_pattern(tuple(settings.preset_ids), platform),
+    }
+    return {code: pattern for code, pattern in patterns.items() if pattern}
 
 
-def _link_hits(text: str) -> Iterator[_Span]:
-    plain, spans = _matching_copy(text)
-    return _source_spans((match.span() for match in _URL_RE.finditer(plain)), spans)
+def _first_hit(text: str, patterns: dict[str, re.Pattern[str]]) -> str | None:
+    return next((code for code, pattern in patterns.items() if pattern.search(text)), None)
 
 
-def _merged_spans(hits: Iterable[_Span]) -> list[_Span]:
-    merged: list[_Span] = []
-    for left, right in sorted(hits):
-        if merged and left < merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
-        else:
-            merged.append((left, right))
-    return merged
-
-
-def _replace_spans(text: str, hits: Iterable[_Span], replacement: str) -> str | None:
-    merged = _merged_spans(hits)
-    if len(text) + sum(len(replacement) - (r - l) for l, r in merged) > _MAX_REPLACED_MESSAGE:
-        return None
-    parts: list[str] = []
-    start = 0
-    for left, right in merged:
-        parts.extend((text[start:left], replacement))
-        start = right
-    return "".join(parts) + text[start:]
-
-
-def _valid_phrase(value: object) -> TypeGuard[str]:
-    return isinstance(value,str) and 0 < len(value) <= MAX_REPLACEMENT_LENGTH and value.isprintable() and bool(value.strip())
-
-
-def validate_replacement(settings: FilterSettings) -> str:
-    phrase = settings.swear_replacement
-    if not _valid_phrase(phrase):
-        raise ValueError("Invalid replacement phrase")
-    phrase = phrase.strip()
-    if settings.swear_mode == SWEAR_MODE_REPLACE and (
-        next(_link_hits(phrase), None) is not None
-        or any(next(hits, None) is not None
-               for p in ("twitch", "youtube") for hits in _word_hits(phrase, settings, p))):
-        raise ValueError("Replacement phrase matches an enabled filter")
-    return phrase
-
-
-class FilterPolicyError(ValueError):
-    """The configured policy cannot be honored; never include profile contents."""
-
-
-def _validate_rule_lists(words: object, presets: object) -> None:
-    if (not isinstance(words, list) or len(words) > MAX_FILTER_WORDS
-            or any(not isinstance(w, str) or not w.strip() or len(w) > MAX_FILTER_WORD_LENGTH
-                   or not w.isprintable() or not w.replace("\u0301", "").strip() for w in words)):
-        raise FilterPolicyError("Invalid personal filter list")
-    if (not isinstance(presets, list) or len(presets) > 32
-            or any(not isinstance(p, str) for p in presets)
-            or set(presets) != set(filter_presets.enabled_ids(presets))):
-        raise FilterPolicyError("Invalid filter preset list")
-
-
-def _validate_policy(raw: object) -> None:
-    if not isinstance(raw, dict):
-        raise FilterPolicyError("Invalid filter settings")
-    _validate_rule_lists(raw.get("swear_words", []), raw.get("preset_ids", []))
-    for key in ("link_mode", "swear_mode"):
-        mode = raw.get(key, "skip")
-        if not isinstance(mode, str) or mode.strip().lower() not in ("skip", "replace"):
-            raise FilterPolicyError("Invalid filter mode")
-
-
-def load_filter_settings(path: Path | None = None, *, strict: bool = False) -> FilterSettings:
-    """Read a local snapshot. Speech and settings editing require strict policy.
-
-    Tolerant reads remain available for non-policy values such as display limits.
-    Missing fields are defaults; explicitly malformed speech rules are not.
-    """
+def _seconds(value: object, default: float) -> float:
+    if not isinstance(value, (int, float, str)):
+        return default
     try:
-        raw = read_settings(path or SETTINGS_PATH, strict=strict).get("filters", {})
-    except (OSError, ValueError, RecursionError):
-        if strict:
-            raise FilterPolicyError("Cannot read filter settings") from None
-        raw = {}
-    return _parse_filter_settings(raw, strict=strict)
+        seconds = float(value)
+    except (ValueError, OverflowError):
+        return default
+    if not math.isfinite(seconds) or seconds < 0:
+        return default
+    return min(seconds, MAX_FILTER_SECONDS)
 
 
-def _parse_filter_settings(raw: object, *, strict: bool) -> FilterSettings:
-    if strict:
-        _validate_policy(raw)
-    values: SettingsData = cast(SettingsData, raw) if isinstance(raw, dict) else {}
+def _is_word(word: str) -> bool:
+    return bool(word.strip()) and len(word) <= MAX_SWEAR_WORD_LENGTH
+
+
+def _saved_filters(path: Path) -> dict[str, Any]:
+    filters = load_settings(path).get("filters", {})
+    if not isinstance(filters, dict):
+        raise SettingsFormatError(_BAD_FORMAT)
+    return cast("dict[str, Any]", filters)
+
+
+def _rules(filters: dict[str, Any], key: str) -> list[object]:
+    """Return the saved list. A damaged one must not turn into "nothing is blocked"."""
+    rules = filters.get(key, [])
+    if not isinstance(rules, list):
+        raise SettingsFormatError(_BAD_FORMAT)
+    return cast("list[object]", rules)
+
+
+def _is_phrase(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    return len(value) <= MAX_REPLACEMENT_LENGTH and value.isprintable()
+
+
+def load_filter_settings(path: Path | None = None) -> FilterSettings:
+    """Read filter settings from settings.json; OSError when the rules are unreadable.
+
+    Other unknown or malformed values fall back to the documented defaults.
+    """
+    raw = _saved_filters(path or SETTINGS_PATH)
     settings = FilterSettings()
 
-    def number(key: str, default: float, minimum: float) -> float:
-        value = values.get(key, default)
-        if isinstance(value, bool):
-            return default
-        try:
-            n = float(cast(str | SupportsFloat | SupportsIndex, value))
-        except (ValueError, TypeError, OverflowError):
-            return default
-        return n if math.isfinite(n) and minimum <= n <= MAX_FILTER_SECONDS else default
+    settings.cooldown_seconds = _seconds(raw.get("cooldown_seconds"), DEFAULT_COOLDOWN_SECONDS)
+    settings.max_message_age_s = _seconds(raw.get("max_message_age_s"), DEFAULT_MAX_MESSAGE_AGE_S)
 
-    settings.cooldown_seconds = number("cooldown_seconds", DEFAULT_COOLDOWN_SECONDS, 0)
-    settings.max_message_age_s = number("max_message_age_s", DEFAULT_MAX_MESSAGE_AGE_S, 0)
-
-    settings.stream_text_limit = text_limit(values.get("stream_text_limit"))
-    settings.test_text_limit = text_limit(values.get("test_text_limit"))
-
-    lm = str(values.get("link_mode", LINK_MODE_SKIP)).strip().lower()
+    lm = str(raw.get("link_mode", LINK_MODE_SKIP)).strip().lower()
     if lm in (LINK_MODE_SKIP, LINK_MODE_REPLACE):
         settings.link_mode = lm
 
-    settings.preset_ids = list(filter_presets.enabled_ids(values.get("preset_ids")))
-    sw = values.get("swear_words", [])
-    if isinstance(sw, list):
-        settings.swear_words = [w.strip() for w in sw[:MAX_FILTER_WORDS] if isinstance(w, str)
-                                and 0 < len(w.strip()) <= MAX_FILTER_WORD_LENGTH
-                                and w.strip().isprintable()]
+    settings.swear_words = [str(word) for word in _rules(raw, "swear_words") if str(word).strip()]
+    preset_ids = _rules(raw, "preset_ids")
+    settings.preset_ids = [known for known in PRESET_IDS if known in preset_ids]
+    # An unusable phrase becomes empty, and an empty phrase hides the whole message.
+    phrase = raw.get("swear_replacement", SWEAR_REPLACEMENT)
+    settings.swear_replacement = phrase if _is_phrase(phrase) else ""
 
-    sm = str(values.get("swear_mode", SWEAR_MODE_SKIP)).strip().lower()
+    sm = str(raw.get("swear_mode", SWEAR_MODE_SKIP)).strip().lower()
     if sm in (SWEAR_MODE_SKIP, SWEAR_MODE_REPLACE):
         settings.swear_mode = sm
 
-    phrase = values.get("swear_replacement", SWEAR_REPLACEMENT)
-    # Malformed explicit values are never silently sent to speech. Empty is a
-    # fail-closed marker; the user can repair the phrase in Settings.
-    settings.swear_replacement = phrase.strip() if _valid_phrase(phrase) else ""
-    if strict and settings.swear_mode == SWEAR_MODE_REPLACE:
-        try:
-            validate_replacement(settings)
-        except ValueError:
-            raise FilterPolicyError("Invalid filter replacement") from None
+    settings.stream_text_limit = text_limit(raw.get("stream_text_limit"))
+    settings.test_text_limit = text_limit(raw.get("test_text_limit"))
     return settings
 
 
+def _phrase_is_filtered(settings: FilterSettings) -> bool:
+    phrase = _without_disguise(settings.swear_replacement)
+    platforms = ("twitch", "youtube")
+    return any(_first_hit(phrase, _word_patterns(settings, platform)) for platform in platforms)
+
+
+def _invalid_field(settings: FilterSettings) -> str | None:
+    words = settings.swear_words
+    replacing = settings.swear_mode == SWEAR_MODE_REPLACE
+    valid = {
+        "cooldown_seconds": 0 <= settings.cooldown_seconds <= MAX_FILTER_SECONDS,
+        "max_message_age_s": 0 <= settings.max_message_age_s <= MAX_FILTER_SECONDS,
+        "swear_words": len(words) <= MAX_SWEAR_WORDS and all(map(_is_word, words)),
+        "preset_ids": set(settings.preset_ids) <= set(PRESET_IDS),
+        "swear_replacement": _is_phrase(settings.swear_replacement)
+        and not (replacing and _phrase_is_filtered(settings)),
+        "stream_text_limit": is_text_limit(settings.stream_text_limit),
+        "test_text_limit": is_text_limit(settings.test_text_limit),
+    }
+    return next((name for name, ok in valid.items() if not ok), None)
+
+
 def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> None:
-    """Persist filter settings under ``filters`` (merged; other keys preserved)."""
-    _validate_policy(vars(settings))
-    for limit in (settings.stream_text_limit, settings.test_text_limit):
-        if type(limit) is not int or limit != text_limit(limit):
-            raise ValueError("Invalid text limit")
+    """Persist filter settings under ``filters`` (merged; other keys preserved).
+
+    FilterSettingsError, with the file untouched, when a value is out of range.
+    """
+    invalid = _invalid_field(settings)
+    if invalid:
+        raise FilterSettingsError(invalid)
     filters = {
-        "stream_text_limit": settings.stream_text_limit,
-        "test_text_limit": settings.test_text_limit,
         "cooldown_seconds": settings.cooldown_seconds,
         "max_message_age_s": settings.max_message_age_s,
         "link_mode": settings.link_mode,
         "swear_words": list(settings.swear_words),
         "swear_mode": settings.swear_mode,
-        "preset_ids": list(filter_presets.enabled_ids(settings.preset_ids)),
-        "swear_replacement": validate_replacement(settings),
+        "swear_replacement": settings.swear_replacement,
+        "preset_ids": list(settings.preset_ids),
+        "stream_text_limit": settings.stream_text_limit,
+        "test_text_limit": settings.test_text_limit,
     }
-    def merge(data: SettingsData) -> None:
-        existing = data.get("filters")
-        if "filters" in data:
-            # Settings might have changed after the panel opened.
-            _parse_filter_settings(existing, strict=True)
-        data["filters"] = {**(existing if isinstance(existing, dict) else {}), **filters}
+
+    def merge(data: dict[str, Any]) -> None:
+        saved = data.get("filters")
+        data["filters"] = {
+            **(cast("dict[str, Any]", saved) if isinstance(saved, dict) else {}),
+            **filters,
+        }
+
     update_settings(path or SETTINGS_PATH, merge)
-
-
-
-
-class FilteredSynthesis(Exception):
-    """Normalized text no longer passes the active content policy."""
 
 
 class MessageFilter:
@@ -431,6 +302,7 @@ class MessageFilter:
         ``path`` (or the default settings.json).
     :param clock: monotonic-style clock callable; defaults to ``time.monotonic``.
         Tests inject a fake clock to drive the cooldown deterministically.
+    :param platform: "twitch" or "youtube"; selects the presets that apply.
     """
 
     def __init__(
@@ -438,138 +310,77 @@ class MessageFilter:
         settings: FilterSettings | None = None,
         clock: Callable[[], float] | None = None,
         path: Path | None = None,
-    ) -> None:
-        self._policy_invalid = False
-        try:
-            if settings is None:
-                self._settings = load_filter_settings(path, strict=True)
-            else:
-                _validate_policy(vars(settings))
-                self._settings = settings
-        except FilterPolicyError:
-            # A controller is also constructed while opening the GUI. Keep
-            # that possible, but do not treat an unreadable policy as empty.
-            self._settings = FilterSettings()
-            self._policy_invalid = True
+        platform: str | None = None,
+    ):
+        self._settings = settings if settings is not None else load_filter_settings(path)
         self._clock = clock if clock is not None else time.monotonic
+        self._platform = platform
         self._last_seen: dict[str, float] = {}
 
     @property
     def settings(self) -> FilterSettings:
         return self._settings
 
-    def require_valid_policy(self) -> None:
-        if self._policy_invalid:
-            raise FilterPolicyError("Repair or restore filter settings before starting chat")
-
-    def check(self, user: str, text: str, *, platform: str | None = None) -> FilterDecision:
+    def check(self, user: str, text: str) -> FilterDecision:
         """Run ``text`` through the filters; return the decision (no state change).
 
         The cooldown is checked against the last *accepted* message for ``user``;
         this method does not mutate that state — call :meth:`mark_seen` when the
         message is actually enqueued.
         """
-        return self._check_content(text, platform=platform, user=user)
+        decision = self._check_shape(text)
+        if decision.action == "skip":
+            return decision
 
-    def check_content(self, text: str, *, platform: str | None = None) -> FilterDecision:
-        """Content-only recheck after text rewriting; never consumes cooldown."""
-        return self._check_content(text, platform=platform, user=None)
+        last = self._last_seen.get(user)
+        if last is not None and (self._clock() - last) < self._settings.cooldown_seconds:
+            return FilterDecision.skip("cooldown")
 
-    def _check_content(self, text: str, *, platform: str | None, user: str | None) -> FilterDecision:
-        if self._policy_invalid:
-            return FilterDecision("skip", "", "filter settings unavailable", "invalid_policy")
-        s = self._settings
-        if platform != TEST_CHAT_SCOPE and not any(ch.isalnum() for ch in text):
-            return FilterDecision("skip", "", "нет букв/цифр")
+        return self._check_words(decision.text)
 
-        links = list(_link_hits(text))
-        if links:
-            if s.link_mode != LINK_MODE_REPLACE:
-                return FilterDecision("skip", "", "ссылка")
-            linked = _replace_spans(text, links, LINK_REPLACEMENT)
-            if linked is None:
-                return FilterDecision("skip", "", "ссылка", "replacement_invalid")
-            text = linked
+    def check_content(self, text: str) -> FilterDecision:
+        """Run every filter except the cooldown, for text derived from an accepted message."""
+        decision = self._check_shape(text)
+        return decision if decision.action == "skip" else self._check_words(decision.text)
 
-        if user is not None:
-            now = self._clock()
-            last = self._last_seen.get(user)
-            if last is not None and (now - last) < s.cooldown_seconds:
-                return FilterDecision("skip", "", "кулдаун")
+    def _check_shape(self, text: str) -> FilterDecision:
+        # Not isalnum(): engines are silent on "①" and "²" or fail on them.
+        if not any(ch.isalpha() or ch.isdecimal() for ch in text):
+            return FilterDecision.skip("no_alphanumeric")
+        if _URL_RE.search(text):
+            if self._settings.link_mode != LINK_MODE_REPLACE:
+                return FilterDecision.skip("link")
+            text = _URL_RE.sub(LINK_REPLACEMENT, text)
+        return FilterDecision("keep", text, "")
 
-        preset_hits, manual_hits = _word_hits(text, s, platform)
-        if s.swear_mode != SWEAR_MODE_REPLACE:
-            if next(preset_hits, None) is not None:
-                return FilterDecision("skip", "", "словарь платформы")
-            if next(manual_hits, None) is not None:
-                return FilterDecision("skip", "", "мат")
+    def _check_words(self, text: str) -> FilterDecision:
+        patterns = _word_patterns(self._settings, self._platform)
+        plain = _without_disguise(text)
+        code = _first_hit(plain, patterns)
+        if code is None:
             return FilterDecision("keep", text, "")
-
-        hits = list(preset_hits)
-        reason = "словарь платформы" if hits else "мат"
-        hits.extend(manual_hits)
-        if not hits:
-            return FilterDecision("keep", text, "")
-        try:
-            replacement = validate_replacement(s)
-        except ValueError:
-            return FilterDecision("skip", "", reason, "replacement_invalid")
-        output = _replace_spans(text, hits, replacement)
-        # Reject newly formed spellings/URLs, including across source boundaries.
-        if (output is None or next(_link_hits(output), None) is not None
-            or any(next(spans, None) is not None for spans in _word_hits(output, s, platform))):
-            return FilterDecision("skip", "", reason, "replacement_invalid")
-        return FilterDecision("keep", output, "")
-
-    def checked_silero_text(self, text: str, voice: str, *, platform: str | None) -> tuple[str, bool]:
-        """Return the exact checked input and whether moderation replaced any text."""
-        from lindoma.tts.silero_text import normalize_silero_text, prepare_silero_speech, SileroInputError
-        from lindoma.tts.silero_engine import SileroTextError
-        try:
-            normalized = normalize_silero_text(text)
-            decision = self.check_content(normalized, platform=platform)
-            if decision.action == "skip":
-                raise FilteredSynthesis(decision.reason_code)
-            # Numeric spellings can themselves match blocked words. A replacement
-            # is also expanded and checked, with no second cooldown or recursion.
-            spoken = prepare_silero_speech(decision.text, voice)
-            expanded = self.check_content(spoken, platform=platform)
-            if expanded.action == "skip":
-                raise FilteredSynthesis(expanded.reason_code)
-            replaced = decision.text != normalized or expanded.text != spoken
-            normalized = prepare_silero_speech(expanded.text, voice)
-            final = self.check_content(normalized, platform=platform)
-            if final.action == "skip" or final.text != normalized:
-                raise FilteredSynthesis(final.reason_code if final.action == "skip" else "replacement_invalid")
-            return normalized, replaced
-        except SileroInputError as exc:
-            if exc.code == "expanded_length":
-                from lindoma.tts.silero_engine import SileroExpandedLengthError
-                raise SileroExpandedLengthError() from None
-            raise SileroTextError("No readable Silero input", stage_code="normalization") from None
-
-    def allows_silero_retry(self, text: str, voice: str, *, platform: str | None) -> bool:
-        from lindoma.tts.silero_text import silero_fallback_text
-        # CIS may apply another accent transform after leaving this controller;
-        # only authorize an alternative when we know the exact final spelling.
-        if not voice.startswith("silero_ru_"):
-            return False
-        candidate = silero_fallback_text(text)
-        if candidate is None:
-            return False
-        result = self.check_content(candidate, platform=platform)
-        return result.action == "keep" and result.text == candidate
+        if self._settings.swear_mode != SWEAR_MODE_REPLACE:
+            return FilterDecision.skip(code)
+        phrase = self._settings.swear_replacement
+        for pattern in patterns.values():
+            plain = pattern.sub(lambda _: phrase, plain)
+        plain = plain[:MAX_TEXT_LIMIT]
+        # The phrase, its neighbours or the cut can form a blocked word again.
+        if not phrase or _first_hit(plain, patterns):
+            return FilterDecision.skip("replacement_invalid")
+        return FilterDecision("keep", plain, "")
 
     def mark_seen(self, user: str) -> None:
         """Record that ``user``'s message was accepted now (starts the cooldown)."""
         self._last_seen[user] = self._clock()
 
+
 def load_synthesis_timeout_s(path: Path | None = None) -> float:
-    """D4: top-level ``synthesis_timeout_s`` from settings.json (default 10 s)."""
-    default = 10.0  # keep in sync with runtime.DEFAULT_SYNTHESIS_TIMEOUT_S
+    """Top-level ``synthesis_timeout_s`` from settings.json (default 10 s)."""
+    default = 10.0  # Same as runtime.DEFAULT_SYNTHESIS_TIMEOUT_S.
     raw = read_settings(path or SETTINGS_PATH).get("synthesis_timeout_s")
     try:
-        val = float(cast(str | SupportsFloat | SupportsIndex, raw))
+        val = float(raw)
     except (TypeError, ValueError):
         return default
     return val if val > 0 else default

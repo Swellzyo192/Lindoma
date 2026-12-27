@@ -1,37 +1,37 @@
-"""Validate a YouTube chat target locally; never forward a pasted arbitrary URL."""
+"""Find the video id in what the user typed."""
+
 from __future__ import annotations
 
 import re
 from urllib.parse import parse_qs, urlsplit
 
-_ID = re.compile(r"[A-Za-z0-9_-]{11}", re.ASCII)
+_ID = re.compile(r"[\w-]{11}", re.ASCII)
 _HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com"})
 _ID_PATHS = frozenset({"live", "shorts", "embed", "v"})
 
 
-def youtube_video_id(target: object) -> str:
-    """Accept an exact video ID or an official YouTube link."""
-    value = target.strip() if isinstance(target, str) else ""
-    if not value or len(value) > 2048 or any(ord(ch) < 33 or ord(ch) == 127 for ch in value) or "\\" in value:
-        raise ValueError("Укажите ссылку на YouTube-стрим или его ID.")
-    if _ID.fullmatch(value):
-        return value
+def _linked_id(link: str) -> str:
+    parts = urlsplit(link if "://" in link else f"https://{link}")
+    if parts.scheme not in {"http", "https"}:
+        return ""
+    folder, _, name = parts.path.strip("/").partition("/")
+    if parts.netloc.lower() == "youtu.be":
+        return folder
+    if parts.netloc.lower() not in _HOSTS:
+        return ""
+    if folder == "watch":
+        return parse_qs(parts.query).get("v", [""])[0]
+    return name if folder in _ID_PATHS else ""
+
+
+def youtube_video_id(target: str) -> str:
+    """Return the id from an id or a stream link; raise ``ValueError`` for the rest."""
+    value = target.strip()
     try:
-        parts = urlsplit(value if "://" in value else f"https://{value}")
-        folder, _, name = parts.path.strip("/").partition("/")
-        if parts.scheme not in {"http", "https"}:
-            video_id = ""
-        elif parts.netloc.lower() == "youtu.be" and not name:
-            video_id = folder
-        elif parts.netloc.lower() in _HOSTS and folder == "watch" and not name:
-            values = parse_qs(parts.query, keep_blank_values=True).get("v", [])
-            video_id = values[0] if len(values) == 1 else ""
-        elif parts.netloc.lower() in _HOSTS and folder in _ID_PATHS:
-            video_id = name
-        else:
-            video_id = ""
+        video_id = value if _ID.fullmatch(value) else _linked_id(value)
     except ValueError:
         video_id = ""
     if not _ID.fullmatch(video_id):
-        raise ValueError("Укажите ссылку на YouTube-стрим или его ID.")
+        message = "Укажите ссылку на YouTube-стрим или его ID."
+        raise ValueError(message)
     return video_id

@@ -1,7 +1,6 @@
 # Security hardening and release checklist
 
-The desktop application is the default mode. Use the checklist below to record
-what was actually verified for a particular release candidate.
+The defensive measures below apply to every release. The Desktop is the normal mode.
 
 ## 1. Restrict attack surface first (S1, S2, S3, S6, S9)
 
@@ -55,36 +54,18 @@ what was actually verified for a particular release candidate.
 
 ## Before publishing
 
-Identify the **exact candidate**: record the commit, build ID, ZIP variant and
-SHA-256. A successful PR run does not verify a later hand-packed archive.
-Record which checks passed, failed, were blocked or were waived, and why.
+CI runs the full tests, the secret and vulnerability scans, both launchers from the
+relocated Windows ZIP and the isolated Docker service. Check by hand on Windows
+what CI cannot:
 
-### Automated evidence
-
-- Check the [CI workflow](../.github/workflows/ci.yml) and
-  [secret scan](../.github/workflows/secrets.yml) results for the candidate:
-  tests, installed wheel, pinned dependency audit, container health, and
-  native Windows launcher checks for the Full and Compact CI builds.
-- For each ZIP being published, verify its digest and run the applicable
-  release gate against that ZIP. See the [portable build instructions](../PORTABLE.md).
-  Record separately whether the optional Silero Offline bundle was exercised.
-
-### Manual acceptance
-
-| Area | Check on the identified candidate |
-| --- | --- |
-| Local speech | Use Test Chat and a real audio output. Try short Russian text and numbers. For the Silero Offline ZIP, activate its bundled pack without network access and try all five voices. For Piper and Kokoro, verify a supported model can be installed from its approved source and can speak. A filled buffer or generated WAV does not prove audible output. |
-| Twitch and YouTube | Use a test account or controlled channel. Check Twitch browser sign-in, account status, native credential storage and renewal; verify incoming messages on each claimed platform. Keep tokens, account details and chat text out of the report. |
-| Speech filtering | In Test Chat, add a harmless marker to the personal list. Verify both skip and custom replacement; no original marker may enter spoken history. Do not send prohibited terms into a live chat for testing. |
-| Concurrent settings | With a disposable profile, save different settings from two running copies. Reopen both and verify both changes were preserved and the file is readable. |
-| Accessibility | Exercise the main actions with keyboard and Windows Narrator. At 125%, 150% and 200% Windows display scaling, check control labels, focus, clipping and access to Save/Close. |
-| Optional integrations | Verify only the OBS and Stream Deck functions claimed for the release, with the actual software or hardware available. Do not weaken OBS authentication to make a test pass. |
-
-For the 0.5.3rc1 acceptance record, **W02** (clean Windows image / standard
-user) was waived, **not passed**. Manual **Stop** was accepted for that
-candidate; this is not a measured stop time on every device or later build.
-Do not repeat either check as a release blocker solely because this checklist
-exists. Distinguish previous evidence from a new test after relevant changes.
+- [ ] Sound: a Piper voice downloaded from the catalog, several phrases, Stop.
+- [ ] A live Twitch chat: sign-in, Credential Manager, token renewal.
+- [ ] A live YouTube chat.
+- [ ] Silero with the real model: installation, all five voices, Stop.
+- [ ] Kokoro: model download and speech.
+- [ ] Two running copies saving settings at the same time.
+- [ ] Windows Narrator, keyboard navigation, 125-200% display scale.
+- [ ] OBS and Stream Deck on real hardware before calling them supported.
 
 Keep LAN support out of scope until authentication, permissions, a protected
 transport and independent verification are in place.

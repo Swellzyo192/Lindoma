@@ -5,77 +5,93 @@ from __future__ import annotations
 import errno
 import json
 import os
-import tempfile
 import stat
+import tempfile
 import threading
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
-from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import TypeAlias, cast
+from typing import Any
 
-SettingsData: TypeAlias = dict[str, object]
+from lindoma.core.language import tr
 
 _LOCK = threading.RLock()
-
-
-def read_settings(path: Path | str, *, strict: bool = False) -> SettingsData:
-    """Read one snapshot. Strict consumers must not silently disable a policy."""
-    try:
-        data: object = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    except FileNotFoundError:
-        return {}  # First run: no user policy exists yet.
-    except (OSError, ValueError):
-        if strict:
-            raise
-        return {}
-    if strict and not isinstance(data, dict):
-        raise ValueError("Invalid settings")
-    return cast(SettingsData, data) if isinstance(data, dict) else {}
 
 
 class SettingsFormatError(OSError):
     """Existing profile is not editable JSON. Keep its original bytes intact."""
 
 
-def _read_for_update(path: Path) -> SettingsData:
+def _parse(raw: bytes) -> dict[str, Any]:
     try:
-        with path.open("rb") as stream:
-            if not os.fstat(stream.fileno()).st_mode & 0o222:
-                raise PermissionError("Файл настроек доступен только для чтения.")
-            raw = stream.read()
-    except FileNotFoundError:
-        return {}
-    try:
-        data: object = json.loads(raw.decode("utf-8-sig"))
+        data = json.loads(raw.decode("utf-8-sig"))
     except ValueError as exc:
         raise SettingsFormatError("Файл настроек повреждён; оригинал сохранён.") from exc
     if not isinstance(data, dict):
         raise SettingsFormatError("Неверный формат файла настроек; оригинал сохранён.")
-    return cast(SettingsData, data)
+    return data
+
+
+def load_settings(path: Path | str) -> dict[str, Any]:
+    """Read the settings, empty when there is no file; OSError when they are unreadable."""
+    try:
+        return _parse(Path(path).read_bytes())
+    except FileNotFoundError:
+        return {}
+
+
+def read_settings(path: Path | str) -> dict[str, Any]:
+    """Read a complete settings snapshot, defaulting on malformed data."""
+    try:
+        return load_settings(path)
+    except OSError:
+        return {}
+
+
+def _read_for_update(path: Path) -> dict[str, Any]:
+    try:
+        with path.open("rb") as stream:
+            if not os.fstat(stream.fileno()).st_mode & 0o222:
+                raise PermissionError(
+                    tr(
+                        "Файл настроек доступен только для чтения.",
+                        "The settings file is read-only.",
+                    )
+                )
+            raw = stream.read()
+    except FileNotFoundError:
+        return {}
+    return _parse(raw)
 
 
 @contextmanager
-def _writer_lock(target: Path) -> Generator[None, None, None]:
-    # Stable sidecar: replacing target changes its inode, so never lock the
-    # target itself or unlink the lock file. Closing fd releases the OS lock.
-    fd = os.open(target.with_name(target.name + ".lock"),
-                 os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+def _writer_lock(target: Path):
+    # Replacing the target changes its inode, so lock a sidecar file and never unlink it.
+    fd = os.open(
+        target.with_name(target.name + ".lock"),
+        os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise OSError("Unusable settings lock")
         if os.name == "nt":
             import msvcrt
-            def acquire() -> None:
+
+            def acquire():
                 os.lseek(fd, 0, os.SEEK_SET)
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
+
             if info.st_uid != os.getuid() or info.st_nlink != 1:
                 raise OSError("Unusable settings lock")
-            def acquire() -> None:
+
+            def acquire():
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
         deadline = time.monotonic() + 0.4
         while True:
             try:
@@ -85,14 +101,19 @@ def _writer_lock(target: Path) -> Generator[None, None, None]:
                 if err.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
                     raise
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("Файл настроек занят. Повторите сохранение.") from None
+                    raise TimeoutError(
+                        tr(
+                            "Файл настроек занят. Повторите сохранение.",
+                            "The settings file is busy. Save again.",
+                        )
+                    ) from None
                 time.sleep(0.01)
         yield
     finally:
         os.close(fd)
 
 
-def update_settings(path: Path | str, update: Callable[[SettingsData], None]) -> None:
+def update_settings(path: Path | str, update: Callable[[dict[str, Any]], None]) -> None:
     """Serialize a read/modify/write transaction and publish with os.replace."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -103,8 +124,12 @@ def update_settings(path: Path | str, update: Callable[[SettingsData], None]) ->
         temporary: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=target.parent,
-                prefix=f".{target.name}.", suffix=".part", delete=False,
+                mode="w",
+                encoding="utf-8",
+                dir=target.parent,
+                prefix=f".{target.name}.",
+                suffix=".part",
+                delete=False,
             ) as stream:
                 temporary = Path(stream.name)
                 stream.write(encoded)

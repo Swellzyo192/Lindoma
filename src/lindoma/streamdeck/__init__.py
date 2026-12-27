@@ -16,31 +16,29 @@ live Stream Deck run has proven them yet.
 
 from __future__ import annotations
 
-import json
 import asyncio
+import json
 import logging
 import os
 import re
 import stat
 import time
-from enum import Enum, auto
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from enum import Enum, auto
 from pathlib import Path
-from typing import Optional, Callable, Awaitable
+from typing import Optional
 
 import aiohttp
 
 logger = logging.getLogger(__name__)
 
-
 STREAM_DECK_TCP_PORT = 5250
 STREAM_DECK_PROTOCOL_VERSION = 5
 
-# Key grid: 5 columns × 3 rows for standard Stream Deck (XL has 5×4)
 DEFAULT_ROWS = 3
 DEFAULT_COLS = 5
 TOTAL_KEYS = DEFAULT_ROWS * DEFAULT_COLS
-
 
 KEY_IMAGE_WIDTH = 280
 KEY_IMAGE_HEIGHT = 280
@@ -73,8 +71,7 @@ def _read_key_image(root: Path, filename: str) -> tuple[bytes, int, int]:
     if len(original) > MAX_KEY_IMAGE_BYTES or not original.startswith(_PNG_SIGNATURE):
         raise ValueError("expected a bounded PNG image")
 
-    # Qt is already a runtime dependency. Decode a bounded PNG and send only
-    # freshly encoded pixels; never pass through original file bytes/metadata.
+    # Re-encode: original file bytes and metadata are never passed through.
     from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
     from PyQt6.QtGui import QImage, QImageReader
 
@@ -93,8 +90,11 @@ def _read_key_image(root: Path, filename: str) -> tuple[bytes, int, int]:
 
     pixels = image.convertToFormat(QImage.Format.Format_RGBA8888)
     clean = QImage(
-        pixels.constBits().asstring(pixels.sizeInBytes()), width, height,
-        pixels.bytesPerLine(), QImage.Format.Format_RGBA8888,
+        pixels.constBits().asstring(pixels.sizeInBytes()),
+        width,
+        height,
+        pixels.bytesPerLine(),
+        QImage.Format.Format_RGBA8888,
     ).copy()
     output = QBuffer()
     if not output.open(QIODevice.OpenModeFlag.WriteOnly) or not clean.save(output, "PNG"):
@@ -105,30 +105,26 @@ def _read_key_image(root: Path, filename: str) -> tuple[bytes, int, int]:
     return encoded, width, height
 
 
-
 class DeckLayout(Enum):
     """Predefined key mappings for common use cases."""
+
     OBS_CONTROL = "obs_control"
     TTS_QUEUE = "tts_queue"
     MIXED = "mixed"
 
 
-# Key layout definition: (row, col) -> {label, action, image_type}
 LAYOUTS: dict[DeckLayout, list[dict]] = {
     DeckLayout.OBS_CONTROL: [
-        # Row 0: scenes
         {"key": 0, "label": "Scene 1", "action": "switch_scene", "param": 1},
         {"key": 1, "label": "Scene 2", "action": "switch_scene", "param": 2},
         {"key": 2, "label": "Scene 3", "action": "switch_scene", "param": 3},
         {"key": 3, "label": "Scene 4", "action": "switch_scene", "param": 4},
         {"key": 4, "label": "Scene 5", "action": "switch_scene", "param": 5},
-        # Row 1: stream/recording actions
         {"key": 5, "label": "▶ Stream", "action": "toggle_stream"},
         {"key": 6, "label": "● Rec", "action": "toggle_recording"},
         {"key": 7, "label": "🎤 Live", "action": "toggle_virtual_cam"},
         {"key": 8, "label": "Mute Mic", "action": "mute_mic"},
         {"key": 9, "label": "🔇 Mute", "action": "toggle_mute"},
-        # Row 2: media & extras
         {"key": 10, "label": "▶ Media", "action": "play_media", "param": "media1"},
         {"key": 11, "label": "⏸ Media", "action": "pause_media", "param": "media1"},
         {"key": 12, "label": "⏹ Media", "action": "stop_media", "param": "media1"},
@@ -153,19 +149,16 @@ LAYOUTS: dict[DeckLayout, list[dict]] = {
         {"key": 14, "label": "⚙ Settings", "action": "open_settings"},
     ],
     DeckLayout.MIXED: [
-        # Row 0: quick scenes
         {"key": 0, "label": "🎬 Scene", "action": "switch_scene", "param": "default"},
         {"key": 1, "label": "▶ Stream", "action": "toggle_stream"},
         {"key": 2, "label": "● Rec", "action": "toggle_recording"},
         {"key": 3, "label": "🎤 Live", "action": "toggle_virtual_cam"},
         {"key": 4, "label": "🔇 Mute", "action": "toggle_mute"},
-        # Row 1: TTS queue
         {"key": 5, "label": "🎙 Speak", "action": "speak_selected"},
         {"key": 6, "label": "🔤 Text", "action": "speak_prompt"},
         {"key": 7, "label": "▶ Play", "action": "queue_play"},
         {"key": 8, "label": "⏸ Pause", "action": "queue_pause"},
         {"key": 9, "label": "⏹ Stop", "action": "queue_stop"},
-        # Row 2: controls
         {"key": 10, "label": "🗑 Clear", "action": "queue_clear"},
         {"key": 11, "label": "↑ Vol", "action": "volume_up"},
         {"key": 12, "label": "↓ Vol", "action": "volume_down"},
@@ -175,9 +168,9 @@ LAYOUTS: dict[DeckLayout, list[dict]] = {
 }
 
 
-
 class DeckAction(Enum):
     """Stream Deck button actions mapped to Lindoma operations."""
+
     SWITCH_SCENE = "switch_scene"
     TOGGLE_STREAM = "toggle_stream"
     TOGGLE_RECORDING = "toggle_recording"
@@ -205,32 +198,32 @@ class DeckAction(Enum):
     RELOAD_CONFIG = "reload_config"
 
 
-
 @dataclass
 class DeckKeyState:
     """Runtime state for a single key."""
+
     key_index: int
     label: str = ""
-    image_path: Optional[str] = None
+    image_path: str | None = None
     is_touched: bool = False
-    color: str = "white"  # "white" or "black" keycap
-    action: Optional[DeckAction] = None
-    param: Optional[str] = None
-    on_press: Optional[Callable[["DeckKeyState"], Awaitable[None]]] = None
-    on_release: Optional[Callable[["DeckKeyState"], Awaitable[None]]] = None
+    color: str = "white"
+    action: DeckAction | None = None
+    param: str | None = None
+    on_press: Callable[[DeckKeyState], Awaitable[None]] | None = None
+    on_release: Callable[[DeckKeyState], Awaitable[None]] | None = None
 
 
 @dataclass
 class DeckConnectionState:
     """Stream Deck device state."""
-    device_type: str = ""  # "Stream Deck", "Stream Deck XL", "Stream Deck Mini"
+
+    device_type: str = ""
     serial: str = ""
     rows: int = DEFAULT_ROWS
     cols: int = DEFAULT_COLS
     total_keys: int = TOTAL_KEYS
     connected: bool = False
     firmware_version: str = ""
-
 
 
 class StreamDeckManager:
@@ -249,30 +242,27 @@ class StreamDeckManager:
         key_color: str = "white",
         *,
         image_asset_root: str | Path | None = None,
-    ) -> None:
+    ):
         self.host = host
         self.port = port
         self._ws_url = f"ws://{host}:{port}"
         self._key_color = key_color
-        # Not set from an HTTP request. This directory must be a dedicated,
-        # trusted local directory, not writable by untrusted users.
         self._image_asset_root: Path | None = None
         if image_asset_root is not None:
             root = Path(image_asset_root)
             if not root.is_absolute() or root.is_symlink() or not root.is_dir():
                 raise ValueError("image_asset_root must be an absolute directory")
             self._image_asset_root = root.resolve(strict=True)
-        self._ws: Optional[aiohttp.ClientWebSocketResponse] = None
-        self._session: Optional[aiohttp.ClientSession] = None
+        self._ws: aiohttp.ClientWebSocketResponse | None = None
+        self._session: aiohttp.ClientSession | None = None
         self._connected = False
         self._device_state = DeckConnectionState()
         self._key_states: list[DeckKeyState] = []
         self._layout = layout
-        self._context: Optional[str] = None  # Per-device context token
+        self._context: str | None = None
         self._running = False
-        self._listener_task: Optional[asyncio.Task] = None
+        self._listener_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
-
 
     async def connect(self) -> bool:
         """Connect to the Stream Deck device.
@@ -285,7 +275,9 @@ class StreamDeckManager:
 
         try:
             self._session = aiohttp.ClientSession()
-            self._ws = await self._session.ws_connect(self._ws_url, timeout=aiohttp.ClientTimeout(total=10))
+            self._ws = await self._session.ws_connect(
+                self._ws_url, timeout=aiohttp.ClientTimeout(total=10)
+            )
 
             init = {
                 "event": "com.elgato.streamDeck.bringsToForeground",
@@ -295,7 +287,7 @@ class StreamDeckManager:
 
             subscribe = {
                 "event": "com.elgato.streamDeck.receiveKey",
-                "target": {"uuid": ""},  # empty = all devices
+                "target": {"uuid": ""},
             }
             await self._send(subscribe)
 
@@ -305,7 +297,7 @@ class StreamDeckManager:
             logger.info("Stream Deck connected")
             return True
 
-        except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as e:
+        except (TimeoutError, aiohttp.ClientError, OSError) as e:
             logger.warning("Stream Deck connect failed: %s", e)
             self._connected = False
             if self._session:
@@ -348,7 +340,6 @@ class StreamDeckManager:
     def key_states(self) -> list[DeckKeyState]:
         return self._key_states
 
-
     def apply_layout(self, layout: DeckLayout) -> None:
         """Apply a preset key layout."""
         self._layout = layout
@@ -357,7 +348,9 @@ class StreamDeckManager:
             key = DeckKeyState(
                 key_index=item["key"],
                 label=item["label"],
-                action=DeckAction[item["action"].upper()] if item["action"].upper() in DeckAction.__members__ else None,
+                action=DeckAction[item["action"].upper()]
+                if item["action"].upper() in DeckAction.__members__
+                else None,
                 param=item.get("param"),
                 color=self._key_color,
             )
@@ -394,8 +387,8 @@ class StreamDeckManager:
     def set_key_callback(
         self,
         key_index: int,
-        on_press: Optional[Callable[["DeckKeyState"], Awaitable[None]]] = None,
-        on_release: Optional[Callable[["DeckKeyState"], Awaitable[None]]] = None,
+        on_press: Callable[[DeckKeyState], Awaitable[None]] | None = None,
+        on_release: Callable[[DeckKeyState], Awaitable[None]] | None = None,
     ) -> None:
         """Register callbacks for a specific key."""
         if 0 <= key_index < TOTAL_KEYS:
@@ -413,24 +406,27 @@ class StreamDeckManager:
         if not self._connected or not self._context:
             return False
 
-        async def _flash() -> None:
+        async def _flash():
             for i in range(times):
-                await self._send({
-                    "event": "com.elgato.streamDeck.keyUp",
-                    "target": {"uuid": self._context, "index": key_index},
-                    "payload": {"color": self._key_color},
-                })
+                await self._send(
+                    {
+                        "event": "com.elgato.streamDeck.keyUp",
+                        "target": {"uuid": self._context, "index": key_index},
+                        "payload": {"color": self._key_color},
+                    }
+                )
                 await asyncio.sleep(interval_ms / 1000)
-                await self._send({
-                    "event": "com.elgato.streamDeck.keyDown",
-                    "target": {"uuid": self._context, "index": key_index},
-                    "payload": {"color": "black"},
-                })
+                await self._send(
+                    {
+                        "event": "com.elgato.streamDeck.keyDown",
+                        "target": {"uuid": self._context, "index": key_index},
+                        "payload": {"color": "black"},
+                    }
+                )
                 await asyncio.sleep(interval_ms / 1000)
 
         asyncio.ensure_future(_flash())
         return True
-
 
     def update_scene_label(self, current_scene: str) -> None:
         """Update scene key labels to show the active scene."""
@@ -447,7 +443,6 @@ class StreamDeckManager:
         play_key = next((k for k in self._key_states if k.action == DeckAction.QUEUE_PLAY), None)
         if play_key:
             play_key.label = f"▶ {'Playing' if is_playing else 'Paused'}"
-
 
     async def _send(self, message: dict) -> None:
         """Send a JSON message to the Stream Deck WebSocket."""
@@ -488,7 +483,11 @@ class StreamDeckManager:
                 connected=True,
             )
             self._context = data.get("context", "")
-            logger.info("Stream Deck appeared: %s (serial: %s)", self._device_state.device_type, self._device_state.serial)
+            logger.info(
+                "Stream Deck appeared: %s (serial: %s)",
+                self._device_state.device_type,
+                self._device_state.serial,
+            )
             return
 
         if event == "com.elgato.streamDeck.keyDown":
@@ -515,7 +514,11 @@ class StreamDeckManager:
                         logger.error("Key release callback error: %s", e)
 
     async def _send_key_image(
-        self, key_index: int, image: bytes, width: int, height: int,
+        self,
+        key_index: int,
+        image: bytes,
+        width: int,
+        height: int,
     ) -> None:
         """Send pixels decoded from a trusted asset, not a local path."""
         if not self._connected or not self._context:
@@ -523,18 +526,19 @@ class StreamDeckManager:
         try:
             import base64
 
-            await self._send({
-                "event": "com.elgato.streamDeck.setImage",
-                "target": {"uuid": self._context, "index": key_index},
-                "payload": {
-                    "image": base64.b64encode(image).decode("ascii"),
-                    "width": width,
-                    "height": height,
-                },
-            })
+            await self._send(
+                {
+                    "event": "com.elgato.streamDeck.setImage",
+                    "target": {"uuid": self._context, "index": key_index},
+                    "payload": {
+                        "image": base64.b64encode(image).decode("ascii"),
+                        "width": width,
+                        "height": height,
+                    },
+                }
+            )
         except Exception as e:
             logger.error("Failed to set key image for key %d: %s", key_index, e)
-
 
 
 from lindoma.streamdeck.actions import StreamDeckActionHandler  # noqa: F401

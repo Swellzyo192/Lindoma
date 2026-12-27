@@ -2,47 +2,14 @@
 
 from __future__ import annotations
 
-import json
-import re
+import asyncio
 import logging
-from typing import Protocol, TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
-    from lindoma.streamdeck import StreamDeckManager, DeckKeyState
-    from lindoma.tts._base_types import BaseEngine
-    from lindoma.voices.registry import VoiceRegistry
+    from lindoma.streamdeck import DeckAction, DeckKeyState, StreamDeckManager
 
 logger = logging.getLogger(__name__)
-
-
-_BODY_LIMIT = 24 * 1024
-
-
-def _local_origin(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    match = re.fullmatch(r"http://(127\.0\.0\.1|\[::1\])(?::([1-9][0-9]{0,4}))?/?", value)
-    if not match:
-        return None
-    host, port = match.groups()
-    if port and int(port) > 65535:
-        return None
-    return "http://" + host + (":" + port if port else "")
-
-
-class _DeckOBS(Protocol):
-    """Legacy optional adapter expected by direct deck callbacks."""
-
-    async def set_current_program_scene(self, scene_name: str) -> object: ...
-    async def get_is_streaming(self) -> bool: ...
-    async def stop_stream(self) -> object: ...
-    async def start_stream(self) -> object: ...
-    async def get_is_recording(self) -> bool: ...
-    async def stop_recording(self) -> object: ...
-    async def start_recording(self) -> object: ...
-    async def get_is_virtcam_active(self) -> bool: ...
-    async def stop_virtual_cam(self) -> object: ...
-    async def start_virtual_cam(self) -> object: ...
 
 
 class StreamDeckActionHandler:
@@ -57,16 +24,16 @@ class StreamDeckActionHandler:
     def __init__(
         self,
         deck: StreamDeckManager,
-        obs_connection: _DeckOBS | None = None,
-        tts_engine: BaseEngine | None = None,
-        voice_registry: VoiceRegistry | None = None,
+        obs_connection=None,
+        tts_engine=None,
+        voice_registry=None,
         api_base_url: str = "http://127.0.0.1:8080",
-    ) -> None:
+    ):
         self.deck = deck
         self.obs = obs_connection
         self.tts = tts_engine
         self.registry = voice_registry
-        self.api_base = _local_origin(api_base_url)
+        self.api_base = api_base_url.rstrip("/")
 
         self._register_all()
 
@@ -82,7 +49,6 @@ class StreamDeckActionHandler:
             "play_media": lambda k: self._handle_media(k, "play"),
             "pause_media": lambda k: self._handle_media(k, "pause"),
             "stop_media": lambda k: self._handle_media(k, "stop"),
-
             "speak_selected": self._handle_speak_selected,
             "speak_prompt": self._handle_speak_prompt,
             "queue_play": self._handle_queue_play,
@@ -94,7 +60,6 @@ class StreamDeckActionHandler:
             "speed_up": self._handle_speed_up,
             "speed_down": self._handle_speed_down,
             "select_voice": lambda k: self._handle_select_voice(k),
-
             "open_queue_panel": self._handle_open_queue_panel,
             "open_settings": self._handle_open_settings,
             "reload_config": self._handle_reload_config,
@@ -109,22 +74,19 @@ class StreamDeckActionHandler:
                         on_press=handler,
                     )
 
-
     async def _handle_switch_scene(self, key: DeckKeyState) -> None:
         """Switch OBS scene."""
         if not key.param:
             return
-        logger.info("Stream Deck: switch to scene")
+        logger.info("Stream Deck: switch to scene '%s'", key.param)
         self.deck.flash_key(key.key_index)
 
         if self.obs:
-            # Use the OBS WebSocket client directly
             try:
                 await self.obs.set_current_program_scene(key.param)
-            except Exception:
-                logger.error("OBS scene switch failed")
+            except Exception as e:
+                logger.error("OBS scene switch failed: %s", e)
 
-        # Fallback: HTTP API
         await self._api_post("/obs/scene/program", {"scene_name": key.param})
 
     async def _handle_toggle_stream(self, key: DeckKeyState) -> None:
@@ -137,8 +99,8 @@ class StreamDeckActionHandler:
                     await self.obs.stop_stream()
                 else:
                     await self.obs.start_stream()
-            except Exception:
-                logger.error("OBS stream toggle failed")
+            except Exception as e:
+                logger.error("OBS stream toggle failed: %s", e)
         await self._api_post("/obs/stream-toggle")
 
     async def _handle_toggle_recording(self, key: DeckKeyState) -> None:
@@ -151,8 +113,8 @@ class StreamDeckActionHandler:
                     await self.obs.stop_recording()
                 else:
                     await self.obs.start_recording()
-            except Exception:
-                logger.error("OBS recording toggle failed")
+            except Exception as e:
+                logger.error("OBS recording toggle failed: %s", e)
         await self._api_post("/obs/recording-toggle")
 
     async def _handle_toggle_virtual_cam(self, key: DeckKeyState) -> None:
@@ -165,8 +127,8 @@ class StreamDeckActionHandler:
                     await self.obs.stop_virtual_cam()
                 else:
                     await self.obs.start_virtual_cam()
-            except Exception:
-                logger.error("OBS virtual cam toggle failed")
+            except Exception as e:
+                logger.error("OBS virtual cam toggle failed: %s", e)
         await self._api_post("/obs/virtcam-toggle")
 
     async def _handle_mute_mic(self, key: DeckKeyState) -> None:
@@ -186,7 +148,6 @@ class StreamDeckActionHandler:
         self.deck.flash_key(key.key_index)
         method = action if action == "play" else f"media_{action}"
         await self._api_post(f"/obs/media/{method}", {"input": key.param})
-
 
     async def _handle_speak_selected(self, key: DeckKeyState) -> None:
         """Speak selected text from queue."""
@@ -249,7 +210,6 @@ class StreamDeckActionHandler:
         self.deck.flash_key(key.key_index)
         await self._api_json("/voice/select", {"voice_id": key.param})
 
-
     async def _handle_open_queue_panel(self, key: DeckKeyState) -> None:
         """Open the queue panel window."""
         self.deck.flash_key(key.key_index)
@@ -265,44 +225,28 @@ class StreamDeckActionHandler:
         self.deck.flash_key(key.key_index)
         await self._api_post("/config/reload")
 
-
     async def _api_post(self, path: str, body: dict | None = None) -> None:
-        await self._request(path, body, read_json=False)
-
-    async def _api_json(self, path: str, body: dict | None = None) -> dict:
-        return await self._request(path, body, read_json=True)
-
-    async def _request(self, path: str, body: dict | None, *, read_json: bool) -> dict:
+        """POST to the local API server."""
         import aiohttp
 
-        origin = _local_origin(self.api_base)
-        if not origin or not re.fullmatch(r"/[a-z0-9_-]+(?:/[a-z0-9_-]+)*", path):
-            return {}
+        url = f"{self.api_base}{path}"
         try:
-            if body and any(isinstance(v, str) and len(v) > _BODY_LIMIT for v in body.values()):
-                return {}
-            data = json.dumps(body or {}, ensure_ascii=False, allow_nan=False).encode("utf-8")
-            if len(data) > _BODY_LIMIT:
-                return {}
-            async with aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=3), trust_env=False,
-                cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=False,
-            ) as session:
-                async with session.post(
-                    origin + path, data=data, headers={"Content-Type": "application/json"},
-                    allow_redirects=False,
-                ) as resp:
-                    if not read_json or not 200 <= resp.status < 300:
-                        return {}
-                    if resp.content_type != "application/json" or resp.headers.get("Content-Encoding", "identity") != "identity":
-                        return {}
-                    raw = bytearray()
-                    async for chunk in resp.content.iter_chunked(4096):
-                        if len(raw) + len(chunk) > _BODY_LIMIT:
-                            return {}
-                        raw.extend(chunk)
-                    result = json.loads(raw.decode("utf-8"))
-                    return result if isinstance(result, dict) else {}
-        except Exception:
-            logger.debug("Stream Deck local API request failed")
+            async with aiohttp.ClientSession() as session:
+                await session.post(url, json=body or {}, timeout=aiohttp.ClientTimeout(total=3))
+        except Exception as e:
+            logger.debug("API call %s failed: %s", path, e)
+
+    async def _api_json(self, path: str, body: dict | None = None) -> dict:
+        """POST and return JSON response."""
+        import aiohttp
+
+        url = f"{self.api_base}{path}"
+        try:
+            async with (
+                aiohttp.ClientSession() as session,
+                session.post(url, json=body or {}, timeout=aiohttp.ClientTimeout(total=3)) as resp,
+            ):
+                return await resp.json()
+        except Exception as e:
+            logger.debug("API call %s failed: %s", path, e)
             return {}

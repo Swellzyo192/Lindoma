@@ -1,4 +1,5 @@
 """Windows Twitch storage through Credential Manager's native generic credentials."""
+
 from __future__ import annotations
 
 import ctypes
@@ -6,11 +7,9 @@ import hashlib
 import json
 import math
 import os
-import re
-from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
-from typing import TypeAlias, cast
+from typing import cast
 from urllib.parse import parse_qsl, urlsplit
 
 CLIENT_KEY = "LINDOMA_TWITCH_CLIENT_ID"
@@ -19,10 +18,6 @@ REFRESH_KEY = "LINDOMA_TWITCH_REFRESH_TOKEN"
 EXPIRES_KEY = "LINDOMA_TWITCH_EXPIRES_AT"
 LOGIN_KEY = "LINDOMA_TWITCH_LOGIN"
 STORED_KEYS = (CLIENT_KEY, ACCESS_KEY, REFRESH_KEY, EXPIRES_KEY, LOGIN_KEY)
-
-
-def safe_login(value: object) -> str:
-    return value.lower() if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_]{1,25}", value) else ""
 _ERROR_NOT_FOUND = 1168
 _CRED_TYPE_GENERIC = 1
 _CRED_PERSIST_LOCAL_MACHINE = 2
@@ -39,8 +34,12 @@ def using_windows() -> bool:
 
 def is_twitch_activation_url(url: str) -> bool:
     """Accept only the documented Twitch HTTPS browser activation route."""
-    if (not url or len(url) > 1024 or "\\" in url
-            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)):
+    if (
+        not url
+        or len(url) > 1024
+        or "\\" in url
+        or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url)
+    ):
         return False
     try:
         parts = urlsplit(url)
@@ -48,9 +47,12 @@ def is_twitch_activation_url(url: str) -> bool:
         return (
             parts.scheme == "https"
             and parts.hostname in {"www.twitch.tv", "twitch.tv", "id.twitch.tv"}
-            and parts.username is None and parts.password is None
-            and parts.port in (None, 443) and parts.path == "/activate"
-            and not parts.fragment and len({key for key, _ in query}) == len(query)
+            and parts.username is None
+            and parts.password is None
+            and parts.port in (None, 443)
+            and parts.path == "/activate"
+            and not parts.fragment
+            and len({key for key, _ in query}) == len(query)
             and all(
                 (key == "public" and value in {"true", "false"})
                 or (key == "device-code" and is_twitch_user_code(value))
@@ -62,23 +64,24 @@ def is_twitch_activation_url(url: str) -> bool:
 
 
 def is_twitch_user_code(code: str) -> bool:
-    return bool(code) and len(code) <= 40 and all(
-        c.isascii() and (c.isalnum() or c == "-") for c in code
+    return (
+        bool(code)
+        and len(code) <= 40
+        and all(c.isascii() and (c.isalnum() or c == "-") for c in code)
     )
 
 
-def _check_values(values: object) -> dict[str, str]:
+def _check_values(values: dict) -> dict[str, str]:
     if not isinstance(values, dict):
         raise CredentialStoreError("Invalid Twitch credential record")
     selected = {k: values[k] for k in STORED_KEYS if k in values}
     if not all(
-        isinstance(value, str) and value
+        isinstance(value, str)
+        and value
         and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)
         for value in selected.values()
     ) or not all(k in selected for k in (CLIENT_KEY, ACCESS_KEY)):
         raise CredentialStoreError("Invalid Twitch credential record")
-    if LOGIN_KEY in selected and not safe_login(selected[LOGIN_KEY]):
-        raise CredentialStoreError("Invalid Twitch account metadata")
     if EXPIRES_KEY in selected:
         try:
             expires = float(selected[EXPIRES_KEY])
@@ -86,13 +89,12 @@ def _check_values(values: object) -> dict[str, str]:
             raise CredentialStoreError("Invalid Twitch credential record") from None
         if not math.isfinite(expires) or expires <= 0:
             raise CredentialStoreError("Invalid Twitch credential record")
-    # Every selected value passed the string/nonempty checks above.
-    return cast(dict[str, str], selected)
+    return selected
 
 
 def _profile_target(profile: Path) -> str:
-    # Stable identity only, not password processing. Different portable roots
-    # are isolated and cannot carry credentials by copying a folder.
+    # An identifier, not password hashing; portable roots are isolated, so copying a folder
+    # carries no credentials.
     identity = os.path.normcase(str(profile.parent.resolve() / profile.name))
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     return f"Lindoma/Twitch/v1/{digest}"
@@ -115,19 +117,19 @@ class _Credential(ctypes.Structure):
     ]
 
 
-# Buffer parameters are opaque ctypes pointer/byref objects; callers construct
-# the exact native structure above. The native argtypes/restype stay authoritative.
-_CredRead: TypeAlias = Callable[[str, int, int, object], int]
-_CredWrite: TypeAlias = Callable[[object, int], int]
-_CredFree: TypeAlias = Callable[[object], None]
+def _advapi() -> ctypes.CDLL:
+    api = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
+    return cast("ctypes.CDLL", api)
 
 
-def _native_functions() -> tuple[_CredRead, _CredWrite, _CredFree]:
+def _native_functions():
     try:
-        api = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
+        api = _advapi()
         read, write, free = api.CredReadW, api.CredWriteW, api.CredFree
         read.argtypes = [
-            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
             ctypes.POINTER(ctypes.POINTER(_Credential)),
         ]
         read.restype = wintypes.BOOL
@@ -137,7 +139,7 @@ def _native_functions() -> tuple[_CredRead, _CredWrite, _CredFree]:
         free.restype = None
     except (AttributeError, OSError):
         raise CredentialStoreError("Windows Credential Manager unavailable") from None
-    return cast(_CredRead, read), cast(_CredWrite, write), cast(_CredFree, free)
+    return read, write, free
 
 
 def read_windows(profile: Path) -> dict[str, str]:
@@ -161,7 +163,9 @@ def read_windows(profile: Path) -> dict[str, str]:
 
 def write_windows(profile: Path, values: dict[str, str]) -> None:
     _, write, _ = _native_functions()
-    payload = json.dumps(_check_values(values), separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    payload = json.dumps(_check_values(values), separators=(",", ":"), ensure_ascii=True).encode(
+        "utf-8"
+    )
     if len(payload) > _MAX_CREDENTIAL_BLOB:
         raise CredentialStoreError("Twitch credential record too long for Credential Manager")
     buffer = (ctypes.c_ubyte * len(payload)).from_buffer_copy(payload)
@@ -181,14 +185,14 @@ def write_windows(profile: Path, values: dict[str, str]) -> None:
 
 
 def delete_windows(profile: Path) -> None:
-    """Forget only the native generic record for this exact Lindoma profile."""
+    """Forget the record of this profile; a missing record is not an error."""
     try:
-        api = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
-        delete = api.CredDeleteW
-        delete.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
-        delete.restype = wintypes.BOOL
-        if not delete(_profile_target(profile), _CRED_TYPE_GENERIC, 0):
-            if ctypes.get_last_error() != _ERROR_NOT_FOUND:
-                raise CredentialStoreError("Windows Credential Manager unavailable")
+        delete = _advapi().CredDeleteW
     except (AttributeError, OSError):
-        raise CredentialStoreError("Windows Credential Manager unavailable") from None
+        message = "Windows Credential Manager unavailable"
+        raise CredentialStoreError(message) from None
+    delete.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+    delete.restype = wintypes.BOOL
+    if not delete(_profile_target(profile), _CRED_TYPE_GENERIC, 0) and read_windows(profile):
+        message = "Twitch credential record was not deleted"
+        raise CredentialStoreError(message)

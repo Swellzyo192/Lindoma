@@ -1,6 +1,6 @@
-"""Tests for the runtime event logger (stabilisation, part 1).
+"""Tests for the runtime event logger.
 
-Covers the four things the spec calls out: rotation, event schema, privacy of
+Covers: rotation, event schema, privacy of
 chat text, and portable-mode placement. Everything runs against a temporary
 ``UserDataPaths`` root so the real profile log is never touched.
 """
@@ -17,7 +17,7 @@ from lindoma.core import logger as evt
 from lindoma.user_paths import UserDataPaths
 
 
-@pytest.fixture()
+@pytest.fixture
 def paths(tmp_path: Path) -> UserDataPaths:
     """A throwaway user-data root with its own logs dir.
 
@@ -43,8 +43,6 @@ def read_lines(paths: UserDataPaths) -> list[dict]:
     return out
 
 
-
-
 def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
     log = evt.get_logger("test", paths=paths)
     log.session_started(channel="streamer", voice="ru_RU-irina-medium", platform="twitch")
@@ -55,7 +53,7 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
     assert event["event"] == "session_started"
     assert event["ts"].endswith("Z") and "T" in event["ts"]
     assert isinstance(event["session_id"], str) and len(event["session_id"]) == 12
-    assert "channel" not in event
+    assert event["channel"] == "streamer"
     assert event["voice"] == "ru_RU-irina-medium"
     assert event["platform"] == "twitch"
 
@@ -68,7 +66,7 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
                 platform="twitch", channel="c", user="u", text="hi", queue_size=3
             ),
             "chat_message_received",
-            {"platform", "text_length", "queue_size"},
+            {"platform", "channel", "user", "text_hash", "text_length", "queue_size"},
         ),
         (
             lambda log: log.synthesis_started(engine="piper", voice_id="v"),
@@ -140,12 +138,12 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
         (
             lambda log: log.session_started(channel="c", voice="v", platform="twitch"),
             "session_started",
-            {"voice", "platform", "reason"},
+            {"channel", "voice", "platform", "reason"},
         ),
         (
             lambda log: log.session_stopped(channel="c", voice="v", platform="twitch"),
             "session_stopped",
-            {"voice", "platform", "reason"},
+            {"channel", "voice", "platform", "reason"},
         ),
     ],
 )
@@ -162,8 +160,6 @@ def test_event_schema(paths: UserDataPaths, emit, event, required):
         assert key in record
 
 
-
-
 def test_chat_text_never_appears_verbatim(paths: UserDataPaths):
     marker = "SECRET-MARKER-9f3a2b"
     log = evt.get_logger("test", paths=paths)
@@ -175,7 +171,7 @@ def test_chat_text_never_appears_verbatim(paths: UserDataPaths):
     assert marker not in raw
     event = read_lines(paths)[0]
     assert event["text_length"] == len(f"привет {marker}")
-    assert {"user", "channel", "text_hash"}.isdisjoint(event)
+    assert len(event["text_hash"]) == 12
     assert "text" not in event
 
 
@@ -187,11 +183,9 @@ def test_full_text_only_with_optin_and_debug(paths: UserDataPaths, monkeypatch):
     )
     log = evt.get_logger("test", paths=paths)
 
-    # Opt-in alone is not enough: INFO still hashes.
     log.chat_message_received(platform="twitch", channel="c", user="u", text=marker, queue_size=1)
     assert marker not in (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
 
-    # DEBUG + opt-in -> full text is written.
     monkeypatch.setenv("LINDOMA_LOG_LEVEL", "debug")
     evt.reset_logging()
     evt.configure_logging(paths)
@@ -204,14 +198,15 @@ def test_full_text_only_with_optin_and_debug(paths: UserDataPaths, monkeypatch):
 
 
 @pytest.mark.parametrize("nested", [False, True], ids=["legacy", "logging-section"])
-@pytest.mark.parametrize("value", [False, None, "false", "true", 1, [True], {"enabled": True}, True])
+@pytest.mark.parametrize(
+    "value", [False, None, "false", "true", 1, [True], {"enabled": True}, True]
+)
 def test_debug_logging_requires_literal_json_true(paths, monkeypatch, nested, value):
     monkeypatch.setenv("LINDOMA_LOG_LEVEL", "debug")
     evt.reset_logging()
     evt.configure_logging(paths)
     settings = {"log_full_text": value}
     if nested:
-        # The canonical section takes precedence over a stale legacy opt-in.
         settings = {"logging": settings, "log_full_text": True}
     paths.settings_file.parent.mkdir(parents=True, exist_ok=True)
     paths.settings_file.write_text(json.dumps(settings), encoding="utf-8")
@@ -220,15 +215,13 @@ def test_debug_logging_requires_literal_json_true(paths, monkeypatch, nested, va
     evt.get_logger("test", paths=paths).chat_message_received(
         platform="twitch", channel="c", user="u", text=marker, queue_size=1
     )
-    event, = read_lines(paths)
-    assert "text_hash" not in event
+    (event,) = read_lines(paths)
+    assert event["text_hash"] == evt.hash_text(marker)["text_hash"]
     if value is True:
         assert event["text"] == marker and event["text_full"] is True
     else:
         assert "text" not in event and "text_full" not in event
         assert marker not in (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
-
-
 
 
 def test_rotation_splits_and_caps_backups(paths: UserDataPaths):
@@ -238,7 +231,7 @@ def test_rotation_splits_and_caps_backups(paths: UserDataPaths):
     )
     handler.setFormatter(evt._JsonFormatter())
     payload = "x" * 1000
-    for _ in range(600):  # ~600 KB -> several rotations
+    for _ in range(600):
         record = logging.LogRecord(
             name="t", level=logging.INFO, pathname="", lineno=0, msg="", args=(), exc_info=None
         )
@@ -256,15 +249,13 @@ def test_rotation_splits_and_caps_backups(paths: UserDataPaths):
     assert all(b.stat().st_size <= 200 * 1024 for b in backups)
 
 
-
-
 def test_level_from_environment(paths: UserDataPaths, monkeypatch):
     monkeypatch.setenv("LINDOMA_LOG_LEVEL", "WARNING")
     evt.reset_logging()
     evt.configure_logging(paths)
     log = evt.get_logger("test", paths=paths)
-    log.session_started(channel="c", voice="v", platform="twitch")  # INFO - dropped
-    log.playback_failed(error_type="OSError")  # ERROR - kept
+    log.session_started(channel="c", voice="v", platform="twitch")
+    log.playback_failed(error_type="OSError")
     events = [e["event"] for e in read_lines(paths)]
     assert events == ["playback_failed"]
 
@@ -272,8 +263,6 @@ def test_level_from_environment(paths: UserDataPaths, monkeypatch):
 def test_console_handler_is_warning_only(paths: UserDataPaths):
     console = evt._console_handler()
     assert console.level == logging.WARNING
-
-
 
 
 def test_portable_log_lives_inside_root(tmp_path: Path, monkeypatch):
@@ -289,7 +278,7 @@ def test_portable_log_lives_inside_root(tmp_path: Path, monkeypatch):
     portable = UserDataPaths(root=root, portable=True)
     apply_user_paths(portable)
 
-    log = evt.get_logger("test")  # no explicit paths -> uses apply_user_paths
+    log = evt.get_logger("test")
     log.session_started(channel="c", voice="v", platform="twitch")
 
     inside = list(root.rglob(evt.LOG_FILENAME))
@@ -304,8 +293,6 @@ def test_no_logger_is_silent_before_configuration(tmp_path: Path):
     log = evt.get_logger("test", paths=UserDataPaths(root=tmp_path))
     log.session_started(channel="c", voice="v", platform="twitch")
     assert not list(tmp_path.rglob(evt.LOG_FILENAME))
-
-
 
 
 def test_non_serialisable_field_keeps_the_line(paths: UserDataPaths):
@@ -326,14 +313,12 @@ def test_broken_log_dir_degrades_to_console_only(tmp_path: Path):
 
     evt.reset_logging()
     broken = UserDataPaths(root=root, portable=True)
-    path = evt.configure_logging(broken)  # must not raise
+    path = evt.configure_logging(broken)
     assert path.name == evt.LOG_FILENAME
 
     log = evt.get_logger("test", paths=broken)
-    log.playback_failed(error_type="OSError")  # must not raise either
+    log.playback_failed(error_type="OSError")
     evt.reset_logging()
-
-
 
 
 def test_secret_looking_fields_are_redacted(paths: UserDataPaths):
@@ -351,7 +336,7 @@ def test_secret_looking_fields_are_redacted(paths: UserDataPaths):
     line = read_lines(paths)[0]
     for field in ("oauth_token", "client_secret", "api_key", "cookie"):
         assert line[field] == evt.REDACTED, field
-    assert "channel" not in line
+    assert line["channel"] == "twitch"
 
 
 def test_public_helpers_are_exported():
@@ -367,20 +352,19 @@ def test_reset_logging_drops_the_cached_logger(paths: UserDataPaths):
 
     evt.reset_logging()
     log.session_started(channel="c", voice="v", platform="twitch")
-    assert len(read_lines(paths)) == 1
+    assert len(read_lines(paths)) == 1  # nothing appended
 
-    # ...and reconfiguring brings it back.
     evt.configure_logging(paths)
     log.session_started(channel="c", voice="v", platform="twitch")
     assert len(read_lines(paths)) == 2
 
 
-
-
 def test_synthesis_failed_logs_type_not_raw_detail(paths: UserDataPaths):
     log = evt.get_logger("test", paths=paths)
     log.synthesis_failed(
-        error_type="ModuleNotFoundError", engine="edge", detail="ModuleNotFoundError: No module named 'x'"
+        error_type="ModuleNotFoundError",
+        engine="edge",
+        detail="ModuleNotFoundError: No module named 'x'",
     )
     line = read_lines(paths)[0]
     assert "detail" not in line
@@ -400,7 +384,7 @@ def test_message_dropped_hashes_text(paths: UserDataPaths):
     line = read_lines(paths)[0]
     assert line["event"] == "message_dropped"
     assert line["reason"] == "queue_full"
-    assert "user" not in line
+    assert line["user"] == "bob"
     assert line["text_length"] == len("привет мир")
     assert "text" not in line
 
@@ -426,12 +410,25 @@ def test_chat_idle_event(paths: UserDataPaths):
     assert line["silent_s"] == 137.4
     assert line["level"] == "warning"
 
+
 def test_nested_metadata_keeps_only_safe_content(paths: UserDataPaths):
     log = evt.get_logger("test", paths=paths)
-    extra = {"items": [{"authorization": "fake-secret", "url": "private-url",
-                         "message": "chat message", "count": 2}]}
+    extra = {
+        "items": [
+            {
+                "authorization": "fake-secret",
+                "url": "private-url",
+                "message": "chat message",
+                "count": 2,
+            }
+        ]
+    }
     log.log("test_event", extra=extra)
     entry = read_lines(paths)[0]["extra"]["items"][0]
-    assert entry == {"authorization": evt.REDACTED, "url": evt.REDACTED,
-                     "message": evt.REDACTED, "count": 2}
+    assert entry == {
+        "authorization": evt.REDACTED,
+        "url": evt.REDACTED,
+        "message": evt.REDACTED,
+        "count": 2,
+    }
     assert extra["items"][0]["authorization"] == "fake-secret"

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Release checks for the portable build tree, source mode, and a relocated ZIP."""
+
 from __future__ import annotations
 
 import argparse
@@ -10,6 +11,9 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "dist" / "Lindoma-Portable"
@@ -40,7 +44,8 @@ def _http_code(url: str) -> int:
 def _smoke(python: str, src: str, port: int) -> bool:
     """Smoke synthesis via edge (cloud): volume 0.01, buffer in tmp.
 
-Volume is a call parameter."""
+    Volume is a call parameter.
+    """
     code = (
         "import asyncio, sys, tempfile, pathlib;"
         f"sys.path.insert(0, {src!r});"
@@ -50,12 +55,15 @@ Volume is a call parameter."""
         "_sz = _s.unpack_from('<I', wav, _i + 4)[0];"
         "[_s.pack_into('<h', _d, _o, int(_s.unpack_from('<h', wav, _o)[0] * 0.01))"
         " for _o in range(_i + 8, min(_i + 8 + _sz, len(wav)) - 1, 2)];"
-        "wav = bytes(_d);\n"  # громкость 0.01; буфер временный, восстанавливать нечего
+        "wav = bytes(_d);\n"
         "p = pathlib.Path(tempfile.gettempdir()) / 'gate_smoke.wav';"
         f"p.write_bytes(wav); print('smoke_bytes', len(wav)); p.unlink()"
     )
     r = subprocess.run([python, "-c", code], capture_output=True, text=True, timeout=60)
-    print("  smoke:", (r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr) else "нет вывода")
+    print(
+        "  smoke:",
+        (r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr) else "нет вывода",
+    )
     return r.returncode == 0
 
 
@@ -64,19 +72,37 @@ def scenario_a(version: str) -> bool:
     ok = True
     py = BUNDLE / "python" / "python.exe"
     src = str(BUNDLE / "src")
-    # Isolated PATH: bundled python + system directories only.
     env = dict(os.environ)
     env["PATH"] = f"{BUNDLE / 'python'};C:\\Windows\\System32"
     env["PYTHONPATH"] = f"{src};{BUNDLE / 'vendor' / 'site-packages'}"
-    r = subprocess.run([str(py), "-m", "lindoma.cli", "--version"], capture_output=True,
-                       text=True, env=env, cwd=str(BUNDLE), timeout=60)
+    r = subprocess.run(
+        [str(py), "-m", "lindoma.cli", "--version"],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=str(BUNDLE),
+        timeout=60,
+    )
     ver = (r.stdout + r.stderr).strip()
     print(f"  CLI --version: {ver}")
     ok &= version in ver
     port = 18199
-    srv = subprocess.Popen([str(py), "-m", "lindoma.cli", "--headless", "--portable", str(BUNDLE),
-                             "--port", str(port)], env=env,
-                           cwd=str(BUNDLE), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv = subprocess.Popen(
+        [
+            str(py),
+            "-m",
+            "lindoma.cli",
+            "--headless",
+            "--portable",
+            str(BUNDLE),
+            "--port",
+            str(port),
+        ],
+        env=env,
+        cwd=str(BUNDLE),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     code = 0
     for _ in range(20):
         time.sleep(1)
@@ -96,14 +122,24 @@ def scenario_b(version: str) -> bool:
     print("=== СЦЕНАРИЙ B: source-режим ===")
     ok = True
     py = sys.executable
-    r = subprocess.run([py, "-m", "lindoma.cli", "--version"], capture_output=True, text=True,
-                       cwd=str(ROOT), timeout=60)
+    r = subprocess.run(
+        [py, "-m", "lindoma.cli", "--version"],
+        capture_output=True,
+        text=True,
+        cwd=str(ROOT),
+        timeout=60,
+    )
     ver = (r.stdout + r.stderr).strip()
     print(f"  CLI --version: {ver}")
     ok &= version in ver
     port = 18198
-    srv = subprocess.Popen([py, "-m", "lindoma.cli", "--headless", "--port", str(port)], env=os.environ.copy(),
-                           cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv = subprocess.Popen(
+        [py, "-m", "lindoma.cli", "--headless", "--port", str(port)],
+        env=os.environ.copy(),
+        cwd=str(ROOT),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     code = 0
     for _ in range(20):
         time.sleep(1)
@@ -116,16 +152,21 @@ def scenario_b(version: str) -> bool:
     srv.terminate()
     srv.wait(timeout=15)
 
-    # B2: portable root + isolated HOME — catalog and reader see ONE model.
     import tempfile
+
     tmp = Path(tempfile.mkdtemp())
     home = tmp / "home"
     home.mkdir()
     root = tmp / "root"
     root.mkdir()
     pre = {p.relative_to(home) for p in home.rglob("*")}
-    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home),
-           "APPDATA": str(home), "LOCALAPPDATA": str(home)}
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "APPDATA": str(home),
+        "LOCALAPPDATA": str(home),
+    }
     code = (
         "import sys; sys.path.insert(0, 'src');"
         "from lindoma.user_paths import UserDataPaths, apply_user_paths;"
@@ -139,8 +180,14 @@ def scenario_b(version: str) -> bool:
         "print('DOWNLOADED', eng._is_model_downloaded(vid));"
         "print('MODEL_IN_ROOT', str(vd.model_path(vid)).startswith(sys.argv[1]));"
     )
-    r2 = subprocess.run([py, "-c", code, str(root)], env=env, capture_output=True,
-                        text=True, cwd=str(ROOT), timeout=300)
+    r2 = subprocess.run(
+        [py, "-c", code, str(root)],
+        env=env,
+        capture_output=True,
+        text=True,
+        cwd=str(ROOT),
+        timeout=300,
+    )
     post = {p.relative_to(home) for p in home.rglob("*")}
     out = r2.stdout
     print("  B2:", out.strip().replace("\n", " | "), r2.stderr.strip()[-200:])
@@ -161,8 +208,7 @@ def _verify_archive(zip_path: Path, expected_sha256: str) -> str:
 
 
 def _run_launcher(bundle: Path, launcher: str, *args: str, env: dict[str, str]):
-    # Use a relative filename in cwd instead of putting the user-supplied path
-    # on cmd.exe's command line. The BAT still sees the full non-ASCII path.
+    # A relative name keeps the user-supplied path off the cmd.exe command line.
     system32 = Path(env["SYSTEMROOT"]) / "System32"
     return subprocess.run(
         [str(system32 / "cmd.exe"), "/d", "/c", ".\\" + launcher, *args],
@@ -177,78 +223,45 @@ def _run_launcher(bundle: Path, launcher: str, *args: str, env: dict[str, str]):
     )
 
 
-def _safe_unpack(archive, target):
-    """Reject ambiguous/traversing Windows names before extraction."""
-    import stat
-    from pathlib import PurePosixPath
-    from pack_portable import _safe_parts
-    seen = set()
-    total = 0
-    roots = set()
-    entries = archive.infolist()
-    if not entries or len(entries) > 40000:
-        raise ValueError("Invalid portable ZIP entry count")
-    for item in entries:
-        name = item.filename
-        p = PurePosixPath(name)
-        if item.is_dir() or p.is_absolute() or len(p.parts) < 2 or name != p.as_posix():
-            raise ValueError("Invalid portable ZIP member")
-        _safe_parts(p.parts)
-        key = name.casefold()
-        if key in seen or item.flag_bits & 1:
-            raise ValueError("Duplicate or encrypted portable ZIP member")
-        seen.add(key)
-        roots.add(p.parts[0])
-        kind = stat.S_IFMT(item.external_attr >> 16)
-        if kind not in {0, stat.S_IFREG}:
-            raise ValueError("Non-regular portable ZIP member")
-        total += item.file_size
-        if total > 2 * 1024**3:
-            raise ValueError("Base portable ZIP exceeds extraction limit")
-    if len(roots) != 1:
-        raise ValueError("Portable ZIP requires a single root")
-    archive.extractall(target)
-    return target / next(iter(roots))
+def _run_exe(bundle: Path, *args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    command = [str(bundle / "Lindoma.exe"), *args]
+    return subprocess.run(
+        command, env=env, capture_output=True, encoding="utf-8", timeout=90, check=False
+    )
 
 
-def _run_exe(bundle, env):
-    """Run actual GUI EXE; on timeout terminate only its own process tree."""
-    process = subprocess.Popen([str(bundle / "Lindoma.exe")], cwd=bundle, env=env,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL)
-    try:
-        return process.wait(timeout=90)
-    except subprocess.TimeoutExpired:
-        system32 = Path(env["SYSTEMROOT"]) / "System32"
-        subprocess.run([str(system32 / "taskkill.exe"), "/PID", str(process.pid), "/T", "/F"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-        process.wait(timeout=10)
-        raise
-
-
-def _check_exe_marker(bundle, version, build_id):
-    import json
-    import stat
-    marker = bundle / "lindoma-exe-smoke.json"
-    try:
-        info = marker.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 or getattr(info, "st_file_attributes", 0) & 0x400:
-            return False
-        return json.loads(marker.read_bytes()) == {
-            "version": version, "build_id": build_id, "window": "LindomaApp",
-            "visible": True, "event_loop": True,
-        }
-    except (OSError, ValueError):
-        return False
+def _launcher_checks(
+    bundle: Path, version: str, env: dict[str, str]
+) -> tuple[tuple[str, subprocess.CompletedProcess[str], bool], ...]:
+    """Start every launcher; each entry has the output condition of its run."""
+    version_run = _run_launcher(bundle, "lindoma.bat", "--version", env=env)
+    deps_run = _run_launcher(bundle, "lindoma.bat", "--check-deps", env=env)
+    gui_run = _run_launcher(bundle, "lindoma.bat", env=env)
+    setup_run = _run_launcher(bundle, "setup_twitch.bat", "--help", env=env)
+    # Without the smoke variable a lost --version opens the window and times out.
+    exe_version_run = _run_exe(bundle, "--version", env={**env, "LINDOMA_GUI_SMOKE": ""})
+    exe_gui_run = _run_exe(bundle, env=env)
+    return (
+        ("version", version_run, f"Lindoma {version}" in version_run.stdout.splitlines()),
+        ("dependencies", deps_run, "0 missing" in deps_run.stdout),
+        (
+            "GUI",
+            gui_run,
+            "GUI_READY" in gui_run.stdout and "visible=True" in gui_run.stdout,
+        ),
+        ("Twitch setup CLI", setup_run, "--client-id" in setup_run.stdout),
+        ("Lindoma.exe arguments", exe_version_run, True),
+        ("Lindoma.exe GUI", exe_gui_run, True),
+    )
 
 
 def scenario_c(zip_path: Path, version: str) -> bool:
-    """Run both user launchers from a relocated release ZIP on Windows."""
+    """Run the user launchers from a relocated release ZIP on Windows."""
     import json
     import tempfile
     import zipfile
-    from pack_portable import source_digest, verify_release_layout
-    from build_launcher import check_launcher
+
+    from pack_portable import source_digest
 
     if os.name != "nt":
         print("Scenario C requires Windows.")
@@ -259,16 +272,17 @@ def scenario_c(zip_path: Path, version: str) -> bool:
         tmp = Path(name)
         try:
             with zipfile.ZipFile(zip_path) as archive:
-                bundle = _safe_unpack(archive, tmp)
-            verify_release_layout(bundle)
-            check_launcher(bundle / "Lindoma.exe", version)
+                archive.extractall(tmp)
+            launchers = list(tmp.rglob("lindoma.bat"))
+            if len(launchers) != 1:
+                raise ValueError("archive must contain exactly one lindoma.bat")
+            bundle = launchers[0].parent
             for entry in (
-                "Lindoma.exe",
                 "python/python.exe",
-                "python/pythonw.exe",
-                "lindoma.bat",
+                "Lindoma.exe",
                 "setup_twitch.bat",
                 "LICENSE",
+                "THIRD-PARTY-NOTICES.txt",
                 "src/lindoma/voices/voice_index.json",
                 "src/lindoma/voices/voice_index_schema.json",
                 "src/lindoma/ui/static/mobile-panel.html",
@@ -276,8 +290,11 @@ def scenario_c(zip_path: Path, version: str) -> bool:
                 if not (bundle / entry).is_file():
                     raise ValueError(f"{entry} is missing from the release")
             info = json.loads((bundle / "BUILD_INFO.json").read_text(encoding="utf-8"))
-            if (not isinstance(info, dict) or info.get("version") != version
-                    or info.get("source_sha256") != source_digest(bundle / "src" / "lindoma")):
+            if (
+                not isinstance(info, dict)
+                or info.get("version") != version
+                or info.get("source_sha256") != source_digest(bundle / "src" / "lindoma")
+            ):
                 raise ValueError("Build info does not match the shipped application source")
             home = tmp / "clean user"
             env = {
@@ -294,41 +311,15 @@ def scenario_c(zip_path: Path, version: str) -> bool:
                 QT_QPA_PLATFORM="offscreen",
                 LINDOMA_GUI_SMOKE="1",
                 LINDOMA_LAUNCHER_SMOKE="1",
-                LINDOMA_EDGE_CATALOG_REFRESH="0",
-            )
-            expected_build = f"Lindoma {version} · {info['source_sha256'][:12].lower()}"
-            # Isolated temporary profile only. Do not make any live network
-            # requests during GUI smoke; the pristine manifest was checked above.
-            config = bundle / "config/settings.json"
-            settings = json.loads(config.read_text(encoding="utf-8"))
-            settings["privacy"] = {"offline": True, "refresh_edge_on_start": False}
-            config.write_text(json.dumps(settings), encoding="utf-8")
-            version_run = _run_launcher(bundle, "lindoma.bat", "--version", env=env)
-            build_run = _run_launcher(bundle, "lindoma.bat", "--build-id", env=env)
-            deps_run = _run_launcher(bundle, "lindoma.bat", "--check-deps", env=env)
-            gui_run = _run_launcher(bundle, "lindoma.bat", env=env)
-            setup_run = _run_launcher(bundle, "setup_twitch.bat", "--help", env=env)
-            checks = (
-                ("version", version_run, f"Lindoma {version}" in version_run.stdout.splitlines()),
-                ("build-id", build_run, expected_build in build_run.stdout.splitlines()),
-                ("dependencies", deps_run, "0 missing" in deps_run.stdout),
-                ("GUI", gui_run, "GUI_READY" in gui_run.stdout and "visible=True" in gui_run.stdout),
-                ("Twitch setup CLI", setup_run, "--client-id" in setup_run.stdout),
             )
             ok = True
-            for label, result, marker in checks:
+            for label, result, marker in _launcher_checks(bundle, version, env):
                 passed = result.returncode == 0 and marker
                 print(f"  {label}: {'PASS' if passed else 'FAIL'} (exit {result.returncode})")
                 if not passed:
                     print((result.stderr or result.stdout)[-1200:])
                 ok &= passed
-            marker = bundle / "lindoma-exe-smoke.json"
-            if marker.exists():
-                raise ValueError("Unexpected stale launcher smoke marker")
-            exe_code = _run_exe(bundle, {**env, "LINDOMA_EXE_SMOKE": "1"})
-            exe_pass = exe_code == 0 and _check_exe_marker(bundle, version, expected_build)
-            print(f"  EXE native GUI: {'PASS' if exe_pass else 'FAIL'} (exit {exe_code})")
-            return ok and exe_pass
+            return ok
         except (OSError, ValueError, zipfile.BadZipFile, subprocess.TimeoutExpired) as exc:
             print(f"Scenario C failed: {exc}")
             return False

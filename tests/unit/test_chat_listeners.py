@@ -1,11 +1,19 @@
 """Unit tests for chat/listeners.py."""
 
 import asyncio
-import pytest
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
+from importlib import util as importlib_util
+from pathlib import Path
 from unittest.mock import MagicMock
-from lindoma.chat import listeners as _m
+
+import pytest
+
+_p = Path(__file__).parent.parent.parent / "src" / "lindoma" / "chat" / "listeners.py"
+_s = importlib_util.spec_from_file_location("lindoma.chat.listeners", str(_p))
+_m = importlib_util.module_from_spec(_s)
+sys.modules["lindoma.chat.listeners"] = _m
+_s.loader.exec_module(_m)
 
 ChatMessage = _m.ChatMessage
 ChatEventListener = _m.ChatEventListener
@@ -15,8 +23,10 @@ KickListener = _m.KickListener
 
 
 class _FakeHTTPError(Exception):
-    """G5: stand-in for twitchio.exceptions.HTTPException - carries ``.status``
-    so :func:`_twitch_connect_error` can classify it without a live twitchio."""
+    """Stand-in for twitchio.exceptions.HTTPException.
+
+    Carries ``.status`` so :func:`_twitch_connect_error` can classify it without a live twitchio.
+    """
 
     def __init__(self, status: int):
         super().__init__(f"HTTP {status}")
@@ -25,7 +35,12 @@ class _FakeHTTPError(Exception):
 
 class TestChatMessage:
     def test_default_fields(self):
-        msg = ChatMessage(user="testuser", message="hello", timestamp=datetime.now(timezone.utc), platform="twitch")
+        msg = ChatMessage(
+            user="testuser",
+            message="hello",
+            timestamp=datetime.now(UTC),
+            platform="twitch",
+        )
         assert msg.user == "testuser"
         assert msg.message == "hello"
         assert msg.platform == "twitch"
@@ -38,9 +53,18 @@ class TestChatMessage:
         assert msg.channel == ""
 
     def test_full_fields(self):
-        msg = ChatMessage(user="vipmod", message="stream!", timestamp=datetime.now(timezone.utc), platform="twitch",
-            user_color="#FF0000", is_subscriber=True, is_vip=True, is_mod=True,
-            badges=["subscriber/12"], channel="testchannel")
+        msg = ChatMessage(
+            user="vipmod",
+            message="stream!",
+            timestamp=datetime.now(UTC),
+            platform="twitch",
+            user_color="#FF0000",
+            is_subscriber=True,
+            is_vip=True,
+            is_mod=True,
+            badges=["subscriber/12"],
+            channel="testchannel",
+        )
         assert msg.is_subscriber is True
         assert msg.is_vip is True
         assert msg.is_mod is True
@@ -50,7 +74,7 @@ class TestChatMessage:
 
     def test_platforms(self):
         for p in ("twitch", "youtube", "kick"):
-            msg = ChatMessage(user="u", message="m", timestamp=datetime.now(timezone.utc), platform=p)
+            msg = ChatMessage(user="u", message="m", timestamp=datetime.now(UTC), platform=p)
             assert msg.platform == p
 
 
@@ -63,10 +87,14 @@ class TestChatEventListener:
 
     def test_callbacks(self):
         called = []
-        el = ChatEventListener(on_message=lambda m: called.append("msg"),
+        el = ChatEventListener(
+            on_message=lambda m: called.append("msg"),
             on_connect=lambda: called.append("conn"),
-            on_disconnect=lambda: called.append("disc"))
-        el.on_message(ChatMessage(user="u", message="m", timestamp=datetime.now(timezone.utc), platform="twitch"))
+            on_disconnect=lambda: called.append("disc"),
+        )
+        el.on_message(
+            ChatMessage(user="u", message="m", timestamp=datetime.now(UTC), platform="twitch")
+        )
         el.on_connect()
         el.on_disconnect()
         assert called == ["msg", "conn", "disc"]
@@ -86,22 +114,25 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_connect_sets_state(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
         import sys
+        from unittest.mock import AsyncMock, MagicMock
+
         import lindoma.core.twitch_auth as ta
-        monkeypatch.setattr(ta, "get_valid_token",
-                            lambda env_path=None, **kw: ta.AuthResult(True, "test_value", "test_id"))
-        mock_client = MagicMock()
-        # listen() is a decorator factory: returns a decorator that returns fn
-        mock_client.listen = MagicMock(side_effect=lambda name=None: (lambda fn: fn))
-        mock_client.login = AsyncMock()
-        mock_client.http.validate_token = AsyncMock(
-            return_value=MagicMock(user_id="reader1")
+
+        monkeypatch.setattr(
+            ta,
+            "get_valid_token",
+            lambda env_path=None, **kw: ta.AuthResult(True, "test_value", "test_id"),
         )
+        mock_client = MagicMock()
+        mock_client.listen = MagicMock(side_effect=lambda name=None: lambda fn: fn)
+        mock_client.login = AsyncMock()
+        mock_client.http.validate_token = AsyncMock(return_value=MagicMock(user_id="reader1"))
         mock_client.fetch_users = AsyncMock(return_value=[MagicMock(id="bcast1")])
         mock_client.subscribe_websocket = AsyncMock()
-        monkeypatch.setattr(TwitchListener, "_validate_access",
-                            staticmethod(mock_client.http.validate_token))
+        monkeypatch.setattr(
+            TwitchListener, "_validate_access", staticmethod(mock_client.http.validate_token)
+        )
         ftwitchio = type(sys)("twitchio")
         ftwitchio.Client = MagicMock(return_value=mock_client)
         feventsub = type(sys)("twitchio.eventsub")
@@ -119,15 +150,14 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_send_message_noop(self):
-        # send is a no-op stub until the message-pump step (twitchio v3
-        # sends via message context, not the client)
         l = TwitchListener()
         result = await l.send_message("hello")
         assert result is None
 
     @pytest.mark.asyncio
     async def test_disconnect_resets(self):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
+
         mock_client = MagicMock()
         mock_client.close = AsyncMock()
         l = TwitchListener()
@@ -137,17 +167,18 @@ class TestTwitchListener:
         assert l._connected is False
         mock_client.close.assert_called_once()
 
-
     def _patch_twitchio(self, monkeypatch, mock_client):
         """Install a fake twitchio whose Client() returns mock_client."""
         import sys
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
+
         monkeypatch.setenv("LINDOMA_TWITCH_CLIENT_ID", "test_id")
         monkeypatch.setenv("LINDOMA_TWITCH_TOKEN", "test_value")
-        mock_client.listen = MagicMock(side_effect=lambda name=None: (lambda fn: fn))
+        mock_client.listen = MagicMock(side_effect=lambda name=None: lambda fn: fn)
         mock_client.login = AsyncMock()
-        monkeypatch.setattr(TwitchListener, "_validate_access",
-                            staticmethod(mock_client.http.validate_token))
+        monkeypatch.setattr(
+            TwitchListener, "_validate_access", staticmethod(mock_client.http.validate_token)
+        )
         ftwitchio = type(sys)("twitchio")
         ftwitchio.Client = MagicMock(return_value=mock_client)
         feventsub = type(sys)("twitchio.eventsub")
@@ -157,7 +188,8 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_connect_401_raises_token_message(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
+
         mock_client = MagicMock()
         mock_client.http.validate_token = AsyncMock(side_effect=_FakeHTTPError(401))
         self._patch_twitchio(monkeypatch, mock_client)
@@ -165,12 +197,12 @@ class TestTwitchListener:
         with pytest.raises(RuntimeError) as ei:
             await l.connect("testchannel")
         msg = str(ei.value).lower()
-        assert "токен" in msg
-        assert "setup_twitch" in msg
+        assert "войдите заново" in msg
 
     @pytest.mark.asyncio
     async def test_connect_403_raises_access_message(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
+
         mock_client = MagicMock()
         mock_client.http.validate_token = AsyncMock(side_effect=_FakeHTTPError(403))
         self._patch_twitchio(monkeypatch, mock_client)
@@ -181,7 +213,8 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_connect_network_error_reraises_for_reconnect(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
+
         mock_client = MagicMock()
         mock_client.http.validate_token = AsyncMock(side_effect=ConnectionError("dns"))
         self._patch_twitchio(monkeypatch, mock_client)
@@ -191,7 +224,8 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_connect_5xx_reraises_for_reconnect(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
+
         mock_client = MagicMock()
         mock_client.http.validate_token = AsyncMock(side_effect=_FakeHTTPError(503))
         self._patch_twitchio(monkeypatch, mock_client)
@@ -201,7 +235,8 @@ class TestTwitchListener:
 
     @pytest.mark.asyncio
     async def test_subscription_revoked_sets_fatal_reason(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+        from unittest.mock import AsyncMock, MagicMock
+
         mock_client = MagicMock()
         registered = {}
 
@@ -209,17 +244,15 @@ class TestTwitchListener:
             def deco(fn):
                 registered[fn.__name__] = fn
                 return fn
+
             return deco
 
         mock_client.listen = MagicMock(side_effect=listen)
         mock_client.login = AsyncMock()
-        mock_client.http.validate_token = AsyncMock(
-            return_value=MagicMock(user_id="reader1")
-        )
+        mock_client.http.validate_token = AsyncMock(return_value=MagicMock(user_id="reader1"))
         mock_client.fetch_users = AsyncMock(return_value=[MagicMock(id="bcast1")])
         mock_client.subscribe_websocket = AsyncMock()
         self._patch_twitchio(monkeypatch, mock_client)
-        # re-install the capturing listen() (patch_twitchio set a no-op one)
         mock_client.listen = MagicMock(side_effect=listen)
 
         l = TwitchListener()
@@ -233,7 +266,7 @@ class TestTwitchListener:
         await l.disconnect()
 
 
-class TestYouTubeListener:
+class TestYouTubeListenerDefaults:
     def test_initial_state(self):
         l = YouTubeListener()
         assert l._connected is False
@@ -254,37 +287,53 @@ class TestKickListener:
         assert l._ws is None
 
     @pytest.mark.asyncio
-    async def test_connect_opens_ws(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+    async def test_connect_opens_ws(self):
         import sys
+        from unittest.mock import AsyncMock, MagicMock
+
         mock_ws = MagicMock()
         mock_ws.send = AsyncMock()
         mock_ws.close = AsyncMock()
         fws = type(sys)("websockets")
         fws.connect = AsyncMock(return_value=mock_ws)
-        monkeypatch.setitem(sys.modules, "websockets", fws)
-        l = KickListener()
-        await l.connect("testchannel")
-        assert l._connected is True
-        assert l._channel == "testchannel"
-        fws.connect.assert_called_with("wss://ws.kick.com")
-        mock_ws.send.assert_called()
+        fjson = type(sys)("json")
+        fjson.dumps = MagicMock(return_value="{}")
+        sys.modules["websockets"] = fws
+        sys.modules["json"] = fjson
+        try:
+            l = KickListener()
+            await l.connect("testchannel")
+            assert l._connected is True
+            assert l._channel == "testchannel"
+            fws.connect.assert_called_with("wss://ws.kick.com")
+            mock_ws.send.assert_called()
+        finally:
+            sys.modules.pop("websockets", None)
+            sys.modules.pop("json", None)
 
     @pytest.mark.asyncio
-    async def test_disconnect_closes_ws(self, monkeypatch):
-        from unittest.mock import MagicMock, AsyncMock
+    async def test_disconnect_closes_ws(self):
         import sys
+        from unittest.mock import AsyncMock, MagicMock
+
         mock_ws = MagicMock()
         mock_ws.close = AsyncMock()
         fws = type(sys)("websockets")
         fws.connect = AsyncMock()
-        monkeypatch.setitem(sys.modules, "websockets", fws)
-        l = KickListener()
-        l._ws = mock_ws
-        l._connected = True
-        await l.disconnect()
-        assert l._connected is False
-        mock_ws.close.assert_called_once()
+        fjson = type(sys)("json")
+        fjson.dumps = MagicMock(return_value="{}")
+        sys.modules["websockets"] = fws
+        sys.modules["json"] = fjson
+        try:
+            l = KickListener()
+            l._ws = mock_ws
+            l._connected = True
+            await l.disconnect()
+            assert l._connected is False
+            mock_ws.close.assert_called_once()
+        finally:
+            sys.modules.pop("websockets", None)
+            sys.modules.pop("json", None)
 
 
 class TestKickRoomId:
@@ -302,7 +351,8 @@ class TestYouTubeListener:
 
     def _fake_chat(self, items):
         """Fake LiveChat: get() returns a Chatdata-like wrapper whose .items
-        yields `items` once, then an empty list forever."""
+        yields `items` once, then an empty list forever.
+        """
         chat = MagicMock()
         chat.is_alive.return_value = True
         delivered = []
@@ -340,12 +390,10 @@ class TestYouTubeListener:
         l.set_event_listener(ChatEventListener(on_message=received.append))
         await l.connect("https://www.youtube.com/watch?v=jfKfPfyJRdk")
 
-        # Only the locally validated ID reaches the SDK; still noninterruptable.
         args, kwargs = fake.create.call_args
         assert args[0] == "jfKfPfyJRdk"
         assert kwargs.get("interruptable") is False
 
-        # Wait for the pump thread to deliver the message.
         for _ in range(200):
             if received:
                 break

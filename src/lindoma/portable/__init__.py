@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Optional
@@ -20,11 +20,10 @@ from typing import Optional
 from lindoma.user_paths import UserDataPaths
 
 
-
 class LindomaPaths:
     """Resolve bundle paths and editable user data without writing into a wheel."""
 
-    def __init__(self, app_root: Path | None = None, *, user_paths: UserDataPaths | None = None) -> None:
+    def __init__(self, app_root: Path | None = None, *, user_paths: UserDataPaths | None = None):
         if app_root is not None:
             app_root = Path(app_root).resolve()
         if user_paths is None:
@@ -33,7 +32,7 @@ class LindomaPaths:
         self.app_root = app_root if app_root is not None else user_paths.root
         self.python_bin = self.app_root / "python" / "python.exe"
         self.vendor_dir = self.app_root / "vendor"
-        self.bin_dir = self.app_root / "bin"  # piper, kokoro CLI binaries
+        self.bin_dir = self.app_root / "bin"
         self.models_dir = (self.app_root if self.portable else user_paths.cache_dir) / "models"
         self.cache_dir = user_paths.cache_dir
         self.config_dir = user_paths.config_dir
@@ -57,10 +56,10 @@ class LindomaPaths:
         return self.models_dir / "manifest.json"
 
 
-
 @dataclass
 class LindomaSettings:
     """Portable app settings stored as JSON."""
+
     edge_tts_enabled: bool = True
     piper_enabled: bool = True
     kokoro_enabled: bool = True
@@ -70,7 +69,7 @@ class LindomaSettings:
     models_dir: str = "models"
     cache_dir: str = "cache"
 
-    output_device: str = ""  # empty = default
+    output_device: str = ""  # Empty is the default device.
     default_volume: float = 1.0
     default_speed: float = 1.0
 
@@ -101,7 +100,6 @@ class LindomaSettings:
         update_settings(path, lambda data: data.update(asdict(self)))
 
 
-
 class ModelType(Enum):
     PIPER_VOICE = "piper_voice"
     PIPER_MODEL = "piper_model"
@@ -112,6 +110,7 @@ class ModelType(Enum):
 @dataclass
 class ModelInfo:
     """Metadata about a downloadable model."""
+
     id: str
     name: str
     type: ModelType
@@ -119,13 +118,13 @@ class ModelInfo:
     url: str
     filename: str
     installed: bool = False
-    install_path: Optional[str] = None
+    install_path: str | None = None
 
 
 class ModelManager:
     """Download and manage TTS models for portable install."""
 
-    def __init__(self, paths: LindomaPaths) -> None:
+    def __init__(self, paths: LindomaPaths):
         self.paths = paths
         self._manifest = self._load_manifest()
 
@@ -134,14 +133,14 @@ class ModelManager:
             return json.loads(self.paths.models_manifest.read_text(encoding="utf-8"))
         return {"models": {}, "last_check": None}
 
-    def _save_manifest(self) -> None:
+    def _save_manifest(self):
         self.paths.models_manifest.parent.mkdir(parents=True, exist_ok=True)
         self.paths.models_manifest.write_text(
             json.dumps(self._manifest, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
 
-    def register_model(self, model: ModelInfo) -> None:
+    def register_model(self, model: ModelInfo):
         """Register a model in the manifest."""
         self._manifest["models"][model.id] = {
             "id": model.id,
@@ -155,7 +154,7 @@ class ModelManager:
         }
         self._save_manifest()
 
-    def get_model(self, model_id: str) -> Optional[ModelInfo]:
+    def get_model(self, model_id: str) -> ModelInfo | None:
         """Get model info by ID."""
         data = self._manifest.get("models", {}).get(model_id)
         if not data:
@@ -173,10 +172,7 @@ class ModelManager:
 
     def list_models(self) -> list[ModelInfo]:
         """List all registered models."""
-        return [
-            ModelInfo(**data)
-            for data in self._manifest.get("models", {}).values()
-        ]
+        return [ModelInfo(**data) for data in self._manifest.get("models", {}).values()]
 
     def is_installed(self, model_id: str) -> bool:
         """Check if a model is installed."""
@@ -193,13 +189,12 @@ class ModelManager:
             return (self.paths.models_dir / "voices-v1.0.bin").exists()
         return False
 
-    def mark_installed(self, model_id: str, install_path: str = "") -> None:
+    def mark_installed(self, model_id: str, install_path: str = ""):
         """Mark a model as installed."""
         data = self._manifest["models"].get(model_id, {})
         data["installed"] = True
         data["install_path"] = install_path
         self._save_manifest()
-
 
 
 CORE_MODELS = [
@@ -219,7 +214,6 @@ CORE_MODELS = [
         url="https://huggingface.co/hexgrad/Kokoro-82M/resolve/main/voices-v1.0.bin",
         filename="voices-v1.0",
     ),
-    # Popular Piper voices
     ModelInfo(
         id="piper-ru-irina",
         name="Piper: Irina (Russian female)",
@@ -239,12 +233,11 @@ CORE_MODELS = [
 ]
 
 
-def register_core_models(manager: ModelManager) -> None:
+def register_core_models(manager: ModelManager):
     """Register all core models in the manifest."""
     for model in CORE_MODELS:
         model.installed = manager.is_installed(model.id)
         manager.register_model(model)
-
 
 
 class DependencyStatus(Enum):
@@ -264,7 +257,7 @@ class DependencyCheck:
 class DependencyChecker:
     """Check that all required dependencies are available."""
 
-    def __init__(self, paths: LindomaPaths) -> None:
+    def __init__(self, paths: LindomaPaths):
         self.paths = paths
 
     def check_all(self) -> list[DependencyCheck]:
@@ -273,7 +266,9 @@ class DependencyChecker:
         results.extend(self.check_portable_paths())
         return results
 
-    def check_python_packages(self, *, only: tuple[str, ...] | None = None) -> list[DependencyCheck]:
+    def check_python_packages(
+        self, *, only: tuple[str, ...] | None = None
+    ) -> list[DependencyCheck]:
         """Check that Python packages are importable."""
         results = []
         packages = {
@@ -302,26 +297,31 @@ class DependencyChecker:
                 __import__(import_name)
                 results.append(DependencyCheck(pkg_name, DependencyStatus.OK))
             except ModuleNotFoundError as exc:
-                # A missing transitive dependency is not the same as a
-                # missing top-level distribution.
+                # A missing transitive dependency is not a missing package.
                 package_missing = exc.name in (import_name, import_name.partition(".")[0])
-                results.append(DependencyCheck(
-                    pkg_name, DependencyStatus.MISSING,
-                    (f"Package {pkg_name} not installed" if package_missing
-                     else f"Package {pkg_name} cannot import dependency {exc.name}"),
-                    f"Reinstall {pkg_name} and its dependencies",
-                ))
+                results.append(
+                    DependencyCheck(
+                        pkg_name,
+                        DependencyStatus.MISSING,
+                        (
+                            f"Package {pkg_name} not installed"
+                            if package_missing
+                            else f"Package {pkg_name} cannot import dependency {exc.name}"
+                        ),
+                        f"Reinstall {pkg_name} and its dependencies",
+                    )
+                )
             except Exception as exc:
-                # Installed, but fails to initialize on this host — e.g.
-                # sounddevice/PortAudioError when no sound server exists
-                # (headless Linux CI). Report it instead of crashing the
-                # whole dependency check.
-                results.append(DependencyCheck(
-                    pkg_name, DependencyStatus.MISSING,
-                    f"Package {pkg_name} failed to initialize: {exc}",
-                    f"Fix host prerequisites for {pkg_name} "
-                    "(e.g. install a sound server on headless hosts)",
-                ))
+                # Installed but failing to initialize, e.g. PortAudioError without a sound server.
+                results.append(
+                    DependencyCheck(
+                        pkg_name,
+                        DependencyStatus.MISSING,
+                        f"Package {pkg_name} failed to initialize: {exc}",
+                        f"Fix host prerequisites for {pkg_name} "
+                        "(e.g. install a sound server on headless hosts)",
+                    )
+                )
         return results
 
     def check_portable_paths(self) -> list[DependencyCheck]:
@@ -337,34 +337,34 @@ class DependencyChecker:
             if path.is_dir():
                 results.append(DependencyCheck(name, DependencyStatus.OK, str(path)))
             else:
-                results.append(DependencyCheck(
-                    name, DependencyStatus.MISSING,
-                    f"Directory {name}/ doesn't exist",
-                    f"Run: mkdir {path}",
-                ))
+                results.append(
+                    DependencyCheck(
+                        name,
+                        DependencyStatus.MISSING,
+                        f"Directory {name}/ doesn't exist",
+                        f"Run: mkdir {path}",
+                    )
+                )
         return results
-
 
 
 class PortableAPIServer:
     """HTTP server that runs in portable mode."""
 
-    def __init__(self, paths: LindomaPaths, user_paths: UserDataPaths | None = None) -> None:
+    def __init__(self, paths: LindomaPaths, user_paths=None):
         self.paths = paths
-        # G2: the injected user-data paths object (portable or profile). Used for
-        # the voice registry so every cache resolves under it.
         self._user_paths = user_paths if user_paths is not None else paths.user_paths
         self.settings = LindomaSettings.load(paths.config_file)
 
-    def start(self, host: str = "127.0.0.1", port: int = 8080) -> None:
+    def start(self, host: str = "127.0.0.1", port: int = 8080):
         """Start the experimental loopback-only HTTP server."""
         import uvicorn
+
         from lindoma.core.server import APIServer, local_uvicorn_config, require_loopback_bind
         from lindoma.voices.registry import VoiceRegistry
 
         require_loopback_bind(host)
 
-        # Create API server with portable paths
         up = self._user_paths
         up.ensure_dirs()
         registry = VoiceRegistry(user_paths=up)

@@ -2,6 +2,7 @@
 
 Use the Lindoma interpreter: python scripts/benchmark_silero.py --help
 """
+
 from __future__ import annotations
 
 import argparse
@@ -16,22 +17,46 @@ import wave
 from pathlib import Path
 
 PHRASES = (
-    "Доброе утро, ребята!", "Слышно меня?", "Я плачу за игру, а не плачу от обиды.",
-    "Мы пришли в замок, но замок на воротах закрыт.", "У меня всё ещё нет ключа.",
-    "В эфире уже 23 зрителя.", "Кто пришёл в 21:05?", "Поезд номер 42 прибыл.",
-    "Спасибо за 150 рублей!", "Первое место: Котёнок_77.", "Успеем за полторы минуты?",
-    "На стриме Twitch сегодня тихо.", "YouTube снова показывает чат.",
-    "Пойдём в лес за ёлкой.", "Всё, друзья, идём дальше.", "Осталось пять минут.",
-    "Кто-то прислал ссылку, но я её не открывал.", "Нет, мы ещё не закончили!",
-    "Я выучил сорок строк.", "Сегодня 12 декабря.", "В коробке три яблока и пять груш.",
-    "Ура! Получилось с третьей попытки.", "Завтра в восемь снова в эфир.",
-    "Ну что, начнём?", "Лучше взять меч или щит?", "Вот это поворот!",
-    "Я набрал 2,5 тысячи очков.", "Здесь две двери: синяя и красная.",
-    "Кот Мурзик спит у окна.", "Алёна, скажи ещё раз.", "Пока-пока! До встречи.",
-    "Привет, Max! Ты включил микрофон?", "Плеер поставили на паузу.",
-    "Не забудь сохранить настройки.", "Громкость сто процентов? Нет, тише!",
-    "Адрес в чате не пишите.", "Эта дорога ведёт к реке.",
-    "Вижу три новых сообщения.", "А сегодня точно вторник?", "Хорошей игры всем!",
+    "Доброе утро, ребята!",
+    "Слышно меня?",
+    "Я плачу за игру, а не плачу от обиды.",
+    "Мы пришли в замок, но замок на воротах закрыт.",
+    "У меня всё ещё нет ключа.",
+    "В эфире уже 23 зрителя.",
+    "Кто пришёл в 21:05?",
+    "Поезд номер 42 прибыл.",
+    "Спасибо за 150 рублей!",
+    "Первое место: Котёнок_77.",
+    "Успеем за полторы минуты?",
+    "На стриме Twitch сегодня тихо.",
+    "YouTube снова показывает чат.",
+    "Пойдём в лес за ёлкой.",
+    "Всё, друзья, идём дальше.",
+    "Осталось пять минут.",
+    "Кто-то прислал ссылку, но я её не открывал.",
+    "Нет, мы ещё не закончили!",
+    "Я выучил сорок строк.",
+    "Сегодня 12 декабря.",
+    "В коробке три яблока и пять груш.",
+    "Ура! Получилось с третьей попытки.",
+    "Завтра в восемь снова в эфир.",
+    "Ну что, начнём?",
+    "Лучше взять меч или щит?",
+    "Вот это поворот!",
+    "Я набрал 2,5 тысячи очков.",
+    "Здесь две двери: синяя и красная.",
+    "Кот Мурзик спит у окна.",
+    "Алёна, скажи ещё раз.",
+    "Пока-пока! До встречи.",
+    "Привет, Max! Ты включил микрофон?",
+    "Плеер поставили на паузу.",
+    "Не забудь сохранить настройки.",
+    "Громкость сто процентов? Нет, тише!",
+    "Адрес в чате не пишите.",
+    "Эта дорога ведёт к реке.",
+    "Вижу три новых сообщения.",
+    "А сегодня точно вторник?",
+    "Хорошей игры всем!",
 )
 
 
@@ -65,7 +90,7 @@ def listening_copy(wav):
 
 
 def p95(values):
-    return sorted(values)[math.ceil(.95 * len(values)) - 1] if values else None
+    return sorted(values)[math.ceil(0.95 * len(values)) - 1] if values else None
 
 
 def main():
@@ -73,8 +98,13 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="Новый каталог результатов")
     parser.add_argument("--portable", type=Path, help="Тот же корень, что у Lindoma --portable")
     parser.add_argument("--piper", action="store_true", help="Слепое A/B с уже установленной Irina")
-    parser.add_argument("--count", type=int, default=len(PHRASES), choices=range(5, len(PHRASES)+1),
-                        metavar="5..40")
+    parser.add_argument(
+        "--count",
+        type=int,
+        default=len(PHRASES),
+        choices=range(5, len(PHRASES) + 1),
+        metavar="5..40",
+    )
     args = parser.parse_args()
     src = Path(__file__).resolve().parents[1] / "src"
     if (src / "lindoma").is_dir():
@@ -82,6 +112,7 @@ def main():
     from lindoma.tts.audio_utils import apply_audio_volume
     from lindoma.tts.silero_engine import SILERO_VOICE_IDS, SileroEngine
     from lindoma.user_paths import UserDataPaths, apply_user_paths
+
     if args.portable:
         apply_user_paths(UserDataPaths(args.portable, portable=True))
     engine = SileroEngine()
@@ -90,6 +121,7 @@ def main():
     piper = None
     if args.piper:
         from lindoma.tts.piper_engine import PiperEngine
+
         piper = PiperEngine()
         if not piper._is_model_downloaded("ru_RU-irina-medium"):
             parser.exit(2, "Для A/B заранее установите Piper ru_RU-irina-medium.\n")
@@ -97,7 +129,7 @@ def main():
     results, key = [], {}
     randomizer = random.SystemRandom()
     try:
-        for i, phrase in enumerate(PHRASES[:args.count]):
+        for i, phrase in enumerate(PHRASES[: args.count]):
             engines = [(engine, SILERO_VOICE_IDS[i % len(SILERO_VOICE_IDS)])]
             if piper:
                 engines.append((piper, "ru_RU-irina-medium"))
@@ -111,21 +143,34 @@ def main():
                     muted, muted_rate = read_pcm(apply_audio_volume(raw, 0.0))
                     if rate != muted_rate or len(muted) != len(pcm) or any(muted):
                         raise RuntimeError("Нулевой цифровой регулятор не дал тишины")
-                name = f"{i+1:02d}-{letter}.wav"
+                name = f"{i + 1:02d}-{letter}.wav"
                 (args.out / name).write_bytes(listening_copy(raw))
                 key[name] = voice_id
-                results.append(dict(engine=backend.id, phrase=i+1, cold=(i==0),
-                                    wav_ready_s=latency, duration_s=len(pcm) / rate,
-                                    rtf=latency * rate / len(pcm)))
+                results.append(
+                    dict(
+                        engine=backend.id,
+                        phrase=i + 1,
+                        cold=(i == 0),
+                        wav_ready_s=latency,
+                        duration_s=len(pcm) / rate,
+                        rtf=latency * rate / len(pcm),
+                    )
+                )
     finally:
         engine.close()
     warm = [s for s in results if s["engine"] == "silero" and not s["cold"]]
-    report = dict(cold=[r for r in results if r["cold"]], warm_p95_wav_ready_s=p95(
-        [r["wav_ready_s"] for r in warm]), warm_p95_rtf=p95([r["rtf"] for r in warm]),
-        digital_mute="pass", note="Time to complete WAV, not to the playback device.",
-        samples=results)
+    report = dict(
+        cold=[r for r in results if r["cold"]],
+        warm_p95_wav_ready_s=p95([r["wav_ready_s"] for r in warm]),
+        warm_p95_rtf=p95([r["rtf"] for r in warm]),
+        digital_mute="pass",
+        note="Time to complete WAV, not to the playback device.",
+        samples=results,
+    )
     for name, value in (("metrics.json", report), ("blind-key.json", key)):
-        (args.out / name).write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+        (args.out / name).write_text(
+            json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
     print(f"Готово: {args.out}. Файлы WAV записаны без воспроизведения.")
     print("Откройте blind-key.json только после сравнения. Измерения: metrics.json.")
 

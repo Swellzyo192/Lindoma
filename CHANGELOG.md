@@ -4,51 +4,86 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## [0.5.3rc1] - 2026-12-26 (integration test candidate)
+## [Unreleased]
 
-- Selectively integrate RC4 improvements into the 0.5.2a feature set; preserve
-  optional Silero CIS/CUDA, local imports, privacy, and the RVC plugin system.
-- Fix queue capacity after removing waiting messages, exclude preparation and
-  pause time from the stale-message clock, and drain accepted messages at normal
-  YouTube completion. Preserve bounded prefetch and current-message Skip.
-- Expand Russian number normalization, improve Kokoro-RU IPA conversion, validate
-  the two pinned official graph signatures (waveform and duration), and add
-  classified Silero memory errors. Keep checks for untrusted custom ONNX strict.
-- Improve URL and Unicode disguise matching without filtering only a truncated
-  prefix. Preserve original and post-normalization moderation.
-- Incrementally update queue cards, restore session selection without auto-connect,
-  configure queue size, and lazily build secondary pages.
-- Add explicit local RVC model discovery/backoff, fix API favorites, OAuth refresh
-  transport limits, mobile-panel CSP and async plugin dispatch.
-- Compile a new pinned NSIS x64 launcher; verify the exact portable runtime,
-  manifest, license notices, and ZIP contents. Full offline Silero weights/runtime
-  are an independently verified data-kit variant requiring local activation.
-- Native Windows/audio and external services need separate acceptance; prerelease
-  only until those gates pass.
+## [0.5.3] - 2026-12-27
 
-## [0.5.2a] - 2026-12-23 (test candidate)
+### Added
 
-- Expand Russian Silero numbers to words locally before synthesis: integers,
-  fractions, percentages, dates, and digit sequences with leading zeroes.
-- Recheck expanded live-chat speech against the configured word filters.
-- Add independent live-chat and test-chat character limits: both default to 500,
-  with a configurable range of 1–1000 in Settings → Chat filters.
-- Check the complete live message before limiting its spoken prefix; preserve
-  long test-chat drafts and show a character counter.
-- Add a numbers-only silent Silero self-check and bounded expansion diagnostics.
-- Keep previous queue, audio routing, and privacy behavior.
+- Three Russian Kokoro voices: Sveta, Masha and Dima, offline (265 MiB, OpenRAIL licence).
+- Silero v5.6 RU: five offline Russian voices, installed separately. The model is for
+  non-commercial use only.
+- Silero CIS: 60 offline voices for 20 languages, including Russian, Ukrainian, Kazakh and
+  Tatar (MIT licence).
+- Silero can be installed without internet from a folder prepared on another computer.
+- Own voices: Piper and Kokoro from files, Piper from a Hugging Face repository or from a
+  JSON catalog on any https site.
+- 27 voices can be played before the installation.
+- Twitch sign-in through the browser, without a Client ID. The sign-in with a code and an own
+  Client ID remain. The window can check the sign-in and sign out.
+- The channel field accepts links to Twitch and YouTube channels and streams.
+- Test chat with its own voice, speed, volume, output device and history.
+- History of the last 100 messages.
+- The queue shows how many messages were skipped and why, and the delay from message to sound.
+- Stress dictionary in Settings > Pronunciation, and stress marks in messages ("прив+ет").
+- Silero reads numbers, dates, prices and phone numbers in Russian words.
+- Word sets against profanity and insults, and an own replacement phrase.
+- Experimental: finished speech can pass through an RVC model on a separate local server.
+- The interface and the messages of the stream are available in English.
+- The mobile panel filters voices by several languages at once.
+- `Lindoma.exe` starts the portable build without a console window. It is not signed, so
+  Windows may warn on the first start.
+- The build commit is shown in Settings > About and by `--version`.
+- `THIRD-PARTY-NOTICES.txt` lists the licences of all bundled components.
+- Application icon.
 
-## [0.5.2] - 2026-12-22 (test candidate)
+### Changed
 
-- Classify Silero text, model, PCM, protocol and cancellation failures.
-- Bound local text recovery without changing voice, speed or moderation.
-- Add an explicit silent Silero self-check in Diagnostics.
-- Preserve CurrentSkip queue behavior and spoken history.
+- The window has the pages Stream, Test chat, History, Library and Catalog, and one
+  settings window.
+- Skip stops the message that is being spoken.
+- The next message is synthesized while the current one plays, so the pause between messages
+  is shorter.
+- Silero speaks about twice as fast.
+- The stream and the test chat have separate length limits, 500 characters by default
+  instead of 200.
+- A maximum message age of 0 means no limit, and paused time no longer counts.
+- Channel, platform, voice and volume are restored on the next launch.
+- The Edge voice list is updated only on request.
+- Library and catalog show Russian and English voices first; "Recommended" replaces the
+  sorting by popularity, which had no data behind it.
+- The portable ZIP is about half the size. Own Arabic and Hebrew Piper voices do not work in it.
+- A new portable ZIP can be unpacked over the old folder: it no longer contains
+  `config/settings.json`.
 
-## [0.5.1] - 2026-12-22 (test candidates)
+### Fixed
 
-- Shared warmed Silero, bounded speech prefetch, per-message recovery.
-- Current-utterance Skip, bounded received-message accounting, spoken history.
+- Speech no longer crackles while synthesis keeps the CPU busy.
+- A slow phrase or a message such as "①" no longer stops the speech of the stream.
+- Messages are not lost while Twitch connects or a voice loads.
+- No endless reconnects after Twitch rejects or revokes the sign-in.
+- YouTube chat no longer stops on some avatars, and the queue is read to the end after the
+  broadcast.
+- The link filter catches links without `http://`, such as `discord.gg/abc`, but not `node.js`.
+- E-mail addresses are filtered like links.
+- Blocked words with a stress mark are filtered.
+- Chat is not read without filters when the settings file is damaged.
+- Closing the library during a preview no longer crashes the application.
+- Start is blocked when there is no audio device.
+- A saved voice that is unavailable for the moment is no longer replaced.
+- A long queue no longer freezes the window.
+- Voice files are checked by SHA-256, broken downloads are retried, and the reason of a
+  failure is shown.
+- `/api/voices` reports favourite voices correctly.
+- The filters check the whole message, not only the part that is spoken.
+- A failed read of the YouTube chat is not taken for the end of the broadcast.
+- Calibration does not contact Google and measures the installed Piper; Edge only on request.
+- Skip never affects the message after the one that was shown.
+- A stopped phrase does not appear in the history of the test chat.
+- Messages removed with Clear are counted among the skipped ones.
+- Silero installs from the usual download folder on Windows; a longer path gets a clear message.
+- Silero speaks messages whose only Russian letter is "ё".
+- Kokoro no longer closes the application when the path of its folder has Cyrillic letters.
 
 ## [0.5.0] - 2026-12-21
 

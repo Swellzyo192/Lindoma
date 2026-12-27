@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import inspect
+import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Callable
+from typing import Any
 
 
 class HookType(Enum):
     """Types of hooks Lindoma supports."""
+
     PRE_SPEAK = auto()
     POST_SPEAK = auto()
     INSTANCE_CREATED = auto()
@@ -26,17 +28,18 @@ class HookType(Enum):
     CUSTOM = auto()
 
 
-HookCallback = Callable[["HookContext"], object]
+HookCallback = Callable[..., Any]
 
 
 @dataclass(frozen=True)
 class HookContext:
     """Context passed to a hook callback. Immutable."""
+
     hook_type: HookType
-    data: dict[str, object] = field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
     plugin_id: str = ""
 
-    def with_data(self, **kwargs: object) -> HookContext:
+    def with_data(self, **kwargs) -> HookContext:
         """Return a copy with additional data."""
         new_data = dict(self.data)
         new_data.update(kwargs)
@@ -46,38 +49,33 @@ class HookContext:
             plugin_id=self.plugin_id,
         )
 
-    def get(self, key: str, default: object = None) -> object:
+    def get(self, key: str, default: Any = None) -> Any:
         return self.data.get(key, default)
 
 
 @dataclass(frozen=True)
 class HookResult:
     """Result of a hook dispatch."""
+
     hook_type: HookType
     plugin_id: str
     success: bool
-    output: object = None
+    output: Any = None
     error: Exception | None = None
 
 
 @dataclass
 class Hook:
     """A registered hook with its callback and metadata."""
+
     hook_type: HookType
     callback: HookCallback
     plugin_id: str
-    priority: int = 0  # Lower = earlier execution
+    priority: int = 0  # Lower runs earlier.
 
     def __call__(self, context: HookContext) -> HookResult:
         try:
             output = self.callback(context)
-            if inspect.isawaitable(output):
-                # Synchronous dispatch must never report an unexecuted
-                # async callback as successful. Close newly-created coroutine
-                # objects, but do not cancel externally-owned futures/tasks.
-                if inspect.iscoroutine(output) or inspect.isgenerator(output):
-                    output.close()
-                raise TypeError("Async hook result requires asynchronous dispatch")
             return HookResult(
                 hook_type=self.hook_type,
                 plugin_id=self.plugin_id,
@@ -93,7 +91,6 @@ class Hook:
             )
 
 
-# Global hook registry: HookType -> list[Hook]
 _hook_registry: dict[HookType, list[Hook]] = {}
 
 
@@ -118,9 +115,7 @@ def unregister_hook(hook_type: HookType, plugin_id: str) -> int:
     """Remove all hooks from a plugin. Returns count removed."""
     hooks = _hook_registry.get(hook_type, [])
     before = len(hooks)
-    _hook_registry[hook_type] = [
-        h for h in hooks if h.plugin_id != plugin_id
-    ]
+    _hook_registry[hook_type] = [h for h in hooks if h.plugin_id != plugin_id]
     return before - len(_hook_registry[hook_type])
 
 
@@ -152,24 +147,34 @@ async def call_hooks_async(
     )
     results = []
     for hook in hooks:
-        try:
-            output = hook.callback(context)
-            if inspect.isawaitable(output):
-                output = await output
-            results.append(HookResult(
-                hook_type=hook_type,
-                plugin_id=hook.plugin_id,
-                success=True,
-                output=output,
-            ))
-        except Exception as exc:
-            # Synchronous failures and failures while awaiting a callback
-            # have the same per-hook semantics; continue with following hooks.
-            # Cancellation, a BaseException, still propagates to the caller.
-            results.append(HookResult(
-                hook_type=hook_type,
-                plugin_id=hook.plugin_id,
-                success=False,
-                error=exc,
-            ))
+        output = hook.callback(context)
+        if asyncio.iscoroutine(output):
+            try:
+                result = await output
+                results.append(
+                    HookResult(
+                        hook_type=hook_type,
+                        plugin_id=hook.plugin_id,
+                        success=True,
+                        output=result,
+                    )
+                )
+            except Exception as e:
+                results.append(
+                    HookResult(
+                        hook_type=hook_type,
+                        plugin_id=hook.plugin_id,
+                        success=False,
+                        error=e,
+                    )
+                )
+        else:
+            results.append(
+                HookResult(
+                    hook_type=hook_type,
+                    plugin_id=hook.plugin_id,
+                    success=True,
+                    output=output,
+                )
+            )
     return results

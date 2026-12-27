@@ -1,6 +1,8 @@
-"""Slice 1C regression: Twitch .env resolver (core/env.resolve_twitch_env)."""
+"""Twitch .env resolver (core/env.resolve_twitch_env)."""
+
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -8,11 +10,21 @@ import pytest
 from lindoma.core.env import resolve_twitch_env
 from lindoma.user_paths import UserDataPaths, apply_user_paths
 
+
+@pytest.fixture(autouse=True)
+def _file_env(monkeypatch):
+    """These tests cover the plaintext .env contract; Windows vault is separate."""
+    if os.name == "nt":
+        from lindoma.core import twitch_credentials as cs
+
+        monkeypatch.setattr(cs, "using_windows", lambda: False)
+
+
 K1 = "LINDOMA_TWITCH_CLIENT_ID"
 K2 = "LINDOMA_TWITCH_TOKEN"
 
 
-@pytest.fixture()
+@pytest.fixture
 def env(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
@@ -20,6 +32,7 @@ def env(tmp_path, monkeypatch):
     repo.mkdir()
     monkeypatch.setattr(Path, "home", lambda: home)
     import lindoma.core.env as ce
+
     monkeypatch.setattr(ce, "_repo_root", lambda: repo)
     return home, repo
 
@@ -62,7 +75,7 @@ def test_incomplete_when_new_has_one_key_no_fallback_no_merge(env):
     assert r.path == new
     assert r.client_id == "cid" and r.token is None
     assert r.missing_keys == (K2,)
-    assert r.env == {K1: "cid"}  # старый НЕ подмешан
+    assert r.env == {K1: "cid"}
 
 
 def test_missing_when_neither_has_keys(env):

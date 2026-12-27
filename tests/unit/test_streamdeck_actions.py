@@ -6,12 +6,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import asyncio
+from unittest.mock import AsyncMock, MagicMock, call, patch
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch, call
 
+from lindoma.streamdeck import DeckAction, DeckKeyState, DeckLayout, StreamDeckManager
 from lindoma.streamdeck.actions import StreamDeckActionHandler
-from lindoma.streamdeck import StreamDeckManager, DeckLayout, DeckAction, DeckKeyState
-
 
 
 def _make_deck(layout: DeckLayout = DeckLayout.OBS_CONTROL) -> StreamDeckManager:
@@ -21,7 +21,9 @@ def _make_deck(layout: DeckLayout = DeckLayout.OBS_CONTROL) -> StreamDeckManager
 
 
 def _make_key(deck: StreamDeckManager, index: int = 0) -> DeckKeyState:
-    return DeckKeyState(key_index=index, label="Test", param="scene1", action=DeckAction.SWITCH_SCENE)
+    return DeckKeyState(
+        key_index=index, label="Test", param="scene1", action=DeckAction.SWITCH_SCENE
+    )
 
 
 def _make_handler(
@@ -34,12 +36,13 @@ def _make_handler(
     deck = _make_deck(layout)
     obs = MagicMock() if has_obs else None
     tts = MagicMock() if has_tts else None
-    handler = StreamDeckActionHandler(deck=deck, obs_connection=obs, tts_engine=tts, api_base_url=api_base)
+    handler = StreamDeckActionHandler(
+        deck=deck, obs_connection=obs, tts_engine=tts, api_base_url=api_base
+    )
     if mock_deck_methods:
         handler.deck.flash_key = MagicMock(return_value=True)
         handler.deck.update_queue_status = MagicMock(return_value=True)
     return handler
-
 
 
 def test_handler_init_defaults():
@@ -54,14 +57,14 @@ def test_handler_init_defaults():
 
 def test_handler_custom_api_base():
     """Custom API base URL is respected."""
-    handler = _make_handler(api_base="http://[::1]:9090")
-    assert handler.api_base == "http://[::1]:9090"
+    handler = _make_handler(api_base="http://localhost:9090")
+    assert handler.api_base == "http://localhost:9090"
 
 
 def test_handler_trims_trailing_slash():
     """Trailing slash is stripped from API base."""
-    handler = _make_handler(api_base="http://[::1]:9090/")
-    assert handler.api_base == "http://[::1]:9090"
+    handler = _make_handler(api_base="http://localhost:9090/")
+    assert handler.api_base == "http://localhost:9090"
 
 
 def test_handler_no_obs():
@@ -74,7 +77,6 @@ def test_handler_all_optional_deps():
     """Handler accepts all optional dependencies."""
     handler = _make_handler(has_obs=True, has_tts=True)
     assert handler.tts is not None
-
 
 
 def test_register_all_obs_layout():
@@ -101,7 +103,6 @@ def test_register_all_mixed_layout():
     assert mapped == 15
 
 
-
 @pytest.mark.asyncio
 async def test_switch_scene_with_obs():
     """Switch scene calls OBS client and API."""
@@ -119,7 +120,7 @@ async def test_switch_scene_with_obs():
 async def test_switch_scene_no_obs():
     """Switch scene falls back to API when OBS is down."""
     handler = _make_handler(has_obs=False)
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 0)
         await handler._handle_switch_scene(key)
         mock_post.assert_called_once_with("/obs/scene/program", {"scene_name": "scene1"})
@@ -144,7 +145,6 @@ async def test_switch_scene_obs_error():
     key = _make_key(handler.deck, 0)
     await handler._handle_switch_scene(key)
     handler.deck.flash_key.assert_called()
-
 
 
 @pytest.mark.asyncio
@@ -182,11 +182,10 @@ async def test_toggle_stream_api_fallback():
     handler = _make_handler()
     handler.obs.get_is_streaming = AsyncMock(return_value=False)
 
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 5)
         await handler._handle_toggle_stream(key)
         mock_post.assert_called_once_with("/obs/stream-toggle")
-
 
 
 @pytest.mark.asyncio
@@ -215,7 +214,6 @@ async def test_toggle_recording_stop():
     handler.obs.stop_recording.assert_awaited_once()
 
 
-
 @pytest.mark.asyncio
 async def test_toggle_virtual_cam_start():
     """Toggle virtual cam starts."""
@@ -240,12 +238,11 @@ async def test_toggle_virtual_cam_stop():
     handler.obs.stop_virtual_cam.assert_awaited_once()
 
 
-
 @pytest.mark.asyncio
 async def test_mute_mic():
     """Mute mic calls correct API endpoint."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 8)
         await handler._handle_mute_mic(key)
         mock_post.assert_called_once_with("/obs/mute-toggle")
@@ -255,18 +252,17 @@ async def test_mute_mic():
 async def test_toggle_mute():
     """Toggle all audio mute calls correct API endpoint."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 9)
         await handler._handle_toggle_mute(key)
         mock_post.assert_called_once_with("/obs/audio-toggle")
-
 
 
 @pytest.mark.asyncio
 async def test_media_play():
     """Play media calls correct API endpoint."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = DeckKeyState(key_index=10, label="Media", param="music", action=DeckAction.PLAY_MEDIA)
         await handler._handle_media(key, "play")
         mock_post.assert_called_once_with("/obs/media/play", {"input": "music"})
@@ -276,8 +272,10 @@ async def test_media_play():
 async def test_media_pause():
     """Pause media calls correct API endpoint."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
-        key = DeckKeyState(key_index=11, label="Media", param="music", action=DeckAction.PAUSE_MEDIA)
+    with patch.object(handler, "_api_post") as mock_post:
+        key = DeckKeyState(
+            key_index=11, label="Media", param="music", action=DeckAction.PAUSE_MEDIA
+        )
         await handler._handle_media(key, "pause")
         mock_post.assert_called_once_with("/obs/media/media_pause", {"input": "music"})
 
@@ -286,7 +284,7 @@ async def test_media_pause():
 async def test_media_stop():
     """Stop media calls correct API endpoint."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = DeckKeyState(key_index=12, label="Media", param="music", action=DeckAction.STOP_MEDIA)
         await handler._handle_media(key, "stop")
         mock_post.assert_called_once_with("/obs/media/media_stop", {"input": "music"})
@@ -302,12 +300,11 @@ async def test_media_no_param():
     handler.deck.flash_key.assert_not_called()
 
 
-
 @pytest.mark.asyncio
 async def test_speak_selected():
     """Speak selected text calls /tts/speak."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 0)
         key.action = DeckAction.SPEAK_SELECTED
         await handler._handle_speak_selected(key)
@@ -319,7 +316,7 @@ async def test_speak_selected():
 async def test_speak_prompt_with_text():
     """Speak prompt returns text from key-event API and speaks it."""
     handler = _make_handler()
-    with patch.object(handler, '_api_json') as mock_json:
+    with patch.object(handler, "_api_json") as mock_json:
         mock_json.return_value = {"text": "Hello world"}
         key = _make_key(handler.deck, 1)
         key.action = DeckAction.SPEAK_PROMPT
@@ -332,22 +329,20 @@ async def test_speak_prompt_with_text():
 async def test_speak_prompt_no_text():
     """Speak prompt does nothing when key-event returns no text."""
     handler = _make_handler()
-    with patch.object(handler, '_api_json') as mock_json:
+    with patch.object(handler, "_api_json") as mock_json:
         mock_json.return_value = {"text": ""}
         key = _make_key(handler.deck, 1)
         key.action = DeckAction.SPEAK_PROMPT
         await handler._handle_speak_prompt(key)
-        # Second call to /tts/speak should not happen
         calls = [c[0][0] for c in mock_json.call_args_list]
         assert "/tts/speak" not in calls
-
 
 
 @pytest.mark.asyncio
 async def test_queue_play():
     """Queue play resumes and updates deck status."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 2)
         key.action = DeckAction.QUEUE_PLAY
         await handler._handle_queue_play(key)
@@ -359,7 +354,7 @@ async def test_queue_play():
 async def test_queue_pause():
     """Queue pause pauses and updates deck status."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 3)
         key.action = DeckAction.QUEUE_PAUSE
         await handler._handle_queue_pause(key)
@@ -371,7 +366,7 @@ async def test_queue_pause():
 async def test_queue_stop():
     """Queue stop calls API."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 4)
         key.action = DeckAction.QUEUE_STOP
         await handler._handle_queue_stop(key)
@@ -382,19 +377,18 @@ async def test_queue_stop():
 async def test_queue_clear():
     """Queue clear calls API."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 5)
         key.action = DeckAction.QUEUE_CLEAR
         await handler._handle_queue_clear(key)
         mock_post.assert_called_once_with("/queue/clear")
 
 
-
 @pytest.mark.asyncio
 async def test_volume_up():
     """Volume up calls correct API."""
     handler = _make_handler()
-    with patch.object(handler, '_api_json') as mock_json:
+    with patch.object(handler, "_api_json") as mock_json:
         key = _make_key(handler.deck, 6)
         key.action = DeckAction.VOLUME_UP
         await handler._handle_volume_up(key)
@@ -405,7 +399,7 @@ async def test_volume_up():
 async def test_volume_down():
     """Volume down calls correct API."""
     handler = _make_handler()
-    with patch.object(handler, '_api_json') as mock_json:
+    with patch.object(handler, "_api_json") as mock_json:
         key = _make_key(handler.deck, 7)
         key.action = DeckAction.VOLUME_DOWN
         await handler._handle_volume_down(key)
@@ -416,7 +410,7 @@ async def test_volume_down():
 async def test_speed_up():
     """Speed up calls correct API with positive delta."""
     handler = _make_handler()
-    with patch.object(handler, '_api_json') as mock_json:
+    with patch.object(handler, "_api_json") as mock_json:
         key = _make_key(handler.deck, 8)
         key.action = DeckAction.SPEED_UP
         await handler._handle_speed_up(key)
@@ -427,20 +421,21 @@ async def test_speed_up():
 async def test_speed_down():
     """Speed down calls correct API with negative delta."""
     handler = _make_handler()
-    with patch.object(handler, '_api_json') as mock_json:
+    with patch.object(handler, "_api_json") as mock_json:
         key = _make_key(handler.deck, 9)
         key.action = DeckAction.SPEED_DOWN
         await handler._handle_speed_down(key)
         mock_json.assert_called_once_with("/tts/speed", {"delta": -0.1})
 
 
-
 @pytest.mark.asyncio
 async def test_select_voice():
     """Select voice calls correct API."""
     handler = _make_handler()
-    with patch.object(handler, '_api_json') as mock_json:
-        key = DeckKeyState(key_index=10, label="Voice", param="en-US-AvaNeural", action=DeckAction.SELECT_VOICE)
+    with patch.object(handler, "_api_json") as mock_json:
+        key = DeckKeyState(
+            key_index=10, label="Voice", param="en-US-AvaNeural", action=DeckAction.SELECT_VOICE
+        )
         await handler._handle_select_voice(key)
         mock_json.assert_called_once_with("/voice/select", {"voice_id": "en-US-AvaNeural"})
 
@@ -455,12 +450,11 @@ async def test_select_voice_no_param():
     handler.deck.flash_key.assert_not_called()
 
 
-
 @pytest.mark.asyncio
 async def test_open_queue_panel():
     """Open queue panel calls correct API."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 13)
         key.action = DeckAction.OPEN_QUEUE_PANEL
         await handler._handle_open_queue_panel(key)
@@ -471,7 +465,7 @@ async def test_open_queue_panel():
 async def test_open_settings():
     """Open settings calls correct API."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 14)
         key.action = DeckAction.OPEN_SETTINGS
         await handler._handle_open_settings(key)
@@ -482,24 +476,22 @@ async def test_open_settings():
 async def test_reload_config():
     """Reload config calls correct API."""
     handler = _make_handler()
-    with patch.object(handler, '_api_post') as mock_post:
+    with patch.object(handler, "_api_post") as mock_post:
         key = _make_key(handler.deck, 14)
         key.action = DeckAction.RELOAD_CONFIG
         await handler._handle_reload_config(key)
         mock_post.assert_called_once_with("/config/reload")
 
 
-
 @pytest.mark.asyncio
 async def test_api_post_success():
     """_api_post makes a request without raising."""
     handler = _make_handler()
-    with patch('aiohttp.ClientSession') as MockSession:
+    with patch("aiohttp.ClientSession") as MockSession:
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(return_value=mock_session)
         mock_session.__aexit__ = AsyncMock(return_value=None)
         MockSession.return_value = mock_session
-        mock_session.post = MagicMock(return_value=AsyncMock())
         await handler._api_post("/test", {"key": "val"})
         MockSession.assert_called_once()
 
@@ -508,7 +500,7 @@ async def test_api_post_success():
 async def test_api_post_timeout():
     """_api_post handles timeout without crashing."""
     handler = _make_handler()
-    with patch('aiohttp.ClientSession') as MockSession:
+    with patch("aiohttp.ClientSession") as MockSession:
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(side_effect=TimeoutError())
         mock_session.__aexit__ = AsyncMock(return_value=None)
@@ -521,11 +513,7 @@ async def test_api_json_success():
     """_api_json returns parsed JSON on success."""
     handler = _make_handler(mock_deck_methods=False)
     mock_resp = AsyncMock()
-    mock_resp.content_type = "application/json"
-    mock_resp.headers = {}
-    chunks = MagicMock()
-    chunks.__aiter__.return_value = [b'{"status": "ok"}']
-    mock_resp.content.iter_chunked = MagicMock(return_value=chunks)
+    mock_resp.json = AsyncMock(return_value={"status": "ok"})
     mock_resp.status = 200
     mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
     mock_resp.__aexit__ = AsyncMock(return_value=None)
@@ -535,7 +523,7 @@ async def test_api_json_success():
     mock_session.__aenter__ = AsyncMock(return_value=mock_session)
     mock_session.__aexit__ = AsyncMock(return_value=None)
 
-    with patch('aiohttp.ClientSession', return_value=mock_session):
+    with patch("aiohttp.ClientSession", return_value=mock_session):
         result = await handler._api_json("/test")
         assert result == {"status": "ok"}
 
@@ -544,14 +532,13 @@ async def test_api_json_success():
 async def test_api_json_failure():
     """_api_json returns empty dict on failure."""
     handler = _make_handler()
-    with patch('aiohttp.ClientSession') as MockSession:
+    with patch("aiohttp.ClientSession") as MockSession:
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(side_effect=RuntimeError("fail"))
         mock_session.__aexit__ = AsyncMock(return_value=None)
         MockSession.return_value = mock_session
         result = await handler._api_json("/test")
         assert result == {}
-
 
 
 def test_key_state_dataclass():

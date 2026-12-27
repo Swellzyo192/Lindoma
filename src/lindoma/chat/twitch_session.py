@@ -1,57 +1,82 @@
-"""Parse channel targets locally; never send a pasted URL to a network client."""
+"""Twitch channel input and the failures that end a chat session."""
+
 from __future__ import annotations
 
 import re
+from enum import StrEnum
 from urllib.parse import urlsplit
 
+
+class SessionFailure(StrEnum):
+    """Stable codes for logs and for translated texts."""
+
+    INVALID_CHANNEL = "invalid_channel"
+    CHANNEL_NOT_FOUND = "channel_not_found"
+    NOT_CONFIGURED = "not_configured"
+    STORAGE = "storage"
+    AUTH = "auth"
+    FORBIDDEN = "forbidden"
+    REVOKED = "revoked"
+    CONFLICT = "conflict"
+    API = "api"
+
+
+_LOGIN = re.compile(r"\w{1,25}", re.ASCII)
 _HOSTS = frozenset({"twitch.tv", "www.twitch.tv", "m.twitch.tv"})
-_RESERVED_PATHS = frozenset({
-    "activate", "creatorcamp", "directory", "downloads", "drops", "inventory",
-    "jobs", "login", "moderator", "p", "popout", "products", "search", "settings",
-    "signup", "store", "subscriptions", "team", "turbo", "videos", "wallet",
-})
-_LOGIN = re.compile(r"[A-Za-z0-9_]{1,25}", re.ASCII)
+_SITE_PAGES = frozenset(
+    {
+        "activate",
+        "directory",
+        "downloads",
+        "drops",
+        "inventory",
+        "jobs",
+        "login",
+        "moderator",
+        "popout",
+        "products",
+        "search",
+        "settings",
+        "signup",
+        "store",
+        "subscriptions",
+        "team",
+        "turbo",
+        "videos",
+        "wallet",
+    }
+)
 
 
 class TwitchSessionError(RuntimeError):
-    """Locally classified failure: message never includes a service response."""
-    def __init__(self, code: str, message: str) -> None:
-        self.code = code
+    """Failure that a retry cannot fix; the text never quotes a service response."""
+
+    def __init__(self, code: SessionFailure, message: str) -> None:
         super().__init__(message)
-
-class TwitchChannelError(TwitchSessionError):
-    def __init__(self) -> None:
-        # URL/query can contain private text. This fixed message is safe for the UI.
-        super().__init__("invalid_channel", "Invalid Twitch channel input.")
+        self.code = code
 
 
-def normalize_twitch_channel(target: object) -> str:
-    if not isinstance(target, str):
-        raise TwitchChannelError()
+def _linked_channel(link: str) -> str:
+    parts = urlsplit(link if "://" in link else f"https://{link}")
+    if parts.scheme not in {"http", "https"} or parts.netloc.lower() not in _HOSTS:
+        return ""
+    match parts.path.strip("/").lower().split("/"):
+        case [login] | [login, "chat"] | ["popout", login, "chat"]:
+            return "" if login in _SITE_PAGES else login
+        case _:
+            return ""
+
+
+def normalize_twitch_channel(target: str) -> str:
+    """Return the login from a name, ``#name``, ``@name`` or a channel link."""
     value = target.strip()
-    if not value or len(value) > 2048 or any(ord(ch) < 33 or ord(ch) == 127 for ch in value):
-        raise TwitchChannelError()
-    name = value[1:] if value.startswith(("#", "@")) else value
-    if _LOGIN.fullmatch(name):
-        return name.lower()
-    if value.split("/", 1)[0].lower() in _HOSTS:
-        value = "https://" + value
+    name = value.removeprefix("#").removeprefix("@").lower()
     try:
-        parts = urlsplit(value)
-        if (parts.scheme not in {"https", "http"} or parts.netloc.lower() not in _HOSTS
-                or "\\" in value or not parts.path.startswith("/")):
-            raise TwitchChannelError()
+        login = name if _LOGIN.fullmatch(name) else _linked_channel(value)
     except ValueError:
-        raise TwitchChannelError() from None
-    segments = parts.path.removeprefix("/").removesuffix("/").split("/")
-    if len(segments) == 1:
-        name = segments[0]
-    elif len(segments) == 2 and segments[1].lower() == "chat":
-        name = segments[0]
-    elif len(segments) == 3 and segments[0].lower() == "popout" and segments[2].lower() == "chat":
-        name = segments[1]
-    else:
-        raise TwitchChannelError()
-    if not _LOGIN.fullmatch(name) or name.lower() in _RESERVED_PATHS:
-        raise TwitchChannelError()
-    return name.lower()
+        login = ""
+    if not _LOGIN.fullmatch(login):
+        raise TwitchSessionError(
+            SessionFailure.INVALID_CHANNEL, "Укажите имя канала Twitch или ссылку на него."
+        )
+    return login

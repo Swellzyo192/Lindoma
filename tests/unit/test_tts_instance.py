@@ -1,13 +1,12 @@
 """Tests for lindoma/tts/instance.py"""
 
-import sys
-import pytest
 import asyncio
-from unittest.mock import MagicMock, patch, AsyncMock
+import sys
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 
-
-FAKE_AUDIO = b'\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09'
+FAKE_AUDIO = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09"
 
 
 @pytest.fixture
@@ -33,8 +32,9 @@ def fake_kokoro_engine():
 
 @pytest.fixture
 def sample_config():
-    from lindoma.voices.model import VoiceSource
     from lindoma.tts.instance import InstanceConfig, InstancePriority
+    from lindoma.voices.model import VoiceSource
+
     return InstanceConfig(
         name="test_voice",
         voice_id="test-voice-id",
@@ -47,26 +47,26 @@ def sample_config():
     )
 
 
-
 class TestInstancePriority:
-
     def test_priority_values(self):
         from lindoma.tts.instance import InstancePriority
+
         assert InstancePriority.LOW.value == "low"
         assert InstancePriority.NORMAL.value == "normal"
         assert InstancePriority.HIGH.value == "high"
 
     def test_priority_by_name(self):
         from lindoma.tts.instance import InstancePriority
+
         assert InstancePriority("low") == InstancePriority.LOW
         assert InstancePriority("normal") == InstancePriority.NORMAL
         assert InstancePriority("high") == InstancePriority.HIGH
 
 
 class TestInstanceState:
-
     def test_state_values(self):
         from lindoma.tts.instance import InstanceState
+
         assert InstanceState.IDLE.value == "idle"
         assert InstanceState.SPEAKING.value == "speaking"
         assert InstanceState.PAUSED.value == "paused"
@@ -74,18 +74,18 @@ class TestInstanceState:
 
     def test_state_by_name(self):
         from lindoma.tts.instance import InstanceState
+
         assert InstanceState("idle") == InstanceState.IDLE
         assert InstanceState("speaking") == InstanceState.SPEAKING
         assert InstanceState("paused") == InstanceState.PAUSED
         assert InstanceState("error") == InstanceState.ERROR
 
 
-
 class TestInstanceConfig:
-
     def test_defaults(self):
         from lindoma.tts.instance import InstanceConfig, InstancePriority
         from lindoma.voices.model import VoiceSource
+
         c = InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE)
         assert c.volume == 1.0
         assert c.speed == 1.0
@@ -96,9 +96,17 @@ class TestInstanceConfig:
     def test_custom_values(self):
         from lindoma.tts.instance import InstanceConfig, InstancePriority
         from lindoma.voices.model import VoiceSource
-        c = InstanceConfig(name="x", voice_id="y", source=VoiceSource.PIPER,
-                           volume=0.5, speed=1.5, priority=InstancePriority.HIGH,
-                           language="ru", enabled=False)
+
+        c = InstanceConfig(
+            name="x",
+            voice_id="y",
+            source=VoiceSource.PIPER,
+            volume=0.5,
+            speed=1.5,
+            priority=InstancePriority.HIGH,
+            language="ru",
+            enabled=False,
+        )
         assert c.volume == 0.5
         assert c.speed == 1.5
         assert c.priority == InstancePriority.HIGH
@@ -106,13 +114,12 @@ class TestInstanceConfig:
         assert c.enabled is False
 
 
-
 class TestTTSInstanceInit:
-
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_edge_creates_edge_engine(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         config = InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE)
         inst = TTSInstance(config)
@@ -121,8 +128,9 @@ class TestTTSInstanceInit:
 
     @patch("lindoma.tts.instance.PiperEngine")
     def test_piper_creates_piper_engine(self, MockPiper):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockPiper.return_value = MagicMock()
         config = InstanceConfig(name="n", voice_id="v", source=VoiceSource.PIPER)
         inst = TTSInstance(config)
@@ -130,8 +138,9 @@ class TestTTSInstanceInit:
 
     @patch("lindoma.tts.instance.KokoroEngine")
     def test_kokoro_creates_kokoro_engine(self, MockKokoro):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockKokoro.return_value = MagicMock()
         config = InstanceConfig(name="n", voice_id="v", source=VoiceSource.KOKORO)
         inst = TTSInstance(config)
@@ -139,24 +148,27 @@ class TestTTSInstanceInit:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_instance_id_generated(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         config = InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE)
         inst = TTSInstance(config)
         assert len(inst.id) == 8
 
     def test_explicit_instance_id(self):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         config = InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE)
         inst = TTSInstance(config, instance_id="custom01")
         assert inst.id == "custom01"
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_voice_returns_none_when_no_voice_id(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         config = InstanceConfig(name="n", voice_id="", source=VoiceSource.EDGE)
         inst = TTSInstance(config)
@@ -164,29 +176,30 @@ class TestTTSInstanceInit:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_voice_returns_none_when_empty(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         config = InstanceConfig(name="n", voice_id=None, source=VoiceSource.EDGE)
         inst = TTSInstance(config)
         assert inst.voice is None
 
 
-
 class TestTTSInstanceProperties:
-
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_is_active_idle(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         assert inst.is_active is True
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_is_active_speaking(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         inst.state = InstanceState.SPEAKING
@@ -194,8 +207,9 @@ class TestTTSInstanceProperties:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_is_active_paused(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         inst.state = InstanceState.PAUSED
@@ -203,8 +217,9 @@ class TestTTSInstanceProperties:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_is_active_error(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         inst.state = InstanceState.ERROR
@@ -212,8 +227,9 @@ class TestTTSInstanceProperties:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_is_speaking_true(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         inst.state = InstanceState.SPEAKING
@@ -221,46 +237,50 @@ class TestTTSInstanceProperties:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_is_speaking_false(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         assert inst.is_speaking is False
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_can_speak_idle_enabled(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         assert inst.can_speak is True
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_can_speak_disabled(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
-        inst = TTSInstance(InstanceConfig(
-            name="n", voice_id="v", source=VoiceSource.EDGE, enabled=False))
+        inst = TTSInstance(
+            InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE, enabled=False)
+        )
         assert inst.can_speak is False
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_can_speak_speaking(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         inst.state = InstanceState.SPEAKING
         assert inst.can_speak is False
 
 
-
 class TestTTSInstanceSpeak:
-
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_returns_audio(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         engine = MagicMock()
         engine.speak = MagicMock(return_value=FAKE_AUDIO)
         MockEdge.return_value = engine
@@ -271,8 +291,9 @@ class TestTTSInstanceSpeak:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_changes_state_to_speaking(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         engine = MagicMock()
         engine.speak = MagicMock(return_value=FAKE_AUDIO)
         MockEdge.return_value = engine
@@ -280,12 +301,13 @@ class TestTTSInstanceSpeak:
         assert inst.state == InstanceState.IDLE
 
         asyncio.run(inst.speak("Hello"))
-        assert inst.state == InstanceState.IDLE  # Reset after completion
+        assert inst.state == InstanceState.IDLE
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_sets_current_text(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         engine = MagicMock()
         engine.speak = MagicMock(return_value=FAKE_AUDIO)
         MockEdge.return_value = engine
@@ -294,8 +316,9 @@ class TestTTSInstanceSpeak:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_on_complete_called(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         engine = MagicMock()
         engine.speak = MagicMock(return_value=FAKE_AUDIO)
         MockEdge.return_value = engine
@@ -310,8 +333,9 @@ class TestTTSInstanceSpeak:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_engine_called_with_correct_args(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         engine = MagicMock()
         engine.speak = MagicMock(return_value=FAKE_AUDIO)
         MockEdge.return_value = engine
@@ -324,8 +348,9 @@ class TestTTSInstanceSpeak:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_error_state_on_exception(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         engine = MagicMock()
         engine.speak = MagicMock(side_effect=RuntimeError("engine fail"))
         MockEdge.return_value = engine
@@ -337,8 +362,9 @@ class TestTTSInstanceSpeak:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_error_callback_called(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         engine = MagicMock()
         engine.speak = MagicMock(side_effect=RuntimeError("boom"))
         MockEdge.return_value = engine
@@ -355,8 +381,9 @@ class TestTTSInstanceSpeak:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_not_available_raises(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         engine = MagicMock()
         MockEdge.return_value = engine
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
@@ -366,22 +393,22 @@ class TestTTSInstanceSpeak:
             asyncio.run(inst.speak("text"))
 
 
-
 class TestTTSInstanceLifecycle:
-
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_pause_from_idle_noop(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         inst.pause()
-        assert inst.state == InstanceState.IDLE  # Noop when not speaking
+        assert inst.state == InstanceState.IDLE
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_pause_from_speaking(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         inst.state = InstanceState.SPEAKING
@@ -390,8 +417,9 @@ class TestTTSInstanceLifecycle:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_resume_from_paused(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         inst.state = InstanceState.PAUSED
@@ -400,8 +428,9 @@ class TestTTSInstanceLifecycle:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_resume_from_idle_noop(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         inst.resume()
@@ -409,8 +438,9 @@ class TestTTSInstanceLifecycle:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_stop_resets_state(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         inst.state = InstanceState.SPEAKING
@@ -421,21 +451,21 @@ class TestTTSInstanceLifecycle:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_stop_from_idle_noop(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         inst.stop()
         assert inst.state == InstanceState.IDLE
 
 
-
 class TestTTSInstanceStatus:
-
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_get_status_returns_dict(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         status = inst.get_status()
@@ -443,19 +473,32 @@ class TestTTSInstanceStatus:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_get_status_contains_all_keys(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         status = inst.get_status()
-        expected_keys = {"id", "name", "voice_id", "source", "state",
-                         "volume", "speed", "priority", "language", "enabled", "current_text"}
+        expected_keys = {
+            "id",
+            "name",
+            "voice_id",
+            "source",
+            "state",
+            "volume",
+            "speed",
+            "priority",
+            "language",
+            "enabled",
+            "current_text",
+        }
         assert set(status.keys()) == expected_keys
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_get_status_values_correct(self, MockEdge):
-        from lindoma.tts.instance import TTSInstance, InstanceConfig, InstanceState
+        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="myname", voice_id="vid", source=VoiceSource.EDGE))
         inst.state = InstanceState.SPEAKING
@@ -469,11 +512,10 @@ class TestTTSInstanceStatus:
         assert status["speed"] == 1.0
 
 
-
 class TestInstanceManagerInit:
-
     def test_manager_creates_empty(self):
         from lindoma.tts.instance import InstanceManager
+
         mgr = InstanceManager()
         assert mgr.instances == {}
         assert mgr.instance_ids == []
@@ -481,12 +523,11 @@ class TestInstanceManagerInit:
         assert mgr.speaking_count == 0
 
 
-
 class TestInstanceManagerInstances:
-
     def test_create_edge_instance(self):
         from lindoma.tts.instance import InstanceManager
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         inst = mgr.create_instance("test", "vid", VoiceSource.EDGE)
         assert inst is not None
@@ -495,6 +536,7 @@ class TestInstanceManagerInstances:
     def test_create_piper_instance(self):
         from lindoma.tts.instance import InstanceManager
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         inst = mgr.create_instance("test", "vid", VoiceSource.PIPER)
         assert inst is not None
@@ -502,6 +544,7 @@ class TestInstanceManagerInstances:
     def test_create_kokoro_instance(self):
         from lindoma.tts.instance import InstanceManager
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         inst = mgr.create_instance("test", "vid", VoiceSource.KOKORO)
         assert inst is not None
@@ -509,6 +552,7 @@ class TestInstanceManagerInstances:
     def test_create_multiple_instances(self):
         from lindoma.tts.instance import InstanceManager
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         ids = set()
         for i in range(5):
@@ -519,6 +563,7 @@ class TestInstanceManagerInstances:
     def test_remove_existing_instance(self):
         from lindoma.tts.instance import InstanceManager
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         inst = mgr.create_instance("test", "vid", VoiceSource.EDGE)
         assert mgr.remove_instance(inst.id) is True
@@ -526,12 +571,14 @@ class TestInstanceManagerInstances:
 
     def test_remove_nonexistent_instance(self):
         from lindoma.tts.instance import InstanceManager
+
         mgr = InstanceManager()
         assert mgr.remove_instance("nonexistent") is False
 
     def test_get_existing_instance(self):
         from lindoma.tts.instance import InstanceManager
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         inst = mgr.create_instance("test", "vid", VoiceSource.EDGE)
         retrieved = mgr.get_instance(inst.id)
@@ -539,16 +586,16 @@ class TestInstanceManagerInstances:
 
     def test_get_nonexistent_instance(self):
         from lindoma.tts.instance import InstanceManager
+
         mgr = InstanceManager()
         assert mgr.get_instance("nope") is None
 
 
-
 class TestInstanceManagerGetOrCreate:
-
     def test_get_or_create_returns_existing(self):
         from lindoma.tts.instance import InstanceManager
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         mgr.create_instance("existing", "vid", VoiceSource.EDGE)
         inst = mgr.get_or_create_instance("existing", "vid2", VoiceSource.EDGE)
@@ -558,18 +605,18 @@ class TestInstanceManagerGetOrCreate:
     def test_get_or_create_creates_new(self):
         from lindoma.tts.instance import InstanceManager
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         inst = mgr.get_or_create_instance("new", "vid", VoiceSource.EDGE)
         assert inst is not None
         assert inst.config.name == "new"
 
 
-
 class TestInstanceManagerAvailability:
-
     def test_get_available_idle(self):
         from lindoma.tts.instance import InstanceManager, InstanceState
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         mgr.create_instance("a", "vid", VoiceSource.EDGE)
         avail = mgr.get_available_instance()
@@ -578,6 +625,7 @@ class TestInstanceManagerAvailability:
     def test_get_available_all_busy(self):
         from lindoma.tts.instance import InstanceManager, InstanceState
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         mgr.create_instance("a", "vid", VoiceSource.EDGE)
         mgr.create_instance("b", "vid2", VoiceSource.EDGE)
@@ -589,6 +637,7 @@ class TestInstanceManagerAvailability:
     def test_active_count(self):
         from lindoma.tts.instance import InstanceManager, InstanceState
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         for i in range(3):
             mgr.create_instance(f"name{i}", f"vid{i}", VoiceSource.EDGE)
@@ -600,6 +649,7 @@ class TestInstanceManagerAvailability:
     def test_speaking_count(self):
         from lindoma.tts.instance import InstanceManager, InstanceState
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         for i in range(3):
             mgr.create_instance(f"name{i}", f"vid{i}", VoiceSource.EDGE)
@@ -609,12 +659,11 @@ class TestInstanceManagerAvailability:
         assert mgr.speaking_count == 2
 
 
-
 class TestInstanceManagerLimits:
-
     def test_max_instances_exceeded(self):
         from lindoma.tts.instance import InstanceManager
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         for i in range(10):
             mgr.create_instance(f"name{i}", f"vid{i}", VoiceSource.EDGE)
@@ -622,13 +671,12 @@ class TestInstanceManagerLimits:
             mgr.create_instance("overflow", "vid", VoiceSource.EDGE)
 
 
-
 class TestInstanceManagerSpeak:
-
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_creates_new_instance(self, MockEdge):
         from lindoma.tts.instance import InstanceManager
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock(speak=MagicMock(return_value=FAKE_AUDIO))
         mgr = InstanceManager()
         result = asyncio.run(mgr.speak("test", "vid", VoiceSource.EDGE))
@@ -639,17 +687,18 @@ class TestInstanceManagerSpeak:
     def test_speak_uses_existing_available(self, MockEdge):
         from lindoma.tts.instance import InstanceManager, InstanceState
         from lindoma.voices.model import VoiceSource
+
         MockEdge.return_value = MagicMock(speak=MagicMock(return_value=FAKE_AUDIO))
         mgr = InstanceManager()
         mgr.create_instance("a", "vid", VoiceSource.EDGE)
         asyncio.run(mgr.speak("test", "vid", VoiceSource.EDGE))
-        # Should have reused or created new, but count <= 2
         assert len(mgr._instances) <= 2
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_with_specific_id(self, MockEdge):
         from lindoma.tts.instance import InstanceManager, InstanceState
         from lindoma.voices.model import VoiceSource
+
         engine = MagicMock(speak=MagicMock(return_value=FAKE_AUDIO))
         MockEdge.return_value = engine
         mgr = InstanceManager()
@@ -658,17 +707,17 @@ class TestInstanceManagerSpeak:
         assert result == FAKE_AUDIO
 
 
-
 class TestInstanceManagerStatus:
-
     def test_get_all_statuses_empty(self):
         from lindoma.tts.instance import InstanceManager
+
         mgr = InstanceManager()
         assert mgr.get_all_statuses() == []
 
     def test_get_all_statuses_populated(self):
         from lindoma.tts.instance import InstanceManager
         from lindoma.voices.model import VoiceSource
+
         mgr = InstanceManager()
         mgr.create_instance("a", "vid", VoiceSource.EDGE)
         mgr.create_instance("b", "vid2", VoiceSource.EDGE)

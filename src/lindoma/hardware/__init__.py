@@ -1,5 +1,5 @@
 """Hardware profiling."""
 
-from lindoma.hardware.scanner import HardwareScanner, HardwareProfile, SystemInfo
+from lindoma.hardware.scanner import HardwareProfile, HardwareScanner, SystemInfo
 
-__all__ = ["HardwareScanner", "HardwareProfile", "SystemInfo"]
+__all__ = ["HardwareProfile", "HardwareScanner", "SystemInfo"]

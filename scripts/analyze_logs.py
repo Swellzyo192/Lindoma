@@ -23,9 +23,9 @@ import json
 import math
 import sys
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
-
+from typing import Any
 
 
 def iter_log_files(target: Path) -> list[Path]:
@@ -37,9 +37,7 @@ def iter_log_files(target: Path) -> list[Path]:
     if target.is_dir():
         files = [p for p in target.glob("runtime.log*") if p.is_file()]
 
-        # Oldest first: runtime.log.5, .4, ... .1, then the live runtime.log.
-        # Higher rotation index = older content, so the numbers sort descending
-        # while the un-suffixed live file always goes last.
+        # A higher rotation index is older; the live runtime.log goes last.
         def sort_key(p: Path) -> tuple[int, int]:
             suffix = p.name[len("runtime.log") :].lstrip(".")
             if suffix.isdigit():
@@ -73,8 +71,6 @@ def iter_events(files: Iterable[Path]) -> tuple[list[dict[str, Any]], int]:
         except OSError:
             bad += 1
     return events, bad
-
-
 
 
 def percentile(values: list[float], q: float) -> float | None:
@@ -210,12 +206,9 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
     reconnects = [e for e in events if e.get("event") == "reconnect_attempt"]
     reconnect_reasons = Counter(str(e.get("reason") or "unknown") for e in reconnects)
 
-    # Successful fallback output is the only proven fallback in old and new
-    # logs. A local synthesis failure or a potential fallback_to field does not
-    # prove that a fallback was invoked; keep those in the error counts.
-    fallbacks = len(synth_fb)
+    # A successful fallback emits no synthesis_failed, so it is counted separately.
+    fallbacks = len(synth_fb) + sum(1 for e in events if e.get("event") == "synthesis_failed")
 
-    # D1: every drop is its own line; reconcile received = dropped + synthesized.
     drops = [e for e in events if e.get("event") == "message_dropped"]
     dropped_by_reason = Counter(str(e.get("reason") or "unknown") for e in drops)
     synthesized = counts.get("synthesis_completed", 0)
@@ -223,47 +216,8 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         1 for e in events if e.get("event") in {"synthesis_failed", "playback_failed"}
     )
     messages = counts.get("chat_message_received", 0)
-    # Match terminal dispositions to actual capture records, not aggregate
-    # synthesis counts. A skipped *playing* clip has already been synthesized,
-    # and failed synths emit both failure and drop records. Legacy unkeyed
-    # filter drops occurred before capture and must never subtract from it.
-    received_keys, played_keys, dropped_keys, failed_keys = set(), set(), set(), set()
-    session = 0
-    for event in events:
-        kind = event.get("event")
-        if kind == "session_started":
-            session += 1
-        mid = event.get("message_id")
-        seq = event.get("sequence")
-        if isinstance(mid, str) and mid:
-            key = ("id", mid)
-        elif type(seq) is int and seq > 0:
-            # Sanitized JSONL strips persistent IDs; ordinals repeat per run.
-            key = (session, seq)
-        else:
-            continue
-        if kind == "chat_message_received":
-            received_keys.add(key)
-        elif kind == "playback_completed":
-            played_keys.add(key)
-        elif kind == "message_dropped":
-            dropped_keys.add(key)
-        elif kind in ("synthesis_failed", "playback_failed"):
-            failed_keys.add(key)
-    delivery = None
-    if received_keys and len(received_keys) == messages:
-        # Prefer observed successful playback, then explicit discard. A failure
-        # on older logs may have no corresponding discard reason.
-        played_keys &= received_keys
-        dropped_keys = (dropped_keys & received_keys) - played_keys
-        failed_keys = (failed_keys & received_keys) - played_keys - dropped_keys
-        delivery = {
-            "played": len(played_keys), "dropped": len(dropped_keys),
-            "failed": len(failed_keys),
-            "pending_or_unobserved": len(received_keys - played_keys - dropped_keys - failed_keys),
-        }
-    # Message age (received -> synthesis_completed) joined by message_id:
-    # proves the stale-skip policy bounds end-to-end latency.
+    # filter and cooldown drops precede the queue and are not part of "received".
+    queued_drops = sum(1 for e in drops if e.get("reason") in ("queue_full", "stale"))
     from datetime import datetime
 
     def _ts_ms(e: dict[str, Any]) -> float | None:
@@ -281,8 +235,6 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
             t = _ts_ms(e)
             if t is not None:
                 received_at[str(e["message_id"])] = t
-    # age_at_dequeue = received -> synthesis_started (queue wait);
-    # total_latency   = received -> synthesis_completed (queue wait + synth).
     ages_dequeue = []
     ages_total = []
     started_at: dict[str, float] = {}
@@ -302,8 +254,7 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
                     ages_dequeue.append(ts - t0)
 
     elapsed = _elapsed_minutes(events)
-    # A span of a few milliseconds would extrapolate to an absurd rate
-    # (7 events in 0.0001 min = 60000/min); below a second, don't report one.
+    # Below a second the extrapolated rate is absurd.
     rate = (messages / elapsed) if elapsed and elapsed >= (1.0 / 60.0) else None
 
     return {
@@ -311,7 +262,6 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         "bad_lines": bad_lines,
         "counts": dict(sorted(counts.items())),
         "messages": messages,
-        "delivery_by_capture": delivery,
         "messages_per_minute": _round(rate),
         "elapsed_minutes": _round(elapsed),
         "synthesis_latency_ms": _latency_block(synth),
@@ -331,8 +281,6 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         "failed_final": failed_final,
         "memory": _memory_trend(events),
     }
-
-
 
 
 def _fmt(value: Any, unit: str = "") -> str:
@@ -390,23 +338,13 @@ def render_text(report: dict[str, Any]) -> str:
         lines.append(f"  {kind}: {count}")
     lines.append(f"reconnects: {report['reconnects']} {report['reconnect_reasons'] or ''}".rstrip())
     lines.append(f"fallbacks: {report['fallbacks']}")
+    lines.append(f"dropped: {report['dropped']} {report['dropped_by_reason'] or ''}".rstrip())
     lines.append(
-        f"dropped: {report['dropped']} {report['dropped_by_reason'] or ''}".rstrip()
+        f"accounting: received {report['messages']} = queued-dropped "
+        f"{report['dropped_by_reason'].get('queue_full', 0) + report['dropped_by_reason'].get('stale', 0)}"
+        f" + synthesized {report['synthesized']} + failed_final {report['failed_final']}"
+        f" + in-flight/unprocessed {report['messages'] - report['dropped_by_reason'].get('queue_full', 0) - report['dropped_by_reason'].get('stale', 0) - report['synthesized'] - report['failed_final']}"
     )
-    delivery = report.get("delivery_by_capture")
-    if delivery is not None:
-        lines.append(
-            f"accounting: received {report['messages']} = played {delivery['played']} "
-            f"+ dropped {delivery['dropped']} + failed {delivery['failed']} "
-            f"+ in-flight/unprocessed {delivery['pending_or_unobserved']}"
-        )
-    else:
-        queued = sum(report['dropped_by_reason'].get(k, 0) for k in ('queue_full', 'stale'))
-        lines.append(
-            f"legacy approximate accounting: received {report['messages']} = queued-dropped {queued}"
-            f" + synthesized {report['synthesized']} + failed_final {report['failed_final']}"
-            f" + in-flight/unprocessed {report['messages'] - queued - report['synthesized'] - report['failed_final']}"
-        )
     mem = report["memory"]
     lines.append(
         "memory (MB): "

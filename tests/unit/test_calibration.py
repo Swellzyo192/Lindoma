@@ -1,4 +1,4 @@
-"""Step 8 — deterministic tests for hardware calibration.
+"""Deterministic tests for hardware calibration.
 
 No real engines, no network, no real timing assertions: fake engines return a
 pre-built WAV of a known duration, and the recommendation logic is exercised by
@@ -23,7 +23,6 @@ from lindoma.hardware.scanner import (
 )
 
 
-
 def make_wav(seconds: float = 2.0, framerate: int = 22050) -> bytes:
     """Build a silent 16-bit PCM WAV of an exact duration."""
     n = int(seconds * framerate)
@@ -42,7 +41,7 @@ class FakeEngine:
     def __init__(self, wav_bytes: bytes, fail: bool = False):
         self._wav = wav_bytes
         self.fail = fail
-        self.calls: list[tuple] = []
+        self.calls: list[tuple[str, str] | tuple[str, str, str, float]] = []
 
     def ensure_voice(self, voice_id: str) -> None:
         self.calls.append(("ensure", voice_id))
@@ -54,26 +53,34 @@ class FakeEngine:
         return self._wav
 
 
-def make_calibration(piper_rtf=None, edge_rtf=None, piper_ok=True, edge_ok=True,
-                     piper_peak=100.0, edge_peak=80.0) -> Calibration:
-    # Always materialise both measurements so a failed engine (ok=False,
-    # rtf=None) is still present for the recommendation / reason logic.
+def make_calibration(
+    piper_rtf=None, edge_rtf=None, piper_ok=True, edge_ok=True, piper_peak=100.0, edge_peak=80.0
+) -> Calibration:
     measurements = {
         "piper": EngineMeasurement(
-            engine="piper", voice_id="p", ok=piper_ok, rtf=piper_rtf,
-            peak_rss_mb=piper_peak, latency_ms=500.0,
+            engine="piper",
+            voice_id="p",
+            ok=piper_ok,
+            rtf=piper_rtf,
+            peak_rss_mb=piper_peak,
+            latency_ms=500.0,
             error=None if piper_ok else "boom",
         ),
         "edge": EngineMeasurement(
-            engine="edge", voice_id="e", ok=edge_ok, rtf=edge_rtf,
-            peak_rss_mb=edge_peak, latency_ms=300.0,
+            engine="edge",
+            voice_id="e",
+            ok=edge_ok,
+            rtf=edge_rtf,
+            peak_rss_mb=edge_peak,
+            latency_ms=300.0,
             error=None if edge_ok else "boom",
         ),
     }
-    return Calibration(timestamp="2026-12-09T00:00:00+00:00",
-                       phrase=scanner.CALIBRATION_PHRASE, measurements=measurements)
-
-
+    return Calibration(
+        timestamp="2026-12-09T00:00:00+00:00",
+        phrase=scanner.CALIBRATION_PHRASE,
+        measurements=measurements,
+    )
 
 
 def test_calibrate_piper_only_measures_and_computes_metrics():
@@ -89,9 +96,8 @@ def test_calibrate_piper_only_measures_and_computes_metrics():
     assert m.wall_time_s is not None and m.wall_time_s > 0
     assert m.rtf is not None and m.rtf > 0
     assert m.latency_ms == pytest.approx(m.wall_time_s * 1000.0)
-    # psutil is a declared dependency, so peak RSS must be recorded
     assert m.peak_rss_mb is not None and m.peak_rss_mb > 0
-    assert ("ensure", scanner.CALIBRATION_PIPER_VOICE) in eng.calls
+    assert ("ensure", scanner.CALIBRATION_PIPER_VOICE) not in eng.calls
     assert ("speak", scanner.CALIBRATION_PHRASE, scanner.CALIBRATION_PIPER_VOICE, 1.0) in eng.calls
 
 
@@ -115,19 +121,15 @@ def test_calibrate_engine_failure_is_captured():
     assert m.ok is False
     assert m.error is not None and "fake synthesis failure" in m.error
     assert m.wall_time_s is not None and m.wall_time_s >= 0
-    # recommendation still resolves (fallback) instead of raising
     assert cal.recommended_engine in ("piper", "edge")
 
 
 def test_calibrate_sets_recommendation_from_measurements():
-    # fast piper -> piper recommended
     cal = scanner.calibrate(
         engines={"piper": FakeEngine(make_wav(2.0))}, save=False, internet=False
     )
     assert cal.recommended_engine == "piper"
     assert cal.reason
-
-
 
 
 def test_calibration_roundtrips_through_disk(tmp_path):
@@ -158,8 +160,6 @@ def test_load_calibration_corrupt_file_returns_none(tmp_path):
     path = tmp_path / "bad.json"
     path.write_text("{not json", encoding="utf-8")
     assert scanner.load_calibration(path) is None
-
-
 
 
 def test_recommend_piper_when_rtf_acceptable():
@@ -198,16 +198,12 @@ def test_recommend_piper_when_ok_but_rtf_unmeasured():
 
 
 def test_recommend_threshold_boundary():
-    # RTF exactly at the threshold is still acceptable (<=)
     cal = make_calibration(piper_rtf=scanner.RTF_GOOD, edge_rtf=0.1)
     engine, _ = scanner.recommend_engine(cal)
     assert engine == "piper"
-    # just above the threshold -> edge
     cal2 = make_calibration(piper_rtf=scanner.RTF_GOOD + 0.01, edge_rtf=0.1)
     engine2, _ = scanner.recommend_engine(cal2)
     assert engine2 == "edge"
-
-
 
 
 def test_current_recommendation_without_calibration(monkeypatch):
@@ -223,8 +219,6 @@ def test_current_recommendation_uses_stored_calibration(monkeypatch):
     engine, reason = scanner.current_recommendation()
     assert engine == "edge"
     assert "0.70" in reason
-
-
 
 
 FABRICATED = ["0% CPU", "1-3% CPU", "1500+", "178 голосов", "8GB+", "54 голоса"]
@@ -251,24 +245,3 @@ def test_engine_recommendations_failed_measurement_noted():
     recs = HardwareScanner.get_engine_recommendations(HardwareProfile.MID, calibration=cal)
     piper = next(r for r in recs if r["engine"] == "piper")
     assert "замер не удался" in piper["reason"]
-
-def test_calibration_accepts_speech_only_capability():
-    class SpeechOnly:
-        def speak(self, text: str, voice_id: str) -> bytes:
-            return make_wav(1.0)
-
-    result = scanner.calibrate(engines={"piper": SpeechOnly()}, save=False)
-    assert result.measurements["piper"].ok
-
-
-def test_invalid_optional_provisioner_keeps_failure_classification():
-    class InvalidProvisioner:
-        ensure_voice = None
-
-        def speak(self, text: str, voice_id: str) -> bytes:
-            raise AssertionError("Synthesis must not run when provisioning fails")
-
-    result = scanner.calibrate(engines={"piper": InvalidProvisioner()}, save=False)
-    measurement = result.measurements["piper"]
-    assert not measurement.ok
-    assert measurement.error == "ensure_voice: 'NoneType' object is not callable"

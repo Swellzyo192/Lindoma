@@ -1,8 +1,8 @@
-"""Community Voice Index - JSON schema + Python API for reading it (step B1).
+"""Community Voice Index - JSON schema + Python API for reading it.
 
 The index lives next to this module as ``voice_index.json`` (a JSON array of
 voice entries) and is described by ``voice_index_schema.json``. This module
-exposes the read-only API required by the B1 spec:
+exposes the read-only API:
 
 * :func:`load_voice_index` - load and validate the committed seed data.
 * :func:`validate_voice_metadata` - pydantic-backed dict validation.
@@ -13,8 +13,8 @@ exposes the read-only API required by the B1 spec:
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -34,14 +34,14 @@ class VoiceMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     voice_id: str = Field(min_length=1)
-    engine: Literal["piper", "edge", "kokoro", "silero"]
+    engine: Literal["piper", "edge", "kokoro", "kokoro_ru", "silero", "silero_cis"]
     language: str = Field(pattern=r"^[a-z]{2,3}$")
     gender: Literal["male", "female", "neutral"]
     quality: Literal["low", "medium", "high"]
     sample_rate: int = Field(gt=0)
     license: str = Field(min_length=1)
-    preview_url: Optional[str] = None
-    download_url: Optional[str] = None
+    preview_url: str | None = None
+    download_url: str | None = None
     download_size_mb: float = Field(ge=0)
     tags: list[str] = Field(default_factory=list)
     created_at: str
@@ -72,9 +72,9 @@ def load_voice_index() -> list[VoiceMetadata]:
 
 
 def filter_voices(
-    engine: Optional[str] = None,
-    language: Optional[str] = None,
-    quality: Optional[str] = None,
+    engine: str | None = None,
+    language: str | None = None,
+    quality: str | None = None,
 ) -> list[VoiceMetadata]:
     """Filter the voice index by engine, language and/or quality.
 
@@ -91,7 +91,7 @@ def filter_voices(
     return voices
 
 
-def get_voice(voice_id: str) -> Optional[VoiceMetadata]:
+def get_voice(voice_id: str) -> VoiceMetadata | None:
     """Return the voice with ``voice_id``, or ``None`` if it is not in the index."""
     if not validate_voice_id(voice_id):
         return None
@@ -99,6 +99,7 @@ def get_voice(voice_id: str) -> Optional[VoiceMetadata]:
         if voice.voice_id == voice_id:
             return voice
     return None
+
 
 VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 

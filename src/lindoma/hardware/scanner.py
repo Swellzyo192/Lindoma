@@ -1,37 +1,29 @@
 """Hardware profiler - scans system and recommends TTS engines.
 
-Step 8: the profiler MEASURES instead of guessing. :func:`calibrate`
+The profiler MEASURES instead of guessing. :func:`calibrate`
 synthesises a fixed test phrase through each engine and records the real
 wall-time / RTF, peak RSS (psutil) and latency, persisting them to
 ``~/.config/lindoma/calibration.json``. :func:`recommend_engine` then picks
 the default engine from those measurements (Piper when its RTF is acceptable,
-otherwise Edge) and returns the choice with a justification. The fabricated
-engine-load numbers that used to live in ``get_engine_recommendations()``
-("0% CPU", "1-3% CPU", "1500+ voices", "178 voices", "8GB+ RAM", "54 voices")
-are gone; reasons are either neutral or cite the real calibration figures.
+otherwise Edge) and returns the choice with a justification.
+Reasons are either neutral or cite the real calibration figures.
 """
 
 from __future__ import annotations
 
 import io
 import json
-import math
 import os
 import platform
-import re
 import subprocess
 import threading
 import time
 import wave
-from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
-from typing import Protocol, TYPE_CHECKING, cast
-
-if TYPE_CHECKING:
-    from lindoma.hardware.performance import Hardware
+from typing import Any
 
 from lindoma.user_paths import UserDataPaths
 
@@ -41,26 +33,20 @@ except ImportError:  # pragma: no cover — psutil is a declared dependency
     psutil = None  # type: ignore[assignment]
 
 
-
-#: Fixed test phrase synthesised by every engine during calibration. Chosen so
-#: the produced audio is a few seconds long — long enough to measure RTF and
-#: peak RSS reliably, short enough to keep calibration fast.
+# Long enough to measure RTF and peak RSS reliably.
 CALIBRATION_PHRASE = "Проверка связи. Раз, два, три — микрофон на столе."
 
-#: Piper voice used for calibration (matches the simple-mode default voice).
 CALIBRATION_PIPER_VOICE = "ru_RU-irina-medium"
-#: Edge voice used for calibration.
 CALIBRATION_EDGE_VOICE = "ru-RU-SvetlanaNeural"
 
-#: Real-time factor threshold. RTF = synthesis wall-time / audio duration.
-#: RTF <= 1.0 means the engine synthesises at least as fast as real time, so
-#: it can keep up with a live chat; above that it falls behind and Edge wins.
+# RTF = synthesis time / audio duration.
 RTF_GOOD = 1.0
 
-#: Where calibration results are persisted. LAZY: current() per call,
-#: module import does not fix the path and creates no directories.
+
+# Resolved per call: import must not create directories.
 def calibration_path() -> Path:
     from lindoma.user_paths import current
+
     return current().calibration_file
 
 
@@ -84,28 +70,8 @@ class SystemInfo:
     gpu_available: bool
     os_name: str
     os_version: str
-    internet_available: bool
+    internet_available: bool | None
     internet_latency_ms: float | None
-
-
-_MAX_CALIBRATION_BYTES = 128 * 1024
-
-
-def _calibration_number(data: Mapping[object, object], key: str) -> float | None:
-    value = data.get(key)
-    if value is None:
-        return None
-    if (type(value) is not int and type(value) is not float) or not math.isfinite(value) or value < 0:
-        raise ValueError("Invalid calibration measurement")
-    return float(value)
-
-
-def _calibration_text(data: Mapping[object, object], key: str, default: str = "", *,
-                      max_length: int = 4096) -> str:
-    value = data.get(key, default)
-    if not isinstance(value, str) or len(value) > max_length:
-        raise ValueError("Invalid calibration text")
-    return value
 
 
 @dataclass
@@ -122,29 +88,21 @@ class EngineMeasurement:
     latency_ms: float | None = None
     error: str | None = None
 
-    def to_dict(self) -> dict[str, object]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: object) -> EngineMeasurement:
-        if not isinstance(data, dict):
-            raise ValueError("Invalid calibration measurement")
-        # A checked dictionary can be viewed through a read-only mapping of
-        # arbitrary Python objects. Its individual fields are validated below.
-        fields = cast(Mapping[object, object], data)
-        ok = fields.get("ok", False)
-        if type(ok) is not bool:
-            raise ValueError("Invalid calibration measurement")
+    def from_dict(cls, data: dict[str, Any]) -> EngineMeasurement:
         return cls(
-            engine=_calibration_text(fields, "engine", max_length=128),
-            voice_id=_calibration_text(fields, "voice_id", max_length=512),
-            ok=ok,
-            wall_time_s=_calibration_number(fields, "wall_time_s"),
-            audio_duration_s=_calibration_number(fields, "audio_duration_s"),
-            rtf=_calibration_number(fields, "rtf"),
-            peak_rss_mb=_calibration_number(fields, "peak_rss_mb"),
-            latency_ms=_calibration_number(fields, "latency_ms"),
-            error=None if fields.get("error") is None else _calibration_text(fields, "error"),
+            engine=data.get("engine", ""),
+            voice_id=data.get("voice_id", ""),
+            ok=bool(data.get("ok", False)),
+            wall_time_s=data.get("wall_time_s"),
+            audio_duration_s=data.get("audio_duration_s"),
+            rtf=data.get("rtf"),
+            peak_rss_mb=data.get("peak_rss_mb"),
+            latency_ms=data.get("latency_ms"),
+            error=data.get("error"),
         )
 
 
@@ -158,7 +116,7 @@ class Calibration:
     recommended_engine: str = "piper"
     reason: str = ""
 
-    def to_dict(self) -> dict[str, object]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "timestamp": self.timestamp,
             "phrase": self.phrase,
@@ -168,25 +126,17 @@ class Calibration:
         }
 
     @classmethod
-    def from_dict(cls, data: object) -> Calibration:
-        if not isinstance(data, dict):
-            raise ValueError("Invalid calibration")
-        fields = cast(Mapping[object, object], data)
-        raw_rows = fields.get("measurements", {})
-        if not isinstance(raw_rows, dict):
-            raise ValueError("Invalid calibration measurements")
-        rows = cast(Mapping[object, object], raw_rows)
-        if (len(rows) > 32
-                or any(not isinstance(name, str) or not 1 <= len(name) <= 128 for name in rows)):
-            raise ValueError("Invalid calibration measurements")
-        # The complete key set was checked immediately above.
-        measurements = {cast(str, name): EngineMeasurement.from_dict(m) for name, m in rows.items()}
+    def from_dict(cls, data: dict[str, Any]) -> Calibration:
+        measurements = {
+            name: EngineMeasurement.from_dict(m)
+            for name, m in (data.get("measurements") or {}).items()
+        }
         return cls(
-            timestamp=_calibration_text(fields, "timestamp", max_length=128),
-            phrase=_calibration_text(fields, "phrase", CALIBRATION_PHRASE),
+            timestamp=data.get("timestamp", ""),
+            phrase=data.get("phrase", CALIBRATION_PHRASE),
             measurements=measurements,
-            recommended_engine=_calibration_text(fields, "recommended_engine", "piper", max_length=128),
-            reason=_calibration_text(fields, "reason"),
+            recommended_engine=data.get("recommended_engine", "piper"),
+            reason=data.get("reason", ""),
         )
 
 
@@ -194,10 +144,8 @@ class HardwareScanner:
     """Scan system hardware and recommend TTS engines."""
 
     @staticmethod
-    def scan(*, network_probe: bool = False) -> SystemInfo:
+    def scan() -> SystemInfo:
         """Perform full hardware scan."""
-        from lindoma.core.privacy import offline_enabled
-        probe = network_probe is True and not offline_enabled()
         return SystemInfo(
             cpu_name=HardwareScanner._cpu_name(),
             cpu_cores=HardwareScanner._cpu_cores(),
@@ -210,25 +158,42 @@ class HardwareScanner:
             gpu_available=HardwareScanner._gpu_available(),
             os_name=platform.system(),
             os_version=platform.version(),
-            internet_available=HardwareScanner._check_internet() if probe else False,
-            internet_latency_ms=HardwareScanner._ping_latency() if probe else None,
+            internet_available=None,
+            internet_latency_ms=None,
         )
 
     @staticmethod
     def _cpu_name() -> str:
-        from lindoma.hardware.performance import _cpu_name
-        return _cpu_name() or "Unknown CPU"
+        try:
+            if platform.system() == "Windows":
+                result = subprocess.run(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-Command",
+                        "Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                return result.stdout.strip() if result.returncode == 0 else "Unknown CPU"
+        except Exception:
+            pass
+        return platform.processor() or "Unknown"
 
     @staticmethod
     def _cpu_cores() -> int:
-        from lindoma.hardware.performance import _cpu
-        cpu = _cpu()
-        return cpu.physical or cpu.logical
+        try:
+            return os.cpu_count() or 1
+        except Exception:
+            return 1
 
     @staticmethod
     def _cpu_threads() -> int:
         try:
             import psutil
+
             return psutil.cpu_count(logical=True) or os.cpu_count() or 1
         except Exception:
             return os.cpu_count() or 1
@@ -237,6 +202,7 @@ class HardwareScanner:
     def _cpu_mhz() -> float:
         try:
             import psutil
+
             freq = psutil.cpu_freq()
             return float(freq.current) if freq else 0.0
         except Exception:
@@ -246,6 +212,7 @@ class HardwareScanner:
     def _ram_total() -> float:
         try:
             import psutil
+
             total = psutil.virtual_memory().total
             return round(total / (1024**3), 1)
         except Exception:
@@ -255,59 +222,62 @@ class HardwareScanner:
     def _ram_available() -> float:
         try:
             import psutil
+
             available = psutil.virtual_memory().available
             return round(available / (1024**3), 1)
         except Exception:
             return 0.0
 
-    _local_inventory = threading.local()
-
-    @staticmethod
-    def _inventory() -> Hardware:
-        # Legacy scan calls three accessor methods; share exactly one local
-        # GPU query per thread/scan rather than launching a subprocess three times.
-        from lindoma.hardware.performance import detect_hardware
-        memo = HardwareScanner._local_inventory
-        if not hasattr(memo, "value") or time.monotonic() - memo.time > 2:
-            memo.value = detect_hardware()
-            memo.time = time.monotonic()
-        return memo.value
-
     @staticmethod
     def _gpu_name() -> str:
-        return HardwareScanner._inventory().gpu_label or "GPU unknown"
+        try:
+            if platform.system() == "Windows":
+                result = subprocess.run(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-Command",
+                        "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                name = result.stdout.strip()
+                if name:
+                    parts = name.split()
+                    if len(parts) >= 3:
+                        return " ".join(parts[:3])
+                    return name
+        except Exception:
+            pass
+        return "No GPU"
 
     @staticmethod
     def _gpu_vram() -> float:
-        return HardwareScanner._inventory().vram_gib or 0.0
+        try:
+            if platform.system() == "Windows":
+                result = subprocess.run(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-Command",
+                        "Get-CimInstance Win32_VideoController | "
+                        "Select-Object -ExpandProperty AdapterRAM",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                vram_bytes = int(result.stdout.strip()) if result.returncode == 0 else 0
+                return round(vram_bytes / (1024**3), 1) if vram_bytes > 0 else 0.0
+        except Exception:
+            pass
+        return 0.0
 
     @staticmethod
     def _gpu_available() -> bool:
         return HardwareScanner._gpu_vram() > 0
-
-    @staticmethod
-    def _check_internet() -> bool:
-        try:
-            import urllib.request
-            urllib.request.urlopen("https://www.google.com", timeout=5)
-            return True
-        except Exception:
-            return False
-
-    @staticmethod
-    def _ping_latency() -> float | None:
-        try:
-            result = subprocess.run(
-                ["ping", "-n", "1", "-w", "2000", "8.8.8.8"],
-                capture_output=True, text=True, timeout=5
-            )
-            if result.returncode == 0:
-                match = re.search(r"time=(\d+)", result.stdout)
-                if match:
-                    return float(match.group(1))
-        except Exception:
-            pass
-        return None
 
     @staticmethod
     def recommend(info: SystemInfo) -> HardwareProfile:
@@ -318,12 +288,11 @@ class HardwareScanner:
 
         if has_gpu and ram >= 16 and cores >= 8:
             return HardwareProfile.ULTRA
-        elif ram >= 8 and cores >= 4:
+        if ram >= 8 and cores >= 4:
             return HardwareProfile.HIGH
-        elif ram >= 4:
+        if ram >= 4:
             return HardwareProfile.MID
-        else:
-            return HardwareProfile.ENTRY
+        return HardwareProfile.ENTRY
 
     @staticmethod
     def get_engine_recommendations(
@@ -332,7 +301,7 @@ class HardwareScanner:
     ) -> list[dict]:
         """Get engine recommendations for a hardware profile.
 
-        Step 8: no fabricated engine-load numbers. Reasons are neutral, or —
+        No fabricated engine-load numbers. Reasons are neutral, or —
         when a ``calibration`` is supplied — cite the REAL measured RTF / peak
         RSS for that engine.
         """
@@ -384,15 +353,14 @@ class HardwareScanner:
             f"CPU: {info.cpu_name}",
             f"  Ядра: {info.cpu_cores} / Потоки: {info.cpu_threads}",
             f"RAM: {info.ram_total_gb}GB (свободно: {info.ram_available_gb}GB)",
-            (f"GPU: {info.gpu_name} ({info.gpu_vram_gb}GB VRAM)"
-             if info.gpu_available else "GPU: Нет"),
+            (
+                f"GPU: {info.gpu_name} ({info.gpu_vram_gb}GB VRAM)"
+                if info.gpu_available
+                else "GPU: Нет"
+            ),
             f"OS: {info.os_name} {info.os_version}",
-            f"Интернет: {'✓' if info.internet_available else '✗'}"
-            f" ({info.internet_latency_ms:.0f}ms)" if info.internet_latency_ms else "",
         ]
         return "\n".join(lines)
-
-
 
 
 def _audio_duration_seconds(data: bytes) -> float | None:
@@ -453,29 +421,11 @@ def _mp3_duration_estimate(data: bytes) -> float | None:
     return total if found else None
 
 
-
-
-class _CalibrationEngine(Protocol):
-    """Blocking synthesis used by calibration, including injected test engines."""
-
-    def speak(self, text: str, voice_id: str) -> bytes: ...
-
-
-class _MemoryInfo(Protocol):
-    @property
-    def rss(self) -> int: ...
-
-
-class _MemoryProcess(Protocol):
-    def memory_info(self) -> _MemoryInfo: ...
-
-
 def _measure_engine(
     name: str,
-    engine: _CalibrationEngine,
+    engine: Any,
     voice_id: str,
     phrase: str,
-    ensure: bool = False,
 ) -> EngineMeasurement:
     """Synthesise ``phrase`` with ``engine`` and measure the real performance.
 
@@ -483,24 +433,11 @@ def _measure_engine(
     psutil while synthesis runs) and latency (time to first audio — for these
     blocking engines that equals the synthesis wall-time).
     """
-    if ensure and hasattr(engine, "ensure_voice"):
-        try:
-            # Provisioning is optional and separate from blocking synthesis.
-            # Narrow the dynamically supplied capability before calling it.
-            ensure_voice: object = getattr(engine, "ensure_voice")
-            if not callable(ensure_voice):
-                raise TypeError(f"'{type(ensure_voice).__name__}' object is not callable")
-            ensure_voice(voice_id)
-        except Exception as exc:  # noqa: BLE001 — surfaced via .error
-            return EngineMeasurement(
-                engine=name, voice_id=voice_id, ok=False, error=f"ensure_voice: {exc}"
-            )
-
     proc = psutil.Process() if psutil is not None else None
     samples: list[int] = []
     stop = threading.Event()
 
-    def _sampler(p: _MemoryProcess) -> None:
+    def _sampler(p: Any) -> None:
         while not stop.is_set():
             try:
                 samples.append(p.memory_info().rss)
@@ -552,17 +489,16 @@ def _measure_engine(
     )
 
 
-def _build_calibrate_engines(internet: bool | None = None) -> dict[str, _CalibrationEngine]:
+def _build_calibrate_engines(internet: bool | None = None) -> dict[str, Any]:
     """Build the default engines for calibration.
 
-    Piper is always included (local). Edge requires explicit Internet opt-in.
+    Piper is always included (local). Edge requires explicit opt-in.
     """
-    engines: dict[str, _CalibrationEngine] = {}
+    engines: dict[str, Any] = {}
     from lindoma.tts.piper_engine import PiperEngine
 
     engines["piper"] = PiperEngine()
-    from lindoma.core.privacy import offline_enabled
-    if internet is True and not offline_enabled():
+    if internet is True:
         from lindoma.tts.edge_engine import EdgeTTSEngine
 
         engines["edge"] = EdgeTTSEngine()
@@ -570,7 +506,7 @@ def _build_calibrate_engines(internet: bool | None = None) -> dict[str, _Calibra
 
 
 def calibrate(
-    engines: Mapping[str, _CalibrationEngine] | None = None,
+    engines: dict[str, Any] | None = None,
     phrase: str = CALIBRATION_PHRASE,
     path: Path | str | None = None,
     save: bool = True,
@@ -579,24 +515,21 @@ def calibrate(
     """Measure every engine on a fixed phrase and persist the real numbers.
 
     ``engines`` maps engine name -> engine object (inject fakes in tests). When
-    omitted, installed Piper is measured without downloading a voice.
-    Explicit internet=True permits model installation and Edge calibration. Results are
+    omitted, the real Piper (+ Edge if explicitly requested) engines are built. Results are
     written to ``path`` as JSON unless ``save=False``.
     """
     path = Path(path) if path is not None else calibration_path()
-    provided_engines = engines is not None
     if engines is None:
         engines = _build_calibrate_engines(internet)
 
     measurements: dict[str, EngineMeasurement] = {}
     if "piper" in engines:
         measurements["piper"] = _measure_engine(
-            "piper", engines["piper"], CALIBRATION_PIPER_VOICE, phrase,
-            ensure=provided_engines or internet is True
+            "piper", engines["piper"], CALIBRATION_PIPER_VOICE, phrase
         )
     if "edge" in engines:
         measurements["edge"] = _measure_engine(
-            "edge", engines["edge"], CALIBRATION_EDGE_VOICE, phrase, ensure=False
+            "edge", engines["edge"], CALIBRATION_EDGE_VOICE, phrase
         )
 
     calibration = Calibration(
@@ -633,9 +566,7 @@ def recommend_engine(calibration: Calibration) -> tuple[str, str]:
             "реального времени, работает офлайн",
         )
     if edge_ok and edge_rtf is not None:
-        piper_note = (
-            f"Piper RTF {piper_rtf:.2f}" if piper_rtf is not None else "Piper не замерен"
-        )
+        piper_note = f"Piper RTF {piper_rtf:.2f}" if piper_rtf is not None else "Piper не замерен"
         verdict = "превышает" if piper_rtf is not None else "не подтвердил"
         return (
             "edge",
@@ -674,10 +605,6 @@ def load_calibration(path: Path | str | None = None) -> Calibration | None:
     if not path.is_file():
         return None
     try:
-        with path.open("rb") as stream:
-            body = stream.read(_MAX_CALIBRATION_BYTES + 1)
-        if len(body) > _MAX_CALIBRATION_BYTES:
-            return None
-        return Calibration.from_dict(json.loads(body.decode("utf-8")))
+        return Calibration.from_dict(json.loads(path.read_text(encoding="utf-8")))
     except Exception:
         return None

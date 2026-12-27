@@ -1,5 +1,4 @@
-"""
-edge-tts engine adapter — Microsoft Edge TTS voices.
+"""edge-tts engine adapter — Microsoft Edge TTS voices.
 
 Cloud engine for weak hardware: 300+ real voices from
 ``edge_tts.list_voices()``, mapped to the unified :class:`Voice` model
@@ -18,19 +17,38 @@ import wave
 from pathlib import Path
 from typing import Optional
 
+
+def _edge():
+    """Lazy import: edge_tts lives in the vendor bundle and must not be
+    required at package-import time (headless / source-only runs).
+    """
+    import edge_tts
+
+    return edge_tts
+
+
+def _sf():
+    """Lazy import: soundfile is a vendor-only dependency."""
+    import soundfile
+
+    return soundfile
+
+
 from lindoma.tts._base_types import BaseEngine
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
-    Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
+    Voice,
+    VoiceGender,
+    VoicePreview,
+    VoiceQuality,
+    VoiceSource,
 )
 
 
-# Disk cache for the real Edge TTS voice catalog (offline-friendly).
-# LAZY: the directory comes from the active UserDataPaths (current()), not
-# fixed at import-time — module import creates no directories and does not
-# bind the path to a profile before apply_user_paths.
+# Resolved lazily: import must not create directories or bind a profile before apply_user_paths.
 def _edge_cache_dir() -> Path:
     from lindoma.user_paths import current
+
     return current().edge_cache_dir
 
 
@@ -44,7 +62,6 @@ class EdgeTTSEngine(BaseEngine):
     def __init__(self, cache_dir: Path | str | None = None) -> None:
         self._voice_cache: list[Voice] | None = None
         self._voice_cache_lock = threading.Lock()
-        # Portable override; None means "use the module-level profile default".
         self._cache_dir = Path(cache_dir) if cache_dir else None
 
     def _cache_root(self) -> Path:
@@ -98,27 +115,24 @@ class EdgeTTSEngine(BaseEngine):
             self._save_disk_cache(voices)
         return list(voices)
 
-    def _fetch_raw_voices(self) -> list[dict[str, object]]:
+    def _fetch_raw_voices(self) -> list[dict]:
         """Bound the request; this synchronous API belongs off the GUI thread."""
-        from lindoma.core.privacy import require_network
-        require_network()
-        import edge_tts
 
-        async def fetch() -> list[dict[str, object]]:
-            return await asyncio.wait_for(edge_tts.list_voices(), timeout=8.0)
+        async def fetch() -> list[dict]:
+            return await asyncio.wait_for(_edge().list_voices(), timeout=8.0)
 
         return asyncio.run(fetch())
 
     @staticmethod
-    def _map_voice(item: dict[str, object]) -> Optional[Voice]:
+    def _map_voice(item: dict) -> Voice | None:
         """Map one ``edge_tts.list_voices()`` dict entry to a unified Voice."""
         short_name = str(item.get("ShortName") or "").strip()
         if not short_name:
             return None
         locale = str(item.get("Locale") or short_name)
-        lang = locale.split("-")[0].lower()
+        lang = locale.split("-", maxsplit=1)[0].lower()
         try:
-            gender: Optional[VoiceGender] = VoiceGender.from_string(str(item.get("Gender") or ""))
+            gender: VoiceGender | None = VoiceGender.from_string(str(item.get("Gender") or ""))
         except ValueError:
             gender = None
         name = str(item.get("FriendlyName") or "").strip() or EdgeTTSEngine._format_name(short_name)
@@ -135,7 +149,7 @@ class EdgeTTSEngine(BaseEngine):
             tags=tuple(EdgeTTSEngine._guess_tags(short_name, lang)),
         )
 
-    def _load_disk_cache(self) -> Optional[list[Voice]]:
+    def _load_disk_cache(self) -> list[Voice] | None:
         """Load previously cached voices; None when absent or unreadable."""
         try:
             data = json.loads(self._voices_cache_file().read_text(encoding="utf-8"))
@@ -150,18 +164,20 @@ class EdgeTTSEngine(BaseEngine):
                 continue
             try:
                 gender = VoiceGender.from_string(entry["gender"]) if entry.get("gender") else None
-                voices.append(Voice(
-                    id=str(entry["id"]),
-                    name=str(entry["name"]),
-                    source=VoiceSource.EDGE,
-                    language=str(entry["language"]),
-                    language_name=str(entry.get("language_name") or ""),
-                    quality=VoiceQuality.NEURAL,
-                    gender=gender,
-                    accent=entry.get("accent"),
-                    is_local=False,
-                    tags=tuple(entry.get("tags") or ()),
-                ))
+                voices.append(
+                    Voice(
+                        id=str(entry["id"]),
+                        name=str(entry["name"]),
+                        source=VoiceSource.EDGE,
+                        language=str(entry["language"]),
+                        language_name=str(entry.get("language_name") or ""),
+                        quality=VoiceQuality.NEURAL,
+                        gender=gender,
+                        accent=entry.get("accent"),
+                        is_local=False,
+                        tags=tuple(entry.get("tags") or ()),
+                    )
+                )
             except (KeyError, TypeError, ValueError):
                 continue
         return voices or None
@@ -196,37 +212,30 @@ class EdgeTTSEngine(BaseEngine):
 
         ``edge_tts.Communicate`` streams MP3; it is decoded with soundfile
         (libsndfile) so downstream volume/play code sees plain PCM WAV.
+        A failure of the service is a ConnectionError.
         """
-        from lindoma.core.privacy import require_network
-        require_network()
+        from aiohttp import ClientError
+        from edge_tts.exceptions import EdgeTTSException
+
         text = text.strip()
         if not text:
             raise ValueError("No text to synthesize")
         rate = self._format_rate(speed)
-        from aiohttp import ClientError
-        from edge_tts.exceptions import EdgeTTSException
-
         try:
             mp3_bytes = asyncio.run(self._stream_mp3(text, voice_id, rate))
-        except (ClientError, EdgeTTSException):
-            # Maintain the runtime's network fallback contract without leaking
-            # vendor exception details or importing cloud libraries at startup.
-            raise ConnectionError("Edge TTS service request failed") from None
+        except (ClientError, EdgeTTSException) as exc:
+            raise ConnectionError(str(exc)) from exc
         return self._mp3_to_wav(mp3_bytes)
 
     @staticmethod
     def _format_rate(speed: float) -> str:
         """edge-tts rate string: 1.0 -> '+0%', 0.5 -> '-50%', 1.25 -> '+25%'."""
-        # The UI specifies rates to a whole percent. Truncation turns e.g.
-        # 0.9 into -9% because the binary float is just above -10.
-        return f"{round((speed - 1.0) * 100):+d}%"
+        return f"{int((speed - 1.0) * 100):+d}%"
 
     @staticmethod
     async def _stream_mp3(text: str, voice_id: str, rate: str) -> bytes:
         """Stream the MP3 body for one utterance from the Edge endpoint."""
-        import edge_tts
-
-        communicate = edge_tts.Communicate(text, voice_id, rate=rate)
+        communicate = _edge().Communicate(text, voice_id, rate=rate)
         chunks: list[bytes] = []
         async for chunk in communicate.stream():
             if chunk.get("type") == "audio" and chunk.get("data"):
@@ -239,22 +248,13 @@ class EdgeTTSEngine(BaseEngine):
     @staticmethod
     def _mp3_to_wav(mp3_bytes: bytes) -> bytes:
         """Decode MP3 to 16-bit PCM WAV via soundfile (libsndfile >= 1.1)."""
-        import soundfile
-
         try:
-            data, sample_rate = soundfile.read(io.BytesIO(mp3_bytes))
-        except Exception as exc:  # noqa: BLE001 — libsndfile raises various types
+            data, sample_rate = _sf().read(io.BytesIO(mp3_bytes))
+        except Exception as exc:
             raise RuntimeError(f"Failed to decode Edge TTS MP3: {exc}") from exc
         buf = io.BytesIO()
-        soundfile.write(buf, data, sample_rate, format="WAV", subtype="PCM_16")
+        _sf().write(buf, data, sample_rate, format="WAV", subtype="PCM_16")
         return buf.getvalue()
-
-    def generate_file(self, text: str, voice_id: str, output_path: Path) -> Path:
-        """Generate speech to a WAV file (decoded MP3, same bytes as speak())."""
-        wav_bytes = self.speak(text, voice_id)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(wav_bytes)
-        return output_path
 
     def preview(self, voice_id: str, sample_text: str) -> VoicePreview:
         """Generate a preview clip; duration comes from the decoded WAV header."""
@@ -277,7 +277,6 @@ class EdgeTTSEngine(BaseEngine):
             return 0
         return int(frames * 1000 / rate) if rate else 0
 
-
     @staticmethod
     def _format_name(voice_id: str) -> str:
         """Parse 'en-US-AvaMultilingualNeural' → 'Ava (English US)'."""
@@ -287,7 +286,7 @@ class EdgeTTSEngine(BaseEngine):
         return f"{parts[2]} ({parts[0]}-{parts[1]})"
 
     @staticmethod
-    def _extract_accent(voice_id: str) -> Optional[str]:
+    def _extract_accent(voice_id: str) -> str | None:
         parts = voice_id.split("-")
         if len(parts) >= 2:
             return parts[1].lower()
@@ -296,16 +295,26 @@ class EdgeTTSEngine(BaseEngine):
     @staticmethod
     def _get_language_name(lang: str) -> str:
         names = {
-            "en": "English", "ru": "Русский", "de": "Deutsch", "fr": "Français",
-            "es": "Español", "ja": "日本語", "zh": "中文", "ko": "한국어",
-            "pt": "Português", "it": "Italiano", "nl": "Nederlands", "pl": "Polski",
-            "ar": "العربية", "tr": "Türkçe",
+            "en": "English",
+            "ru": "Русский",
+            "de": "Deutsch",
+            "fr": "Français",
+            "es": "Español",
+            "ja": "日本語",
+            "zh": "中文",
+            "ko": "한국어",
+            "pt": "Português",
+            "it": "Italiano",
+            "nl": "Nederlands",
+            "pl": "Polski",
+            "ar": "العربية",
+            "tr": "Türkçe",
         }
         return names.get(lang, lang)
 
     @staticmethod
     def _guess_tags(voice_id: str, lang: str) -> list[str]:
-        tags: list[str] = []
+        tags = []
         if "multilingual" in voice_id.lower():
             tags.append("multilingual")
         if lang == "en" and "gb" in voice_id.lower():

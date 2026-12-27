@@ -2,80 +2,71 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
-from threading import Event
-from typing import Protocol, TypeAlias, cast
-
 import asyncio
 import io
 import math
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Optional, Callable
+from typing import Any, Optional
 
-from lindoma.voices.model import Voice, VoiceSource
-from lindoma.hardware.performance import PerformanceUnavailable
-from lindoma.tts.edge_engine import EdgeTTSEngine
-from lindoma.tts.piper_engine import PiperEngine, PiperModelNotReady
-from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
-from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
-from lindoma.tts.audio_utils import apply_audio_volume, mix_audio_streams
-from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
 from lindoma.tts.audio_pipeline import AudioPipeline
+from lindoma.tts.audio_utils import apply_audio_volume, mix_audio_streams
+from lindoma.tts.audio_utils import apply_volume as _apply_volume
+from lindoma.tts.audio_utils import mix_pcm_streams as _mix_pcm_streams
+from lindoma.tts.edge_engine import EdgeTTSEngine
+from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
+from lindoma.tts.kokoro_ru import KokoroRuEngine
+from lindoma.tts.piper_engine import PiperEngine
+from lindoma.tts.silero_cis import SileroCisEngine
+from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
+from lindoma.tts.silero_text import SileroInputError
 from lindoma.tts.types import (
+    _PRIORITY_ORDER,
+    AudioMixResult,
+    AudioRoute,
     InstancePriority,
     InstanceState,
-    AudioRoute,
-    AudioMixResult,
-    _PRIORITY_ORDER,
 )
-
-
-Engine: TypeAlias = EdgeTTSEngine | PiperEngine | KokoroEngine | SileroEngine
-CompletionCallback: TypeAlias = Callable[[str], Awaitable[None]]
-
-
-class ErrorCallback(Protocol):
-    def __call__(self, text: str, error: Exception = ..., /) -> Awaitable[None]: ...
-
+from lindoma.voices.engines import ENGINES
+from lindoma.voices.model import Voice, VoiceSource
 
 
 @dataclass
 class InstanceConfig:
     """Configuration for a single TTS instance."""
+
     name: str
     voice_id: str
     source: VoiceSource
     volume: float = 1.0
     speed: float = 1.0
     priority: InstancePriority = InstancePriority.NORMAL
-    language: Optional[str] = None
+    language: str | None = None
     enabled: bool = True
-
 
 
 class TTSInstance:
     """A single voice-speaking instance that wraps a TTS engine."""
 
-    def __init__(self, config: InstanceConfig, instance_id: str | None = None) -> None:
+    def __init__(self, config: InstanceConfig, instance_id: str = None):
         self.id: str = instance_id or str(uuid.uuid4())[:8]
         self.config = config
         self.state = InstanceState.IDLE
-        self._engine = self._create_engine(config)
+        self._engine: Any = self._create_engine(config)
         self._silero_inflight = False
-        self._silero_cancel: Event | None = None
-        self._current_text: Optional[str] = None
-        self._on_speak_complete: CompletionCallback | None = None
-        self._on_error: ErrorCallback | None = None
+        self._silero_cancel = None
+        self._current_text: str | None = None
+        self._on_speak_complete: Callable | None = None
+        self._on_error: Callable | None = None
 
     @property
-    def voice(self) -> Optional[Voice]:
+    def voice(self) -> Voice | None:
         """Return the Voice object for this instance's voice_id."""
         if not self.config.voice_id:
             return None
-        # Will be populated by InstanceManager when voices are discovered
         return None
 
     @property
@@ -88,26 +79,36 @@ class TTSInstance:
 
     @property
     def can_speak(self) -> bool:
-        return self.config.enabled and self.state in (InstanceState.IDLE,) and not self._silero_inflight
+        return (
+            self.config.enabled
+            and self.state in (InstanceState.IDLE,)
+            and not self._silero_inflight
+        )
 
-    def _create_engine(self, config: InstanceConfig) -> Engine:
+    def _create_engine(self, config: InstanceConfig):
         """Create the appropriate TTS engine for this instance."""
-        source_map: dict[VoiceSource, type[Engine]] = {
+        source_map = {
             VoiceSource.EDGE: EdgeTTSEngine,
             VoiceSource.PIPER: PiperEngine,
             VoiceSource.KOKORO: KokoroEngine,
+            VoiceSource.KOKORO_RU: KokoroRuEngine,
             VoiceSource.SILERO: SileroEngine,
+            VoiceSource.SILERO_CIS: SileroCisEngine,
         }
         engine_class = source_map.get(config.source)
         if engine_class is None:
             raise ValueError(f"Unknown source: {config.source}")
         return engine_class()
 
-    async def speak(self, text: str, on_complete: CompletionCallback | None = None, on_error: ErrorCallback | None = None) -> bytes:
+    async def speak(
+        self, text: str, on_complete: Callable = None, on_error: Callable = None
+    ) -> bytes:
         """Speak a text using this instance's engine + voice."""
         if not self.can_speak:
             if on_error:
-                await on_error(f"Instance '{self.config.name}' is not available (state={self.state.value})")
+                await on_error(
+                    f"Instance '{self.config.name}' is not available (state={self.state.value})"
+                )
             raise RuntimeError(f"Instance '{self.config.name}' is not available")
 
         self.state = InstanceState.SPEAKING
@@ -117,8 +118,10 @@ class TTSInstance:
         if on_error:
             self._on_error = on_error
 
-        extra: dict[str, Event] = {}
-        if self.config.source == VoiceSource.SILERO:
+        extra = {}
+        if ENGINES[self.config.source].own_process:
+            from threading import Event
+
             self._silero_inflight = True
             self._silero_cancel = Event()
             extra["cancel_event"] = self._silero_cancel
@@ -127,7 +130,8 @@ class TTSInstance:
                 self._engine.speak,
                 text=text,
                 voice_id=self.config.voice_id,
-                speed=self.config.speed, **extra,
+                speed=self.config.speed,
+                **extra,
             )
 
             # Scale the decoded frames, not the WAV header.
@@ -139,8 +143,7 @@ class TTSInstance:
                 await self._on_speak_complete(text)
             return audio
 
-        except (SileroNotReadyError, KokoroModelNotReady, PiperModelNotReady, PerformanceUnavailable):
-            # A user may install the pack and retry this same named instance.
+        except (SileroNotReadyError, SileroInputError, KokoroModelNotReady):
             self.state = InstanceState.IDLE
             self._current_text = None
             raise
@@ -155,30 +158,29 @@ class TTSInstance:
                 await self._on_error(text, e)
             raise
         finally:
-            self._current_text = None
             self._silero_inflight = False
             self._silero_cancel = None
 
-    def pause(self) -> None:
+    def pause(self):
         """Pause the instance (no-op for now, would need streaming support)."""
         if self.state == InstanceState.SPEAKING:
             self.state = InstanceState.PAUSED
 
-    def resume(self) -> None:
+    def resume(self):
         """Resume the instance."""
         if self.state == InstanceState.PAUSED:
             self.state = InstanceState.IDLE
 
-    def stop(self) -> None:
+    def stop(self):
         """Stop current speech and reset state."""
-        if self.config.source == VoiceSource.SILERO:
+        if ENGINES[self.config.source].own_process:
             if self._silero_cancel is not None:
                 self._silero_cancel.set()
-            cast(SileroEngine, self._engine).cancel()
+            self._engine.cancel()
         self.state = InstanceState.IDLE
         self._current_text = None
 
-    def get_status(self) -> dict[str, object]:
+    def get_status(self) -> dict:
         """Return instance status for API."""
         return {
             "id": self.id,
@@ -195,16 +197,15 @@ class TTSInstance:
         }
 
 
-
 class InstanceManager:
     """Manages multiple TTS instances with lifecycle and routing."""
 
-    def __init__(self) -> None:
+    def __init__(self):
         self._instances: dict[str, TTSInstance] = {}
         self._routing_queue: list[AudioRoute] = []
         self._max_instances: int = 10
         self._max_queue_size: int = 50
-        self._pipeline: Optional[AudioPipeline] = None
+        self._pipeline: AudioPipeline | None = None
 
     @property
     def pipeline(self) -> AudioPipeline:
@@ -213,7 +214,7 @@ class InstanceManager:
         return self._pipeline
 
     @property
-    def pipeline_status(self) -> dict[str, object]:
+    def pipeline_status(self) -> dict:
         s = self.pipeline.status
         return {
             "state": s.state.value,
@@ -276,25 +277,28 @@ class InstanceManager:
         """Remove an instance by ID."""
         if instance_id in self._instances:
             instance = self._instances.pop(instance_id)
-            if instance.config.source == VoiceSource.SILERO:
+            if ENGINES[instance.config.source].own_process:
                 instance._engine.close()
             return True
         return False
 
-    def get_instance(self, instance_id: str) -> Optional[TTSInstance]:
+    def get_instance(self, instance_id: str) -> TTSInstance | None:
         """Get an instance by ID."""
         return self._instances.get(instance_id)
 
     def get_or_create_instance(self, name: str, voice_id: str, source: VoiceSource) -> TTSInstance:
         """Get existing instance or create new one."""
         for inst in self._instances.values():
-            if (inst.config.name == name and inst.config.source == source
-                    and inst.config.voice_id == voice_id):
+            if (
+                inst.config.name == name
+                and inst.config.source == source
+                and inst.config.voice_id == voice_id
+            ):
                 return inst
 
         return self.create_instance(name, voice_id, source)
 
-    def get_available_instance(self) -> Optional[TTSInstance]:
+    def get_available_instance(self) -> TTSInstance | None:
         """Get the first available (idle) instance."""
         for inst in self._instances.values():
             if inst.can_speak:
@@ -303,7 +307,7 @@ class InstanceManager:
 
     def get_available_instance_by_priority(
         self, min_priority: InstancePriority = InstancePriority.NORMAL
-    ) -> Optional[TTSInstance]:
+    ) -> TTSInstance | None:
         """Get best available instance, preferring higher priority.
 
         Returns the instance with the highest priority that can speak,
@@ -325,7 +329,6 @@ class InstanceManager:
         """Add an audio route to the priority queue. Returns False if full."""
         if len(self._routing_queue) >= self._max_queue_size:
             return False
-        # Insert by priority (HIGH first, then NORMAL, then LOW)
         insert_idx = len(self._routing_queue)
         for i, existing in enumerate(self._routing_queue):
             if _PRIORITY_ORDER.get(route.priority, 0) > _PRIORITY_ORDER.get(existing.priority, 0):
@@ -334,7 +337,7 @@ class InstanceManager:
         self._routing_queue.insert(insert_idx, route)
         return True
 
-    def dequeue(self) -> Optional[AudioRoute]:
+    def dequeue(self) -> AudioRoute | None:
         """Remove and return the highest-priority queued route."""
         if self._routing_queue:
             return self._routing_queue.pop(0)
@@ -355,7 +358,7 @@ class InstanceManager:
         speed: float = 1.0,
         priority: InstancePriority = InstancePriority.NORMAL,
         instance_id: str | None = None,
-        on_error: ErrorCallback | None = None,
+        on_error: Callable | None = None,
         *,
         temporary: bool = False,
     ) -> bytes | None:
@@ -368,13 +371,14 @@ class InstanceManager:
             target = self.get_instance(instance_id)
             if target is None:
                 raise ValueError(f"Unknown TTS instance: {instance_id}")
-            if (target.config.source != source or target.config.voice_id != voice_id):
+            if target.config.source != source or target.config.voice_id != voice_id:
                 raise ValueError("Selected instance does not match the requested engine and voice")
             if not target.can_speak:
                 return None
         else:
             matching = [
-                candidate for candidate in self._instances.values()
+                candidate
+                for candidate in self._instances.values()
                 if candidate.can_speak
                 and candidate.config.source == source
                 and candidate.config.voice_id == voice_id
@@ -400,13 +404,14 @@ class InstanceManager:
         finally:
             if created and temporary:
                 self.remove_instance(target.id)
-            elif temporary and source == VoiceSource.SILERO:
-                # The HTTP gate caps concurrent work, not the number of named
-                # instances. Leave no idle Torch workers behind on this path.
-                cast(SileroEngine, target._engine).close()
+            elif temporary and ENGINES[source].own_process:
+                target._engine.close()
 
     async def mix_routes(
-        self, routes: list[AudioRoute], *, max_concurrent: int = 1,
+        self,
+        routes: list[AudioRoute],
+        *,
+        max_concurrent: int = 1,
     ) -> AudioMixResult:
         """Keep a result for every route; new batch instances are temporary."""
         if not routes:
@@ -427,10 +432,7 @@ class InstanceManager:
                     temporary=True,
                 )
 
-        # Within a batch, don't run two requests on the same explicit ID at
-        # once, and don't let automatic selection occupy an explicitly named
-        # instance ahead of its own work.
-        results: list[bytes | None | Exception] = [None] * len(routes)
+        results: list[bytes | Exception | None] = [None] * len(routes)
         explicit: dict[str, list[int]] = {}
         automatic = []
         for i, route in enumerate(routes):
@@ -490,6 +492,6 @@ class InstanceManager:
                 results.append(audio)
         return results
 
-    def get_all_statuses(self) -> list[dict[str, object]]:
+    def get_all_statuses(self) -> list[dict]:
         """Return status for all instances."""
         return [inst.get_status() for inst in self._instances.values()]

@@ -5,8 +5,14 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+
+from lindoma.core import twitch_pkce
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "setup_twitch.py"
 
@@ -19,11 +25,9 @@ def _load_module():
     return module
 
 
-@pytest.fixture()
+@pytest.fixture
 def mod():
     return _load_module()
-
-
 
 
 def test_cli_value_wins(mod, monkeypatch):
@@ -38,28 +42,13 @@ def test_env_value_used(mod, monkeypatch):
     assert mod.resolve_client_id("") == "env_id_123"
 
 
-def test_interactive_prompt(mod, monkeypatch):
-    monkeypatch.delenv(mod.vt_key("CLIENT_ID"), raising=False)
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", lambda prompt="": " prompted_id ")
-    assert mod.resolve_client_id(None) == "prompted_id"
+def test_saved_application_is_kept(mod: ModuleType) -> None:
+    assert mod.resolve_client_id(None, "saved_id") == "saved_id"
 
 
-def test_non_tty_without_id_exits(mod, monkeypatch):
-    monkeypatch.delenv(mod.vt_key("CLIENT_ID"), raising=False)
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
-    with pytest.raises(SystemExit):
-        mod.resolve_client_id(None)
-
-
-def test_empty_prompt_exits(mod, monkeypatch):
-    monkeypatch.delenv(mod.vt_key("CLIENT_ID"), raising=False)
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", lambda prompt="": "   ")
-    with pytest.raises(SystemExit):
-        mod.resolve_client_id(None)
-
-
+def test_bundled_application_needs_no_question(mod: ModuleType) -> None:
+    assert mod.resolve_client_id() == twitch_pkce.PROJECT_CLIENT_ID
+    assert mod.resolve_client_id("  ") == twitch_pkce.PROJECT_CLIENT_ID
 
 
 def test_merge_creates_missing_keys(mod):
@@ -77,9 +66,7 @@ def test_merge_creates_missing_keys(mod):
 def test_merge_preserves_comments_and_other_keys(mod):
     cid_key = mod.vt_key("CLIENT_ID")
     existing = "# comment\nOTHER=keepme\n"
-    text, _, _ = mod.merge_env_text(
-        existing, {cid_key: "cid"}, confirm=lambda k, o: True
-    )
+    text, _, _ = mod.merge_env_text(existing, {cid_key: "cid"}, confirm=lambda k, o: True)
     assert "# comment" in text
     assert "OTHER=keepme" in text
     assert f"{cid_key}=cid" in text
@@ -101,9 +88,7 @@ def test_merge_replaces_when_confirm_true(mod):
     key = mod.vt_key("TOKEN")
     new_val = "fresh" + "_value"
     existing = f"{key}=old_value\n"
-    text, replaced, kept = mod.merge_env_text(
-        existing, {key: new_val}, confirm=lambda k, o: True
-    )
+    text, replaced, kept = mod.merge_env_text(existing, {key: new_val}, confirm=lambda k, o: True)
     assert f"{key}={new_val}" in text
     assert replaced == [key]
     assert kept == []
@@ -120,7 +105,7 @@ def test_merge_empty_existing_value_replaced_without_confirm(mod):
 
     text, _, _ = mod.merge_env_text(existing, {key: "cid"}, confirm=confirm)
     assert f"{key}=cid" in text
-    assert calls == []  # an empty old value needs no prompt
+    assert calls == []
 
 
 def test_merge_identical_value_no_confirm(mod):

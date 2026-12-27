@@ -1,22 +1,22 @@
 """Tests for lindoma.portable module."""
-import pytest
+
 import json
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from lindoma.portable import (
+    CORE_MODELS,
+    DependencyChecker,
+    DependencyStatus,
     LindomaPaths,
     LindomaSettings,
     ModelInfo,
-    ModelType,
     ModelManager,
-    DependencyChecker,
-    DependencyStatus,
+    ModelType,
     register_core_models,
-    CORE_MODELS,
 )
-
-
 
 
 class TestLindomaPaths:
@@ -47,8 +47,6 @@ class TestLindomaPaths:
         assert paths.cache_dir == tmp_path / ".cache" / "lindoma"
         assert paths.config_dir == tmp_path / ".config" / "lindoma"
         assert not list(tmp_path.iterdir())
-
-
 
 
 class TestLindomaSettings:
@@ -107,8 +105,6 @@ class TestLindomaSettings:
         assert deep_path.exists()
 
 
-
-
 class TestModelManager:
     def setup_method(self):
         self.tmpdir = Path(tempfile.mkdtemp())
@@ -117,8 +113,12 @@ class TestModelManager:
 
     def test_register_and_get_model(self):
         model = ModelInfo(
-            id="test-model", name="Test", type=ModelType.PIPER_VOICE,
-            size_mb=20, url="https://example.com/model.onnx", filename="test",
+            id="test-model",
+            name="Test",
+            type=ModelType.PIPER_VOICE,
+            size_mb=20,
+            url="https://example.com/model.onnx",
+            filename="test",
         )
         self.manager.register_model(model)
         retrieved = self.manager.get_model("test-model")
@@ -132,8 +132,12 @@ class TestModelManager:
     def test_list_models_after_registration(self):
         for i in range(3):
             m = ModelInfo(
-                id=f"m{i}", name=f"Model{i}", type=ModelType.PIPER_VOICE,
-                size_mb=10, url="https://x.com/x.onnx", filename=f"m{i}",
+                id=f"m{i}",
+                name=f"Model{i}",
+                type=ModelType.PIPER_VOICE,
+                size_mb=10,
+                url="https://x.com/x.onnx",
+                filename=f"m{i}",
             )
             self.manager.register_model(m)
         assert len(self.manager.list_models()) == 3
@@ -143,8 +147,12 @@ class TestModelManager:
 
     def test_mark_installed(self):
         m = ModelInfo(
-            id="test", name="Test", type=ModelType.KOKORO_MAIN,
-            size_mb=100, url="https://x.com/x.onnx", filename="test",
+            id="test",
+            name="Test",
+            type=ModelType.KOKORO_MAIN,
+            size_mb=100,
+            url="https://x.com/x.onnx",
+            filename="test",
         )
         self.manager.register_model(m)
         self.manager.mark_installed("test", "/some/path")
@@ -154,11 +162,14 @@ class TestModelManager:
 
     def test_manifest_persists(self):
         m = ModelInfo(
-            id="persist", name="Persist", type=ModelType.PIPER_VOICE,
-            size_mb=10, url="https://x.com/x.onnx", filename="persist",
+            id="persist",
+            name="Persist",
+            type=ModelType.PIPER_VOICE,
+            size_mb=10,
+            url="https://x.com/x.onnx",
+            filename="persist",
         )
         self.manager.register_model(m)
-        # New manager reads same manifest
         m2 = ModelManager(self.paths)
         assert m2.get_model("persist") is not None
 
@@ -168,8 +179,6 @@ class TestModelManager:
         ids = [m.id for m in models]
         for core_id in ("kokoro-main", "kokoro-voices", "piper-ru-irina", "piper-en-lessac"):
             assert core_id in ids
-
-
 
 
 class TestDependencyChecker:
@@ -190,8 +199,10 @@ class TestDependencyChecker:
     def test_init_failure_reported_not_raised(self, tmp_path, monkeypatch):
         """A package that imports but fails to initialize (e.g. sounddevice
         without a sound server on headless Linux) must be reported as
-        MISSING, not crash the whole dependency check."""
+        MISSING, not crash the whole dependency check.
+        """
         import builtins
+
         real_import = builtins.__import__
 
         def fake_import(name, *args, **kwargs):
@@ -208,7 +219,6 @@ class TestDependencyChecker:
 
     def test_portable_paths_check(self, tmp_path):
         paths = LindomaPaths(app_root=tmp_path)
-        # All dirs created by LindomaPaths
         checker = DependencyChecker(paths)
         results = checker.check_portable_paths()
         for r in results:
@@ -219,7 +229,6 @@ class TestDependencyChecker:
         root.mkdir()
         (root / "vendor").mkdir()
         (root / "bin").mkdir()
-        # cache/config/logs not created yet
         paths = LindomaPaths(app_root=root)
         paths.cache_dir.rmdir()
         checker = DependencyChecker(paths)
@@ -227,11 +236,11 @@ class TestDependencyChecker:
         assert {r.name for r in results if r.status == DependencyStatus.MISSING} == {"cache"}
 
 
-
-
 class TestModelInfo:
     def test_default_not_installed(self):
-        m = ModelInfo(id="x", name="X", type=ModelType.PIPER_VOICE, size_mb=10, url="x", filename="x")
+        m = ModelInfo(
+            id="x", name="X", type=ModelType.PIPER_VOICE, size_mb=10, url="x", filename="x"
+        )
         assert m.installed is False
 
     def test_model_type_enum(self):
@@ -245,8 +254,6 @@ class TestModelInfo:
             assert m.size_mb > 0
             assert m.url
             assert m.filename
-
-
 
 
 class TestPortableIntegration:

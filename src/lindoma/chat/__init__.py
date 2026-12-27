@@ -1,11 +1,19 @@
 """Chat platform listeners."""
 
 from lindoma.chat.listeners import (
-    ChatMessage, ChatEventListener,
-    BaseChatListener, TwitchListener, YouTubeListener, KickListener,
+    BaseChatListener,
+    ChatEventListener,
+    ChatMessage,
+    KickListener,
+    TwitchListener,
+    YouTubeListener,
 )
 
 __all__ = [
-    "ChatMessage", "ChatEventListener",
-    "BaseChatListener", "TwitchListener", "YouTubeListener", "KickListener",
+    "BaseChatListener",
+    "ChatEventListener",
+    "ChatMessage",
+    "KickListener",
+    "TwitchListener",
+    "YouTubeListener",
 ]

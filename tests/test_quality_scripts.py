@@ -32,7 +32,7 @@ def test_gate_reports_only_what_exceeds_the_accepted_debt(quality: dict[str, Any
     quality["save"](accepted)
 
     assert compare([known]) == ([], accepted)
-    assert compare([]) == ([], {})  # fixed debt has to leave the list
+    assert compare([]) == ([], {})
     other = finding("a.py", 2, "E1", "problem")
     assert compare([known, other]) == ([other], accepted)
     assert compare([known, known])[0] == [known, known]
@@ -64,22 +64,20 @@ def test_gate_file_is_stable_json(quality: dict[str, Any], tmp_path: Path) -> No
     assert list(json.loads(text)) == ["a.py", "b.py"]
 
 
-def test_correctness_checks_all_python_files_without_a_baseline(quality, monkeypatch):
-    command = quality["command_correctness"]
-    calls = []
-    monkeypatch.setitem(command.__globals__, "tracked", lambda pattern: ["a.py", "with spaces.py"])
-    monkeypatch.setitem(command.__globals__, "run", lambda *args: calls.append(args))
+def test_staged_files_are_checked_without_the_rest(
+    quality: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quality["run"]("git", "init", "-q")
+    quality["run"]("git", "add", "a.py")
+    (tmp_path / "later.py").write_text("x = 1  # noqa\n", encoding="utf-8")
+    command = quality["command_staged"]
+
+    def found_nothing(*_paths: str) -> list[object]:
+        return []
+
+    for name in ("check_ruff", "check_format", "check_secrets"):
+        monkeypatch.setitem(command.__globals__, name, found_nothing)
+
     assert command() == 0
-    assert len(calls) == 1
-    arguments = calls[0]
-    assert arguments[:2] == ("ruff", "check")
-    assert "--isolated" in arguments and "--ignore-noqa" in arguments
-    assert arguments[arguments.index("--select") + 1] == "E9,F63,F7,F82"
-    assert arguments[arguments.index("--") + 1 :] == ("a.py", "with spaces.py")
-
-
-def test_correctness_does_not_pass_an_empty_checkout(quality, monkeypatch):
-    command = quality["command_correctness"]
-    monkeypatch.setitem(command.__globals__, "tracked", lambda pattern: [])
-    with pytest.raises(quality["ToolError"], match="No Python files"):
-        command()
+    (tmp_path / "a.py").write_text("x = 1  # noqa\n", encoding="utf-8")
+    assert command() == 1

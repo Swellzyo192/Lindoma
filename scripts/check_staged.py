@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Commit-guard: refuse when .env* or secrets are in the index.
 
-Usage: scripts/check_staged.py (pre-commit hook)."""
+Usage: scripts/check_staged.py (pre-commit hook).
+"""
+
 from __future__ import annotations
 
 import re
@@ -17,8 +19,12 @@ ALLOWED = {".env.example"}
 
 
 def staged_files() -> list[str]:
-    out = subprocess.run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
-                         capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
     return [name for name in out.split("\0") if name]
 
 
@@ -31,8 +37,7 @@ def main() -> int:
             continue
         if base.startswith(".env"):
             continue
-        content = subprocess.run(["git", "show", f":{f}"],
-                                 capture_output=True, text=True).stdout
+        content = subprocess.run(["git", "show", f":{f}"], capture_output=True, text=True).stdout
         for line in content.splitlines():
             if SECRET_RE.search(line) and not line.strip().startswith("#"):
                 bad.append(f"secret-like line in {f}: {line.split('=')[0]}")

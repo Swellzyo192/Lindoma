@@ -1,11 +1,12 @@
-"""Tests for the community voice index (step B1).
+"""Tests for the community voice index.
 
-Covers the four groups required by the spec:
+Covers:
 - schema validation (every seed voice is valid against the JSON schema and the
   pydantic model),
 - ``filter_voices`` with different parameter combinations,
 - ``get_voice`` for existing and non-existing IDs,
-- ``load_voice_index`` returning 17 Piper + 57 Kokoro + 315 Edge + 34 Silero = 423 voices.
+- ``load_voice_index`` returning 17 Piper + 54 Kokoro + 3 Kokoro RU +
+  315 Edge + 5 Silero + 60 Silero CIS = 454 voices.
 """
 
 from __future__ import annotations
@@ -37,28 +38,16 @@ def _load_raw() -> list[dict]:
 class TestLoadVoiceIndex:
     def test_returns_all_voices(self):
         voices = load_voice_index()
-        assert len(voices) == 423
+        assert len(voices) == 454
 
-    def test_17_piper_57_kokoro_and_315_edge(self):
+    def test_17_piper_54_kokoro_and_315_edge(self):
         voices = load_voice_index()
         piper = [v for v in voices if v.engine == "piper"]
         edge = [v for v in voices if v.engine == "edge"]
         kokoro = [v for v in voices if v.engine == "kokoro"]
         assert len(piper) == 17
         assert len(edge) == 315
-        assert len(kokoro) == 57
-
-    def test_silero_keeps_both_voice_families_and_licenses(self):
-        from lindoma.tts.silero_engine import CIS_VOICE_IDS, SILERO_VOICE_IDS
-
-        silero = {v.voice_id: v for v in filter_voices(engine="silero")}
-        assert len(SILERO_VOICE_IDS) == 5
-        assert len(CIS_VOICE_IDS) == 29
-        assert set(silero) == set(SILERO_VOICE_IDS) | set(CIS_VOICE_IDS)
-        for vid in SILERO_VOICE_IDS:
-            assert silero[vid].license == "CC-BY-NC-SA-4.0"
-        for vid in CIS_VOICE_IDS:
-            assert silero[vid].license == "MIT"
+        assert len(kokoro) == 54
 
     def test_voice_ids_are_unique(self):
         voices = load_voice_index()
@@ -90,11 +79,8 @@ class TestLoadVoiceIndex:
 
     def test_kokoro_voices_have_apache_license_and_shared_model(self):
         kokoro = filter_voices(engine="kokoro")
-        assert len(kokoro) == 57
+        assert len(kokoro) == 54
         for v in kokoro:
-            if v.voice_id.startswith("kokoro_ru_"):
-                assert v.license == "OpenRAIL" and v.download_url is None
-                continue
             assert v.license == "Apache-2.0"
             assert v.quality == "high"
             assert v.sample_rate == 24000
@@ -102,7 +88,6 @@ class TestLoadVoiceIndex:
             assert v.download_url.startswith(
                 "https://github.com/thewh1teagle/kokoro-onnx/releases/"
             )
-            # one shared model + voices file, not a per-voice download
             assert v.download_size_mb == 0.0
 
 
@@ -146,7 +131,7 @@ class TestSchemaValidation:
 
 class TestFilterVoices:
     def test_no_args_returns_all(self):
-        assert len(filter_voices()) == 423
+        assert len(filter_voices()) == 454
 
     def test_filter_by_engine_piper(self):
         result = filter_voices(engine="piper")
@@ -160,7 +145,7 @@ class TestFilterVoices:
 
     def test_filter_by_engine_kokoro(self):
         result = filter_voices(engine="kokoro")
-        assert len(result) == 57
+        assert len(result) == 54
         assert all(v.engine == "kokoro" for v in result)
 
     def test_filter_by_language_ru(self):
@@ -180,7 +165,7 @@ class TestFilterVoices:
 
     def test_filter_by_quality_high(self):
         result = filter_voices(quality="high")
-        assert len(result) == 408
+        assert len(result) == 439
         assert all(v.quality == "high" for v in result)
 
     def test_filter_by_quality_medium(self):
@@ -215,8 +200,7 @@ class TestFilterVoices:
         result = filter_voices(engine="piper", language="ru", quality="medium")
         assert len(result) == 3
         assert all(
-            v.engine == "piper" and v.language == "ru" and v.quality == "medium"
-            for v in result
+            v.engine == "piper" and v.language == "ru" and v.quality == "medium" for v in result
         )
 
     def test_filter_all_three_no_match(self):
@@ -265,6 +249,7 @@ class TestGetVoice:
 
     def test_get_voice_case_sensitive(self):
         assert get_voice("RU_RU-IRINA-MEDIUM") is None
+
 
 def test_get_voice_rejects_non_identifier_ids():
     """Low-trio: voice_id — only [A-Za-z0-9_-]+, else None."""

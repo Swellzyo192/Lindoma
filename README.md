@@ -1,79 +1,118 @@
 # Lindoma
 
-**Read Twitch or YouTube live chat aloud, or try a voice without connecting to a stream.**
-Silero v5.6 is the primary local option for Russian. Kokoro, Kokoro-RU and Piper can
-also run locally with installed models. Edge TTS sends text to Microsoft over the network.
+**Multi-engine TTS chat reader for streamers**
+
+Reads Twitch or YouTube live chat and speaks the messages: offline with Piper, Kokoro
+or Silero, or in the cloud with Edge TTS, which falls back to Piper when the network drops.
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
-![License](https://img.shields.io/badge/Lindoma_source-MIT-green)
+![License](https://img.shields.io/badge/License-MIT-green)
 ![CI](https://github.com/Swellzyo192/Lindoma/actions/workflows/ci.yml/badge.svg)
 ![Release](https://img.shields.io/github/v/release/Swellzyo192/Lindoma?label=release)
 
-<a id="download"></a>
+## Download
 
-## Download and start on Windows
+The portable build for Windows 10/11 x64 needs no installation and brings its own Python:
+[all releases](https://github.com/Swellzyo192/Lindoma/releases). Each release page lists the
+changes and the SHA-256 of the archive. Unpack it and start `Lindoma.exe`; updating and the
+Windows warning about an unsigned program are described in [PORTABLE.md](PORTABLE.md).
 
-- **Stable:** [v0.5.0](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.0).
-- **Pre-release with the desktop EXE:** [v0.5.3rc1 UX-fixed](https://github.com/Swellzyo192/Lindoma/releases/tag/v0.5.3rc1), build `56cc09f396c7`. Choose **one** portable ZIP from that release:
+## About the name
 
-  | v0.5.3rc1 asset | Choose it if… |
-  | --- | --- |
-  | [`Lindoma-Portable-Silero-v56-UX-fixed-x64.zip`](https://github.com/Swellzyo192/Lindoma/releases/download/v0.5.3rc1/Lindoma-Portable-Silero-v56-UX-fixed-x64.zip) | You want all five Silero v5.6 RU voices without a model download. Includes the CPU model and its separate Python runtime components. |
-  | [`Lindoma-Portable-UX-fixed-x64.zip`](https://github.com/Swellzyo192/Lindoma/releases/download/v0.5.3rc1/Lindoma-Portable-UX-fixed-x64.zip) | You want the smaller base app and will choose and install local models yourself, or use Edge online. |
+**Lindóma** is an Elvish-inspired name, pronounced *LIND-oh-mah* with the
+stress on the second syllable. It is the project's name; no specific Elvish
+translation is claimed.
 
-1. On Windows 10/11 x64, compare the ZIP's SHA-256 with its entry in [SHA256SUMS.json](https://github.com/Swellzyo192/Lindoma/releases/download/v0.5.3rc1/SHA256SUMS.json). For the Silero ZIP, run `Get-FileHash .\Lindoma-Portable-Silero-v56-UX-fixed-x64.zip -Algorithm SHA256` in PowerShell.
-2. Extract the **whole ZIP into a new folder** and open **Lindoma.exe** there. It launches the embedded Python; it is not a standalone executable. No system Python or pip installation is required. If the GUI fails to start, run `.\lindoma.bat --check-deps` from that folder.
-3. For the Silero ZIP, open **Catalog → Silero v5.6 RU**, review the model license and, if you accept it, select **Activate offline**. First activation verifies and installs the included components locally; seeing a voice in the catalog is not the same as having it ready for speech. In the base ZIP, use **Catalog** to install a local voice first. See the [offline kit guide](docs/SILERO-OFFLINE-KIT.md).
-4. Open **Test chat**, pick the installed voice, type a short phrase and select **Speak**. No platform account or live chat is needed.
+## Desktop interface
 
-**Release vs. source:** These downloads are snapshots, not builds of the current
-`main` branch. In particular, the published v0.5.3rc1 Test chat does **not** apply the
-live word filter. Use a build containing [the Test chat fix](https://github.com/Swellzyo192/Lindoma/pull/25)
-to test moderation. [Profile validation and legacy rule limits](https://github.com/Swellzyo192/Lindoma/pull/30)
-landed later as well. See the [changes since the pre-release](https://github.com/Swellzyo192/Lindoma/compare/v0.5.3rc1...main).
+The desktop uses PyQt6 with Windows 11 / WinUI 3-inspired light and dark Fluent themes,
+not a native WinUI framework port. Appearance settings offer five accent palettes and
+are saved per profile. See the [manual interface checklist](docs/gui-controls.md).
 
-## Using the desktop
+## Features
 
-- **Stream speech:** choose Twitch or YouTube, enter the channel or live video, select a ready voice and press **Start**. Live chat needs internet even when synthesis runs locally. For Twitch, sign in once for the active profile (see below).
-- **Queue:** Pause holds the next utterance. **Skip interrupts the current utterance**; it does not skip the next message when nothing is playing. Clear removes waiting messages. **Spoken history** keeps the last 100 fully played stream messages in memory, not on disk.
-- **Chat filters:** in **Settings → Chat filters**, choose optional Twitch/YouTube presets or add personal words. Select whether to skip the whole message or speak your replacement phrase, then **Save filters**. These are local speech rules, not official platform ban lists. On current `main`, Test chat uses the saved personal rules and all enabled platform presets; live chat uses its own platform's presets on the next session. Live and Test chat length limits are independent (500 characters each by default).
-- **Voice library and Catalog:** pick a voice or install its package. An installed voice can read your own text; a labeled demo, where available, is a recording and does not install a model. A remote demo needs internet on first use. See [voice previews](docs/catalog-demos.md), [custom catalog sources](docs/community-voices.md) and [local import formats](docs/multi-engine-import.md).
-- **Settings:** Russian/English follows the system by default, with a manual override; restart after changing language. The light/dark themes and five accent colors are implemented in PyQt6, not native WinUI. See [interface language](docs/interface-language.md) and [GUI controls](docs/gui-controls.md).
+- **Twitch and YouTube live chat**: paste a channel name or a link.
+- **Twitch sign-in** through the browser, without registering an application.
+- **454 voices** in six engines, see [Engines](#engines), and
+  [own Piper and Kokoro voices](docs/model-downloads.md#own-voices).
+- **Queue** with pause, skip and clear. Skip stops the message that is being spoken.
+- **Filters**: links, repeated messages of one user, blocked words, length and age of a message.
+- **Test chat** to try a voice without a stream, and a history of the last 100 messages.
+- **Volume and speed** of each voice, a separate output device for OBS.
+- **Stress dictionary** for the Russian voices of Piper, Kokoro RU and Silero.
+- **Interface** in Russian and English, light and dark.
+- **Experimental: voice effect** through an RVC model on a separate local server.
+- **Experimental: HTTP API and mobile panel**, local only. The desktop mode does not start a
+  listener; use `python -m lindoma.cli --headless` for local testing. Loopback, Host and
+  Origin checks do not authenticate a caller: do not publish or forward the port and do not
+  put it behind a reverse proxy. See
+  [security boundaries and release checks](docs/security-hardening.md).
 
-## Voice engines
+## Not ready yet
 
-The bundled index contains **423 catalog entries**, not 423 installed voices.
-Catalog refreshes and custom imports can change what you see.
+- OBS triggers — the code is real, but only tested against a mocked OBS
+  connection; no live OBS run has proven it
+- Stream Deck integration — the code is real, but not proven on hardware
+- HTTP API `/obs/*` and Stream Deck endpoints — stubbed in tests, not proven live
+- Kick chat listener — not implemented; Twitch and YouTube are live
+- Plugin system
+- Hotkeys, sound-alerts, OBS-live — the next extended-mode slices, not
+  implemented yet
 
-| Engine / pack | Bundled entries | Where it runs |
-| --- | ---: | --- |
-| Silero v5.6 RU | 5 | Local. Aidar, Baya, Kseniya, Xenia and Eugene share one model. Offline activation is available in the Silero ZIP. |
-| Silero CIS Base (RU) | 29 | Separate optional local pack, not bundled with the v5.6 weights. |
-| Kokoro / Kokoro-RU | 54 + 3 | Local after setup. Sveta, Masha and Dima use the separate [Kokoro-RU adaptation](docs/KOKORO-RU.md), not the stock multilingual model. |
-| Piper | 17 | Local ONNX models; the local reserve for speech. |
-| Edge TTS | 315 | Cloud. These are entries in Lindoma's bundled snapshot, not a guarantee of current Microsoft availability. |
+The remaining experimental code (OBS/Stream Deck adapters, the
+HTTP API's `/obs/*` wiring, Docker files) is marked experimental in its module
+docstring — treat it as work in progress.
 
-Local engine failures do not silently send chat text to Edge. For live speech
-explicitly using Edge, certain network errors or timeouts can fall back to Piper
-if its voice and dependencies are available. Some Latin-only chat tokens can
-be rejected by Russian Silero; if a line is skipped, check the diagnostics
-before attributing it to the model. See [Silero setup and license](docs/silero.md) and
-[curated Russian voice sources](docs/CURATED-RU-SOURCES.md).
+## Engines
 
-<a id="twitch-credentials-chat-slice"></a>
+| Engine | Runs | Voices | Languages | Size | Licence of the voices |
+|--------|------|--------|-----------|------|-----------------------|
+| Piper | offline | 17 | several | one model per voice | set by each voice |
+| Kokoro | offline | 54 | several, no Russian | 337 MiB | Apache-2.0 |
+| Kokoro RU | offline | 3 | Russian | 265 MiB | OpenRAIL |
+| Silero v5.6 RU | offline | 5 | Russian | separate CPU runtime | CC BY-NC-SA 4.0, **non-commercial** |
+| Silero CIS | offline | 60 | 20, including Russian | 124 MiB and the runtime | MIT |
+| Edge TTS | Microsoft cloud | 315 | many | no download | service of Microsoft |
 
-## Twitch sign-in and existing profiles
+Offline engines need the internet once, to download the voice in the **Catalog**.
+Installation, licences and use without internet for Silero: [docs/silero.md](docs/silero.md).
 
-Lindoma reads Twitch chat using EventSub and TwitchIO 3.x. This listener
-requires a user access token with the `user:read:chat` scope; it does not read anonymously.
+## Installation
 
-Open **Settings → Connections → Sign in with Twitch**. The release includes the public `Lindoma Auth` application ID; users do not register an application. The system browser opens the official Twitch page; approve read-only chat access, then return to Lindoma. The app verifies the account and saves the token pair and expiry before marking it signed in.
+### Requirements
+- Python 3.11+
+- Windows 10/11 (Linux partial support)
 
-If the browser callback cannot run, select **Sign in with a code**. Developers using their own app can open Advanced, supply their own Public Client ID and register the displayed redirect URI. Never enter a Client Secret, password or pre-made token in the dialog. For command-line setup use `python scripts/setup_twitch.py --flow pkce` (or `--flow device`); the CLI defaults to device flow for compatibility and supports an explicit `--client-id` for development.
+### Install
 
-On Windows the selected profile is stored in Credential Manager without plaintext fallback; POSIX uses the active profile’s private `.env` (0600). Do not share tokens or raw profile files. Sign-out removes only the local profile record, not the browser session or Twitch's authorization grant. Environment-provided credentials remain externally managed. CLI replacement still requires confirmation (`--yes` opts in).
+```bash
+git clone https://github.com/Swellzyo192/Lindoma.git
+cd Lindoma
 
-See [Twitch PKCE setup and security boundaries](docs/TWITCH-PKCE.md).
+# Install dependencies
+pip install -e .
+
+# Or with dev dependencies
+pip install -e ".[dev]"
+```
+
+### Twitch credentials (chat slice)
+
+The Twitch chat listener reads the chat via EventSub websocket (twitchio 3.x).
+Anonymous chat reading is **not** supported by twitchio 3.x — a user access
+token with the `user:read:chat` scope is required.
+
+**In the application:** press **Sign in to Twitch** («Войти в Twitch») and approve the access
+in the browser. Lindoma has its own registered application, so no Client ID is needed. If the
+browser cannot return to Lindoma, use the sign-in with a code; the window also accepts an own
+Client ID of a **Public** application from <https://dev.twitch.tv/console/apps>.
+
+**From the console:** `python scripts/setup_twitch.py`. It keeps the previous credentials
+unless you confirm the replacement (`--yes` confirms it in advance).
+
+On Windows the tokens are stored in the Windows Credential Manager of the current user, on
+POSIX in the private `.env` of the profile (mode 0600). They are never printed. Lindoma renews
+them when they expire or Twitch rejects them.
 
 **Manual alternative:** supply a complete pair of process environment
 variables, `LINDOMA_TWITCH_CLIENT_ID` and `LINDOMA_TWITCH_TOKEN` (user token
@@ -81,7 +120,7 @@ with `user:read:chat`). Those credentials override persisted credentials
 and are not rewritten or automatically renewed. Do not commit credentials.
 On POSIX a user-owned private `.env` is also supported.
 
-**Existing Windows plaintext profile:** sign in again from **Settings → Connections**,
+**Existing Windows plaintext profile:** sign in again with **Sign in to Twitch**,
 or explicitly import the previous local file with
 `python -m lindoma.core.setup_twitch --migrate-legacy PATH_TO_OLD_ENV`.
 For a portable profile launch `setup_twitch.bat --migrate-legacy PATH_TO_OLD_ENV`
@@ -91,93 +130,133 @@ revoke it in Twitch and authorize again. A portable Windows folder does not
 carry Twitch credentials to another user, machine, or folder; configure Twitch
 there rather than copying the old plaintext file.
 
-## Optional integrations
-
-- **RVC-compatible voice conversion** is an optional postprocessor, not a text-to-speech engine. It is off by default and requires a separately configured local service and voices. See [RVC setup](docs/RVC-PLUGIN.md).
-- **OBS/Stream Deck control** is experimental. Do not disable OBS authentication to use the legacy adapter. Audio capture in OBS does not need the control adapter; see [OBS audio setup](#obs-audio-setup) and [control limitations](docs/obs-security.md). Do not rely on unverified hardware actions or use Kick as a supported live source.
-- **Experimental HTTP API**: desktop mode does not start a listener. Use `python -m lindoma.cli --headless` for local testing only. The API is not the desktop queue. Loopback, Host and Origin checks do not authenticate callers; do not publish or forward the port. See [security boundaries](docs/security-hardening.md) and [Docker](docs/docker.md).
-
-<a id="installation"></a>
-
-## Running from source
-
-The project specifies Python 3.11+; the Linux CI test environment uses Python
-3.12. This is separate from the Windows portable runtime (CPython 3.14.11)
-and the v5.6 offline CPU kit (CPython 3.12.16).
+Run the vertical slice (chat → Piper → audio):
 
 ```bash
-git clone https://github.com/Swellzyo192/Lindoma.git
-cd Lindoma
-python -m venv .venv
-# Activate: source .venv/bin/activate (bash) or .\.venv\Scripts\Activate.ps1 (PowerShell)
-python -m pip install -e ".[dev]"
-python -m lindoma.cli --version
-python -m lindoma.cli --gui
+python scripts/test_twitch_slice.py --channel <name> [--voice ru_RU-irina-medium] [--max 5]
 ```
 
-### Tests
+### Edge TTS slice (cloud engine)
 
-For headless Linux tests, install the Qt/PortAudio system libraries and test
-dependencies listed in the [CI workflow](.github/workflows/ci.yml).
-Run these in the activated environment:
+`scripts/test_edge_slice.py` exercises the Edge TTS engine end to end: the
+real voice catalog (`edge_tts.list_voices()`, 300+ voices, cached on disk at
+`~/.cache/lindoma/edge_voices.json`), MP3 → 16-bit PCM WAV decoding via
+soundfile, and audio playback with timings. On a network error it falls back
+to Piper with the same phrase.
 
 ```bash
-python -m pip install httpx2
-QT_QPA_PLATFORM=offscreen python -m pytest tests/ -q -rs
+python scripts/test_edge_slice.py [--voice ru-RU-SvetlanaNeural] [--text "..."] [--speed 1.0]
 ```
 
-The [Piper/audio slice](scripts/test_vertical_slice.py), [Twitch slice](scripts/test_twitch_slice.py) and [Edge slice](scripts/test_edge_slice.py) exercise real hardware or network services; they are not prerequisites for the offline GUI tests.
+Exit code 2 means synthesis worked but no audio output device was available.
 
-To run the same narrow, zero-baseline Python correctness check as CI:
+## Project structure
+
+```
+Lindoma/
+├── src/lindoma/
+│   ├── core/        # app entry, .env loader
+│   ├── chat/        # listeners: Twitch (EventSub) + YouTube (pytchat)
+│   ├── tts/         # engine adapters: Piper, Edge, Kokoro, Kokoro RU, Silero
+│   ├── voices/      # voice model + registry
+│   ├── ui/          # PyQt6 desktop interface
+│   ├── obs/         # experimental OBS adapter (not proven)
+│   ├── streamdeck/  # experimental Stream Deck adapter (not proven)
+│   └── hardware/    # hardware calibration — measured, covered by tests
+├── scripts/         # slice scripts + setup_twitch.py
+└── tests/           # pytest suite
+```
+
+## Tests
 
 ```bash
-python -m pip install ruff==0.17.8
-python scripts/quality.py correctness
+pip install -e ".[dev]"
+
+# the exact command CI runs (Qt tests run headless via the offscreen QPA plugin)
+QT_QPA_PLATFORM=offscreen pytest tests/ -q -rs
 ```
 
-[CI](https://github.com/Swellzyo192/Lindoma/actions/workflows/ci.yml) covers
-the Linux suite, installed wheel, Docker health and Windows portable launcher
-smoke tests. Passing them does not verify audible output, a live account,
-or every USB/OBS configuration. See the [release acceptance checklist](docs/security-hardening.md).
+The full suite passes in CI, including the PyQt6 tests, which run headless via
+`QT_QPA_PLATFORM=offscreen` (CI installs the headless Qt system libraries and
+verifies the PyQt6 import before the suite runs). Network tests are skipped; run
+them explicitly with `--run-network`. CI runs the same command
+(`.github/workflows/ci.yml`).
 
 ## Logs and diagnostics
 
-For a bug report, use **Settings → Diagnostics** to export a diagnostic file
-instead of sharing the raw log or your profile. The structured log rotates at
-10 MiB and retains up to five backups. Locations:
+Lindoma writes a structured **JSON Lines** log — one JSON object per event — to
+`runtime.log`. It rotates at 10 MB and keeps 5 backups (`runtime.log.1` …
+`runtime.log.5`), so a long E2E run can never fill the disk.
 
-| Mode | Runtime log |
+**Where the log lives.** The path comes from `UserDataPaths`, never from a
+hard-coded `~/.config/lindoma`:
+
+| Mode | Log location |
 | --- | --- |
-| Portable | `<extracted folder>/logs/runtime.log` |
-| Normal profile | `~/.config/lindoma/logs/runtime.log` (`~` is the user's home, including on Windows) |
+| normal | `~/.config/lindoma/logs/runtime.log` (on Windows: `%APPDATA%`) |
+| portable (`lindoma --portable <root>`) | `<root>/logs/runtime.log` |
 
-To inspect queue age, synthesis/playback timings and drop reasons locally:
+**Changing the level.** `LINDOMA_LOG_LEVEL` accepts `DEBUG`, `INFO` (default),
+`WARNING`, `ERROR`:
 
 ```bash
+LINDOMA_LOG_LEVEL=DEBUG lindoma --portable ./bundle
+```
+
+The console handler only shows `WARNING` and above, so the GUI and terminal stay
+quiet; the file always gets everything at or above the configured level.
+
+**What is logged.** Events carry `ts` (ISO-8601), `event` and a per-process
+`session_id`. Alongside chat/synthesis/playback timings there are reconnects,
+voice downloads, `system_health` every 60 s (memory, CPU, queue depth) and
+`session_started`/`session_stopped`.
+
+**Privacy.** Message text never lands in the log at `INFO`: chat events record
+only `text_hash` (first 12 hex chars of SHA-256) and `text_length`. Full text is
+written only at `DEBUG` **and** when `logging.log_full_text` is set to `true` in
+`settings.json` (off by default). Tokens and `.env` values are never logged.
+
+**Analysing a run.**
+
+```bash
+# a single file, or a whole directory (includes rotated backups)
+python scripts/analyze_logs.py ~/.config/lindoma/logs/runtime.log
 python scripts/analyze_logs.py ./bundle/logs --json
 ```
 
-The default per-user cooldown is 5 seconds and the live queue freshness limit
-is 20 seconds (`filters.max_message_age_s`, zero disables expiry). These
-settings can explain messages that never reach speech during a burst.
+It reports message count and rate, synthesis/playback latency (p50/p95/p99),
+error rate by type, reconnect count and reasons, fallback count and the memory
+trend with a cheap leak check. `--json` prints the same report machine-readable;
+the exit code is 0 either way. Queue age (`age_at_dequeue`) and total latency
+(`total_latency`) are reported as separate p50/p95 buckets.
 
-**Privacy:** Edge catalog refresh on startup is opt-in. Offline mode blocks
-new chat connections, cloud speech, model downloads and remote demos;
-installed local voices can still read Test chat. Restart after changing
-network settings to close existing connections. Chat text is not logged at
-the default level; debug logs can contain more data if full-text logging is
-explicitly enabled. Existing logs are not rewritten.
+**Runtime policies.** Two deadlines protect a live chat: messages older than
+`max_queue_age_s` (default 20 s) are dropped at dequeue (`reason=stale`,
+visible in the log), and every synthesis call runs under `synthesis_timeout_s`
+(default 10 s) — Edge over the deadline falls back to piper, piper/kokoro over
+it fail with `error_type=Timeout` and the message is skipped. Both keys live in
+`settings.json`.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+
+# Lint with ruff
+ruff check src/
+```
 
 ## OBS Audio Setup
 
 Lindoma can send its TTS output to a **specific output device** instead of the
 system default, so a streamer can capture the voice in OBS separately from the
-game audio. Pick the device in the simple-mode **Output device** dropdown (the
-first entry, *System default*, keeps the OS default). The selection is saved in the active profile and re-applied at startup; if the saved device
+game audio. Pick the device in the **Output device** list of the Stream page (the
+first entry, *System default*, keeps the OS default). The selection is saved to
+`~/.config/lindoma/settings.json` and re-applied at startup; if the saved device
 disappears, Lindoma falls back to the default and warns in the status line. The
 same device is used for voice-preview playback.
 
-These are audio-routing options, independent of the experimental OBS control adapter. Verify the selected source on the OBS meter before going live.
+Three ways to get the voice into OBS without mixing it with the game:
 
 ### Variant 1 — Virtual Audio Cable (recommended)
 
@@ -197,7 +276,7 @@ No extra hardware or virtual cable needed.
 
 1. In Lindoma, leave **Output device** on *System default* (or your headphones).
 2. In OBS, add a source → **+** → **Application Audio Capture**.
-3. Select the running **Lindoma window**. The portable EXE is a launcher; audio comes from the bundled Python process, not the launcher itself.
+3. Select the **pythonw.exe** process of the Lindoma window: `Lindoma.exe` only starts it.
 4. OBS captures only Lindoma's audio, separate from Desktop Audio (the game).
 
 ### Variant 3 — Audio Monitor (advanced)
@@ -212,28 +291,41 @@ Hear the TTS yourself while it also reaches the stream.
 4. The streamer hears the TTS in the headphones while viewers hear it in the
    stream; the game audio is unaffected.
 
-With any of these routes, the game audio stays on the default/desktop path and the TTS voice
+Either way, the game audio stays on the default/desktop path and the TTS voice
 is a separate OBS source you can mix, duck, or mute independently.
 
-## About the name
+## Preview Generation
 
-**Lindóma** is an Elvish-inspired project name, pronounced *lin-DOH-mah*.
-No specific Elvish translation is claimed.
+The voice catalog can be paired with short audio samples so you can hear a
+voice before downloading its model. `scripts/generate_previews.py` reads the
+community index (`src/lindoma/voices/voice_index.json`), synthesises a ~3-5
+second sample per voice and writes it to `previews/<voice_id>.wav` as
+16 kHz / 16-bit / mono WAV.
+
+- **piper** voices download their local ONNX model on first use (cached under
+  `~/.cache/lindoma/piper`) and are synthesised locally.
+- **edge** voices stream through `edge_tts.Communicate()` (no local model).
+
+Existing previews are skipped unless you pass `--force`. A failing voice (missing
+model, network drop, decode error) is logged and never aborts the run.
+
+```bash
+python scripts/generate_previews.py  # for all voices
+python scripts/generate_previews.py --voice en_US-lessac-medium  # for a single voice
+python scripts/generate_previews.py --force  # regenerate all
+```
+
+Generated `*.wav` files are ignored by git (see `previews/.gitignore`) — they are
+large and regenerated on demand.
 
 ## License
 
-Lindoma's own source is under the [MIT License](LICENSE). The portable ZIP
-also contains third-party software with separate terms, including PyQt6 and
-Piper. Voice model licenses are separate: Silero v5.6 RU weights use
-**CC BY-NC-SA 4.0**, and Kokoro-RU weights use **OpenRAIL**. Read the
-[third-party notices](THIRD-PARTY-NOTICES.md) and the model terms before
-using a voice on a monetized stream or redistributing it.
+MIT License — see [LICENSE](LICENSE) for details.
 
 ## Related
 
-- [Silero models](https://github.com/snakers4/silero-models) — local Russian speech
 - [edge-tts](https://github.com/rany2/edge-tts) — Microsoft Edge TTS
-- [Piper](https://github.com/OHF-Voice/piper1-gpl) — local ONNX speech
+- [piper](https://github.com/Rhasspy/piper) — fast local TTS
 - [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) — local Kokoro TTS
-- [TwitchIO](https://github.com/TwitchIO/TwitchIO) — Twitch EventSub client
+- [twitchio](https://github.com/TwitchIO/TwitchIO) — Twitch bot framework
 - [pytchat](https://github.com/taizan-hokuto/pytchat) — YouTube live-chat reader

@@ -1,8 +1,7 @@
-"""Step-3 slice tests: env loader, credentials, clamp, slice-script CLI.
+"""Tests of env loader, credentials, clamp, slice-script CLI.
 
 All tests run offline against fakes — no Twitch network, no audio device.
-The chat-handler/worker semantics moved to ``tests/unit/test_runtime.py``
-in step 6, when the slice became a thin CLI around SimpleModeController.
+The chat-handler/worker semantics are in ``tests/unit/test_runtime.py``.
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ def load_slice():
 
 class TestClampText:
     def test_truncates_to_default_limit(self):
-        assert clamp_text("x" * 501) == "x" * 500
+        assert clamp_text("x" * 600) == "x" * 500
 
     def test_custom_limit(self):
         assert clamp_text("hello world", 5) == "hello"
@@ -47,10 +46,7 @@ class TestEnvLoader:
     def test_loads_file_without_overriding_env(self, tmp_path, monkeypatch):
         env_file = tmp_path / ".env"
         env_file.write_text(
-            "# comment line\n"
-            "LINDOMA_TEST_A=1\n"
-            'LINDOMA_TEST_B="quoted value"\n'
-            "\n",
+            '# comment line\nLINDOMA_TEST_A=1\nLINDOMA_TEST_B="quoted value"\n\n',
             encoding="utf-8",
         )
         monkeypatch.setenv("LINDOMA_TEST_B", "from-env")
@@ -58,12 +54,10 @@ class TestEnvLoader:
         found = load_env_file(env_file)
         assert found == env_file
         assert os.environ["LINDOMA_TEST_A"] == "1"
-        # real environment wins over the file
         assert os.environ["LINDOMA_TEST_B"] == "from-env"
 
     def test_missing_file_returns_none(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-        # hermetic: a real .env in the repo root must not leak into this test
         monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         assert load_env_file(tmp_path / "nope.env") is None
 
@@ -72,21 +66,28 @@ class TestTwitchCredentials:
     def test_missing_credentials_raise(self, tmp_path, monkeypatch):
         monkeypatch.delenv("LINDOMA_TWITCH_CLIENT_ID", raising=False)
         monkeypatch.delenv("LINDOMA_TWITCH_TOKEN", raising=False)
-        # hermetic: a real .env in the repo root must not leak into this test
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         import lindoma.core.env as ce
-        from lindoma.core.env import ResolveResult
         import lindoma.core.twitch_auth as ta
-        monkeypatch.setattr(ta, "get_valid_token",
-                            lambda env_path=None, **kw: ta.AuthResult(False, status="missing"))
+        from lindoma.core.env import ResolveResult
+
+        monkeypatch.setattr(
+            ta,
+            "get_valid_token",
+            lambda env_path=None, **kw: ta.AuthResult(False, status="missing"),
+        )
         with pytest.raises(RuntimeError, match="LINDOMA_TWITCH_CLIENT_ID"):
             TwitchListener()._resolve_credentials()
 
     def test_oauth_prefix_is_stripped(self, monkeypatch):
         import lindoma.core.twitch_auth as ta
-        monkeypatch.setattr(ta, "get_valid_token",
-                            lambda env_path=None, **kw: ta.AuthResult(True, "oauth:abc123", "cid123"))
+
+        monkeypatch.setattr(
+            ta,
+            "get_valid_token",
+            lambda env_path=None, **kw: ta.AuthResult(True, "oauth:abc123", "cid123"),
+        )
         client_id, access = TwitchListener()._resolve_credentials()
         assert client_id == "cid123"
         assert access == "abc123"
@@ -108,13 +109,16 @@ class TestSliceScript:
         mod = load_slice()
         for name in ("LINDOMA_TWITCH_CLIENT_ID", "LINDOMA_TWITCH_TOKEN"):
             monkeypatch.delenv(name, raising=False)
-        # hermetic: a real .env in the repo root must not leak into this test
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         monkeypatch.setattr(sys, "argv", ["test_twitch_slice.py", "--channel", "test"])
         import lindoma.core.twitch_auth as ta
-        monkeypatch.setattr(ta, "get_valid_token",
-                            lambda env_path=None, **kw: ta.AuthResult(False, status="missing"))
+
+        monkeypatch.setattr(
+            ta,
+            "get_valid_token",
+            lambda env_path=None, **kw: ta.AuthResult(False, status="missing"),
+        )
         assert mod.main() == 1
 
     def test_empty_channel_exit_1(self, monkeypatch):

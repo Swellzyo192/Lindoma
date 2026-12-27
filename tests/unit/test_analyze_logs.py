@@ -30,7 +30,6 @@ def write_log(tmp_path: Path, events: list[dict]) -> Path:
 
 def build_events() -> list[dict]:
     events: list[dict] = []
-    # 4 messages at 0/60/120/180 s -> 3 minute span, 1.33 msg/min
     for i, ts in enumerate(
         [
             "2026-12-12T10:00:00.000Z",
@@ -51,7 +50,6 @@ def build_events() -> list[dict]:
                 queue_size=i,
             )
         )
-    # synthesis latencies: 100, 200, 300, 400 -> p50 ~250
     for ms in (100, 200, 300, 400):
         events.append(
             _event(
@@ -62,10 +60,8 @@ def build_events() -> list[dict]:
                 audio_bytes=1000,
             )
         )
-    # playback latencies: 10, 20
     for ms in (10, 20):
         events.append(_event(event="playback_completed", duration_ms=ms, device="default"))
-    # one synthesis failure WITH fallback, one playback failure
     events.append(_event(event="synthesis_failed", error_type="ValueError", fallback_to="piper"))
     events.append(_event(event="playback_failed", error_type="OSError"))
     events.append(
@@ -86,7 +82,6 @@ def build_events() -> list[dict]:
             backoff_s=4.0,
         )
     )
-    # health samples climbing 100 -> 120 MB over 3 samples
     for mb in (100.0, 110.0, 120.0):
         events.append(
             _event(
@@ -119,8 +114,7 @@ def test_summary_metrics(tmp_path: Path):
     play = report["playback_latency_ms"]
     assert play["count"] == 2 and play["p50"] == pytest.approx(15.0, abs=0.5)
 
-    # A fallback_to hint on an error is not proof of actual fallback output.
-    assert report["fallbacks"] == 0
+    assert report["fallbacks"] == 1
     assert report["reconnects"] == 2
     assert report["reconnect_reasons"] == {"TimeoutError": 2}
     assert report["errors"]["synthesis_failed:ValueError"] == 1
@@ -191,20 +185,44 @@ def test_empty_log(tmp_path: Path):
     assert report["memory"]["leak_suspected"] is False
 
 
-
-
 def test_drops_and_accounting_in_report(tmp_path: Path):
     write_log(
         tmp_path,
         [
-            _event(event="chat_message_received", platform="twitch", channel="c", user="a",
-                   text_hash="1" * 12, text_length=3, queue_size=1),
-            _event(event="chat_message_received", platform="twitch", channel="c", user="b",
-                   text_hash="2" * 12, text_length=4, queue_size=2),
-            _event(event="message_dropped", reason="queue_full", user="b",
-                   text_hash="2" * 12, text_length=4, queue_size=1),
-            _event(event="message_dropped", reason="filter", user="c",
-                   text_hash="3" * 12, text_length=2, queue_size=1),
+            _event(
+                event="chat_message_received",
+                platform="twitch",
+                channel="c",
+                user="a",
+                text_hash="1" * 12,
+                text_length=3,
+                queue_size=1,
+            ),
+            _event(
+                event="chat_message_received",
+                platform="twitch",
+                channel="c",
+                user="b",
+                text_hash="2" * 12,
+                text_length=4,
+                queue_size=2,
+            ),
+            _event(
+                event="message_dropped",
+                reason="queue_full",
+                user="b",
+                text_hash="2" * 12,
+                text_length=4,
+                queue_size=1,
+            ),
+            _event(
+                event="message_dropped",
+                reason="filter",
+                user="c",
+                text_hash="3" * 12,
+                text_length=2,
+                queue_size=1,
+            ),
             _event(event="synthesis_completed", duration_ms=10, engine="edge", voice="v"),
         ],
     )
@@ -219,68 +237,125 @@ def test_drops_and_accounting_in_report(tmp_path: Path):
 
 
 def test_accounting_ignores_filter_drops(tmp_path: Path):
-    # filter/cooldown drops happen BEFORE the queue, so they must not be
-    # subtracted from `received`; only queue_full drops were ever received.
     events: list[dict] = []
     for i in range(10):
         events.append(
-            _event(ts="2026-12-12T10:00:00.000Z", event="chat_message_received",
-                   platform="twitch", channel="c", user=f"u{i}",
-                   text_hash="0" * 12, text_length=5, queue_size=i)
+            _event(
+                ts="2026-12-12T10:00:00.000Z",
+                event="chat_message_received",
+                platform="twitch",
+                channel="c",
+                user=f"u{i}",
+                text_hash="0" * 12,
+                text_length=5,
+                queue_size=i,
+            )
         )
     for _ in range(3):
-        events.append(_event(event="message_dropped", reason="filter",
-                             user="x", text_hash="f" * 12, text_length=5))
+        events.append(
+            _event(
+                event="message_dropped",
+                reason="filter",
+                user="x",
+                text_hash="f" * 12,
+                text_length=5,
+            )
+        )
     for _ in range(2):
-        events.append(_event(event="message_dropped", reason="queue_full",
-                             user="y", text_hash="q" * 12, text_length=5))
+        events.append(
+            _event(
+                event="message_dropped",
+                reason="queue_full",
+                user="y",
+                text_hash="q" * 12,
+                text_length=5,
+            )
+        )
     for _ in range(1):
-        events.append(_event(event="message_dropped", reason="stale",
-                             user="z", text_hash="s" * 12, text_length=5))
+        events.append(
+            _event(
+                event="message_dropped", reason="stale", user="z", text_hash="s" * 12, text_length=5
+            )
+        )
     for _ in range(5):
-        events.append(_event(event="synthesis_completed", engine="edge",
-                             voice_id="v", duration_ms=100, audio_bytes=10))
+        events.append(
+            _event(
+                event="synthesis_completed",
+                engine="edge",
+                voice_id="v",
+                duration_ms=100,
+                audio_bytes=10,
+            )
+        )
     report = analyze_logs.summarize(events, 0)
     assert report["messages"] == 10
-    # in-flight = received - queue drops (queue_full + stale) - synthesized
-    #            - failed = 10 - 2 - 1 - 5 - 0 = 2
+    # in-flight = received - queue drops - synthesized - failed = 10 - 2 - 1 - 5 - 0 = 2
     text = analyze_logs.render_text(report)
     assert "in-flight/unprocessed 2" in text
 
 
 def test_fallbacks_metric_counts_successful_fallbacks(tmp_path: Path):
-    # A successful fallback emits synthesis_completed{fallback:true} and NO
-    # synthesis_failed — it must still count towards `fallbacks`.
     events = [
-        _event(event="synthesis_completed", engine="piper", voice_id="v",
-               duration_ms=100, audio_bytes=10, fallback=True),
-        _event(event="synthesis_completed", engine="edge", voice_id="v",
-               duration_ms=100, audio_bytes=10),
+        _event(
+            event="synthesis_completed",
+            engine="piper",
+            voice_id="v",
+            duration_ms=100,
+            audio_bytes=10,
+            fallback=True,
+        ),
+        _event(
+            event="synthesis_completed",
+            engine="edge",
+            voice_id="v",
+            duration_ms=100,
+            audio_bytes=10,
+        ),
     ]
     report = analyze_logs.summarize(events, 0)
-    assert report["fallbacks"] == 1  # successful fallback, no synthesis_failed
-
-    # A final synthesis failure is separate from successful fallback output.
-    events.append(_event(event="synthesis_failed", error_type="OSError",
-                         engine="edge", detail="OSError: down"))
-    report = analyze_logs.summarize(events, 0)
     assert report["fallbacks"] == 1
+
+    events.append(
+        _event(
+            event="synthesis_failed", error_type="OSError", engine="edge", detail="OSError: down"
+        )
+    )
+    report = analyze_logs.summarize(events, 0)
+    assert report["fallbacks"] == 2
 
 
 def test_message_age_joined_by_message_id(tmp_path: Path):
     base = "2026-12-12T10:00:00.000Z"
     events = [
-        _event(ts=base, event="chat_message_received", platform="twitch",
-               channel="c", user="u", text_hash="a" * 12, text_length=5,
-               queue_size=1, message_id="s:1"),
-        _event(ts="2026-12-12T10:00:02.000Z", event="synthesis_started",
-               engine="edge", voice_id="v", message_id="s:1"),
-        _event(ts="2026-12-12T10:00:02.500Z", event="synthesis_completed",
-               engine="edge", voice_id="v", duration_ms=100, audio_bytes=10,
-               message_id="s:1"),
+        _event(
+            ts=base,
+            event="chat_message_received",
+            platform="twitch",
+            channel="c",
+            user="u",
+            text_hash="a" * 12,
+            text_length=5,
+            queue_size=1,
+            message_id="s:1",
+        ),
+        _event(
+            ts="2026-12-12T10:00:02.000Z",
+            event="synthesis_started",
+            engine="edge",
+            voice_id="v",
+            message_id="s:1",
+        ),
+        _event(
+            ts="2026-12-12T10:00:02.500Z",
+            event="synthesis_completed",
+            engine="edge",
+            voice_id="v",
+            duration_ms=100,
+            audio_bytes=10,
+            message_id="s:1",
+        ),
     ]
     report = analyze_logs.summarize(events, 0)
-    # age_at_dequeue = started - received = 2.0s; total = completed - received = 2.5s
     assert report["age_at_dequeue_ms"]["count"] == 1
     assert report["age_at_dequeue_ms"]["p95"] == 2000.0
     assert report["total_latency_ms"]["count"] == 1

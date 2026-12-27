@@ -1,18 +1,24 @@
 """Shared test fixtures for Lindoma."""
+
+from __future__ import annotations
+
 import os
 import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
-from pathlib import Path
 
-# The portable build leaves dist/Lindoma-Portable/src first on a global
-# PYTHONPATH; without this, the imports below would resolve to that build copy
-# instead of the source tree under test. Pin the repo src ahead of it so the
-# suite always exercises the source, not a build artifact.
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from PyQt6.QtWidgets import QApplication
+
+# The portable build leaves dist/Lindoma-Portable/src on PYTHONPATH: the repo src must come first.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from lindoma.voices import VoiceRegistry
 from lindoma.core.server import APIServer
+from lindoma.voices import VoiceRegistry
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -33,7 +39,7 @@ def _one_qapplication():
 
 
 @pytest.fixture(autouse=True)
-def _delete_windows(_one_qapplication):
+def _delete_windows(_one_qapplication: QApplication | None) -> Iterator[None]:
     """Delete the windows that a test has left.
 
     Otherwise the garbage collector does it at any moment. Inside a slot of a child widget
@@ -52,8 +58,6 @@ def _delete_windows(_one_qapplication):
 @pytest.fixture(autouse=True)
 def _no_browser(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test may open a real browser window (twitch.tv/activate et al.)."""
-    import webbrowser
-    monkeypatch.setattr(webbrowser, "open", lambda *args, **kwargs: True)
     try:
         from PyQt6.QtGui import QDesktopServices
     except ImportError:
@@ -66,23 +70,23 @@ def _no_browser(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _stable_gui_language(monkeypatch, request):
-    """Existing UI assertions use Russian explicitly, independent of the test host."""
-    if request.node.path.name == "test_interface_language.py":
-        return
+def _russian_interface(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the interface in Russian whatever the language of the machine is."""
+    from lindoma.core import language
+
+    monkeypatch.setattr(language, "_STATE", language._State())
     try:
-        from PyQt6 import QtWidgets  # noqa: F401
+        from lindoma.ui import i18n
     except ImportError:
         return
-    from lindoma.ui import i18n
     monkeypatch.setattr(i18n, "system_language", lambda: "ru")
-    monkeypatch.setattr(i18n, "_active", "ru")
-    monkeypatch.setattr(i18n, "_choice", "system")
-    monkeypatch.setattr(i18n, "_path", None)
+    monkeypatch.setattr(i18n, "_STATE", i18n._State())
 
 
 @pytest.fixture(autouse=True)
-def _hermetic_env(tmp_path_factory, monkeypatch, request):
+def _hermetic_env(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Isolate every test from the real .env and shell credentials.
 
     ``load_env_file()`` searches the cwd and the repository root, so both
@@ -94,14 +98,15 @@ def _hermetic_env(tmp_path_factory, monkeypatch, request):
     - all ``LINDOMA_*`` environment variables are cleared for the duration
       of the test (monkeypatch restores them on teardown).
     """
+    from lindoma import user_paths
     from lindoma.core import env as env_mod
 
-    from lindoma import user_paths
-
     empty_root = tmp_path_factory.mktemp("no-env-here")
-    monkeypatch.setattr(user_paths, "_CURRENT", user_paths.UserDataPaths(root=empty_root, portable=True))
-    # apply_user_paths() rebinds these module constants for the whole process;
-    # registering them here restores them after a test that calls it.
+    monkeypatch.setattr(
+        user_paths, "_CURRENT", user_paths.UserDataPaths(root=empty_root, portable=True)
+    )
+    # apply_user_paths() rebinds these constants process-wide; registering them restores them
+    # after a test.
     from lindoma.core import audio_devices, message_filters, voice_downloader, voice_settings
 
     isolated = user_paths.current()
@@ -115,8 +120,6 @@ def _hermetic_env(tmp_path_factory, monkeypatch, request):
     monkeypatch.chdir(empty_root)
     for key in [k for k in os.environ if k.startswith("LINDOMA_")]:
         monkeypatch.delenv(key, raising=False)
-    if not (request.node.get_closest_marker("network") and request.config.getoption("--run-network")):
-        monkeypatch.setenv("LINDOMA_EDGE_CATALOG_REFRESH", "0")
 
 
 @pytest.fixture
@@ -208,6 +211,7 @@ def api_server(test_cache):
 def client(api_server):
     """Create a FastAPI test client for the API server."""
     from fastapi.testclient import TestClient
+
     return TestClient(api_server.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 50000))
 
 

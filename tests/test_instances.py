@@ -1,15 +1,17 @@
 """Tests for TTS instance system (Blok 1)."""
 
-import sys
 import asyncio
+import sys
 from pathlib import Path
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-# Load instance.py directly to avoid circular import via tts/__init__.py
+# Loaded by path to avoid the circular import through tts/__init__.py.
 import importlib.util
+
 _spec = importlib.util.spec_from_file_location(
     "lindoma.tts.instance",
     str(Path(__file__).parent.parent / "src" / "lindoma" / "tts" / "instance.py"),
@@ -23,9 +25,7 @@ InstanceConfig = _instance_mod.InstanceConfig
 TTSInstance = _instance_mod.TTSInstance
 InstanceManager = _instance_mod.InstanceManager
 
-# voices/model.py has no circular deps — safe import
 from lindoma.voices.model import VoiceSource
-
 
 
 def test_priority_enum_values():
@@ -42,7 +42,6 @@ def test_priority_by_value():
     assert InstancePriority("low") == InstancePriority.LOW
     assert InstancePriority("normal") == InstancePriority.NORMAL
     assert InstancePriority("high") == InstancePriority.HIGH
-
 
 
 def test_state_enum_values():
@@ -63,7 +62,6 @@ def test_state_by_value():
     assert InstanceState("speaking") == InstanceState.SPEAKING
     assert InstanceState("paused") == InstanceState.PAUSED
     assert InstanceState("error") == InstanceState.ERROR
-
 
 
 def test_instance_config_defaults():
@@ -100,7 +98,6 @@ def test_instance_config_full():
     assert config.enabled is False
 
 
-
 def test_instance_creation_edge():
     """Test TTSInstance creation with Edge source."""
     config = InstanceConfig(name="edge-test", voice_id="en-US-AriaNeural", source=VoiceSource.EDGE)
@@ -114,7 +111,9 @@ def test_instance_creation_edge():
 
 def test_instance_creation_piper():
     """Test TTSInstance creation with Piper source."""
-    config = InstanceConfig(name="piper-test", voice_id="en_US-lessac-low", source=VoiceSource.PIPER)
+    config = InstanceConfig(
+        name="piper-test", voice_id="en_US-lessac-low", source=VoiceSource.PIPER
+    )
     instance = TTSInstance(config)
 
     assert instance.config.source == VoiceSource.PIPER
@@ -146,7 +145,7 @@ def test_instance_properties():
     assert instance.is_active is True
     assert instance.is_speaking is False
     assert instance.can_speak is True
-    assert instance.voice is None  # Not populated by InstanceManager yet
+    assert instance.voice is None
 
 
 def test_instance_state_transitions():
@@ -157,11 +156,9 @@ def test_instance_state_transitions():
     assert instance.state == InstanceState.IDLE
     assert instance.can_speak is True
 
-    # Pause from idle — no-op
     instance.pause()
     assert instance.state == InstanceState.IDLE
 
-    # Resume from idle — no-op
     instance.resume()
     assert instance.state == InstanceState.IDLE
 
@@ -176,11 +173,9 @@ def test_instance_pause_resume():
 
     instance.state = InstanceState.SPEAKING
 
-    # Pause speaking -> paused
     instance.pause()
     assert instance.state == InstanceState.PAUSED
 
-    # Resume paused -> idle
     instance.resume()
     assert instance.state == InstanceState.IDLE
 
@@ -255,14 +250,11 @@ def test_instance_unknown_source():
     config = InstanceConfig(
         name="bad-source",
         voice_id="unknown",
-        source=VoiceSource.EDGE,  # Will be replaced
+        source=VoiceSource.EDGE,
     )
     instance = TTSInstance(config)
 
-    # Override source to unknown
     instance.config = replace(instance.config, source=VoiceSource.EDGE)
-    # Just test that valid sources work — unknown source would need a different source enum value
-
 
 
 def test_manager_initial_state():
@@ -315,7 +307,6 @@ def test_manager_create_max_instances():
 
     assert len(manager.instance_ids) == 3
 
-    # Next should fail
     try:
         manager.create_instance("v4", "en-US-AriaNeural", VoiceSource.EDGE)
         assert False, "Should have raised"
@@ -353,7 +344,6 @@ def test_manager_get_or_create_existing():
     manager = InstanceManager()
     inst = manager.create_instance("voice-1", "en-US-AriaNeural", VoiceSource.EDGE)
 
-    # Same name and source should return the same instance
     result = manager.get_or_create_instance("voice-1", "en-US-AriaNeural", VoiceSource.EDGE)
     assert result.id == inst.id
 
@@ -421,10 +411,11 @@ def test_manager_speak_creates_instance():
     """Test speak auto-creates instance when none available."""
     manager = InstanceManager()
 
-    # No instances — should create one
-    with patch.object(TTSInstance, 'speak', new_callable=AsyncMock, return_value=b"audio"):
+    with patch.object(TTSInstance, "speak", new_callable=AsyncMock, return_value=b"audio"):
+
         async def _speak():
             return await manager.speak("hello", "en-US-AriaNeural", VoiceSource.EDGE)
+
         result = asyncio.run(_speak())
 
     assert len(manager.instance_ids) == 1
@@ -436,18 +427,21 @@ def test_manager_speak_uses_existing():
     inst = manager.create_instance("v1", "en-US-AriaNeural", VoiceSource.EDGE)
 
     call_count = 0
+
     async def mock_speak(*args, **kwargs):
         nonlocal call_count
         call_count += 1
         return b"audio"
 
-    with patch.object(TTSInstance, 'speak', mock_speak):
+    with patch.object(TTSInstance, "speak", mock_speak):
+
         async def _speak():
             return await manager.speak("hello", "en-US-AriaNeural", VoiceSource.EDGE)
+
         result = asyncio.run(_speak())
 
     assert call_count == 1
-    assert len(manager.instance_ids) == 1  # No new instance created
+    assert len(manager.instance_ids) == 1
 
 
 def test_manager_speak_specific_instance():
@@ -456,14 +450,19 @@ def test_manager_speak_specific_instance():
     inst = manager.create_instance("v1", "en-US-AriaNeural", VoiceSource.EDGE)
 
     call_count = 0
+
     async def mock_speak(*args, **kwargs):
         nonlocal call_count
         call_count += 1
         return b"audio"
 
-    with patch.object(TTSInstance, 'speak', mock_speak):
+    with patch.object(TTSInstance, "speak", mock_speak):
+
         async def _speak():
-            return await manager.speak("hello", "en-US-AriaNeural", VoiceSource.EDGE, instance_id=inst.id)
+            return await manager.speak(
+                "hello", "en-US-AriaNeural", VoiceSource.EDGE, instance_id=inst.id
+            )
+
         result = asyncio.run(_speak())
 
     assert call_count == 1
@@ -473,8 +472,9 @@ def test_manager_speak_specific_instance_not_found():
     """An explicit instance is never silently replaced."""
     manager = InstanceManager()
     with pytest.raises(ValueError, match="Unknown TTS instance"):
-        asyncio.run(manager.speak("hello", "en-US-AriaNeural", VoiceSource.EDGE,
-                                  instance_id="nonexistent"))
+        asyncio.run(
+            manager.speak("hello", "en-US-AriaNeural", VoiceSource.EDGE, instance_id="nonexistent")
+        )
     assert not manager.instance_ids
 
 
@@ -487,12 +487,14 @@ def test_manager_speak_creates_new_when_all_busy():
     async def mock_speak(*args, **kwargs):
         return b"audio"
 
-    with patch.object(TTSInstance, 'speak', mock_speak):
+    with patch.object(TTSInstance, "speak", mock_speak):
+
         async def _speak():
             return await manager.speak("hello", "en-US-AriaNeural", VoiceSource.EDGE)
+
         result = asyncio.run(_speak())
 
-    assert len(manager.instance_ids) == 2  # New instance created
+    assert len(manager.instance_ids) == 2
 
 
 def test_manager_get_all_statuses():
@@ -517,7 +519,6 @@ def test_manager_get_all_statuses():
     statuses = manager.get_all_statuses()
     v3_status = next(s for s in statuses if s["name"] == "v3")
     assert v3_status["enabled"] is False
-
 
 
 def test_lifecycle():
@@ -551,4 +552,5 @@ def test_lifecycle():
 
 if __name__ == "__main__":
     import pytest
+
     pytest.main([__file__, "-v", "-x"])

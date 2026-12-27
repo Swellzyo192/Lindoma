@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from lindoma.plugins.base import (
     Plugin,
@@ -11,7 +12,6 @@ from lindoma.plugins.base import (
     PluginStatus,
 )
 from lindoma.plugins.hooks import (
-    HookCallback,
     HookContext,
     HookResult,
     HookType,
@@ -30,12 +30,11 @@ class PluginRegistry:
     and dispatching hooks to all registered plugins.
     """
 
-    def __init__(self, search_dirs: list[Path | str] | None = None) -> None:
+    def __init__(self, search_dirs: list[Path | str] | None = None):
         self.loader = PluginLoader(search_dirs)
         self._plugins: dict[str, Plugin] = {}
         self._metadata: dict[str, PluginMetadata] = {}
         self._hooks: dict[str, list[HookType]] = {}
-
 
     def discover(self) -> dict[str, PluginMetadata]:
         self._metadata = self.loader.discover()
@@ -59,7 +58,6 @@ class PluginRegistry:
             self._hooks.setdefault(pid, [])
         return dict(self._plugins)
 
-
     def enable(self, plugin_id: str) -> Plugin:
         plugin = self._plugins.get(plugin_id)
         if not plugin:
@@ -68,10 +66,13 @@ class PluginRegistry:
             return plugin
         plugin.on_enable()
         self._update_metadata(plugin_id, enabled=True)
-        call_hooks(HookType.INSTANCE_CREATED, HookContext(
-            hook_type=HookType.INSTANCE_CREATED,
-            data={"plugin_id": plugin_id, "action": "enable"},
-        ))
+        call_hooks(
+            HookType.INSTANCE_CREATED,
+            HookContext(
+                hook_type=HookType.INSTANCE_CREATED,
+                data={"plugin_id": plugin_id, "action": "enable"},
+            ),
+        )
         return plugin
 
     def disable(self, plugin_id: str) -> Plugin:
@@ -91,12 +92,11 @@ class PluginRegistry:
             return self.disable(plugin_id)
         return self.enable(plugin_id)
 
-
     def register_hook(
         self,
         plugin_id: str,
         hook_type: HookType,
-        callback: HookCallback,
+        callback,
         priority: int = 0,
     ) -> None:
         register_hook(hook_type, callback, plugin_id=plugin_id, priority=priority)
@@ -123,17 +123,13 @@ class PluginRegistry:
     ) -> list[HookResult]:
         return await call_hooks_async(hook_type, context)
 
-
     def get_plugin(self, plugin_id: str) -> Plugin | None:
         return self._plugins.get(plugin_id)
 
     def get_plugins(self, state: PluginState | None = None) -> dict[str, Plugin]:
         if state is None:
             return dict(self._plugins)
-        return {
-            pid: p for pid, p in self._plugins.items()
-            if p.state == state
-        }
+        return {pid: p for pid, p in self._plugins.items() if p.state == state}
 
     def get_active_plugins(self) -> dict[str, Plugin]:
         return self.get_plugins(PluginState.ENABLED)
@@ -146,48 +142,43 @@ class PluginRegistry:
     def active_count(self) -> int:
         return len(self.get_active_plugins())
 
-
     def remove(self, plugin_id: str) -> bool:
         if plugin_id not in self._plugins:
             return False
         plugin = self._plugins.pop(plugin_id)
         if plugin.state == PluginState.ENABLED:
             plugin.on_disable()
-        self.unregister_hooks(plugin_id)
+        self._hooks.pop(plugin_id, None)
         self._metadata.pop(plugin_id, None)
-        self.loader._plugins.pop(plugin_id, None)
         return True
 
     def clear(self) -> None:
         for pid, plugin in list(self._plugins.items()):
             if plugin.state == PluginState.ENABLED:
                 plugin.on_disable()
-        for pid in list(self._hooks):
-            self.unregister_hooks(pid)
         self._plugins.clear()
         self._hooks.clear()
         self._metadata.clear()
-        self.loader.clear()
-
 
     def get_status_report(self) -> list[dict]:
         report = []
         for pid, plugin in self._plugins.items():
-            report.append({
-                "id": pid,
-                "name": plugin.name,
-                "state": plugin.state.value,
-                "status": plugin.get_status().value,
-                "error": str(plugin.error) if plugin.error else None,
-                "enabled": plugin.state == PluginState.ENABLED,
-            })
+            report.append(
+                {
+                    "id": pid,
+                    "name": plugin.name,
+                    "state": plugin.state.value,
+                    "status": plugin.get_status().value,
+                    "error": str(plugin.error) if plugin.error else None,
+                    "enabled": plugin.state == PluginState.ENABLED,
+                }
+            )
         return report
-
 
     def _update_metadata(self, plugin_id: str, enabled: bool) -> None:
         meta = self._metadata.get(plugin_id)
         if meta:
-            # PluginMetadata is frozen, store flag separately
+            # PluginMetadata is frozen.
             plugin = self._plugins.get(plugin_id)
             if plugin:
                 plugin.config.set("enabled", enabled)

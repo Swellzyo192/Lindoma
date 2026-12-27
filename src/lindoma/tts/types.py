@@ -9,7 +9,6 @@ from typing import Optional
 from lindoma.voices.model import VoiceSource
 
 
-
 class InstancePriority(Enum):
     LOW = "low"
     NORMAL = "normal"
@@ -19,26 +18,26 @@ class InstancePriority(Enum):
 _PRIORITY_ORDER = {InstancePriority.HIGH: 3, InstancePriority.NORMAL: 2, InstancePriority.LOW: 1}
 
 
-
 @dataclass(frozen=True)
 class AudioRoute:
     """A pending audio speak request in the routing queue."""
+
     text: str
     voice_id: str
     source: VoiceSource
     volume: float = 1.0
     speed: float = 1.0
     priority: InstancePriority = InstancePriority.NORMAL
-    instance_id: Optional[str] = None
+    instance_id: str | None = None
 
 
 @dataclass
 class AudioMixResult:
     """Result of mixing multiple audio streams."""
+
     mixed_audio: bytes
     active_count: int
     failed: list[str]
-
 
 
 class InstanceState(Enum):

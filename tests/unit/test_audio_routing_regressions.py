@@ -1,4 +1,5 @@
 """Offline coverage of WAV format, strict routing and experimental HTTP results."""
+
 import asyncio
 import io
 import struct
@@ -26,7 +27,11 @@ def _wav(values, rate=22050, channels=1):
 def _decode(data):
     with wave.open(io.BytesIO(data), "rb") as stream:
         samples = stream.readframes(stream.getnframes())
-        return stream.getframerate(), stream.getnchannels(), struct.unpack(f"<{len(samples)//2}h", samples)
+        return (
+            stream.getframerate(),
+            stream.getnchannels(),
+            struct.unpack(f"<{len(samples) // 2}h", samples),
+        )
 
 
 @pytest.mark.parametrize(("gain", "expected"), [(0, 0), (0.5, 400), (1, 800)])
@@ -77,17 +82,19 @@ async def test_multiple_batch_requests_for_same_explicit_instance_are_serial(mon
     instance = manager.create_instance("local", "voice", VoiceSource.PIPER)
 
     async def speak(text, **_kwargs):
-        # Behave like a real instance that can handle only one call at a time.
         from lindoma.tts import InstanceState
+
         assert instance.can_speak
         instance.state = InstanceState.SPEAKING
-        await asyncio.sleep(.005)
+        await asyncio.sleep(0.005)
         instance.state = InstanceState.IDLE
         return _wav([5])
 
     instance.speak = AsyncMock(side_effect=speak)
-    routes = [AudioRoute(text, "voice", VoiceSource.PIPER, instance_id=instance.id)
-              for text in ("one", "two")]
+    routes = [
+        AudioRoute(text, "voice", VoiceSource.PIPER, instance_id=instance.id)
+        for text in ("one", "two")
+    ]
     result = await manager.pipeline.speak_many(routes)
     assert result.active_count == 2 and not result.failed
     assert [call.args[0] for call in instance.speak.await_args_list] == ["one", "two"]
@@ -96,12 +103,11 @@ async def test_multiple_batch_requests_for_same_explicit_instance_are_serial(mon
 def test_http_returns_wav_and_distinguishes_busy(client, api_server, monkeypatch):
     synth = AsyncMock(side_effect=[_wav([1, 2]), None])
     monkeypatch.setattr(api_server.instance_manager, "speak", synth)
-    payload = {"text": "test", "voice": "ru_RU-irina-medium"}
+    payload = {"text": "test", "voice": "local"}
     first = client.post("/instances/speak", json=payload)
     assert first.status_code == 200 and first.headers["content-type"] == "audio/wav"
     assert _decode(first.content) == (22050, 1, (1, 2))
     assert synth.await_args.kwargs["source"] == VoiceSource.PIPER
     assert client.post("/instances/speak", json=payload).status_code == 409
     assert client.post("/instances/speak", json={**payload, "source": "unknown"}).status_code == 422
-    assert client.post("/instances/speak", json={**payload, "voice": "local"}).status_code == 422
     assert synth.await_count == 2

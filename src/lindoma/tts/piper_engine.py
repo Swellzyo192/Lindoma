@@ -8,54 +8,193 @@ used by ``piper_tts.download_voices``: ``<cache_dir>/<voice_id>.onnx`` plus
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from piper_tts.voice import PiperVoice
-
 import io
-import json
-from lindoma.hardware import onnx_backend as hw
 import threading
 import wave
 from pathlib import Path
 
+from lindoma.core.community_voices import community_voices
 from lindoma.tts._base_types import BaseEngine
-from lindoma.user_paths import UserDataPaths
 from lindoma.voices.model import (
-    Voice, VoiceSource, VoiceQuality, VoiceGender, VoicePreview,
+    Voice,
+    VoiceGender,
+    VoiceQuality,
+    VoiceSource,
 )
 
-# Real Piper voices (rhasspy/piper-voices on HuggingFace, medium/high quality).
-# voice_id is the canonical download name accepted by piper_tts.download_voices.
-# download_size_mb - the real .onnx size (HTTP content-length from the HF API,
-# measured 2026-12-06; MB = bytes / 1e6, one decimal place).
-# Format: (voice_id, name, language, language_name, quality, gender, accent, download_size_mb)
+# voice_id is the download name of rhasspy/piper-voices; download_size_mb = bytes / 1e6.
+# Columns: voice_id, name, language, language_name, quality, gender, accent, download_size_mb.
 PIPER_VOICES = [
-    ("ru_RU-irina-medium", "Irina (female)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
-    ("ru_RU-denis-medium", "Denis (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.2),
-    ("ru_RU-dmitri-medium", "Dmitri (male)", "ru", "Русский", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.2),
-
-    ("en_US-lessac-medium", "Lessac (male)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.MALE, "us", 63.2),
-    ("en_US-kathleen-medium", "Kathleen (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "us", 63.2),
-    ("en_GB-alba-medium", "Alba (female)", "en", "English", VoiceQuality.MEDIUM, VoiceGender.FEMALE, "gb", 63.2),
-
-    ("de_DE-thorsten-high", "Thorsten (male)", "de", "Deutsch", VoiceQuality.HIGH, VoiceGender.MALE, None, 113.9),
-    ("de_DE-kerstin-medium", "Kerstin (female)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
-    ("de_DE-thorsten_emotional-medium", "Thorsten emotional (male)", "de", "Deutsch", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 76.7),
-
-    ("fr_FR-siwis-medium", "Siwis (female)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
-    ("fr_FR-tom-medium", "Tom (male)", "fr", "Français", VoiceQuality.MEDIUM, VoiceGender.MALE, None, 63.5),
-
-    ("es_MX-claude-high", "Claude (male)", "es", "Español", VoiceQuality.HIGH, VoiceGender.MALE, "mx", 63.1),
-
-    ("it_IT-serena-medium", "Serena (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.5),
-    ("it_IT-paola-medium", "Paola (female)", "it", "Italiano", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
-
-    ("nl_BE-nathalie-medium", "Nathalie (female)", "nl", "Nederlands", VoiceQuality.MEDIUM, VoiceGender.FEMALE, None, 63.2),
-
-    ("pt_BR-cadu-medium", "Cadu (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
-    ("pt_BR-faber-medium", "Faber (male)", "pt", "Português", VoiceQuality.MEDIUM, VoiceGender.MALE, "br", 63.2),
+    (
+        "ru_RU-irina-medium",
+        "Irina (female)",
+        "ru",
+        "Русский",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.2,
+    ),
+    (
+        "ru_RU-denis-medium",
+        "Denis (male)",
+        "ru",
+        "Русский",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        None,
+        63.2,
+    ),
+    (
+        "ru_RU-dmitri-medium",
+        "Dmitri (male)",
+        "ru",
+        "Русский",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        None,
+        63.2,
+    ),
+    (
+        "en_US-lessac-medium",
+        "Lessac (male)",
+        "en",
+        "English",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        "us",
+        63.2,
+    ),
+    (
+        "en_US-kathleen-medium",
+        "Kathleen (female)",
+        "en",
+        "English",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        "us",
+        63.2,
+    ),
+    (
+        "en_GB-alba-medium",
+        "Alba (female)",
+        "en",
+        "English",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        "gb",
+        63.2,
+    ),
+    (
+        "de_DE-thorsten-high",
+        "Thorsten (male)",
+        "de",
+        "Deutsch",
+        VoiceQuality.HIGH,
+        VoiceGender.MALE,
+        None,
+        113.9,
+    ),
+    (
+        "de_DE-kerstin-medium",
+        "Kerstin (female)",
+        "de",
+        "Deutsch",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.2,
+    ),
+    (
+        "de_DE-thorsten_emotional-medium",
+        "Thorsten emotional (male)",
+        "de",
+        "Deutsch",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        None,
+        76.7,
+    ),
+    (
+        "fr_FR-siwis-medium",
+        "Siwis (female)",
+        "fr",
+        "Français",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.2,
+    ),
+    (
+        "fr_FR-tom-medium",
+        "Tom (male)",
+        "fr",
+        "Français",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        None,
+        63.5,
+    ),
+    (
+        "es_MX-claude-high",
+        "Claude (male)",
+        "es",
+        "Español",
+        VoiceQuality.HIGH,
+        VoiceGender.MALE,
+        "mx",
+        63.1,
+    ),
+    (
+        "it_IT-serena-medium",
+        "Serena (female)",
+        "it",
+        "Italiano",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.5,
+    ),
+    (
+        "it_IT-paola-medium",
+        "Paola (female)",
+        "it",
+        "Italiano",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.2,
+    ),
+    (
+        "nl_BE-nathalie-medium",
+        "Nathalie (female)",
+        "nl",
+        "Nederlands",
+        VoiceQuality.MEDIUM,
+        VoiceGender.FEMALE,
+        None,
+        63.2,
+    ),
+    (
+        "pt_BR-cadu-medium",
+        "Cadu (male)",
+        "pt",
+        "Português",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        "br",
+        63.2,
+    ),
+    (
+        "pt_BR-faber-medium",
+        "Faber (male)",
+        "pt",
+        "Português",
+        VoiceQuality.MEDIUM,
+        VoiceGender.MALE,
+        "br",
+        63.2,
+    ),
 ]
 
 
@@ -66,10 +205,9 @@ class PiperModelNotReady(FileNotFoundError):
 class PiperEngine(BaseEngine):
     """Adapter for Piper TTS (local ONNX inference)."""
 
-    def __init__(self, cache_dir: Path | str | None = None) -> None:
+    def __init__(self, cache_dir: Path | str | None = None):
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
-        self._device_keys: dict[str, tuple[str, int, str]] = {}
-        self._loaded_voices: dict[str, PiperVoice] = {}
+        self._loaded_voices: dict[str, object] = {}
         self._load_lock = threading.Lock()
 
     @property
@@ -95,6 +233,7 @@ class PiperEngine(BaseEngine):
     def _default_cache(self) -> Path:
         """Default Piper cache dir (via the active user-data paths object)."""
         from lindoma.user_paths import current
+
         cache = current().piper_cache_dir
         cache.mkdir(parents=True, exist_ok=True)
         return cache
@@ -102,29 +241,42 @@ class PiperEngine(BaseEngine):
     def list_voices(self) -> list[Voice]:
         """List all known Piper voices."""
         voices: list[Voice] = []
-        for (vid, name, lang, lang_name, quality, gender, accent, size) in PIPER_VOICES:
+        for vid, name, lang, lang_name, quality, gender, accent, size in PIPER_VOICES:
             is_local = self._is_model_downloaded(vid)
-            voices.append(Voice(
-                id=vid,
-                name=name,
-                source=VoiceSource.PIPER,
-                language=lang,
-                language_name=lang_name,
-                quality=quality,
-                gender=gender,
-                accent=accent,
-                is_local=is_local,
-                download_size_mb=size if not is_local else 0,
-                tags=[quality.value, gender.value],
-            ))
-        from lindoma.core.community_voices import records
-        for vid, row in records(self._cache_dir, installed_only=True).items():
-            if self._is_model_downloaded(vid):
-                voices.append(Voice(id=vid, name=row["name"], source=VoiceSource.PIPER,
-                                    language=row["language"], language_name=row["language"],
-                                    quality=VoiceQuality.STANDARD, is_local=True, tags=("Пользовательский",)))
-        return voices
+            voices.append(
+                Voice(
+                    id=vid,
+                    name=name,
+                    source=VoiceSource.PIPER,
+                    language=lang,
+                    language_name=lang_name,
+                    quality=quality,
+                    gender=gender,
+                    accent=accent,
+                    is_local=is_local,
+                    download_size_mb=size if not is_local else 0,
+                    tags=[quality.value, gender.value],
+                )
+            )
+        return voices + self._community_voices()
 
+    def _community_voices(self) -> list[Voice]:
+        """List the installed voices of the repositories that the user added."""
+        return [
+            Voice(
+                id=voice.id,
+                name=voice.name,
+                source=VoiceSource.PIPER,
+                language=voice.language,
+                language_name=voice.language,
+                quality=VoiceQuality.MEDIUM,
+                gender=VoiceGender.NEUTRAL,
+                is_local=True,
+                tags=(voice.repository,),
+            )
+            for voice in community_voices(self._cache_dir).values()
+            if self._is_model_downloaded(voice.id)
+        ]
 
     def _model_path(self, voice_id: str) -> Path:
         from lindoma.core.voice_downloader import model_path
@@ -153,65 +305,59 @@ class PiperEngine(BaseEngine):
         from lindoma.core import voice_downloader as vd
 
         model_path = self._model_path(voice_id)
-        if vd.is_voice_installed(voice_id, self._cache_dir):
+        if vd.is_voice_intact(voice_id, self._cache_dir):
             return model_path
 
-        if voice_id.startswith("userpiper-"):
-            raise PiperModelNotReady("Пользовательский голос не установлен или повреждён.")
-        if voice_id not in vd.PINNED_VOICES:
-            raise PiperModelNotReady("Import this custom Piper pair through the desktop voice catalog")
+        if voice_id not in vd.PINNED_VOICES and (
+            model_path.exists() or self._config_path(voice_id).exists()
+        ):
+            raise PiperModelNotReady("Incomplete custom Piper pair; restore both files manually")
 
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         vd.download_voice(voice_id, cache_dir=self._cache_dir)
         self._loaded_voices.pop(voice_id, None)
         return model_path
 
-    def _load_voice(self, voice_id: str) -> PiperVoice:
+    def _load_voice(self, voice_id: str):
         """Load (and memoize) a PiperVoice for the given voice_id.
 
         Thread-safe: the slow ONNX load runs under ``self._load_lock`` with a
         double-check, so concurrent callers share a single loaded model.
         """
+        from lindoma.core.voice_downloader import is_voice_intact
+
         model_path = self._model_path(voice_id)
         config_path = self._config_path(voice_id)
-        with self._load_lock:
-            if not self._is_model_downloaded(voice_id):
-                raise PiperModelNotReady(
-                    f"Piper model '{voice_id}' not found in {self._cache_dir}. "
-                    f"Download it first via PiperEngine.ensure_voice('{voice_id}')."
-                )
+        voice = self._loaded_voices.get(voice_id)
+        if voice is not None:
+            return voice
 
+        with self._load_lock:
             voice = self._loaded_voices.get(voice_id)
-            plan = hw.plan_for("piper")
-            if voice is not None and self._device_keys.get(voice_id) == hw.key(plan):
+            if voice is not None:
                 return voice
+
+            if not is_voice_intact(voice_id, self._cache_dir):
+                message = f"Голос {voice_id} не установлен или повреждён. Скачайте его в каталоге."
+                raise PiperModelNotReady(message)
 
             from piper_tts.voice import PiperVoice
 
-            # Do not delete the live pair merely because its backend failed
-            # to initialize; the failure may be an unavailable local runtime.
-            from piper_tts.config import PiperConfig
-            with config_path.open("r", encoding="utf-8") as file:
-                config = PiperConfig.from_dict(json.load(file))
-            session = hw.create_session(str(model_path), plan)
-            voice = PiperVoice(config=config, session=session)
-            self._device_keys[voice_id] = hw.key(plan)
+            # A failed load may be a runtime problem: keep the downloaded files.
+            voice = PiperVoice.load(model_path, config_path)
             self._loaded_voices[voice_id] = voice
             return voice
-
 
     def _synthesize_wav(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
         """Run local inference and wrap the PCM output in a WAV container."""
         if speed <= 0:
             raise ValueError(f"speed must be positive, got {speed}")
 
-        voice = self._load_voice(voice_id)
         from piper_tts.config import SynthesisConfig
-        # Piper's length_scale is the inverse of speech speed:
-        # speed=2.0 -> length_scale=0.5 (twice as fast).
-        syn_config = (
-            SynthesisConfig(length_scale=1.0 / speed) if speed != 1.0 else None
-        )
+
+        voice = self._load_voice(voice_id)
+        # length_scale is the inverse of speed.
+        syn_config = SynthesisConfig(length_scale=1.0 / speed) if speed != 1.0 else None
 
         pcm = bytearray()
         sample_rate = sample_width = channels = None
@@ -222,7 +368,7 @@ class PiperEngine(BaseEngine):
                 channels = chunk.sample_channels
             pcm.extend(chunk.audio_int16_bytes)
 
-        if sample_rate is None:  # empty input — still return a valid empty WAV
+        if sample_rate is None:
             sample_rate, sample_width, channels = 22050, 2, 1
 
         buf = io.BytesIO()
@@ -236,29 +382,3 @@ class PiperEngine(BaseEngine):
     def speak(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
         """Generate speech and return WAV bytes (16-bit PCM)."""
         return self._synthesize_wav(text, voice_id, speed)
-
-    def generate_file(
-        self,
-        text: str,
-        voice_id: str,
-        output_path: Path | str,
-        speed: float = 1.0,
-    ) -> Path:
-        """Generate speech to a WAV file."""
-        audio = self._synthesize_wav(text, voice_id, speed)
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(audio)
-        return output_path
-
-    def preview(self, voice_id: str, sample_text: str) -> VoicePreview:
-        """Generate a short preview."""
-        audio = self.speak(sample_text[:30], voice_id)
-        with wave.open(io.BytesIO(audio)) as wav:
-            duration_ms = int(wav.getnframes() * 1000 / wav.getframerate())
-        return VoicePreview(
-            voice_id=voice_id,
-            audio_data=audio,
-            duration_ms=duration_ms,
-            engine="piper",
-        )

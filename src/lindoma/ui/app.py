@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from lindoma.portable import LindomaPaths
-    from lindoma.user_paths import UserDataPaths
-
 from pathlib import Path
+from typing import cast
 
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication
 
-from lindoma.ui.i18n import configure, tr
+from lindoma.ui.i18n import tr
 from lindoma.ui.main_window import MainWindow
 
 
@@ -22,22 +17,27 @@ class GuiStartupError(RuntimeError):
 
 
 class LindomaApp(MainWindow):
-    def __init__(self, paths: LindomaPaths | None=None, user_paths: UserDataPaths | None=None) -> None:
+    def __init__(self, paths=None, user_paths=None):
         from lindoma.portable import DependencyChecker, LindomaPaths
         from lindoma.voices.registry import VoiceRegistry
 
         resolved = paths if paths is not None else LindomaPaths(user_paths=user_paths)
-        profile = user_paths if user_paths is not None else resolved.user_paths
-        # Server-only frameworks are checked by --check-deps and imported by
-        # --headless, not needed to display the desktop or synthesize speech.
-        deps = DependencyChecker(resolved).check_python_packages(only=("PyQt6",))
+        deps = DependencyChecker(resolved).check_python_packages(
+            only=("PyQt6", "fastapi", "uvicorn")
+        )
         missing = [d.name for d in deps if d.status.value == "missing"]
         if missing:
-            configure(profile.settings_file)
-            raise GuiStartupError(tr("Не хватает обязательных компонентов: {}. Проверьте установку командой --check-deps.",
-                                     "Missing required components: {}. Run --check-deps to check the installation.").format(", ".join(missing)))
+            text = tr(
+                "Не хватает обязательных компонентов: {0}. "
+                "Проверьте установку командой --check-deps.",
+                "Required components are missing: {0}. Check the installation with --check-deps.",
+            )
+            raise GuiStartupError(text.format(", ".join(missing)))
+        profile = user_paths if user_paths is not None else resolved.user_paths
         profile.ensure_dirs()
-        super().__init__(VoiceRegistry(user_paths=profile), settings_path=profile.settings_file)
+        super().__init__(
+            VoiceRegistry(user_paths=profile), settings_path=cast("Path", profile.settings_file)
+        )
         self._paths = resolved
         self._user_paths = profile
         icon = QIcon(str(Path(__file__).resolve().parents[1] / "assets" / "lindoma.ico"))

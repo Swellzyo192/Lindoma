@@ -1,4 +1,4 @@
-"""Offline tests for scripts/generate_previews.py (step B2).
+"""Offline tests for scripts/generate_previews.py.
 
 No network, no real models: the engine seams (download_voice / synthesize /
 edge_tts.Communicate) are patched, and WAV fixtures are generated with soundfile.
@@ -30,7 +30,7 @@ def _load_module():
     return module
 
 
-@pytest.fixture()
+@pytest.fixture
 def mod():
     return _load_module()
 
@@ -46,9 +46,7 @@ def _make_wav(rate: int = 22050, channels: int = 1, seconds: float = 1.0) -> byt
     return buf.getvalue()
 
 
-def _voice(
-    voice_id: str, engine: Literal["piper", "edge", "kokoro"] = "piper"
-) -> VoiceMetadata:
+def _voice(voice_id: str, engine: Literal["piper", "edge", "kokoro"] = "piper") -> VoiceMetadata:
     return VoiceMetadata(
         voice_id=voice_id,
         engine=engine,
@@ -70,14 +68,12 @@ def _wav_format(data: bytes) -> tuple[int, int, int]:
         return w.getframerate(), w.getnchannels(), w.getsampwidth()
 
 
-
 def test_main_reads_index_via_load_voice_index(mod, monkeypatch):
     calls: list[int] = []
     monkeypatch.setattr(mod, "load_voice_index", lambda: calls.append(1) or [])
     rc = mod.main([])
     assert calls == [1]
     assert rc == 0
-
 
 
 def test_piper_voice_calls_download_and_synthesize(mod, monkeypatch, tmp_path):
@@ -91,7 +87,6 @@ def test_piper_voice_calls_download_and_synthesize(mod, monkeypatch, tmp_path):
     assert dl == ["en_US-lessac-medium"]
     assert syn == [("en_US-lessac-medium", mod.SAMPLE_TEXT)]
     assert counts["written"] == 1
-
 
 
 def test_edge_voice_calls_communicate(mod, monkeypatch, tmp_path):
@@ -112,7 +107,6 @@ def test_edge_voice_calls_communicate(mod, monkeypatch, tmp_path):
     assert calls == [(mod.SAMPLE_TEXT, "en-US-AvaNeural")]
     assert counts["written"] == 1
     assert (tmp_path / "previews" / "en-US-AvaNeural.wav").exists()
-
 
 
 def test_convert_to_target_is_16k_mono_16bit(mod):
@@ -139,7 +133,6 @@ def test_generated_preview_file_is_16k_mono_16bit(mod, monkeypatch, tmp_path):
     assert width == 2
 
 
-
 def test_existing_preview_skipped_unless_force(mod, monkeypatch, tmp_path):
     wav = _make_wav(rate=22050, channels=1)
     monkeypatch.setattr(mod, "download_voice", lambda vid, cd: cd)
@@ -160,7 +153,6 @@ def test_existing_preview_skipped_unless_force(mod, monkeypatch, tmp_path):
     assert out.read_bytes() != b"PREVIOUS"
 
 
-
 def test_one_voice_error_does_not_abort_run(mod, monkeypatch, tmp_path):
     wav = _make_wav(rate=22050, channels=1)
 
@@ -179,7 +171,6 @@ def test_one_voice_error_does_not_abort_run(mod, monkeypatch, tmp_path):
     assert counts["written"] == 1
     assert (previews / "good-voice.wav").exists()
     assert not (previews / "bad-voice.wav").exists()
-
 
 
 def test_unsupported_engine_is_logged_as_failed(mod, tmp_path):

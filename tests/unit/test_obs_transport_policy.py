@@ -1,4 +1,5 @@
 """Defensive policy checks with a mocked local transport and no live OBS connection."""
+
 from __future__ import annotations
 
 import asyncio
@@ -22,7 +23,9 @@ from lindoma import obs
         ("127.0.0.1", 4455, "test-password"),
     ],
 )
-async def test_unsupported_obs_configuration_does_not_open_socket(monkeypatch, caplog, host, port, password):
+async def test_unsupported_obs_configuration_does_not_open_socket(
+    monkeypatch, caplog, host, port, password
+):
     socket = AsyncMock()
     monkeypatch.setattr(obs, "_open_loopback_websocket", socket)
     connection = obs.OBSConnection(host=host, port=port, password=password)

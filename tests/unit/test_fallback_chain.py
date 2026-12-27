@@ -1,6 +1,6 @@
 """Fallback-chain regression: a fallback synthesis must be traceable end to end.
 
-Covers stability ch.4 point 3 — ``synthesis_completed`` and ``playback_*`` carry
+``synthesis_completed`` and ``playback_*`` carry
 ``fallback=true`` and the *actual* engine (``piper``), plus the graceful-degrade
 path when the fallback engine's own dependency is missing.
 """
@@ -28,7 +28,9 @@ def paths(tmp_path: Path) -> UserDataPaths:
 
 def read_lines(paths: UserDataPaths) -> list[dict]:
     log_path = paths.log_dir / evt.LOG_FILENAME
-    return [json.loads(ln) for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    return [
+        json.loads(ln) for ln in log_path.read_text(encoding="utf-8").splitlines() if ln.strip()
+    ]
 
 
 class _NetFail:
@@ -84,11 +86,7 @@ def test_missing_piper_dep_raises_actionable_error():
 
 def test_chain_events_carry_fallback_and_engine(paths: UserDataPaths):
     log = evt.get_logger("test", paths=paths)
-    # The runtime logs synthesis_completed/playback_* with the ACTUAL engine and
-    # fallback=True for a fallback message; assert the emitted JSON carries both.
-    log.synthesis_failed(
-        error_type="OSError", fallback_to="piper", detail="OSError: network down"
-    )
+    log.synthesis_failed(error_type="OSError", fallback_to="piper", detail="OSError: network down")
     log.synthesis_completed(
         engine="piper", voice_id="v", duration_ms=10.0, audio_bytes=8, fallback=True
     )
@@ -103,13 +101,14 @@ def test_chain_events_carry_fallback_and_engine(paths: UserDataPaths):
         e = [x for x in events if x["event"] == ev][0]
         assert e["fallback"] is True
 
+
 def test_timeout_raises_timeout_error():
-    """D4: expired synthesis raises Timeout (error_type in the worker)."""
+    """Expired synthesis raises Timeout (error_type in the worker)."""
     import time
 
     import pytest
 
-    from lindoma.core.runtime import Timeout, synthesize_with_fallback
+    from lindoma.core.runtime import synthesize_with_fallback
 
     class _SlowEngine:
         name = "edge"
@@ -118,7 +117,5 @@ def test_timeout_raises_timeout_error():
             time.sleep(1.0)
             return b"RIFF"
 
-    with pytest.raises(Timeout):
-        synthesize_with_fallback(
-            _SlowEngine(), None, "тест", "v", timeout_s=0.1
-        )
+    with pytest.raises(TimeoutError):
+        synthesize_with_fallback(_SlowEngine(), None, "тест", "v", timeout_s=0.1)

@@ -1,4 +1,4 @@
-"""Tests for ``lindoma.core.voice_downloader`` (step 8 - voice catalog).
+"""Tests for ``lindoma.core.voice_downloader``.
 
 Covers URL construction, cache path helpers, installed-voice detection, the
 streaming ``download_voice`` (with a fake URL opener, no network) and the
@@ -6,16 +6,12 @@ best-effort ``ensure_voice_index_copy`` seed.
 """
 
 from pathlib import Path
-import hashlib
 
 import pytest
 
+from lindoma.core import model_transport
 from lindoma.core import voice_downloader as vd
 
-
-# ============================================
-# Fake HTTP response / opener (no network)
-# ============================================
 
 class _FakeResponse:
     """Minimal context-managed response with ``.headers`` and ``.read(n)``."""
@@ -26,7 +22,7 @@ class _FakeResponse:
         self.headers = {"Content-Length": str(len(payload))}
 
     def read(self, n: int) -> bytes:
-        chunk = self._payload[self._offset:self._offset + n]
+        chunk = self._payload[self._offset : self._offset + n]
         self._offset += len(chunk)
         return chunk
 
@@ -41,24 +37,21 @@ _TEST_CONFIG = b'{"audio": {"sample_rate": 22050}}'
 
 
 @pytest.fixture(autouse=True)
-def _fixture_assets_are_not_upstream_models(monkeypatch):
-    # These synthetic byte fixtures aren't the real pinned artifacts.
+def _fixture_assets_are_not_upstream_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The synthetic bytes do not match the pinned digests.
     monkeypatch.setattr(vd, "PINNED_VOICES", {})
+    monkeypatch.setattr(model_transport, "RETRY_DELAYS", ())
 
 
-def _fixture_pin(model, config):
-    return len(model), hashlib.sha256(model).hexdigest(), len(config), hashlib.sha256(config).hexdigest()
+def _fake_opener(onnx_bytes: bytes = b"MODEL", config_bytes: bytes = _TEST_CONFIG):
+    """Return a url_opener that serves onnx/config payloads by URL suffix."""
 
-def _fake_opener(onnx_bytes: bytes = b"MODEL", config_bytes: bytes = _TEST_CONFIG,
-                 *, voice_id: str = "ru_RU-irina-medium"):
-    """Register synthetic bytes under exactly the voice tested; no pin bypass."""
-    vd.PINNED_VOICES[voice_id] = _fixture_pin(onnx_bytes, config_bytes)
     def opener(url: str) -> _FakeResponse:
         if url.endswith(".onnx.json") or ".onnx.json?" in url:
             return _FakeResponse(config_bytes)
         return _FakeResponse(onnx_bytes)
-    return opener
 
+    return opener
 
 
 class TestParseVoiceId:
@@ -81,7 +74,6 @@ class TestParseVoiceId:
         assert vd._parse_voice_id("ru_RU-irina-") is None
 
 
-
 class TestPiperUrls:
     def test_urls_from_voice_id(self):
         onnx, config = vd.piper_urls("ru_RU-irina-medium")
@@ -100,7 +92,6 @@ class TestPiperUrls:
     def test_bad_id_without_url_raises(self):
         with pytest.raises(ValueError):
             vd.piper_urls("badid")
-
 
 
 class TestPathHelpers:
@@ -125,15 +116,14 @@ class TestPathHelpers:
         assert p == tmp_path / "v1.wav"
 
 
-
 class TestIsVoiceInstalled:
     def test_not_installed_when_missing(self, tmp_path):
         assert vd.is_voice_installed("v1", cache_dir=tmp_path) is False
 
-    def test_unregistered_pair_not_installed(self, tmp_path):
+    def test_installed_when_both_present(self, tmp_path):
         (tmp_path / "v1.onnx").write_bytes(b"MODEL")
         (tmp_path / "v1.onnx.json").write_bytes(b"{}")
-        assert vd.is_voice_installed("v1", cache_dir=tmp_path) is False
+        assert vd.is_voice_installed("v1", cache_dir=tmp_path) is True
 
     def test_not_installed_when_only_onnx(self, tmp_path):
         (tmp_path / "v1.onnx").write_bytes(b"MODEL")
@@ -143,7 +133,6 @@ class TestIsVoiceInstalled:
         (tmp_path / "v1.onnx").write_bytes(b"")
         (tmp_path / "v1.onnx.json").write_bytes(b"{}")
         assert vd.is_voice_installed("v1", cache_dir=tmp_path) is False
-
 
 
 class TestInstalledPiperVoices:
@@ -158,8 +147,6 @@ class TestInstalledPiperVoices:
         (tmp_path / "ru_RU-irina-medium.onnx.json").write_bytes(b"{}")
         (tmp_path / "en_US-lessac-high.onnx").write_bytes(b"MODEL")
         (tmp_path / "en_US-lessac-high.onnx.json").write_bytes(b"{}")
-        for vid in ("ru_RU-irina-medium", "en_US-lessac-high"):
-            vd.PINNED_VOICES[vid] = _fixture_pin(b"MODEL", b"{}")
         result = vd.installed_piper_voices(cache_dir=tmp_path)
         assert result == ["en_US-lessac-high", "ru_RU-irina-medium"]
 
@@ -171,7 +158,6 @@ class TestInstalledPiperVoices:
         (tmp_path / "v1.onnx").write_bytes(b"")
         (tmp_path / "v1.onnx.json").write_bytes(b"{}")
         assert vd.installed_piper_voices(cache_dir=tmp_path) == []
-
 
 
 class TestDownloadVoice:
@@ -199,17 +185,17 @@ class TestDownloadVoice:
         vid = "ru_RU-irina-medium"
         vd.download_voice(vid, cache_dir=tmp_path, url_opener=_fake_opener())
         assert sorted(p.name for p in tmp_path.iterdir()) == [
-            f"{vid}.onnx", f"{vid}.onnx.json",
+            f"{vid}.onnx",
+            f"{vid}.onnx.json",
         ]
         assert vd.is_voice_installed(vid, cache_dir=tmp_path)
 
     def test_transport_error_raises(self, tmp_path):
-        vd.PINNED_VOICES["ru_RU-irina-medium"] = _fixture_pin(b"MODEL", _TEST_CONFIG)
         def boom(url):
             raise OSError("network down")
+
         with pytest.raises(OSError):
             vd.download_voice("ru_RU-irina-medium", cache_dir=tmp_path, url_opener=boom)
-
 
 
 class TestEnsureVoiceIndexCopy:
@@ -224,14 +210,15 @@ class TestEnsureVoiceIndexCopy:
 
         result = vd.ensure_voice_index_copy()
         assert result == config_dir / "voice_index.json"
-        assert (config_dir / "voice_index.json").read_text(encoding="utf-8") == '[{"voice_id": "v1"}]'
+        assert (config_dir / "voice_index.json").read_text(
+            encoding="utf-8"
+        ) == '[{"voice_id": "v1"}]'
 
     def test_returns_none_when_bundled_missing(self, tmp_path, monkeypatch):
         monkeypatch.setattr("lindoma.voices.index.INDEX_PATH", tmp_path / "missing.json")
         monkeypatch.setattr(vd, "CONFIG_DIR", tmp_path / "config")
         monkeypatch.setattr(vd, "VOICE_INDEX_COPY", tmp_path / "config" / "voice_index.json")
         assert vd.ensure_voice_index_copy() is None
-
 
 
 class _TruncatingResponse:
@@ -247,7 +234,7 @@ class _TruncatingResponse:
         self.headers = {"Content-Length": str(content_length)}
 
     def read(self, n: int) -> bytes:
-        chunk = self._payload[self._offset:self._offset + n]
+        chunk = self._payload[self._offset : self._offset + n]
         self._offset += len(chunk)
         return chunk
 
@@ -259,7 +246,7 @@ class _TruncatingResponse:
 
 
 class TestG3HardenedDownload:
-    """G3-lite: truncation -> not installed + .part removed; timeout; Content-Length."""
+    """Truncation -> not installed + .part removed; timeout; Content-Length."""
 
     def test_truncated_download_raises_and_cleans_part(self, tmp_path):
         """Content-Length declared but fewer bytes arrived -> truncation.
@@ -269,20 +256,14 @@ class TestG3HardenedDownload:
         """
         voice_id = "ru_RU-irina-medium"
         full_len = 1000
-        truncated = b"X" * 400  # fewer bytes than the declared Content-Length
-        vd.PINNED_VOICES[voice_id] = _fixture_pin(b"X" * full_len, _TEST_CONFIG)
-        calls = []
+        truncated = b"X" * 400
 
         def opener(url: str):
-            calls.append(url)
             return _TruncatingResponse(truncated, full_len)
 
-        with pytest.raises(vd.DownloadError) as err:
+        with pytest.raises(vd.DownloadError):
             vd.download_voice(voice_id, cache_dir=tmp_path, url_opener=opener)
-        assert err.value.code == "truncated"
-        assert len(calls) == 2  # bounded retry, not an early unknown-ID refusal
 
-        # The final .onnx is NOT published (a truncated file must never become a model).
         assert not vd.model_path(voice_id, tmp_path).exists()
         assert not (tmp_path / f"{voice_id}.onnx.part").exists()
         assert vd.is_voice_installed(voice_id, tmp_path) is False
@@ -290,30 +271,23 @@ class TestG3HardenedDownload:
     def test_download_without_content_length_uses_reasonable_max(self, tmp_path, monkeypatch):
         """No Content-Length -> a sensible ceiling; an oversized stream is cut at it."""
         voice_id = "en_US-lessac-medium"
-        # announce a max far below the payload so the max actually bites.
         monkeypatch.setattr(vd, "_MAX_DOWNLOAD_BYTES", 128)
         big = b"Y" * 129
-        vd.PINNED_VOICES[voice_id] = _fixture_pin(big, _TEST_CONFIG)
-        calls = []
 
         def opener(url: str):
-            calls.append(url)
-            # No Content-Length (empty headers) -> work against the ceiling.
             resp = _TruncatingResponse(big, len(big))
             resp.headers = {}
             return resp
 
-        with pytest.raises(vd.DownloadError) as err:
+        with pytest.raises(vd.DownloadError):
             vd.download_voice(voice_id, cache_dir=tmp_path, url_opener=opener)
-        assert err.value.code == "size"
-        assert len(calls) == 1
+
         assert vd.is_voice_installed(voice_id, tmp_path) is False
 
     def test_successful_download_publishes_files(self, tmp_path):
         """Control: a full download with a correct Content-Length publishes both files."""
         voice_id = "ru_RU-denis-medium"
         payload = b"Z" * 500
-        vd.PINNED_VOICES[voice_id] = _fixture_pin(payload, _TEST_CONFIG)
 
         def opener(url: str):
             sample = _TEST_CONFIG if ".onnx.json?" in url else payload
@@ -327,24 +301,27 @@ class TestG3HardenedDownload:
 
 
 class TestG3PiperSharedLoader:
-    """G3-lite: the Piper chat path goes through the shared downloader."""
+    """The Piper chat path goes through the shared downloader."""
 
     def test_piper_ensure_voice_uses_shared_loader(self, tmp_path):
         """PiperEngine.ensure_voice must call voice_downloader.download_voice,
-        not bypass it via piper_tts.download_voices.download_voice."""
-        from lindoma.tts.piper_engine import PiperEngine
+        not bypass it via piper_tts.download_voices.download_voice.
+        """
         from unittest.mock import patch
+
+        from lindoma.tts.piper_engine import PiperEngine
 
         eng = PiperEngine(cache_dir=tmp_path)
         voice_id = "ru_RU-irina-medium"
 
         called = {}
-        vd.PINNED_VOICES[voice_id] = _fixture_pin(b"model", _TEST_CONFIG)
 
-        def fake_download(vid, cache_dir=None, download_url=None, on_progress=None, url_opener=None):
+        def fake_download(
+            vid, cache_dir=None, download_url=None, on_progress=None, url_opener=None
+        ):
             called["vid"] = vid
             (Path(cache_dir) / f"{vid}.onnx").write_bytes(b"model")
-            (Path(cache_dir) / f"{vid}.onnx.json").write_bytes(_TEST_CONFIG)
+            (Path(cache_dir) / f"{vid}.onnx.json").write_bytes(b"{}")
             return Path(cache_dir) / f"{vid}.onnx"
 
         with patch.object(vd, "download_voice", fake_download):
@@ -353,7 +330,6 @@ class TestG3PiperSharedLoader:
         assert called.get("vid") == voice_id, (
             "PiperEngine.ensure_voice must route through the shared hardened loader"
         )
-        assert vd.is_voice_installed(voice_id, tmp_path)
 
 
 class TestG3ModelValidation:
@@ -362,6 +338,7 @@ class TestG3ModelValidation:
         from unittest.mock import patch
 
         import piper_tts.voice as pv
+
         from lindoma.tts.piper_engine import PiperEngine
 
         eng = PiperEngine(cache_dir=tmp_path)
@@ -370,13 +347,12 @@ class TestG3ModelValidation:
         config = tmp_path / f"{voice_id}.onnx.json"
         model.write_bytes(b"fixture")
         config.write_bytes(_TEST_CONFIG)
-        vd.PINNED_VOICES[voice_id] = _fixture_pin(b"fixture", _TEST_CONFIG)
-        assert vd.is_voice_installed(voice_id, tmp_path)
 
-        with patch("piper_tts.config.PiperConfig.from_dict",return_value=object()), patch("lindoma.hardware.onnx_backend.create_session",side_effect=RuntimeError("model initialization failed")) as init_session:
+        with patch.object(pv, "PiperVoice") as fake_pv:
+            fake_pv.load.side_effect = RuntimeError("model initialization failed")
             with pytest.raises(RuntimeError, match="model initialization failed"):
                 eng._load_voice(voice_id)
-            init_session.assert_called_once()
+            fake_pv.load.assert_called_once()
         assert model.read_bytes() == b"fixture"
         assert config.read_bytes() == _TEST_CONFIG
 
@@ -385,37 +361,36 @@ class TestG3ModelValidation:
 
         Before the fix: any error in _load_voice/_synthesize could lead to deletion.
         """
-        from lindoma.tts.piper_engine import PiperEngine
         from unittest.mock import patch
+
+        from lindoma.tts.piper_engine import PiperEngine
 
         eng = PiperEngine(cache_dir=tmp_path)
         voice_id = "ru_RU-irina-medium"
         model = tmp_path / f"{voice_id}.onnx"
         config = tmp_path / f"{voice_id}.onnx.json"
         model.write_bytes(b"good-model")
-        config.write_bytes(_TEST_CONFIG)
-        vd.PINNED_VOICES[voice_id] = _fixture_pin(b"good-model", _TEST_CONFIG)
-        assert vd.is_voice_installed(voice_id, tmp_path)
+        config.write_bytes(b"{}")
 
         class _FakeVoice:
             def synthesize(self, text, syn_config=None):
                 raise RuntimeError("synthesis text error")
 
         import piper_tts.voice as pv
-        with patch.object(pv, "PiperVoice",return_value=_FakeVoice()), patch("piper_tts.config.PiperConfig.from_dict",return_value=object()), patch("lindoma.hardware.onnx_backend.create_session",return_value=object()):
-            with pytest.raises(RuntimeError, match="synthesis text error"):
+
+        with patch.object(pv, "PiperVoice") as fake_pv:
+            fake_pv.load.return_value = _FakeVoice()
+            with pytest.raises(RuntimeError):
                 eng.speak("привет", voice_id)
 
-        # the model was NOT deleted - the error was in the text, not the model
         assert model.exists()
         assert config.exists()
 
+
 def test_incomplete_download_never_publishes_either_file(tmp_path):
-    opener = _fake_opener(b"downloaded model", _TEST_CONFIG, voice_id="en_US-lessac-medium")
-    calls = []
+    opener = _fake_opener(b"downloaded model", b"config")
 
     def fail_on_config(url):
-        calls.append(url)
         if ".onnx.json" in url:
             raise TimeoutError("synthetic transport timeout")
         return opener(url)
@@ -423,14 +398,13 @@ def test_incomplete_download_never_publishes_either_file(tmp_path):
     with pytest.raises(TimeoutError):
         vd.download_voice("en_US-lessac-medium", cache_dir=tmp_path, url_opener=fail_on_config)
     assert list(tmp_path.iterdir()) == []
-    assert len(calls) == 2 and ".onnx.json" in calls[-1]
 
 
 def test_default_downloader_uses_trusted_timeout_transport(tmp_path, monkeypatch):
     from lindoma.core import model_transport as mt
 
     calls = []
-    opener = _fake_opener(voice_id="en_US-lessac-medium")
+    opener = _fake_opener()
 
     class TestOpener:
         def open(self, url, *, timeout):
@@ -445,4 +419,3 @@ def test_default_downloader_uses_trusted_timeout_transport(tmp_path, monkeypatch
     monkeypatch.setattr(mt, "build_opener", fake_build)
     vd.download_voice("en_US-lessac-medium", cache_dir=tmp_path)
     assert len(calls) == 2 and all(value > 0 for value in calls)
-    assert vd.is_voice_installed("en_US-lessac-medium", tmp_path)

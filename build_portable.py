@@ -15,14 +15,14 @@ import platform
 import re
 import shutil
 import subprocess
-import struct
-import tomllib
 import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from typing import IO, TYPE_CHECKING, Protocol
 
-
+if TYPE_CHECKING:
+    from importlib.metadata import PackageMetadata
 
 ROOT = Path(__file__).resolve().parent
 BUILD_DIR = ROOT / "dist" / "Lindoma-Portable"
@@ -33,7 +33,6 @@ CACHE_DIR = BUILD_DIR / "cache"
 CONFIG_DIR = BUILD_DIR / "config"
 LOGS_DIR = BUILD_DIR / "logs"
 
-# Packages and transitive dependencies resolved for the embedded ABI.
 PORTABLE_LOCK = ROOT / "requirements" / "portable-win.lock"
 PYPI_INDEX = "https://pypi.org/simple"
 
@@ -45,7 +44,31 @@ EMBEDDED_PYTHON_URL = (
     f"{EMBEDDED_PYTHON_VERSION}/python-{EMBEDDED_PYTHON_VERSION}-embed-amd64.zip"
 )
 
+# The publisher lists only an MD5; the same SHA-256 is in
+# https://github.com/conda-forge/nsis-feedstock/blob/main/recipe/meta.yaml
+NSIS_SHA256 = "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8"
+NSIS_URL = "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
 
+NOTICES_HEADER = f"""Third-party components of the Lindoma portable build
+
+The code of Lindoma has the MIT licence, see LICENSE. The components below keep their own
+licences. PyQt6, piper-tts, phonemizer-fork, obsws-python and eSpeak NG are under the GPL,
+so the archive as a whole is not MIT-only.
+
+CPython {EMBEDDED_PYTHON_VERSION}: PSF-2.0
+  https://www.python.org/downloads/source/
+  python/LICENSE.txt
+
+NSIS (start code of Lindoma.exe): zlib/libpng
+  https://nsis.sourceforge.io/License
+
+eSpeak NG (inside espeakng-loader and piper-tts): GPL-3.0-or-later
+  https://github.com/espeak-ng/espeak-ng
+"""
+
+
+class OpenUrl(Protocol):
+    def __call__(self, url: str, /, *, timeout: int) -> IO[bytes]: ...
 
 
 def run(cmd, cwd=None, check=True):
@@ -64,39 +87,49 @@ def sha256_file(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def download_verified_python(dest: Path, *, open_response=None) -> None:
-    """Download only the pinned publisher's artifact; verify before use."""
-    from urllib.request import build_opener, HTTPRedirectHandler
+def download_verified(url: str, sha256: str, dest: Path, open_response: OpenUrl) -> None:
+    """Download to a temporary name; the file appears at dest only after the check."""
+    partial = dest.with_name(dest.name + ".part")
+    try:
+        with open_response(url, timeout=120) as response, partial.open("wb") as target:
+            shutil.copyfileobj(response, target, 65536)
+        actual = sha256_file(partial)
+        if actual != sha256:
+            message = f"SHA-256 mismatch of {dest.name} (got {actual})"
+            raise RuntimeError(message)
+        partial.replace(dest)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def download_verified_python(dest: Path, *, open_response: OpenUrl | None = None) -> None:
+    """Python.org serves the pinned release at its exact URL: do not follow redirects."""
+    from urllib.request import HTTPRedirectHandler, build_opener
 
     class NoRedirects(HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             return None
 
     open_response = open_response or build_opener(NoRedirects()).open
-    partial = dest.with_name(dest.name + ".part")
-    try:
-        # Python.org serves this exact release URL; do not follow redirects
-        # and do not accept caller-controlled artifact origins.
-        with open_response(EMBEDDED_PYTHON_URL, timeout=120) as response:
-            with partial.open("wb") as target:
-                shutil.copyfileobj(response, target, 65536)
-        actual = sha256_file(partial)
-        if actual != EMBEDDED_PYTHON_SHA256:
-            raise RuntimeError(f"Embedded Python SHA-256 mismatch (got {actual})")
-        partial.replace(dest)
-    finally:
-        partial.unlink(missing_ok=True)
+    download_verified(EMBEDDED_PYTHON_URL, EMBEDDED_PYTHON_SHA256, dest, open_response)
 
 
 def size_mb(path):
     """Get size of path in MB."""
     if path.is_file():
-        return path.stat().st_size / (1024 ** 2)
+        return path.stat().st_size / (1024**2)
     total = 0
     for f in path.rglob("*"):
         if f.is_file():
             total += f.stat().st_size
-    return total / (1024 ** 2)
+    return total / (1024**2)
+
+
+def project_version() -> str:
+    """Read the version without importing the application."""
+    source = (ROOT / "src" / "lindoma" / "__init__.py").read_text(encoding="utf-8")
+    (version,) = re.findall(r'^__version__ = "(.+)"$', source, re.MULTILINE)
+    return version
 
 
 def cleanup():
@@ -104,8 +137,6 @@ def cleanup():
     if BUILD_DIR.exists():
         print(f"Cleaning {BUILD_DIR}")
         shutil.rmtree(BUILD_DIR)
-
-
 
 
 def create_directory_structure():
@@ -148,32 +179,77 @@ def bundle_python_packages(lock: Path) -> None:
     options = ["--require-hashes", "--only-binary=:all:", "-r", str(lock)]
     wheelhouse = VENDOR_DIR / "wheelhouse"
     wheelhouse.mkdir(parents=True, exist_ok=False)
-    subprocess.run(base + ["download", "--index-url", PYPI_INDEX, "--dest", str(wheelhouse)]
-                   + options, env=env, check=True)
+    subprocess.run(
+        base + ["download", "--index-url", PYPI_INDEX, "--dest", str(wheelhouse)] + options,
+        env=env,
+        check=True,
+    )
     wheels = sorted(wheelhouse.glob("*.whl"))
     inventory = [{"filename": wheel.name, "sha256": sha256_file(wheel)} for wheel in wheels]
     if not inventory or any(wheel["sha256"] not in expected_hashes for wheel in inventory):
         raise RuntimeError("Downloaded wheels do not match the portable lock")
     vendor_sp = VENDOR_DIR / "site-packages"
-    subprocess.run(base + ["install", "--no-index", "--find-links", str(wheelhouse),
-                           "--target", str(vendor_sp)] + options, env=env, check=True)
+    subprocess.run(
+        base
+        + ["install", "--no-index", "--find-links", str(wheelhouse), "--target", str(vendor_sp)]
+        + options,
+        env=env,
+        check=True,
+    )
     packages = sorted(
-        ({"name": dist.metadata["Name"], "version": dist.version}
-         for dist in distributions(path=[str(vendor_sp)])),
+        (
+            {"name": dist.metadata["Name"], "version": dist.version}
+            for dist in distributions(path=[str(vendor_sp)])
+        ),
         key=lambda dist: dist["name"].lower(),
     )
     manifest = {
         "platform": "win_amd64",
-        "python": {"version": EMBEDDED_PYTHON_VERSION, "url": EMBEDDED_PYTHON_URL,
-                   "sha256": EMBEDDED_PYTHON_SHA256},
+        "python": {
+            "version": EMBEDDED_PYTHON_VERSION,
+            "url": EMBEDDED_PYTHON_URL,
+            "sha256": EMBEDDED_PYTHON_SHA256,
+        },
         "index": PYPI_INDEX,
         "lock_sha256": sha256_file(lock),
         "wheels": inventory,
         "packages": packages,
     }
-    (BUILD_DIR / "DEPENDENCIES.json").write_text(json.dumps(manifest, indent=2) + "\n",
-                                                  encoding="utf-8")
+    (BUILD_DIR / "DEPENDENCIES.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
     shutil.rmtree(wheelhouse)
+
+
+def licence_name(package: PackageMetadata) -> str:
+    """Pick the licence from the three places where package metadata may name it."""
+    expression = package.get_all("License-Expression") or []
+    classifiers = package.get_all("Classifier") or []
+    names = [name.rpartition(" :: ")[2] for name in classifiers if name.startswith("License ::")]
+    first_line = "".join(package.get_all("License") or []).splitlines()[:1]
+    found = ", ".join(expression or names or first_line)
+    return found or "see the licence files or the project page"
+
+
+def write_notices(site_packages: Path) -> None:
+    """List the licence, the licence files and the source page of every bundled component."""
+    from importlib.metadata import distributions
+
+    lines = [NOTICES_HEADER]
+    packages = distributions(path=[str(site_packages)])
+    for dist in sorted(packages, key=lambda dist: dist.name.lower()):
+        files = [
+            f"  vendor/site-packages/{path.as_posix()}"
+            for path in dist.files or []
+            if path.name.upper().startswith(("LICEN", "COPYING", "NOTICE"))
+        ]
+        lines += [
+            f"{dist.name} {dist.version}: {licence_name(dist.metadata)}",
+            f"  https://pypi.org/project/{dist.name}/{dist.version}/",
+            *files,
+            "",
+        ]
+    (BUILD_DIR / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(lines), encoding="utf-8")
 
 
 def bundle_source_code():
@@ -188,39 +264,30 @@ def bundle_source_code():
         shutil.copy2(src / "assets" / "lindoma.ico", BUILD_DIR / "Lindoma.ico")
         shutil.copy2(ROOT / "PORTABLE.md", BUILD_DIR / "PORTABLE.md")
         (BUILD_DIR / "docs").mkdir(exist_ok=True)
-        for doc in sorted((ROOT / "docs").glob("*.md")):
-            shutil.copy2(doc, BUILD_DIR / "docs" / doc.name)
+        shutil.copy2(ROOT / "docs" / "silero.md", BUILD_DIR / "docs" / "silero.md")
+        shutil.copy2(ROOT / "docs" / "silero-supply.md", BUILD_DIR / "docs" / "silero-supply.md")
+        shutil.copy2(ROOT / "docs" / "gui-controls.md", BUILD_DIR / "docs" / "gui-controls.md")
         (BUILD_DIR / "scripts").mkdir(exist_ok=True)
-        for name in ("build_silero_offline_kit.py", "benchmark_silero.py", "pack_portable.py",
-                     "portable_launcher.nsi", "build_launcher.py"):
-            shutil.copy2(ROOT / "scripts" / name, BUILD_DIR / "scripts" / name)
-        for name in ("Build-Full-Silero.bat", "pyproject.toml", "THIRD-PARTY-NOTICES.md"):
-            shutil.copy2(ROOT / name, BUILD_DIR / name)
-    total = sum(f.stat().st_size for f in dst.rglob("*") if f.is_file()) / (1024 ** 2)
+        shutil.copy2(
+            ROOT / "scripts" / "benchmark_silero.py", BUILD_DIR / "scripts" / "benchmark_silero.py"
+        )
+        for f in ROOT.glob("*.toml"):
+            shutil.copy(f, BUILD_DIR)
+        for d in ("tests", "assets"):
+            srcd = ROOT / d
+            if srcd.exists():
+                shutil.copytree(srcd, BUILD_DIR / d)
+    total = sum(f.stat().st_size for f in dst.rglob("*") if f.is_file()) / (1024**2)
     print(f"Source bundled ({total:.1f} MB)")
 
 
-def _portable_build_helpers():
-    """Load stdlib-only helpers from this checkout, not a preinstalled Lindoma."""
+def create_manifest() -> None:
+    """Create models manifest.json."""
     sys.path.insert(0, str(ROOT / "src"))
     try:
-        from lindoma.portable import LindomaPaths, LindomaSettings, ModelManager, register_core_models
+        from lindoma.portable import LindomaPaths, ModelManager, register_core_models
     finally:
         sys.path.pop(0)
-    return LindomaPaths, LindomaSettings, ModelManager, register_core_models
-
-
-def create_settings():
-    """Create default settings.json."""
-    _, LindomaSettings, _, _ = _portable_build_helpers()
-    settings = LindomaSettings()
-    settings.save(CONFIG_DIR / "settings.json")
-    print("Settings saved to config/settings.json")
-
-
-def create_manifest():
-    """Create models manifest.json."""
-    LindomaPaths, _, ModelManager, register_core_models = _portable_build_helpers()
     manager = ModelManager(LindomaPaths(app_root=BUILD_DIR))
     register_core_models(manager)
     print(f"Manifest saved to {MODELS_DIR / 'manifest.json'} ({len(manager.list_models())} models)")
@@ -238,9 +305,9 @@ def create_launcher():
         "@echo off",
         "setlocal DisableDelayedExpansion",
         "rem Lindoma Portable Launcher",
-        "set \"APP_DIR=%~dp0\"",
-        "set \"PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages\"",
-        "set \"PATH=%APP_DIR%bin;%PATH%\"",
+        'set "APP_DIR=%~dp0"',
+        'set "PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages"',
+        'set "PATH=%APP_DIR%bin;%PATH%"',
         "",
         "echo ================================",
         "echo   Lindoma Portable Launcher",
@@ -248,23 +315,52 @@ def create_launcher():
         "echo.",
         "",
         "rem Try to find Python",
-        "set \"PYTHON=%APP_DIR%python\\python.exe\"",
-        "if not exist \"%PYTHON%\" (",
-        "    echo Missing bundled Python. Extract the complete archive. 1>&2",
-        "    exit /b 2",
+        'if exist "%APP_DIR%python\\python.exe" (',
+        '    set "PYTHON=%APP_DIR%python\\python.exe"',
+        ') else if exist "%APP_DIR%python314\\python.exe" (',
+        '    set "PYTHON=%APP_DIR%python314\\python.exe"',
+        ") else (",
+        '    set "PYTHON=python"',
         ")",
         "",
         "rem Run the app (chat-reader GUI; --portable keeps every write inside the bundle)",
         "rem Strip the trailing backslash so the quoted --portable path cannot escape its quotes.",
-        "set \"APP_ROOT=%APP_DIR:~0,-1%\"",
-        "\"%PYTHON%\" -X utf8 -m lindoma.cli --gui --portable \"%APP_ROOT%\" %*",
+        'set "APP_ROOT=%APP_DIR:~0,-1%"',
+        '"%PYTHON%" -X utf8 -m lindoma.cli --gui --portable "%APP_ROOT%" %*',
         "",
-        "set \"RESULT=%ERRORLEVEL%\"",
+        'set "RESULT=%ERRORLEVEL%"',
         "if not defined LINDOMA_LAUNCHER_SMOKE pause",
         "exit /b %RESULT%",
     ]
     launcher.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
     print(f"Launcher created: {launcher}")
+
+
+def create_exe() -> None:
+    """Compile Lindoma.exe with the pinned NSIS."""
+    from urllib.request import build_opener
+
+    version = project_version()
+    numbers = [*re.findall(r"\d+", version), "0", "0"][:4]
+    defines = {
+        "OUTPUT": BUILD_DIR / "Lindoma.exe",
+        "ICON": ROOT / "src" / "lindoma" / "assets" / "lindoma.ico",
+        "VERSION": version,
+        "FILE_VERSION": ".".join(numbers),
+    }
+    with tempfile.TemporaryDirectory() as name:
+        archive = Path(name) / "nsis.zip"
+        download_verified(NSIS_URL, NSIS_SHA256, archive, build_opener().open)
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(name)
+        (makensis,) = Path(name).glob("nsis-*/makensis.exe")
+        run(
+            [
+                *(str(makensis), "/NOCONFIG", "/V2", "/WX", "/INPUTCHARSET", "UTF8"),
+                *(f"/D{key}={value}" for key, value in defines.items()),
+                str(ROOT / "scripts" / "launcher.nsi"),
+            ]
+        )
 
 
 def bundle_setup_twitch():
@@ -281,25 +377,28 @@ def bundle_setup_twitch():
 
 def create_setup_twitch_launcher():
     """Create setup_twitch.bat in the portable root — runs the bundled
-    Device-Code-Flow setup with the embedded Python and Credential Manager."""
+    Device-Code-Flow setup with the embedded Python and Credential Manager.
+    """
     launcher = BUILD_DIR / "setup_twitch.bat"
     lines = [
         "@echo off",
         "setlocal DisableDelayedExpansion",
         "rem Lindoma Portable - Twitch setup (Device Code Flow)",
-        "set \"APP_DIR=%~dp0\"",
-        "set \"PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages\"",
+        'set "APP_DIR=%~dp0"',
+        'set "PYTHONPATH=%APP_DIR%src;%APP_DIR%vendor\\site-packages"',
         "",
-        "set \"PYTHON=%APP_DIR%python\\python.exe\"",
-        "if not exist \"%PYTHON%\" (",
-        "    echo Missing bundled Python. Extract the complete archive. 1>&2",
-        "    exit /b 2",
+        'if exist "%APP_DIR%python\\python.exe" (',
+        '    set "PYTHON=%APP_DIR%python\\python.exe"',
+        ') else if exist "%APP_DIR%python314\\python.exe" (',
+        '    set "PYTHON=%APP_DIR%python314\\python.exe"',
+        ") else (",
+        '    set "PYTHON=python"',
         ")",
         "",
         "rem The path identifies the Credential Manager profile, not a secret file.",
-        "\"%PYTHON%\" -X utf8 \"%APP_DIR%scripts\\setup_twitch.py\" --env-file \"%APP_DIR%.env\" %*",
+        '"%PYTHON%" -X utf8 "%APP_DIR%scripts\\setup_twitch.py" --env-file "%APP_DIR%.env" %*',
         "",
-        "set \"RESULT=%ERRORLEVEL%\"",
+        'set "RESULT=%ERRORLEVEL%"',
         "if not defined LINDOMA_LAUNCHER_SMOKE pause",
         "exit /b %RESULT%",
     ]
@@ -326,8 +425,6 @@ def bundle_embedded_python():
         zf.extractall(py_dir)
     zip_path.unlink()
 
-    # Rewrite the ._pth file: keep the stdlib zip, add src + vendor/site-packages,
-    # and turn on site initialisation.
     pth_files = list(py_dir.glob("python*._pth"))
     if not pth_files:
         print("No ._pth file found in embedded Python!", file=sys.stderr)
@@ -335,11 +432,7 @@ def bundle_embedded_python():
     pth_file = pth_files[0]
     stdlib_zip = pth_file.name[: -len("._pth")] + ".zip"
     pth_file.write_text(
-        f"{stdlib_zip}\n"
-        ".\n"
-        "..\\src\n"
-        "..\\vendor\\site-packages\n"
-        "import site\n",
+        f"{stdlib_zip}\n.\n..\\vendor\\site-packages\n..\\src\nimport site\n",
         encoding="utf-8",
     )
     print(f"  rewrote {pth_file.name}: site on, +src +vendor/site-packages")
@@ -347,128 +440,40 @@ def bundle_embedded_python():
     print(f"  embedded Python {EMBEDDED_PYTHON_VERSION} ready in python/")
 
 
-# Conservative trim of the exact pinned Qt wheel set. No Piper files removed.
+# QtCore, QtGui and QtWidgets are the only imports; the icon plugins need Qt6Svg.
 QT_KEEP = (
-    "__init__.py", "sip.*.pyd", "*.pyi", "py.typed",
-    "QtCore.pyd", "QtGui.pyd", "QtWidgets.pyd", "bindings/**/*",
-    "Qt6/translations/**/*",
-    "Qt6/bin/Qt6Core.dll", "Qt6/bin/Qt6Gui.dll", "Qt6/bin/Qt6Svg.dll",
-    "Qt6/bin/Qt6Widgets.dll", "Qt6/bin/msvcp140*.dll", "Qt6/bin/vcruntime140*.dll",
-    "Qt6/bin/concrt140.dll", "Qt6/bin/vccorlib140.dll", "Qt6/bin/opengl32sw.dll",
-    "Qt6/plugins/iconengines/**/*", "Qt6/plugins/imageformats/**/*",
-    "Qt6/plugins/platforms/**/*", "Qt6/plugins/styles/**/*",
+    "__init__.py",
+    "sip.*.pyd",
+    "QtCore.pyd",
+    "QtGui.pyd",
+    "QtWidgets.pyd",
+    "Qt6/bin/Qt6Core.dll",
+    "Qt6/bin/Qt6Gui.dll",
+    "Qt6/bin/Qt6Svg.dll",
+    "Qt6/bin/Qt6Widgets.dll",
+    "Qt6/bin/msvcp140*.dll",
+    "Qt6/bin/vcruntime140*.dll",
+    "Qt6/plugins/iconengines/*",
+    "Qt6/plugins/imageformats/*",
+    "Qt6/plugins/platforms/*",
+    "Qt6/plugins/styles/*",
 )
+# Needed only by Arabic and Hebrew Piper voices; the catalog has none.
+PIPER_UNUSED = ("hebrew/nakdimon.onnx", "tashkeel/model.onnx")
 
 
-def _pe_imports(path):
-    """Read ordinary and delayed PE imports from the trusted pinned wheel files."""
-    data = path.read_bytes()
-    if data[:2] != b"MZ":
-        raise ValueError("Invalid Qt PE artifact")
-    u16 = lambda i: struct.unpack_from("<H", data, i)[0]
-    u32 = lambda i: struct.unpack_from("<I", data, i)[0]
-    pe = u32(0x3c)
-    if data[pe:pe+4] != b"PE\0\0":
-        raise ValueError("Invalid Qt PE signature")
-    count, opt = u16(pe+6), pe+24
-    magic, optsize = u16(opt), u16(pe+20)
-    if magic == 0x20b:
-        dd, image = opt+112, struct.unpack_from("<Q", data, opt+24)[0]
-    elif magic == 0x10b:
-        dd, image = opt+96, u32(opt+28)
-    else:
-        raise ValueError("Invalid Qt PE magic")
-    sections = []
-    for i in range(count):
-        vsize, rva, size, raw = struct.unpack_from("<IIII", data, opt+optsize+i*40+8)
-        sections.append((rva, rva+max(vsize, size), raw))
-    def offset(v):
-        return next((raw+v-lo for lo, hi, raw in sections if lo <= v < hi), v)
-    def name(v):
-        start = offset(v)
-        end = data.index(b"\0", start, min(len(data), start+260))
-        return data[start:end].decode("ascii").casefold()
-    result = set()
-    for typ, nfields in ((1, 5), (13, 8)):
-        addr, length = struct.unpack_from("<II", data, dd+8*typ)
-        if not addr:
-            continue
-        start = offset(addr)
-        step = 4*nfields
-        if start+length > len(data):
-            raise ValueError("Invalid Qt PE import range")
-        for i in range(start, start+length, step):
-            vals = struct.unpack_from("<"+"I"*nfields, data, i)
-            if not any(vals):
-                break
-            result.add(name(vals[3] if typ == 1 else vals[1] if vals[0] & 1 else vals[1]-image))
-    return result
-
-
-def prune_qt(site_packages):
-    """Trim only Qt; preserve license/binding/translation/runtime fallbacks.
-
-    Static dependency closure is necessary, not proof of native GUI acceptance.
-    """
-    sp = Path(site_packages)
-    inventory = json.loads((sp.parents[1] / "DEPENDENCIES.json").read_text(encoding="utf-8"))
-    packages = {p["name"].casefold().replace("_", "-"): p["version"] for p in inventory["packages"]}
-    if packages.get("pyqt6") != "6.12.2" or packages.get("pyqt6-qt6") != "6.12.1":
-        raise ValueError("Qt compact inventory must be re-reviewed for a new Qt version")
-    qt = sp / "PyQt6"
-    keep = {p for pattern in QT_KEEP for p in qt.glob(pattern) if p.is_file()}
-    mandatory = {"QtCore.pyd", "QtGui.pyd", "QtWidgets.pyd", "Qt6/bin/Qt6Core.dll",
-                 "Qt6/bin/Qt6Gui.dll", "Qt6/bin/Qt6Widgets.dll", "Qt6/bin/Qt6Svg.dll",
-                 "Qt6/bin/opengl32sw.dll", "Qt6/plugins/platforms/qwindows.dll"}
-    if not mandatory.issubset({p.relative_to(qt).as_posix() for p in keep}):
-        raise ValueError("Incomplete Qt staging tree")
-    files = {p for p in qt.rglob("*") if p.is_file()}
-    if any(p.is_symlink() or getattr(p, "is_junction", lambda: False)() for p in qt.rglob("*")):
-        raise ValueError("Unexpected linked Qt artifact")
-    keep |= {p for p in files if re.search(r"licen[cs]e|copying|notice|copyright", p.name, re.I)}
-    pe = {p for p in files if p.suffix.lower() in {".dll", ".pyd", ".exe"}}
-    byname = {}
-    for p in pe:
-        byname.setdefault(p.name.casefold(), set()).add(p)
-    pending = list(keep & pe)
-    scanned = set()
-    while pending:
-        p = pending.pop()
-        if p in scanned:
-            continue
-        scanned.add(p)
-        for name in _pe_imports(p):
-            for dependency in byname.get(name, set()):
-                if dependency not in keep:
-                    keep.add(dependency)
-                    pending.append(dependency)
-    removed = {p.relative_to(sp.parents[1]).as_posix(): sha256_file(p) for p in sorted(files-keep)}
-    if not removed:
-        raise ValueError("No unused Qt files found; compact input must be full")
-    for p in files-keep:
-        p.unlink()
-    (sp.parents[1] / "QT-TRIM.json").write_text(json.dumps({"schema": 1, "removed": removed},
-        sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
-    print(f"Qt compact: removed {len(removed)} files; preserved {len(scanned)} PE dependencies")
-
-
-def create_exe(launcher_exe=None, launcher_sha256=None, *, compiler_cache=None):
-    """Use pinned cross-compilation, or a separately verified compiler artifact."""
-    sys.path.insert(0, str(ROOT / "scripts"))
-    from build_launcher import check_launcher, compile_launcher, project_version
-    version = project_version(ROOT)
-    target = BUILD_DIR / "Lindoma.exe"
-    if launcher_exe is not None:
-        if launcher_sha256 is None:
-            raise ValueError("A supplied launcher requires its expected SHA-256")
-        check_launcher(launcher_exe, version, launcher_sha256.lower())
-        shutil.copyfile(launcher_exe, target)
-        check_launcher(target, version, launcher_sha256.lower())
-    elif launcher_sha256 is not None:
-        raise ValueError("Expected launcher SHA requires an EXE artifact")
-    else:
-        compile_launcher(target, root=ROOT, cache=compiler_cache)
-    print(f"Launcher: {version}, SHA-256 {sha256_file(target)}")
+def prune_packages(site_packages: Path) -> None:
+    qt = site_packages / "PyQt6"
+    keep: set[Path] = set()
+    for pattern in QT_KEEP:
+        matches = set(qt.glob(pattern))
+        if not matches:
+            raise FileNotFoundError(qt / pattern)
+        keep |= matches
+    unused = [path for path in qt.rglob("*") if path.is_file() and path not in keep]
+    unused += [site_packages / "piper_tts" / name for name in PIPER_UNUSED]
+    for path in unused:
+        path.unlink()
 
 
 def clean_build_junk():
@@ -499,20 +504,16 @@ def clean_build_junk():
     )
 
 
-def create_zip(*, variant="full", output=None):
-    """Zip the verified portable tree; Compact must be an explicit choice."""
-    if variant not in {"full", "compact"}:
-        raise ValueError("Invalid portable variant")
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-    suffix = "-Compact" if variant == "compact" else ""
-    zip_path = Path(output) if output is not None else ROOT / "dist" / f"Lindoma-Portable-v{version}{suffix}.zip"
+def create_zip():
+    """Zip the portable folder into dist/Lindoma-Portable-v<version>.zip."""
+    print("\nCreating zip archive...")
+    zip_path = ROOT / "dist" / f"Lindoma-Portable-v{project_version()}.zip"
     zip_path.parent.mkdir(parents=True, exist_ok=True)
-    # Детерминированная упаковка (фикс. mtime, сортировка, чистка RECORD/bin):
-    # shutil.make_archive плывёт по mtime — воспроизводимость терялась.
+    # shutil.make_archive output varies with mtime; pack_portable is reproducible.
     sys.path.insert(0, str(ROOT / "scripts"))
     import pack_portable
-    pack_portable.write_build_info(BUILD_DIR, source_root=ROOT, variant=variant)
-    # Restrict the input to this bundle, not other artifacts in dist/.
+
+    pack_portable.write_build_info(BUILD_DIR, source_root=ROOT)
     fd, name = tempfile.mkstemp(prefix=".pack-", suffix=".zip", dir=zip_path.parent)
     os.close(fd)
     tmp_zip = Path(name)
@@ -529,19 +530,15 @@ def print_summary():
     """Print build summary."""
     total = size_mb(BUILD_DIR)
     print("\n" + "=" * 60)
-    print(f"  Lindoma Portable build complete!")
+    print("  Lindoma Portable build complete!")
     print(f"  Location: {BUILD_DIR}")
     print(f"  Total size: {total:.1f} MB")
-    print(f"  Directories:")
+    print("  Directories:")
     for d in ("vendor", "bin", "models", "config", "cache", "logs"):
         sub = BUILD_DIR / d
         if sub.exists():
             print(f"    {d}/  ({size_mb(sub):.1f} MB)")
-    print(f"\n  To run: double-click {BUILD_DIR / 'Lindoma.exe'} (or lindoma.bat for diagnostics)")
-    print(f"  Or: explorer {BUILD_DIR}")
     print("=" * 60)
-
-
 
 
 def supports_build_host() -> bool:
@@ -555,56 +552,35 @@ def supports_build_host() -> bool:
         and not sysconfig.get_config_var("Py_GIL_DISABLED")
     )
 
-def _preflight_launcher(launcher_exe: Path | None, launcher_sha256: str | None) -> None:
-    """Reject missing or invalid required Windows build input before cleanup/downloads."""
-    if launcher_exe is None or launcher_sha256 is None:
-        raise ValueError("Build requires --launcher-exe and --launcher-sha256. "
-                         "Compile the pinned launcher in Linux/WSL first (see PORTABLE.md).")
-    if launcher_exe.resolve().is_relative_to(BUILD_DIR.resolve()):
-        raise ValueError("Launcher artifact must be outside the staging directory that is rebuilt")
-    sys.path.insert(0, str(ROOT / "scripts"))
-    from build_launcher import check_launcher, project_version
-    check_launcher(launcher_exe, project_version(ROOT), launcher_sha256.lower())
-
 
 def main():
     parser = argparse.ArgumentParser(description="Build Lindoma Portable")
-    parser.add_argument("--clean", action="store_true", help="Clean build dir first (now always done)")
+    parser.add_argument(
+        "--clean", action="store_true", help="Clean build dir first (now always done)"
+    )
     parser.add_argument("--no-exe", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--core-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--with-models", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--no-binaries", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--variant", choices=("full", "compact"), default="full",
-                        help="full default; compact conservatively trims unused Qt files")
-    parser.add_argument("--launcher-exe", type=Path,
-                        help="verified EXE cross-compiled by scripts/build_launcher.py")
-    parser.add_argument("--launcher-sha256", help="expected SHA-256 of that compiler output")
     args = parser.parse_args()
 
-    # v0.3.1 G2: the repo-root .env holds the Twitch token - a secret. Abort the
-    # build while it is present so it can never leak into the bundle, the log
-    # archives or the diagnostic reports.
+    if args.with_models or args.core_only:
+        parser.error(
+            "Only the complete locked bundle is supported; unlocked models are not shipped"
+        )
     env_file = ROOT / ".env"
     if env_file.exists():
-        print(f"[env] ERROR: secret file {env_file} must not be included in the release.",
-              file=sys.stderr)
-        print("      Move .env out of the checkout and rerun the build.",
-              file=sys.stderr)
+        print(
+            f"[env] ERROR: secret file {env_file} must not be included in the release.",
+            file=sys.stderr,
+        )
+        print("      Move .env out of the checkout and rerun the build.", file=sys.stderr)
         return 1
-
-    if args.no_exe or args.no_binaries:
-        parser.error("The release requires the project EXE launcher")
-    if args.with_models or args.core_only:
-        parser.error("Only the complete locked bundle is supported; unlocked models are not shipped")
     if not supports_build_host():
         parser.error(f"Build requires standard Windows x64 CPython {EMBEDDED_PYTHON_VERSION}")
-    try:
-        _preflight_launcher(args.launcher_exe, args.launcher_sha256)
-    except (OSError, ValueError) as exc:
-        parser.error(str(exc))
     validated_lock(PORTABLE_LOCK)
 
-    # v0.3.1 G2: clean BEFORE building so no stale artifact (or stale .env) survives.
+    # Clean first so that no stale .env survives.
     cleanup()
     print(f"[clean] Removed {BUILD_DIR}")
 
@@ -613,24 +589,22 @@ def main():
     create_directory_structure()
 
     bundle_python_packages(PORTABLE_LOCK)
+    prune_packages(VENDOR_DIR / "site-packages")
+    write_notices(VENDOR_DIR / "site-packages")
     bundle_source_code()
 
-    create_settings()
     create_manifest()
 
     create_launcher()
+    create_exe()
     bundle_setup_twitch()
     create_setup_twitch_launcher()
 
-    # Embedded Python — the whole point: run with no system Python installed.
     bundle_embedded_python()
-    create_exe(args.launcher_exe, args.launcher_sha256)
 
     clean_build_junk()
-    if args.variant == "compact":
-        prune_qt(VENDOR_DIR / "site-packages")
 
-    create_zip(variant=args.variant)
+    create_zip()
 
     print_summary()
     return 0

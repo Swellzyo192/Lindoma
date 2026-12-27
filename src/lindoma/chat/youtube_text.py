@@ -1,112 +1,110 @@
-"""Small text-only processor for the bundled synchronous pytchat client.
+"""Read author and text from YouTube chat actions.
 
-The SDK's display-oriented default renderer requires thumbnails, badges,
-payment formatting and channel metadata. None of those are needed to read a
-chat message; a missing avatar could otherwise discard the rest of the poll.
-Keep polling/continuation handling in the SDK; accept only added chat items.
+The default pytchat renderer also needs avatars, badges and emoji pictures: one
+missing field drops the message or, for a single-size avatar, the whole poll.
 """
+
 from __future__ import annotations
 
-from collections.abc import Iterable
+import math
 from dataclasses import dataclass
-from typing import TypeAlias, cast
-from math import isfinite
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+_MEMBERSHIP = "liveChatMembershipItemRenderer"
+_LEGACY_PAID = "liveChatLegacyPaidMessageRenderer"
+_RENDERERS = (
+    "liveChatTextMessageRenderer",
+    "liveChatPaidMessageRenderer",
+    "liveChatDonationAnnouncementRenderer",
+    _MEMBERSHIP,
+    _LEGACY_PAID,
+)
 
 
 @dataclass(frozen=True, slots=True)
-class _Author:
+class YouTubeAuthor:
     name: str
 
 
 @dataclass(frozen=True, slots=True)
-class _Item:
+class YouTubeItem:
     id: str
-    author: _Author
+    author: YouTubeAuthor
     message: str
 
 
-@dataclass(slots=True)
-class _Batch:
-    items: list[_Item]
+@dataclass(frozen=True, slots=True)
+class YouTubeBatch:
+    items: list[YouTubeItem]
     interval: float
 
 
-YouTubeBatch: TypeAlias = _Batch
-YouTubeItem: TypeAlias = _Item
-
-
 def _mapping(value: object) -> dict[str, object]:
-    """The processor reads only string keys and validates each used value."""
-    return cast(dict[str, object], value) if isinstance(value, dict) else {}
+    return cast("dict[str, object]", value) if isinstance(value, dict) else {}
+
+
+def _sequence(value: object) -> list[object]:
+    return cast("list[object]", value) if isinstance(value, list) else []
+
+
+def _string(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _run_text(run: dict[str, object]) -> str:
+    emoji = _mapping(run.get("emoji"))
+    if not emoji:
+        return _string(run.get("text"))
+    shortcut = next((_string(name) for name in _sequence(emoji.get("shortcuts"))), "")
+    # The id of a standard emoji is the character itself, of a custom one an opaque key.
+    return shortcut or ("" if emoji.get("isCustomEmoji") else _string(emoji.get("emojiId")))
 
 
 def _text(field: object) -> str:
     source = _mapping(field)
-    simple = source.get("simpleText")
-    if isinstance(simple, str):
-        return simple
-    runs = source.get("runs")
-    if not isinstance(runs, list):
-        return ""
-    parts: list[str] = []
-    for run in cast(list[object], runs):
-        row = _mapping(run)
-        text = row.get("text")
-        if isinstance(text, str):
-            parts.append(text)
-        elif isinstance(row.get("emoji"), dict):
-            emoji = _mapping(row.get("emoji"))
-            shortcuts = emoji.get("shortcuts")
-            shortcut = cast(list[object], shortcuts)[0] if isinstance(shortcuts, list) and shortcuts else None
-            emoji_id = emoji.get("emojiId")
-            if isinstance(shortcut, str):
-                parts.append(shortcut)
-            elif not emoji.get("isCustomEmoji") and isinstance(emoji_id, str):
-                parts.append(emoji_id)
-    return "".join(parts)
+    runs = "".join(_run_text(_mapping(run)) for run in _sequence(source.get("runs")))
+    return _string(source.get("simpleText")) or runs
 
 
-_RENDERERS = ("liveChatTextMessageRenderer", "liveChatPaidMessageRenderer",
-              "liveChatPaidStickerRenderer", "liveChatDonationAnnouncementRenderer",
-              "liveChatMembershipItemRenderer", "liveChatLegacyPaidMessageRenderer")
+def _message(kind: str, data: dict[str, object]) -> str:
+    message = _text(data.get("message"))
+    if message:
+        return message
+    if kind == _MEMBERSHIP:
+        return _text(data.get("headerSubtext")) or "Welcome New Member!"
+    if kind == _LEGACY_PAID:
+        return " / ".join(
+            filter(None, (_text(data.get("eventText")), _text(data.get("detailText"))))
+        )
+    return ""
+
+
+def _items(actions: Iterable[object]) -> Iterator[YouTubeItem]:
+    for action in actions:
+        item = _mapping(_mapping(_mapping(action).get("addChatItemAction")).get("item"))
+        for kind in _RENDERERS:
+            data = _mapping(item.get(kind))
+            message = _message(kind, data) if data else ""
+            if message.strip():
+                author = YouTubeAuthor(_text(data.get("authorName")) or "?")
+                yield YouTubeItem(_string(data.get("id")), author, message)
 
 
 class YouTubeTextProcessor:
-    def process(self, components: Iterable[object]) -> _Batch:
-        items: list[_Item] = []
+    """Processor for ``pytchat.create``."""
+
+    def process(self, components: Iterable[object]) -> YouTubeBatch:
+        items: list[YouTubeItem] = []
         interval = 0.0
-        for component in components:
-            fields = _mapping(component)
-            timeout = fields.get("timeout")
-            if (type(timeout) is float or type(timeout) is int) and isfinite(timeout) and timeout >= 0:
-                interval += timeout
-            # The bundled extractor can supply a generator, not just a list.
-            actions = fields.get("chatdata")
-            if actions is None:
-                continue
-            # pytchat provides an iterable of raw actions, including generators.
-            for action in cast(Iterable[object], actions):
-                add = _mapping(action).get("addChatItemAction")
-                item = _mapping(add).get("item")
-                item_fields = _mapping(item)
-                for kind in _RENDERERS:
-                    renderer = item_fields.get(kind)
-                    if isinstance(renderer, dict):
-                        data = cast(dict[str, object], renderer)
-                        break
-                else:
-                    continue
-                message = _text(data.get("message"))
-                if not message and kind == "liveChatMembershipItemRenderer":
-                    message = _text(data.get("headerSubtext")) or "Welcome New Member!"
-                elif not message and kind == "liveChatLegacyPaidMessageRenderer":
-                    message = " / ".join(part for part in
-                                          (_text(data.get("eventText")), _text(data.get("detailText"))) if part)
-                if message.strip():
-                    ident = data.get("id")
-                    items.append(_Item(ident if isinstance(ident, str) else "",
-                                       _Author(_text(data.get("authorName")) or "?"), message))
-        return _Batch(items, interval)
+        for component in map(_mapping, components):
+            timeout = component.get("timeout")
+            if isinstance(timeout, (int, float)) and math.isfinite(timeout):
+                interval += max(0.0, timeout)
+            items.extend(_items(cast("Iterable[object]", component.get("chatdata") or ())))
+        return YouTubeBatch(items, interval)
 
     def finalize(self) -> None:
-        pass
+        """Nothing to release; pytchat calls this on termination."""

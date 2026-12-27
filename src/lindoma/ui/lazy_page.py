@@ -1,62 +1,32 @@
-"""Construct optional tab contents exactly once, on access or selection."""
+"""A page that is built when it is first shown."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING
 
-from PyQt6.QtWidgets import QTabWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QScrollArea, QWidget
+from typing_extensions import override
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from PyQt6.QtGui import QShowEvent
 
 
-_W = TypeVar("_W", bound=QWidget)
+class LazyPage(QScrollArea):
+    """Scrolls its content, so the page's minimum size does not limit the window."""
 
-
-class LazyPage(QWidget, Generic[_W]):
-    def __init__(self, factory: Callable[[], _W]) -> None:
+    def __init__(self, build: Callable[[], QWidget]) -> None:
         super().__init__()
-        self._factory = factory
-        self.content: _W | None = None
-        QVBoxLayout(self).setContentsMargins(0, 0, 0, 0)
+        self._build = build
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setWidgetResizable(True)
 
-    def ensure_built(self) -> _W:
-        if self.content is None:
-            self.content = self._factory()
-            self.layout().addWidget(self.content)
-        return self.content
+    def ensure_built(self) -> None:
+        if self.widget() is None:
+            self.setWidget(self._build())
 
-
-class LazyTabs(QTabWidget):
-    def __init__(self, parent: QWidget | None=None) -> None:
-        super().__init__(parent)
-        self.currentChanged.connect(self._ensure_current)
-
-    def add_lazy(self, factory: Callable[[], _W], title: str) -> LazyPage[_W]:
-        page = LazyPage(factory)
-        self.addTab(page, title)
-        return page
-
-    def _ensure_current(self, index: int) -> None:
-        page = self.widget(index)
-        if isinstance(page, LazyPage):
-            page.ensure_built()
-
-    def currentWidget(self) -> QWidget | None:
-        page = super().currentWidget()
-        return page.ensure_built() if isinstance(page, LazyPage) else page
-
-    def setCurrentWidget(self, widget: QWidget | None) -> None:
-        index = self.indexOf(widget)
-        if index >= 0:
-            self.setCurrentIndex(index)
-
-    def indexOf(self, widget: QWidget | None) -> int:
-        if widget is None:
-            return -1
-        index = super().indexOf(widget)
-        if index >= 0:
-            return index
-        for row in range(self.count()):
-            page = self.widget(row)
-            if isinstance(page, LazyPage) and page.content is widget:
-                return row
-        return -1
+    @override
+    def showEvent(self, a0: QShowEvent | None) -> None:
+        self.ensure_built()
+        super().showEvent(a0)

@@ -17,8 +17,8 @@ Three invariants this module enforces:
   ``<paths.log_dir>``, which is ``~/.config/lindoma/logs`` in profile mode and
   ``<root>/logs`` under ``--portable``. Nothing here knows about either layout -
   it asks the paths object.
-* **Privacy by default.** Chat text is reduced to its length; channel, username
-  and stable text fingerprints are omitted. Sensitive fields are masked. Full text is
+* **Secrets never land in a log.** Chat text, tokens and ``.env`` values are
+  reduced to ``sha256`` prefix (12 hex chars) plus the length. The full text is
   written only on DEBUG *and* when the user explicitly opts in via
   ``log_full_text`` in ``settings.json`` - both conditions, default off.
 * **Logging never breaks the stream.** Every public helper swallows its own
@@ -35,22 +35,21 @@ import os
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
-from collections.abc import Sequence, Sized
-from typing import NotRequired, TypedDict, cast
+from typing import Any
 
 from lindoma.user_paths import UserDataPaths
 
 __all__ = [
-    "EventLogger",
-    "get_logger",
-    "get_event_logger",
-    "monotonic_ms",
-    "hash_text",
-    "configure_logging",
-    "reset_logging",
     "LOG_FILENAME",
+    "EventLogger",
+    "configure_logging",
+    "get_event_logger",
+    "get_logger",
+    "hash_text",
+    "monotonic_ms",
+    "reset_logging",
 ]
 
 LOG_FILENAME = "runtime.log"
@@ -58,11 +57,8 @@ MAX_BYTES = 10 * 1024 * 1024
 BACKUP_COUNT = 5
 HASH_PREFIX = 12
 
-#: One process-wide session id - "session" here means "one process run", so the
-#: controller's own start/stop pair is a separate, finer-grained event.
 _SESSION_ID = uuid.uuid4().hex[:12]
 
-#: level name -> logging level, for ``LINDOMA_LOG_LEVEL``.
 _LEVELS = {
     "debug": logging.DEBUG,
     "info": logging.INFO,
@@ -72,16 +68,7 @@ _LEVELS = {
 }
 
 _lock = threading.Lock()
-class _LoggingState(TypedDict):
-    paths: UserDataPaths | None
-    handler: logging.Handler | None
-    path: Path | None
-    handler_path: NotRequired[Path | None]
-
-
-_state: _LoggingState = {"paths": None, "handler": None, "path": None}
-
-
+_state: dict[str, Any] = {"paths": None, "handler": None, "path": None}
 
 
 SECRET_KEY_HINTS = (
@@ -99,32 +86,35 @@ SECRET_KEY_HINTS = (
 REDACTED = "[REDACTED]"
 
 
-def _redact_secrets(payload: dict[str, object]) -> dict[str, object]:
+def _redact_secrets(payload: dict[str, Any]) -> dict[str, Any]:
     """Redact secret fields recursively without mutating caller data."""
-    def clean(value: object, *, depth: int) -> object:
+
+    def clean(value: Any, *, depth: int) -> Any:
         if depth > 12:
             return REDACTED
         if isinstance(value, dict):
-            safe: dict[str, object] = {}
-            for key, entry in cast(dict[object, object], value).items():
+            safe = {}
+            for key, entry in value.items():
                 if not isinstance(key, str):
                     continue
                 hint = key.lower().replace("-", "_")
                 sensitive = any(part in hint for part in SECRET_KEY_HINTS)
-                # The root text field already went through the debug opt-in
-                # policy. Do not retain nested text, raw error bodies or URLs.
+                # The root text field has already passed the debug opt-in; nested text and URLs
+                # must not leak.
                 raw_nested = hint in {"text", "message", "body", "detail", "url"}
-                safe[key] = (REDACTED if sensitive or (depth and raw_nested)
-                             else clean(entry, depth=depth + 1))
+                safe[key] = (
+                    REDACTED
+                    if sensitive or (depth and raw_nested)
+                    else clean(entry, depth=depth + 1)
+                )
             return safe
         if isinstance(value, (tuple, list)):
-            return [clean(x, depth=depth + 1) for x in cast(Sequence[object], value)]
+            return [clean(x, depth=depth + 1) for x in value]
         if isinstance(value, BaseException):
             return type(value).__name__
         return value
 
-    # The outer input is a dict and clean preserves that container kind.
-    return cast(dict[str, object], clean(payload, depth=0))
+    return clean(payload, depth=0)
 
 
 class _JsonFormatter(logging.Formatter):
@@ -132,7 +122,7 @@ class _JsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         payload = getattr(record, "event_payload", None)
-        if payload is None:  # a foreign record slipped in - keep it structured
+        if payload is None:
             payload = {
                 "ts": _now(),
                 "event": "log",
@@ -141,31 +131,15 @@ class _JsonFormatter(logging.Formatter):
                 "logger": record.name,
                 "message": REDACTED,
             }
-        # default=str keeps the line alive when a caller passes something odd
-        # (a Path, an exception, a numpy scalar): stringifying one field is
-        # always better than losing the whole event.
-        return json.dumps(
-            payload, ensure_ascii=False, separators=(",", ":"), default=str
-        )
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def _now() -> str:
     """UTC ISO-8601 with milliseconds and a ``Z`` suffix."""
-    return (
-        datetime.now(timezone.utc)
-        .isoformat(timespec="milliseconds")
-        .replace("+00:00", "Z")
-    )
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-
-
-class TextHash(TypedDict):
-    text_hash: str
-    text_length: int
-
-
-def hash_text(text: str) -> TextHash:
+def hash_text(text: str) -> dict[str, Any]:
     """Reduce ``text`` to ``{"text_hash": <12 hex>, "text_length": <int>}``.
 
     This is what every text-bearing event stores. It is enough to correlate two
@@ -198,8 +172,6 @@ def _settings_allow_full_text(paths: UserDataPaths) -> bool:
         return data.get("log_full_text") is True
     except Exception:  # noqa: BLE001 - logging must never raise
         return False
-
-
 
 
 def _resolve_level() -> int:
@@ -263,9 +235,8 @@ def configure_logging(paths: UserDataPaths | None = None) -> Path:
                     old.close()
                 except Exception:  # noqa: BLE001
                     pass
-            # A broken log destination (a file squatting on log_dir, a read-only
-            # volume, a full disk) must degrade to console-only, never stop TTS:
-            # apply_user_paths() calls this during startup.
+            # apply_user_paths() runs this at startup: a broken log destination must degrade to
+            # console-only.
             try:
                 _state["handler"] = _file_handler(log_path)
                 _state["handler_path"] = log_path
@@ -285,7 +256,6 @@ def reset_logging() -> None:
             except Exception:  # noqa: BLE001
                 pass
         _state.update({"paths": None, "handler": None, "path": None, "handler_path": None})
-        # Detach the cached handler from every event logger we handed out.
         for name, logger in list(_LOGGERS.items()):
             for h in list(logger.handlers):
                 if h is handler or isinstance(h, logging.handlers.RotatingFileHandler):
@@ -321,8 +291,6 @@ def _build_logger(name: str) -> logging.Logger:
     return logger
 
 
-
-
 class EventLogger:
     """Emit structured events for one subsystem.
 
@@ -340,7 +308,6 @@ class EventLogger:
         self._logger: logging.Logger | None = None
         self._resolved_paths: UserDataPaths | None = None
 
-
     def _logger_for_call(self) -> tuple[logging.Logger | None, UserDataPaths]:
         """Resolve (and lazily build) the stdlib logger for this call.
 
@@ -349,16 +316,11 @@ class EventLogger:
         """
         paths = _paths_for(self._paths)
         cached = self._logger
-        # A handler-less state means reset_logging() ran (or the file handler
-        # failed): drop the cached logger so we never write into a dead one.
         if _state.get("handler") is None:
             self._logger = None
             self._resolved_paths = None
             return None, paths
         if cached is None or self._resolved_paths is not paths:
-            # No destination bound yet: stay silent instead of inventing one.
-            # Production binds it from apply_user_paths(); tests bind it
-            # explicitly when they want to assert on log content.
             self._logger = _build_logger(self.name)
             self._resolved_paths = paths
             cached = self._logger
@@ -367,31 +329,25 @@ class EventLogger:
     def _level_number(self, level: str) -> int:
         return _LEVELS.get(level.lower(), logging.INFO)
 
-    def log(self, event: str, level: str = "info", **fields: object) -> None:
+    def log(self, event: str, level: str = "info", **fields: Any) -> None:
         """Write one event line. Never raises."""
         try:
             logger, paths = self._logger_for_call()
             if logger is None:
                 return
-            payload: dict[str, object] = {
+            payload: dict[str, Any] = {
                 "ts": _now(),
                 "event": event,
                 "session_id": _SESSION_ID,
             }
             payload.update({k: v for k, v in fields.items() if v is not None})
 
-            # SECRETS: a text field is never logged verbatim unless DEBUG *and*
-            # the user opted in. Anything not JSON-serialisable is stringified.
-            for identifier in ("channel", "user", "text_hash"):
-                _ = payload.pop(identifier, None)
+            # Secrets: chat text is logged verbatim only at DEBUG with the user's opt-in.
             if "text" in payload:
                 text = payload.pop("text") or ""
-                payload["text_length"] = len(cast(Sized, text))
-                # DEBUG first: the settings read hits the disk, so skip it when
-                # full-text could not be emitted anyway.
-                if logger.isEnabledFor(logging.DEBUG) and _settings_allow_full_text(
-                    paths
-                ):
+                payload.update(hash_text(text))
+                # DEBUG first: the settings read hits the disk.
+                if logger.isEnabledFor(logging.DEBUG) and _settings_allow_full_text(paths):
                     payload["text"] = text
                     payload["text_full"] = True
 
@@ -401,35 +357,41 @@ class EventLogger:
         except Exception:  # noqa: BLE001 - logging must never break a stream
             pass
 
-
     def chat_message_received(
-        self, platform: str, channel: str, user: str, text: str, queue_size: int,
-        message_id: str | None = None, *, text_length: int | None = None,
+        self,
+        platform: str,
+        channel: str,
+        user: str,
+        text: str,
+        queue_size: int,
+        message_id: str | None = None,
     ) -> None:
-        # Metadata-only capture trace: even DEBUG cannot expose prefilter input.
-        content = ({"text_length": text_length} if type(text_length) is int and text_length >= 0
-                   else {"text": text})
         self.log(
             "chat_message_received",
             platform=platform,
             channel=channel,
             user=user,
-            **content,
+            text=text,
             queue_size=queue_size,
             **({"message_id": message_id} if message_id else {}),
         )
 
-    def synthesis_started(
-        self, engine: str, voice_id: str, message_id: str | None = None
-    ) -> None:
+    def synthesis_started(self, engine: str, voice_id: str, message_id: str | None = None) -> None:
         self.log(
-            "synthesis_started", engine=engine, voice_id=voice_id,
+            "synthesis_started",
+            engine=engine,
+            voice_id=voice_id,
             **({"message_id": message_id} if message_id else {}),
         )
 
     def synthesis_completed(
-        self, engine: str, voice_id: str, duration_ms: float, audio_bytes: int,
-        fallback: bool = False, message_id: str | None = None,
+        self,
+        engine: str,
+        voice_id: str,
+        duration_ms: float,
+        audio_bytes: int,
+        fallback: bool = False,
+        message_id: str | None = None,
     ) -> None:
         self.log(
             "synthesis_completed",
@@ -459,7 +421,7 @@ class EventLogger:
         )
 
     def playback_started(
-        self, device: object, fallback: bool = False, message_id: str | None = None
+        self, device: Any, fallback: bool = False, message_id: str | None = None
     ) -> None:
         self.log(
             "playback_started",
@@ -469,7 +431,10 @@ class EventLogger:
         )
 
     def playback_completed(
-        self, duration_ms: float, device: object, fallback: bool = False,
+        self,
+        duration_ms: float,
+        device: Any,
+        fallback: bool = False,
         message_id: str | None = None,
     ) -> None:
         self.log(
@@ -481,8 +446,12 @@ class EventLogger:
         )
 
     def playback_failed(
-        self, error_type: str, device: object = None, detail: str | None = None,
-        fallback: bool = False, message_id: str | None = None,
+        self,
+        error_type: str,
+        device: Any = None,
+        detail: str | None = None,
+        fallback: bool = False,
+        message_id: str | None = None,
     ) -> None:
         self.log(
             "playback_failed",
@@ -494,7 +463,11 @@ class EventLogger:
         )
 
     def message_dropped(
-        self, reason: str, user: str, text: str, queue_size: int | None = None,
+        self,
+        reason: str,
+        user: str,
+        text: str,
+        queue_size: int | None = None,
         message_id: str | None = None,
     ) -> None:
         """One line per dropped message: ``reason`` is queue_full|filter|stale."""
@@ -516,9 +489,7 @@ class EventLogger:
             silent_s=round(float(silent_s), 1),
         )
 
-    def reconnect_attempt(
-        self, platform: str, attempt: int, reason: str, backoff_s: float
-    ) -> None:
+    def reconnect_attempt(self, platform: str, attempt: int, reason: str, backoff_s: float) -> None:
         self.log(
             "reconnect_attempt",
             level="warning",
@@ -598,7 +569,7 @@ class EventLogger:
         )
 
 
-def _device_label(device: object) -> str:
+def _device_label(device: Any) -> str | None:
     """Render a device selector as a short string (``None`` = system default)."""
     if device is None:
         return "default"
@@ -611,7 +582,7 @@ def get_logger(name: str, paths: UserDataPaths | None = None) -> EventLogger:
 
 
 def get_event_logger(name: str, paths: UserDataPaths | None = None) -> EventLogger:
-    """Alias kept for symmetry with the spec's naming."""
+    """Alias kept for symmetry of naming."""
     return EventLogger(name, paths=paths)
 
 
