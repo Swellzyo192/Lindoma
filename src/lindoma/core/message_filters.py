@@ -124,6 +124,7 @@ SKIP_REASONS = {
     "replacement_invalid": "недопустимая замена",
     # SileroInputError
     "no_speech": "нечего произнести",
+    "unreadable": "нет букв, которые читает этот голос",
     "input_length": "слишком длинное сообщение",
     "expanded_length": "слишком длинное после чтения чисел",
 }

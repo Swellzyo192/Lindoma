@@ -36,12 +36,12 @@ while True:
     try: n,=struct.unpack('>I',read(4))
     except EOFError: break
     req=json.loads(read(n))
-    if req['text']=='hang':
+    if req['text']=='завис':
         time.sleep(120)
-    if req['text']=='large':
+    if req['text']=='много':
         print('',end='')
         sys.stdout.buffer.write(struct.pack('>BI',0,2**30));sys.stdout.buffer.flush();continue
-    if req['text']=='fail':
+    if req['text']=='сбой':
         sys.exit(1)
     assert req['speaker'] in ('aidar','baya','kseniya','xenia','eugene')
     assert isinstance(req['speed'],(int,float))
@@ -108,7 +108,7 @@ class EngineTests(unittest.TestCase):
         self.assertIsNone(self.e._session.process)
 
     def test_failures_and_oversize_response_do_not_poison_next_call(self):
-        for case in ("fail", "large"):
+        for case in ("сбой", "много"):
             with self.subTest(case=case), self.assertRaises(SileroWorkerError):
                 self.e.speak(case, self.vid)
             self.assertIsNone(self.e._session.process)
@@ -119,7 +119,7 @@ class EngineTests(unittest.TestCase):
 
         def speak():
             try:
-                self.e.speak("hang", self.vid)
+                self.e.speak("завис", self.vid)
             except SileroWorkerError:
                 done.append(True)
 
@@ -202,7 +202,7 @@ class EngineTests(unittest.TestCase):
     def test_timeout_kills_worker(self):
         self.e._deadline = 0.10
         with self.assertRaises(SileroWorkerError):
-            self.e.speak("hang", self.vid)
+            self.e.speak("завис", self.vid)
         self.assertIsNone(self.e._session.process)
 
     def test_documented_ssml_rate_and_untrusted_markup(self):
@@ -243,10 +243,12 @@ class Tensor:
     def __getattr__(self, k): return lambda *a, **kw: self
 class Model:
     speakers = ('aidar', 'baya')
+    packages = [types.SimpleNamespace(ext_alph=None)]
     def to(self, device): assert device=='cpu'
     def apply_tts(self, speaker, sample_rate, **kw):
         assert speaker in ('baya','aidar') and sample_rate==24000
         assert ('text' in kw) != ('ssml_text' in kw)
+        if 'ssml_text' in kw: 'ru' in self.packages[0].ext_alph.keys()  # as the real model
         print('third-party stdout',flush=True)
         os.write(1,b'native chatter')
         return Tensor()

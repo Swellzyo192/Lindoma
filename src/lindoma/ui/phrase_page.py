@@ -42,6 +42,7 @@ _REASONS_EN = {
     "blocked_preset": "a word from a preset",
     "replacement_invalid": "the replacement phrase cannot be used",
     "no_speech": "nothing to say",
+    "unreadable": "no letters that this voice reads",
     "input_length": "the message is too long",
     "expanded_length": "too long after the numbers are spelled out",
 }

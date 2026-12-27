@@ -38,8 +38,12 @@ if TYPE_CHECKING:
         def round_(self) -> Tensor: ...
         def contiguous(self) -> Tensor: ...
 
+    class ModelPart(Protocol):
+        ext_alph: dict[str, dict[str, str]] | None
+
     class Model(Protocol):
         speakers: Sequence[str]
+        packages: Sequence[ModelPart]
 
         def apply_tts(self, *, speaker: str, sample_rate: int, **text: str) -> Tensor: ...
 
@@ -216,6 +220,12 @@ def _open_pinned(path: str, digest: str, size: str) -> BinaryIO:
     return f
 
 
+def _allow_foreign_letters(model: Model) -> None:
+    """Replace the None of the Russian model, on which its SSML code fails."""
+    for part in model.packages:
+        part.ext_alph = part.ext_alph or {}
+
+
 def _load(path: str, digest: str, size: str) -> tuple[Model, ModuleType, BinaryIO]:
     import torch
 
@@ -283,6 +293,7 @@ def main() -> int:
         os.dup2(2, 1)
         try:
             model, torch, _model_file = _load(*sys.argv[1:4])
+            _allow_foreign_letters(model)
             accentor = Accentor(torch, _open_pinned(*sys.argv[4:])) if sys.argv[4:] else None
             synthesize = partial(_synthesize, model, torch, accentor=accentor)
             synthesize({"text": _SELF_CHECK, "speaker": model.speakers[0], "speed": 1})

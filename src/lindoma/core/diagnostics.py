@@ -75,6 +75,7 @@ _ENUMS = {
         "blocked_preset",
         "replacement_invalid",
         "no_speech",
+        "unreadable",
         "input_length",
         "expanded_length",
     },
