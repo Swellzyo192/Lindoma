@@ -197,8 +197,7 @@ class TestTwitchListener:
         with pytest.raises(RuntimeError) as ei:
             await l.connect("testchannel")
         msg = str(ei.value).lower()
-        assert "токен" in msg
-        assert "setup_twitch" in msg
+        assert "войдите заново" in msg
 
     @pytest.mark.asyncio
     async def test_connect_403_raises_access_message(self, monkeypatch):

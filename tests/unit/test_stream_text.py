@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from threading import Event
 from unittest.mock import Mock
@@ -10,6 +11,7 @@ import pytest
 from stream_session import SILERO_VOICE, VOICE, Session, wait_for
 
 from lindoma.chat.twitch_session import TwitchSessionError
+from lindoma.core.language import use_language
 from lindoma.core.message_filters import FilterSettings
 from lindoma.core.runtime import SimpleModeController
 from lindoma.core.settings_store import SettingsFormatError
@@ -138,3 +140,14 @@ def test_session_does_not_start_when_the_filters_are_unreadable() -> None:
     assert not controller.running
     chat.assert_not_called()
     engine.speak.assert_not_called()
+
+
+def test_statuses_follow_the_language_of_the_interface(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_language("en")
+    session = Session(monkeypatch, settings=FilterSettings(cooldown_seconds=0.0))
+    with session:
+        session.push("...", "hello")
+        assert wait_for(lambda: session.controller.played == 1)
+    texts = [text for text, _kind in session.statuses]
+    assert any("skipped (no letters or digits)" in text for text in texts)
+    assert not [text for text in texts if re.search("[А-Яа-я]", text)]

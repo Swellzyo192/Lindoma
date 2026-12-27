@@ -21,6 +21,7 @@ from lindoma.chat.twitch_session import (
 )
 from lindoma.chat.youtube_target import youtube_video_id
 from lindoma.chat.youtube_text import YouTubeTextProcessor
+from lindoma.core.language import tr
 from lindoma.core.logger import get_logger
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT
 
@@ -110,12 +111,18 @@ def _rejection(status: int) -> TwitchSessionError:
     if status == HTTPStatus.UNAUTHORIZED:
         return TwitchSessionError(
             SessionFailure.AUTH,
-            "Токен Twitch недействителен или истёк — обнови его: setup_twitch(.bat)",
+            tr(
+                "Вход в Twitch недействителен или истёк — войдите заново.",
+                "The Twitch sign-in is invalid or expired. Sign in again.",
+            ),
         )
     if status == HTTPStatus.FORBIDDEN:
         return TwitchSessionError(
             SessionFailure.FORBIDDEN,
-            "Twitch отказал в доступе (403) — проверь права и scopes токена канала",
+            tr(
+                "Twitch отказал в доступе (403) — войдите заново.",
+                "Twitch refused the access (403). Sign in again.",
+            ),
         )
     return TwitchSessionError(SessionFailure.API, f"Twitch API error {status}")
 
@@ -144,12 +151,24 @@ def _twitch_connect_error(exc: BaseException, stage: str) -> TwitchSessionError 
 def _revocation_reason(event: object) -> str:
     reason = getattr(getattr(event, "status", None), "value", None)
     explanations = {
-        "authorization_revoked": "доступ Twitch отозван, нужна повторная авторизация",
-        "user_removed": "учётная запись Twitch больше недоступна",
-        "version_removed": "версия подписки больше не поддерживается",
+        "authorization_revoked": tr(
+            "доступ Twitch отозван, нужна повторная авторизация",
+            "the access is revoked, sign in again",
+        ),
+        "user_removed": tr(
+            "учётная запись Twitch больше недоступна", "the Twitch account is no longer available"
+        ),
+        "version_removed": tr(
+            "версия подписки больше не поддерживается",
+            "the subscription version is no longer supported",
+        ),
     }
-    detail = explanations.get(reason, "проверь настройки Twitch")
-    return f"Подписка на чат отозвана — {detail}."
+    detail = explanations.get(
+        str(reason), tr("проверьте настройки Twitch", "check the Twitch settings")
+    )
+    return tr(
+        f"Подписка на чат отозвана — {detail}.", f"The chat subscription is revoked: {detail}."
+    )
 
 
 class TwitchListener(BaseChatListener):
@@ -201,15 +220,25 @@ class TwitchListener(BaseChatListener):
         auth = get_valid_token(rejected_token=rejected_token)
         if not auth.ok:
             if auth.status == "temporary":
-                raise ConnectionError(auth.error or "Авторизация Twitch временно недоступна")
+                raise ConnectionError(
+                    auth.error
+                    or tr(
+                        "Авторизация Twitch временно недоступна",
+                        "The Twitch sign-in is temporarily unavailable",
+                    )
+                )
             if auth.status == "config_error":
                 raise TwitchSessionError(
-                    SessionFailure.STORAGE, auth.error or "Ошибка настроек Twitch"
+                    SessionFailure.STORAGE,
+                    auth.error or tr("Ошибка настроек Twitch", "Twitch settings error"),
                 )
             if auth.status == "reauth_required":
                 raise TwitchSessionError(
                     SessionFailure.AUTH,
-                    "Требуется повторная авторизация Twitch: обнови токен через setup_twitch(.bat)",
+                    tr(
+                        "Требуется повторная авторизация Twitch: войдите заново.",
+                        "Sign in to Twitch again.",
+                    ),
                 )
             raise TwitchSessionError(
                 SessionFailure.NOT_CONFIGURED,
@@ -248,7 +277,12 @@ class TwitchListener(BaseChatListener):
                 fatal = _twitch_connect_error(failure, self._stage)
                 if fatal is not None:
                     raise fatal from None
-                raise ConnectionError("Соединение с Twitch временно недоступно.") from None
+                raise ConnectionError(
+                    tr(
+                        "Соединение с Twitch временно недоступно.",
+                        "Twitch is temporarily unavailable.",
+                    )
+                ) from None
 
     async def _close_client(self) -> None:
         # Detach first: late callbacks, including those caused by close(), must not change a new
@@ -280,7 +314,11 @@ class TwitchListener(BaseChatListener):
             )
         if result.client_id != client_id or "user:read:chat" not in {str(x) for x in result.scopes}:
             raise TwitchSessionError(
-                SessionFailure.AUTH, "Токен Twitch не соответствует приложению или правам чата."
+                SessionFailure.AUTH,
+                tr(
+                    "Токен Twitch не соответствует приложению или правам чата.",
+                    "The Twitch token does not fit the application or the chat permissions.",
+                ),
             )
         return result
 
@@ -306,7 +344,10 @@ class TwitchListener(BaseChatListener):
             try:
                 validated = await self._validate_access(client_id, access_token)
                 if validated.user_id != reader_id:
-                    reason = "Учётная запись Twitch изменилась: подключись заново."
+                    reason = tr(
+                        "Учётная запись Twitch изменилась: подключитесь заново.",
+                        "The Twitch account has changed. Connect again.",
+                    )
                 else:
                     continue
             except Exception as exc:
@@ -405,7 +446,10 @@ class TwitchListener(BaseChatListener):
         self._stage = "channel"
         users = await self._client.fetch_users(logins=[self._channel])
         if not users:
-            raise TwitchSessionError(SessionFailure.CHANNEL_NOT_FOUND, "Канал Twitch не найден.")
+            raise TwitchSessionError(
+                SessionFailure.CHANNEL_NOT_FOUND,
+                tr("Канал Twitch не найден.", "The Twitch channel is not found."),
+            )
         broadcaster_id = users[0].id
 
         self._stage = "subscribe"
@@ -422,10 +466,18 @@ class TwitchListener(BaseChatListener):
             # TwitchIO returns None on a 409 and registers no subscription.
             raise TwitchSessionError(
                 SessionFailure.CONFLICT,
-                "Подписка на чат Twitch уже занята. Закрой другое подключение и повтори.",
+                tr(
+                    "Подписка на чат Twitch уже занята. Закройте другое подключение и повторите.",
+                    "The chat subscription is already in use. Close the other one and retry.",
+                ),
             )
         if self._disconnected.is_set():
-            raise ConnectionError("Twitch отключился во время подписки.")
+            raise ConnectionError(
+                tr(
+                    "Twitch отключился во время подписки.",
+                    "Twitch disconnected during the subscription.",
+                )
+            )
         self._connected = True
         self._validation_task = asyncio.create_task(
             self._validate_session(client, client_id, access_token, validated),
@@ -514,7 +566,12 @@ class YouTubeListener(BaseChatListener):
         if self._chat is not None:
             await self._terminate_chat()
         if self._thread is not None and self._thread.is_alive():
-            raise ConnectionError("Предыдущий опрос YouTube ещё завершается")
+            raise ConnectionError(
+                tr(
+                    "Предыдущий опрос YouTube ещё завершается",
+                    "The previous YouTube connection is still closing",
+                )
+            )
         if target != self._channel:
             self._answered = False
             self._poll_failures = 0
@@ -576,7 +633,10 @@ class YouTubeListener(BaseChatListener):
                     exc, (OSError, httpx.TransportError, RetryExceedMaxCount)
                 ) or (status is not None and (status == 429 or status >= 500))
                 if not transient or self._poll_failures >= 3:
-                    self._fatal_reason = f"YouTube-чат: ошибка опроса: {type(exc).__name__}"
+                    self._fatal_reason = tr(
+                        f"YouTube-чат: ошибка опроса: {type(exc).__name__}",
+                        f"YouTube chat: read error: {type(exc).__name__}",
+                    )
                 break
             interval = getattr(chatdata, "interval", None)
             if not isinstance(interval, (float, int)) or not math.isfinite(interval):
@@ -590,7 +650,10 @@ class YouTubeListener(BaseChatListener):
         if self._answered:
             self._broadcast_over = True
         elif not self._stop.is_set():
-            self._fatal_reason = "YouTube-чат недоступен: стрим завершён или ID битый"
+            self._fatal_reason = tr(
+                "YouTube-чат недоступен: стрим завершён или ID битый",
+                "The YouTube chat is unavailable: the stream is over or the ID is wrong",
+            )
 
     def _dispatch(self, item) -> None:
         text = (getattr(item, "message", "") or "").strip()

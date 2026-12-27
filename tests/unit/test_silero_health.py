@@ -11,12 +11,12 @@ from silero_process import FakeSilero
 from stream_session import SILERO_VOICE, Session, Speakers, wait_for
 
 from lindoma.core.diagnostics import export_diagnostics
+from lindoma.core.language import use_language
 from lindoma.core.logger import LOG_FILENAME, configure_logging, reset_logging
 from lindoma.core.speech import Speaker
 from lindoma.tts import silero_assets, silero_worker
 from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError, SileroWorkerError
 from lindoma.tts.silero_errors import FAILURES
-from lindoma.ui import i18n
 from lindoma.ui.error_text import error_text
 from lindoma.user_paths import UserDataPaths
 from lindoma.voices.engines import ENGINES
@@ -188,9 +188,9 @@ def test_loading_limit_stops_the_process(silero: FakeSilero) -> None:
     assert patient.synthesize("привет", speed=1.0).wav.startswith(b"RIFF")
 
 
-def test_reasons_follow_the_language(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_reasons_follow_the_language() -> None:
     assert error_text(SileroWorkerError("no_memory")) == FAILURES["no_memory"][0]
-    monkeypatch.setattr(i18n, "system_language", lambda: "en")
+    use_language("en")
     assert error_text(SileroWorkerError("no_memory")) == FAILURES["no_memory"][1]
     assert error_text(TimeoutError("synthesis")) == FAILURES["timeout"][1]
     assert error_text(ValueError("own text")) == "own text"

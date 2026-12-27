@@ -25,12 +25,13 @@ from lindoma.chat.twitch_session import normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
 from lindoma.core import audio_devices
 from lindoma.core.bounded import StageStoppedError
+from lindoma.core.language import tr
 from lindoma.core.logger import get_logger, monotonic_ms
 from lindoma.core.message_filters import (
-    SKIP_REASONS,
     FilterSettings,
     MessageFilter,
     load_synthesis_timeout_s,
+    skip_reason,
 )
 from lindoma.core.message_queue import (
     PauseClock,
@@ -329,12 +330,18 @@ class SimpleModeController:
         waits until :meth:`resume` is called.
         """
         self._pause_clock.pause()
-        self._emit("Пауза: следующее сообщение не будет запущено", "paused")
+        self._emit(
+            tr(
+                "Пауза: следующее сообщение не будет запущено",
+                "The queue is paused: the next message waits",
+            ),
+            "paused",
+        )
 
     def resume(self) -> None:
         """Release the worker held by :meth:`pause`."""
         self._pause_clock.resume()
-        self._emit("Возобновлено", "playing" if self.active_message_id else "idle")
+        self._emit(tr("Возобновлено", "Resumed"), "playing" if self.active_message_id else "idle")
 
     def skip(self, message_id: str) -> bool:
         """Drop the message if it is being synthesized or played; the next one follows.
@@ -383,7 +390,7 @@ class SimpleModeController:
         channel = _chat_target(channel, self._platform)
         self._filter = MessageFilter(self._filter_settings, self._clock, platform=self._platform)
         self._stop_requested = False
-        self._final_status = "Остановлено"
+        self._final_status = tr("Остановлено", "Stopped")
         self._thread_stop.clear()
         self._error = None
         self._consecutive_failures = 0
@@ -406,7 +413,10 @@ class SimpleModeController:
         if self._fallback_engine is None:
             self._fallback_engine = self._engines["piper"]
 
-        self._emit(f"Запуск: #{channel}, голос {voice_id}", "info")
+        self._emit(
+            tr(f"Запуск: #{channel}, голос {voice_id}", f"Starting: #{channel}, voice {voice_id}"),
+            "info",
+        )
         self._thread = threading.Thread(
             target=self._thread_main,
             args=(channel, voice_id),
@@ -472,8 +482,19 @@ class SimpleModeController:
         resolved, found = audio_devices.resolve_device(name, available)
         if not found:
             if self.strict_device:
-                raise ValueError(f"Устройство «{name}» недоступно. Выберите другой выход.")
-            self._emit(f"Устройство «{name}» пропало — воспроизвожу на default", "error")
+                raise ValueError(
+                    tr(
+                        f"Устройство «{name}» недоступно. Выберите другой выход.",
+                        f'The device "{name}" is unavailable. Choose another output.',
+                    )
+                )
+            self._emit(
+                tr(
+                    f"Устройство «{name}» пропало — воспроизвожу на default",
+                    f'The device "{name}" is gone, playing on the system default',
+                ),
+                "error",
+            )
             return None
         index = audio_devices.resolve_device_index(name, devices)
         return index if index is not None else resolved
@@ -561,8 +582,10 @@ class SimpleModeController:
         if limit and self._consecutive_failures >= limit:
             self._error = exc
             self._emit(
-                f"Сбоев подряд: {self._consecutive_failures} из {limit} ({what}) — "
-                "останавливаю озвучку",
+                tr(
+                    f"Сбоев подряд: {limit} из {limit} ({what}) — останавливаю озвучку",
+                    f"{limit} failures in a row ({what}), stopping the speech",
+                ),
                 "error",
             )
             self._request_stop()
@@ -587,7 +610,13 @@ class SimpleModeController:
                 self._queue = self._asyncio_stop = None
                 self._emit(self._final_status, "stopped")
                 if self._error is not None:
-                    self._emit(f"Ошибка: {self.describe_error(self._error)}", "error")
+                    self._emit(
+                        tr(
+                            f"Ошибка: {self.describe_error(self._error)}",
+                            f"Error: {self.describe_error(self._error)}",
+                        ),
+                        "error",
+                    )
 
     async def _run(self, channel: str, voice_id: str) -> None:
         if self._thread_stop.is_set():
@@ -661,14 +690,20 @@ class SimpleModeController:
         self, queue: asyncio.Queue[QueueItem | None], worker: asyncio.Task[None]
     ) -> None:
         """Let the worker finish the queue of a broadcast that is over."""
-        self._emit("Трансляция завершена, дочитываю очередь", "info")
+        self._emit(
+            tr(
+                "Трансляция завершена, дочитываю очередь",
+                "The broadcast is over, reading the rest of the queue",
+            ),
+            "info",
+        )
         end_mark = asyncio.create_task(queue.put(None))
         try:
             await worker
         finally:
             end_mark.cancel()
         if not self._stop_requested:
-            self._final_status = "Трансляция завершена"
+            self._final_status = tr("Трансляция завершена", "The broadcast is over")
 
     async def _health_loop(self, queue: asyncio.Queue, stop: asyncio.Event) -> None:
         """Emit ``system_health`` every 60 s for long E2E runs.
@@ -770,7 +805,13 @@ class SimpleModeController:
         decision = self._filter.check(user, text)
         if decision.action == "skip":
             self._note_drop(decision.reason_code, user, text)
-            self._emit(f"отфильтровано ({decision.reason}): {user}: {text}", "info")
+            self._emit(
+                tr(
+                    f"отфильтровано ({decision.reason}): {user}: {text}",
+                    f"skipped ({decision.reason}): {user}: {text}",
+                ),
+                "info",
+            )
             return None
         self._filter.mark_seen(user)
         return decision.text
@@ -820,7 +861,13 @@ class SimpleModeController:
 
     def _report_synthesis(self, voice_id: str, message_id: str, speech: Speech) -> None:
         if speech.fell_back:
-            self._emit("Сеть недоступна — переключаюсь на Piper (fallback)", "error")
+            self._emit(
+                tr(
+                    "Сеть недоступна — переключаюсь на Piper (fallback)",
+                    "No connection to the cloud voice, speaking with Piper",
+                ),
+                "error",
+            )
         self._log.synthesis_completed(
             engine="piper" if speech.fell_back else self._engine_name,
             voice_id=voice_id,
@@ -829,7 +876,13 @@ class SimpleModeController:
             fallback=speech.fell_back,
             message_id=message_id,
         )
-        self._emit(f"Синтез {speech.synth_ms / 1000:.1f}s ({len(speech.wav)} байт)", "info")
+        self._emit(
+            tr(
+                f"Синтез {speech.synth_ms / 1000:.1f}s ({len(speech.wav)} байт)",
+                f"Synthesis {speech.synth_ms / 1000:.1f}s ({len(speech.wav)} bytes)",
+            ),
+            "info",
+        )
 
     async def _worker(
         self, queue: asyncio.Queue[QueueItem | None], voice_id: str, stop: asyncio.Event
@@ -855,15 +908,23 @@ class SimpleModeController:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), self._queue_settings.pause_s)
         if self._limit_reached:
-            self._emit(f"Готово: озвучено {self._played} сообщений", "info")
+            self._emit(
+                tr(
+                    f"Готово: озвучено {self._played} сообщений",
+                    f"Done: {self._played} messages spoken",
+                ),
+                "info",
+            )
             self._request_stop()
 
     def _finish_turn(self, item: QueueItem, *, skipped: bool) -> None:
         if skipped:
             self._note_drop("skipped", item.user, item.text, message_id=item.message_id)
-            self._emit(f"⏭ пропущено: {item.user}", "info")
+            self._emit(tr(f"⏭ пропущено: {item.user}", f"⏭ skipped: {item.user}"), "info")
         self._emit(
-            "Пауза" if self.paused else "Ожидаю сообщение",
+            tr("Пауза", "Paused")
+            if self.paused
+            else tr("Ожидаю сообщение", "Waiting for a message"),
             "paused" if self.paused else "idle",
         )
 
@@ -872,9 +933,12 @@ class SimpleModeController:
         speaker = self._speaker(voice_id)
         await asyncio.to_thread(speaker.wait_until_idle)
         if not speaker.needs_loading:
-            self._emit(f"Голос {voice_id} (Edge TTS, облачный)", "info")
+            self._emit(
+                tr(f"Голос {voice_id} (Edge TTS, облачный)", f"Voice {voice_id} (Edge TTS, cloud)"),
+                "info",
+            )
             return True
-        self._emit(f"Загрузка голоса {voice_id}…", "info")
+        self._emit(tr(f"Загрузка голоса {voice_id}…", f"Loading the voice {voice_id}…"), "info")
         started = time.perf_counter()
         try:
             await asyncio.to_thread(speaker.load)
@@ -883,7 +947,8 @@ class SimpleModeController:
         except Exception as exc:
             self._log.synthesis_failed(error_type=_error_type(exc), engine=self._engine_name)
             raise
-        self._emit(f"Голос готов: {voice_id} ({time.perf_counter() - started:.1f}s)", "info")
+        took = f"{voice_id} ({time.perf_counter() - started:.1f}s)"
+        self._emit(tr(f"Голос готов: {took}", f"The voice is ready: {took}"), "info")
         return True
 
     async def _wait_turn(
@@ -909,7 +974,13 @@ class SimpleModeController:
             self._note_drop(
                 "stale", item.user, item.text, queue.qsize(), message_id=item.message_id
             )
-            self._emit(f"⏱ устарело ({age_s:.1f}s > {max_age:.0f}s): {item.user}", "info")
+            self._emit(
+                tr(
+                    f"⏱ устарело ({age_s:.1f}s > {max_age:.0f}s): {item.user}",
+                    f"⏱ too old ({age_s:.1f}s > {max_age:.0f}s): {item.user}",
+                ),
+                "info",
+            )
             return None
         return self._messages.claim(item.message_id)
 
@@ -925,7 +996,9 @@ class SimpleModeController:
             return False
         except SileroInputError as exc:
             self._note_drop(exc.code, item.user, item.text, message_id=item.message_id)
-            self._emit(f"отфильтровано ({SKIP_REASONS[exc.code]}): {item.user}", "info")
+            self._emit(
+                tr("отфильтровано", "skipped") + f" ({skip_reason(exc.code)}): {item.user}", "info"
+            )
             return False
         except Exception as exc:
             self._log.synthesis_failed(
@@ -936,8 +1009,14 @@ class SimpleModeController:
                 engine=self._engine_name,
                 message_id=item.message_id,
             )
-            self._emit(f"Синтез не удался: {self.describe_error(exc)}", "error")
-            self._record_failure(exc, "синтез")
+            self._emit(
+                tr(
+                    f"Синтез не удался: {self.describe_error(exc)}",
+                    f"Synthesis failed: {self.describe_error(exc)}",
+                ),
+                "error",
+            )
+            self._record_failure(exc, tr("синтез", "synthesis"))
             return False
         self._report_synthesis(voice_id, item.message_id, speech)
         return not cancel.is_set() and await self._play(item, speech, cancel)
@@ -961,8 +1040,8 @@ class SimpleModeController:
                 fallback=speech.fell_back,
                 message_id=item.message_id,
             )
-            self._emit(f"Воспроизведение не удалось: {exc}", "error")
-            self._record_failure(exc, "воспроизведение")
+            self._emit(tr(f"Воспроизведение не удалось: {exc}", f"Playback failed: {exc}"), "error")
+            self._record_failure(exc, tr("воспроизведение", "playback"))
             return False
         self._log.playback_completed(
             duration_ms=monotonic_ms(started),
@@ -1039,7 +1118,10 @@ class SimpleModeController:
     async def _supervise(self, listener: Any, channel: str, stop: asyncio.Event) -> None:
         attempt = 0
         while not stop.is_set():
-            self._emit(f"Подключение к #{channel}…", "reconnecting" if attempt else "connecting")
+            self._emit(
+                tr(f"Подключение к #{channel}…", f"Connecting to #{channel}…"),
+                "reconnecting" if attempt else "connecting",
+            )
             try:
                 await listener.connect(channel)
             except RuntimeError:
@@ -1049,7 +1131,10 @@ class SimpleModeController:
                 # A finished stream or broken ID never recovers on retry.
                 if self._platform == "youtube" and attempt >= 3:
                     raise RuntimeError(
-                        "YouTube: 3 попытки не помогли — стрим завершён или ID битый"
+                        tr(
+                            "YouTube: 3 попытки не помогли — стрим завершён или ID битый",
+                            "YouTube: 3 attempts failed, the stream is over or the ID is wrong",
+                        )
                     ) from exc
                 delay = min(self._reconnect_delay * 2 ** (attempt - 1), 30.0)
                 self._log.reconnect_attempt(
@@ -1059,14 +1144,18 @@ class SimpleModeController:
                     backoff_s=delay,
                 )
                 self._emit(
-                    f"Не удалось подключиться: {exc} — повтор через {delay}с", "reconnecting"
+                    tr(
+                        f"Не удалось подключиться: {exc} — повтор через {delay}с",
+                        f"Could not connect: {exc}, trying again in {delay}s",
+                    ),
+                    "reconnecting",
                 )
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=delay)
                 except TimeoutError:
                     continue
                 break
-            self._emit(f"Подключено: #{channel}", "connected")
+            self._emit(tr(f"Подключено: #{channel}", f"Connected: #{channel}"), "connected")
             attempt = 0
             broadcast_over = await _until_disconnected(listener.wait_disconnected(), stop)
             if stop.is_set() or broadcast_over:
@@ -1075,7 +1164,13 @@ class SimpleModeController:
             fatal = getattr(listener, "fatal_disconnect_reason", None)
             if fatal:
                 raise RuntimeError(fatal)
-            self._emit("Соединение потеряно — переподключаюсь…", "reconnecting")
+            self._emit(
+                tr(
+                    "Соединение потеряно — переподключаюсь…",
+                    "The connection is lost, reconnecting…",
+                ),
+                "reconnecting",
+            )
             attempt += 1
             delay = min(self._reconnect_delay * 2 ** (attempt - 1), 30.0)
             self._log.reconnect_attempt(

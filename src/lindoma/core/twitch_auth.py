@@ -19,6 +19,7 @@ from typing import Any, cast
 
 import httpx
 
+from lindoma.core.language import tr
 from lindoma.user_paths import current
 
 from . import twitch_credentials as credential_store
@@ -191,10 +192,12 @@ def get_valid_token(
         res = resolve_twitch_env(env_path)
     except (OSError, UnicodeError):
         return AuthResult(
-            False, status="config_error", error="Не удалось прочитать хранилище Twitch"
+            ok=False,
+            status="config_error",
+            error=tr("Не удалось прочитать хранилище Twitch", "Could not read the Twitch storage"),
         )
     if res.source not in _SOURCES or not res.token or not res.client_id:
-        return AuthResult(False, status="missing")
+        return AuthResult(ok=False, status="missing")
     token: str = _raw_token(cast("str", res.token))
     rejected = rejected_token is not None and _raw_token(rejected_token) == token
     if not rejected and not _expired(res.env, clock):
@@ -209,21 +212,30 @@ def get_valid_token(
                 status = exc.response.status_code
             if status != 401:
                 return AuthResult(
-                    False, status="temporary", error="Проверка Twitch временно недоступна"
+                    ok=False,
+                    status="temporary",
+                    error=tr(
+                        "Проверка Twitch временно недоступна",
+                        "The Twitch check is temporarily unavailable",
+                    ),
                 )
     # Re-read under the lock: the rotating token pair may already have been replaced.
     if res.path is None:
-        return AuthResult(False, status="reauth_required")
+        return AuthResult(ok=False, status="reauth_required")
     try:
         with _LOCK, profile_write_lock(res.path):
             try:
                 latest = resolve_twitch_env(env_path)
             except (OSError, UnicodeError):
                 return AuthResult(
-                    False, status="config_error", error="Не удалось прочитать хранилище Twitch"
+                    ok=False,
+                    status="config_error",
+                    error=tr(
+                        "Не удалось прочитать хранилище Twitch", "Could not read the Twitch storage"
+                    ),
                 )
             if not latest.token or not latest.client_id or latest.source not in _SOURCES:
-                return AuthResult(False, status="missing")
+                return AuthResult(ok=False, status="missing")
             if (
                 _raw_token(latest.token) != token
                 and (
@@ -234,7 +246,7 @@ def get_valid_token(
                 return AuthResult(True, token=latest.token, client_id=latest.client_id)
             refresh = (latest.env.get(KEY_REFRESH) or "").strip()
             if not refresh or latest.path is None:
-                return AuthResult(False, status="reauth_required")
+                return AuthResult(ok=False, status="reauth_required")
             try:
                 payload = cast("_TokenRequest", post or request_token)(
                     {
@@ -267,10 +279,15 @@ def get_valid_token(
                     and not _expired(current.env, clock)
                 ):
                     return AuthResult(True, token=current.token, client_id=current.client_id)
-                return AuthResult(False, status="reauth_required")
+                return AuthResult(ok=False, status="reauth_required")
             except (httpx.HTTPError, OSError, TypeError, ValueError, KeyError, RuntimeError):
                 return AuthResult(
-                    False, status="temporary", error="Обновление Twitch временно недоступно"
+                    ok=False,
+                    status="temporary",
+                    error=tr(
+                        "Обновление Twitch временно недоступно",
+                        "The Twitch renewal is temporarily unavailable",
+                    ),
                 )
             try:
                 updates = {
@@ -291,12 +308,24 @@ def get_valid_token(
                     _write_env_merge(latest.path, updates)
             except (OSError, UnicodeError):
                 return AuthResult(
-                    False, status="config_error", error="Не удалось сохранить данные Twitch"
+                    ok=False,
+                    status="config_error",
+                    error=tr(
+                        "Не удалось сохранить данные Twitch", "Could not save the Twitch data"
+                    ),
                 )
     except TimeoutError:
-        return AuthResult(False, status="temporary", error="Хранилище Twitch временно занято")
+        return AuthResult(
+            ok=False,
+            status="temporary",
+            error=tr("Хранилище Twitch временно занято", "The Twitch storage is busy"),
+        )
     except (OSError, UnicodeError):
-        return AuthResult(False, status="config_error", error="Не удалось открыть хранилище Twitch")
+        return AuthResult(
+            ok=False,
+            status="config_error",
+            error=tr("Не удалось открыть хранилище Twitch", "Could not open the Twitch storage"),
+        )
     return AuthResult(True, token=access, client_id=latest.client_id)
 
 
