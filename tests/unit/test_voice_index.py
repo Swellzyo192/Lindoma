@@ -6,7 +6,7 @@ Covers the four groups required by the spec:
 - ``filter_voices`` with different parameter combinations,
 - ``get_voice`` for existing and non-existing IDs,
 - ``load_voice_index`` returning 17 Piper + 54 Kokoro + 3 Kokoro RU +
-  315 Edge + 5 Silero = 394 voices.
+  315 Edge + 5 Silero + 60 Silero CIS = 454 voices.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ def _load_raw() -> list[dict]:
 class TestLoadVoiceIndex:
     def test_returns_all_voices(self):
         voices = load_voice_index()
-        assert len(voices) == 394
+        assert len(voices) == 454
 
     def test_17_piper_54_kokoro_and_315_edge(self):
         voices = load_voice_index()
@@ -132,7 +132,7 @@ class TestSchemaValidation:
 
 class TestFilterVoices:
     def test_no_args_returns_all(self):
-        assert len(filter_voices()) == 394
+        assert len(filter_voices()) == 454
 
     def test_filter_by_engine_piper(self):
         result = filter_voices(engine="piper")
@@ -151,7 +151,7 @@ class TestFilterVoices:
 
     def test_filter_by_language_ru(self):
         result = filter_voices(language="ru")
-        assert len(result) == 13
+        assert len(result) == 42
         assert all(v.language == "ru" for v in result)
 
     def test_filter_by_language_en(self):
@@ -166,7 +166,7 @@ class TestFilterVoices:
 
     def test_filter_by_quality_high(self):
         result = filter_voices(quality="high")
-        assert len(result) == 379
+        assert len(result) == 439
         assert all(v.quality == "high" for v in result)
 
     def test_filter_by_quality_medium(self):
@@ -194,7 +194,7 @@ class TestFilterVoices:
 
     def test_filter_language_and_quality(self):
         result = filter_voices(language="ru", quality="high")
-        assert len(result) == 10
+        assert len(result) == 39
         assert all(v.language == "ru" and v.quality == "high" for v in result)
 
     def test_filter_all_three_parameters(self):

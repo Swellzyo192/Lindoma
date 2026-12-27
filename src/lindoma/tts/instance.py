@@ -20,6 +20,7 @@ from lindoma.tts.edge_engine import EdgeTTSEngine
 from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
 from lindoma.tts.kokoro_ru import KokoroRuEngine
 from lindoma.tts.piper_engine import PiperEngine
+from lindoma.tts.silero_cis import SileroCisEngine
 from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
 from lindoma.tts.silero_text import SileroInputError
 from lindoma.tts.types import (
@@ -29,6 +30,7 @@ from lindoma.tts.types import (
     InstancePriority,
     InstanceState,
 )
+from lindoma.voices.engines import ENGINES
 from lindoma.voices.model import Voice, VoiceSource
 
 # ============================================
@@ -101,6 +103,7 @@ class TTSInstance:
             VoiceSource.KOKORO: KokoroEngine,
             VoiceSource.KOKORO_RU: KokoroRuEngine,
             VoiceSource.SILERO: SileroEngine,
+            VoiceSource.SILERO_CIS: SileroCisEngine,
         }
         engine_class = source_map.get(config.source)
         if engine_class is None:
@@ -126,7 +129,7 @@ class TTSInstance:
             self._on_error = on_error
 
         extra = {}
-        if self.config.source == VoiceSource.SILERO:
+        if ENGINES[self.config.source].own_process:
             from threading import Event
 
             self._silero_inflight = True
@@ -181,7 +184,7 @@ class TTSInstance:
 
     def stop(self):
         """Stop current speech and reset state."""
-        if self.config.source == VoiceSource.SILERO:
+        if ENGINES[self.config.source].own_process:
             if self._silero_cancel is not None:
                 self._silero_cancel.set()
             self._engine.cancel()
@@ -290,7 +293,7 @@ class InstanceManager:
         """Remove an instance by ID."""
         if instance_id in self._instances:
             instance = self._instances.pop(instance_id)
-            if instance.config.source == VoiceSource.SILERO:
+            if ENGINES[instance.config.source].own_process:
                 instance._engine.close()
             return True
         return False
@@ -419,7 +422,7 @@ class InstanceManager:
         finally:
             if created and temporary:
                 self.remove_instance(target.id)
-            elif temporary and source == VoiceSource.SILERO:
+            elif temporary and ENGINES[source].own_process:
                 # The HTTP gate caps concurrent work, not the number of named
                 # instances. Leave no idle Torch workers behind on this path.
                 target._engine.close()

@@ -18,6 +18,10 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Optional
 from urllib.parse import urlparse
 
+from lindoma.core.voice_settings import MAX_SPEED, MIN_SPEED
+from lindoma.tts.silero_engine import SileroNotReadyError
+from lindoma.voices.engines import ENGINES
+
 logger = logging.getLogger(__name__)
 
 from fastapi import FastAPI, HTTPException
@@ -51,7 +55,6 @@ from lindoma.tts import (
 )
 from lindoma.tts.kokoro_engine import KokoroModelNotReady
 from lindoma.tts.piper_engine import PiperModelNotReady
-from lindoma.tts.silero_engine import SILERO_VOICE_IDS, SileroNotReadyError
 from lindoma.tts.silero_worker import MAX_TEXT as SILERO_MAX_TEXT
 
 if TYPE_CHECKING:
@@ -274,11 +277,12 @@ def local_uvicorn_config(app, host: str, port: int, *, log_level: str = "warning
 
 
 def _validate_silero_route(source: str, voice: str, speed: float = 1.0) -> None:
-    if source == VoiceSource.SILERO:
-        if voice not in SILERO_VOICE_IDS or not 0.5 <= speed <= 2.0:
+    spec = ENGINES[source]
+    if spec.own_process:
+        if voice not in spec.voice_ids() or not MIN_SPEED <= speed <= MAX_SPEED:
             raise HTTPException(status_code=422, detail="Invalid Silero speaker or speed")
-    elif voice.startswith("silero_ru_"):
-        raise HTTPException(status_code=422, detail="Silero voices require source=silero")
+    elif voice.startswith(("silero_ru_", "silero_cis_")):
+        raise HTTPException(status_code=422, detail="Silero voices require a Silero source")
 
 
 class SpeakRequest(BaseModel):
@@ -327,7 +331,7 @@ class InstanceCreateRequest(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=64)
     voice_id: str = Field(..., pattern=_VOICE_ID)
-    source: str = Field(default="edge", pattern="^(edge|piper|kokoro|kokoro_ru|silero)$")
+    source: str = Field(default="edge", pattern="^(edge|piper|kokoro|kokoro_ru|silero|silero_cis)$")
     volume: float = Field(default=1.0, ge=0.0, le=1.0)
     speed: float = Field(default=1.0, ge=0.25, le=4.0)
     priority: str = Field(default="normal", pattern="^(low|normal|high)$")
@@ -405,7 +409,7 @@ class APIServer:
             finally:
                 # Explicit API instances may keep a warm optional CPU process.
                 for instance in list(self.instance_manager.instances.values()):
-                    if instance.config.source == VoiceSource.SILERO:
+                    if ENGINES[instance.config.source].own_process:
                         self.instance_manager.remove_instance(instance.id)
 
         self.app = FastAPI(
@@ -885,6 +889,7 @@ class APIServer:
                 "kokoro": VoiceSource.KOKORO,
                 "kokoro_ru": VoiceSource.KOKORO_RU,
                 "silero": VoiceSource.SILERO,
+                "silero_cis": VoiceSource.SILERO_CIS,
             }
             _validate_silero_route(req.source, req.voice_id, req.speed)
             priority_map = {
@@ -959,12 +964,13 @@ class APIServer:
                 "kokoro": VoiceSource.KOKORO,
                 "kokoro_ru": VoiceSource.KOKORO_RU,
                 "silero": VoiceSource.SILERO,
+                "silero_cis": VoiceSource.SILERO_CIS,
             }
             source = source_map.get(req.source if req.source is not None else "piper")
             if source is None:
                 raise HTTPException(status_code=422, detail="Unknown TTS engine")
             _validate_silero_route(source, req.voice)
-            if source == VoiceSource.SILERO and (
+            if ENGINES[source].own_process and (
                 not req.text.strip() or len(req.text) > SILERO_MAX_TEXT
             ):
                 raise HTTPException(status_code=422, detail="Invalid text length for Silero")
@@ -993,7 +999,7 @@ class APIServer:
                     status_code=409,
                     detail={
                         "code": "silero_model_not_ready",
-                        "message": "Install Silero RU in the desktop voice catalog, then retry.",
+                        "message": "Install this Silero package in the voice catalog, then retry.",
                     },
                 ) from None
             except KokoroModelNotReady:

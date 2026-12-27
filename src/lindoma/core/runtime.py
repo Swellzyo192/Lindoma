@@ -1027,7 +1027,7 @@ class SimpleModeController:
         )
 
     def _synthesize(self, text: str, voice_id: str) -> Speech:
-        if self._engine_name == "silero":
+        if self._engine_spec.silero_text:
             text = checked_silero_text(text, voice_id, self._filter)
         return self._speaker(voice_id).synthesize(text)
 

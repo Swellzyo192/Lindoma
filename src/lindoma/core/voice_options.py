@@ -89,7 +89,7 @@ def _display_name(voice_id: str, engine: str) -> str:
     """Human-readable voice name from a voice id."""
     spec = ENGINES[engine]
     if spec.id_prefix:
-        return voice_id.removeprefix(spec.id_prefix).title()
+        return voice_id.rpartition("_")[2].title()
     name = voice_id
     if engine == "edge":
         name = voice_id.rsplit("-", 1)[-1].removesuffix("Neural")
@@ -115,6 +115,7 @@ def list_voice_options(
         ("edge", sorted(_index_ids("edge") | live_edge.keys())),
         ("piper", installed_piper_voices()),
         ("silero", ENGINES["silero"].voice_ids() if is_ready("silero") else ()),
+        ("silero_cis", ENGINES["silero_cis"].voice_ids() if is_ready("silero_cis") else ()),
         ("kokoro_ru", ENGINES["kokoro_ru"].voice_ids() if is_ready("kokoro_ru") else ()),
         ("kokoro", sorted(_index_ids("kokoro")) if is_ready("kokoro") else ()),
     ]

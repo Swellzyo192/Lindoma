@@ -53,8 +53,8 @@ _NUMBERS = {
 }
 _ENUMS = {
     "level": {"debug", "info", "warning", "error", "critical"},
-    "engine": {"edge", "piper", "kokoro", "kokoro_ru", "silero"},
-    "fallback_to": {"edge", "piper", "kokoro", "kokoro_ru", "silero"},
+    "engine": {"edge", "piper", "kokoro", "kokoro_ru", "silero", "silero_cis"},
+    "fallback_to": {"edge", "piper", "kokoro", "kokoro_ru", "silero", "silero_cis"},
     "platform": {"twitch", "youtube", "kick"},
     "reason": {
         "start",

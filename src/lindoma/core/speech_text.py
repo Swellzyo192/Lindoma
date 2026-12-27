@@ -9,6 +9,7 @@ from lindoma.tts.silero_text import (
     normalize_silero_text,
     prepare_silero_speech,
 )
+from lindoma.voices.engines import ENGINES
 
 if TYPE_CHECKING:
     from lindoma.core.message_filters import MessageFilter
@@ -24,7 +25,9 @@ def _allowed(text: str, message_filter: MessageFilter) -> str:
 def phrase_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:
     """Return what the stream would say for this message; SileroInputError when nothing."""
     text = _allowed(text, message_filter)
-    return checked_silero_text(text, voice_id, message_filter) if engine == "silero" else text
+    if ENGINES[engine].silero_text:
+        return checked_silero_text(text, voice_id, message_filter)
+    return text
 
 
 def checked_silero_text(text: str, voice_id: str, message_filter: MessageFilter) -> str:

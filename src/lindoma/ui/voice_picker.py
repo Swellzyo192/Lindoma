@@ -677,11 +677,12 @@ class VoicePicker(QWidget):
 
         if self._preview_busy:
             return
-        if voice.source.value == "silero" and not engine.is_ready():
+        own_process = voice.source in ENGINES and ENGINES[voice.source].own_process
+        if own_process and not engine.is_ready():
             self._preview_status.setText(
                 tr(
-                    "Сначала установите Silero RU в каталоге голосов.",
-                    "Install Silero RU in the voice catalog first.",
+                    "Сначала установите Silero в каталоге голосов.",
+                    "Install Silero in the voice catalog first.",
                 )
             )
             return
@@ -698,8 +699,7 @@ class VoicePicker(QWidget):
                 else tr("Другое превью уже выполняется.", "Another preview is playing.")
             )
             return
-        silero = voice.source.value == "silero"
-        job.engine, job.stop = engine if silero else None, cancel
+        job.engine, job.stop = engine if own_process else None, cancel
         self._preview_busy = True
         self.preview_btn.setEnabled(False)
         self._stop_preview.setEnabled(True)
@@ -708,7 +708,7 @@ class VoicePicker(QWidget):
         def run():
             error = None
             try:
-                opts = {"cancel_event": cancel} if silero else {}
+                opts = {"cancel_event": cancel} if own_process else {}
                 if not cancel.is_set():
                     audio = engine.speak(sample, voice_id, speed=speed, **opts)
                     if not cancel.is_set():
@@ -717,7 +717,7 @@ class VoicePicker(QWidget):
                 error = error_text(exc)
             finally:
                 try:
-                    if silero:
+                    if own_process:
                         engine.close()
                 except Exception:
                     error = tr("Не удалось закрыть движок.", "Could not close the engine.")
