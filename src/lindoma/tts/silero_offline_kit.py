@@ -7,7 +7,7 @@ validated bytes in private staging are used for installation.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, NotRequired, TypeAlias, TypedDict
+from typing import TYPE_CHECKING, NamedTuple, NotRequired, TypeAlias, TypedDict
 from lindoma.core.model_transport import CancelCheck
 
 if TYPE_CHECKING:
@@ -48,7 +48,7 @@ class OfflineKitPlatformError(OfflineKitError):
 
 
 def _invalid() -> OfflineKitError:
-    return OfflineKitError("Incomplete or invalid local Silero v5.6 offline kit")
+    return OfflineKitError("Incomplete or invalid local Silero offline kit")
 
 
 def _local_drive(path: Path) -> bool:
@@ -141,27 +141,57 @@ def copy_verified(source: Path | str, dest: Path | str, digest: str, size: int |
     check()
 
 
-def stage_kit(kit: Path | str, tmp: Path | str, model_stage: Path, lock: RuntimeLock, *, model_name: str, model_digest: str, model_size: int | None,
-              model_limit: int, check: CancelCheck, component: StageCallback) -> dict[str, Path]:
-    """Validate all 13 required components *before* extracting CPython or running pip."""
-    kit=Path(kit).absolute()
-    private=Path(tmp)/"offline-inputs"
-    private.mkdir(mode=0o700)
-    def stage(part: str, src: Path, dest: Path, sha: str, size: int | None, cap: int) -> None:
-        component("verify",part)
-        copy_verified(src,dest,sha,size,cap,check)
-    stage(model_name,kit/model_name,model_stage,model_digest,model_size,model_limit)
-    python=lock["python"]
-    archive=private/"python.tar.gz"
-    stage("CPython",kit/"python.tar.gz",archive,python["sha256"],python.get("size"),60*1024**2)
-    result={python["url"]:archive}
+class KitInput(NamedTuple):
+    relative: Path
+    artifact: RuntimeArtifact
+    limit: int
+
+
+def runtime_inputs(lock: RuntimeLock, target: str) -> list[KitInput]:
+    inputs: list[KitInput] = []
+    if target == "windows":
+        inputs.append(KitInput(Path("python.tar.gz"), lock["python"], 60 * 1024**2))
+    elif target != "linux":
+        raise OfflineKitPlatformError("Unsupported offline kit platform")
     for wheel in lock["wheels"]:
-        if wheel["platform"] not in ("windows","any"):
+        if wheel["platform"] not in (target, "any"):
             continue
-        name=wheel["name"]
+        name = wheel["name"]
         if Path(name).name != name or not name.endswith(".whl") or "/" in name or chr(92) in name:
             raise _invalid()
-        dest=private/name
-        stage(name.split("-")[0],kit/"wheels"/name,dest,wheel["sha256"],wheel.get("size"),500*1024**2)
-        result[wheel["url"]]=dest
+        inputs.append(KitInput(Path("wheels") / name, wheel, 500 * 1024**2))
+    return inputs
+
+
+def check_directory(path: Path) -> None:
+    if not _local_drive(path) or ".." in path.parts:
+        raise _invalid()
+    try:
+        for directory in (*reversed(path.parents), path):
+            info = directory.lstat()
+            if not _safe_info(info) or not stat.S_ISDIR(info.st_mode):
+                raise _invalid()
+    except OSError:
+        raise _invalid() from None
+
+
+def stage_kit(kit: Path | str, tmp: Path | str, model_stage: Path, lock: RuntimeLock, *, model_name: str, model_digest: str, model_size: int | None,
+              model_limit: int, check: CancelCheck, component: StageCallback, target: str = "windows",
+              allow_flat: bool = False) -> dict[str, Path]:
+    """Verify every required input before creating the runtime or executing pip."""
+    kit = Path(kit).absolute()
+    check_directory(kit)
+    flat = allow_flat and not os.path.lexists(kit / "wheels")
+    private = Path(tmp) / "offline-inputs"
+    private.mkdir(mode=0o700)
+    component("verify", model_name)
+    copy_verified(kit / model_name, model_stage, model_digest, model_size, model_limit, check)
+    result: dict[str, Path] = {}
+    for item in runtime_inputs(lock, target):
+        path = item.relative
+        source = kit / (path.name if flat else path)
+        destination = private / path.name
+        component("verify", "CPython" if path.name == "python.tar.gz" else path.name.split("-")[0])
+        copy_verified(source, destination, item.artifact["sha256"], item.artifact.get("size"), item.limit, check)
+        result[item.artifact["url"]] = destination
     return result

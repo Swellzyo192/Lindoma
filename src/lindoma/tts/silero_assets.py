@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Generator, Sequence
 from typing import NoReturn, TypeGuard, cast
 from lindoma.core.model_transport import CancelCheck, ProgressCallback
-from lindoma.tts.silero_offline_kit import RuntimeLock, StageCallback, WheelArtifact
+from lindoma.tts.silero_offline_kit import RuntimeLock, StageCallback, WheelArtifact, check_directory, runtime_inputs
 
 import argparse
 import contextlib
@@ -385,17 +385,20 @@ def install_cuda(cache_dir: Path | str, *, accept_license: bool=False, voice_id:
                    check_cancelled=check_cancelled,on_stage=on_stage,_device="cuda")
 
 
-def install(cache_dir: Path | str, *, accept_license: bool=False, on_progress: ProgressCallback | None=None, check_cancelled: CancelCheck | None=None, voice_id: str | None=None, on_stage: StageCallback | None=None, local_model: Path | str | None=None, legacy_cache: Path | str | None=None, offline_kit: Path | str | None=None, _device: str="cpu") -> Path:
+def install(cache_dir: Path | str, *, accept_license: bool=False, on_progress: ProgressCallback | None=None, check_cancelled: CancelCheck | None=None, voice_id: str | None=None, on_stage: StageCallback | None=None, local_model: Path | str | None=None, legacy_cache: Path | str | None=None, offline_kit: Path | str | None=None, from_folder: Path | str | None=None, _device: str="cpu") -> Path:
     """Opt-in, staged install. Previous runtime/model survive all validation failures."""
     cis = is_cis(voice_id)
     if accept_license is not True:
         raise ValueError("Для установки требуется согласие с лицензией Silero " + ("MIT" if cis else "CC BY-NC-SA 4.0"))
+    if from_folder is not None and (offline_kit is not None or local_model is not None or _device != "cpu"):
+        raise OfflineKitError("Choose one source for the CPU package")
     if _device not in ("cpu","cuda") or (_device == "cuda" and offline_kit is not None):
         raise ValueError("Unsupported Silero runtime")
-    if offline_kit is None and not cis and _device == "cpu":
+    if from_folder is None and offline_kit is None and not cis and _device == "cpu":
         offline_kit = bundled_v56_kit()
     if offline_kit is not None and (cis or local_model is not None):
         raise OfflineKitError("Local kit is a complete Silero v5.6 package; do not combine other sources")
+    local_kit = from_folder if from_folder is not None else offline_kit
     machine = platform.machine().lower()
     target = _install_target()
     if _device == "cuda" and target != "windows":
@@ -427,7 +430,7 @@ def install(cache_dir: Path | str, *, accept_license: bool=False, on_progress: P
         def report(pct: float, mb: float, total_mb: float) -> None:
             if on_progress:
                 on_progress(100 * (idx + pct/100) / steps, mb, total_mb)
-        if offline_kit is not None:
+        if local_kit is not None:
             # Only private, verified input copies. Missing component is terminal:
             # no network, system Python, external script or caller-provided mirror.
             source = offline_sources.get(url)
@@ -455,14 +458,14 @@ def install(cache_dir: Path | str, *, accept_license: bool=False, on_progress: P
         # Pending bytes are never a readiness marker or an executable entry point.
         # Publish only after probing a digest-verified model and private runtime.
         pending = checked_cache_path(root, "pending-" + model.name)
-        if offline_kit is None and local_model is None and not cis and legacy_cache is not None and Path(legacy_cache).absolute() != root:
+        if local_kit is None and local_model is None and not cis and legacy_cache is not None and Path(legacy_cache).absolute() != root:
             candidate = Path(legacy_cache).absolute() / model.name
             if not verify_model(model, voice_id) and verify_model(candidate, voice_id):
                 local_model = candidate
-        if offline_kit is not None:
-            offline_sources = stage_kit(offline_kit,tmp,stage_model,lock,model_name=model.name,
-                model_digest=MODEL_SHA256,model_size=MODEL_BYTES,model_limit=MODEL_MAX_BYTES,
-                check=check,component=stage)
+        if local_kit is not None:
+            offline_sources = stage_kit(local_kit, tmp, stage_model, lock, model_name=model.name,
+                model_digest=CIS_SHA256 if cis else MODEL_SHA256, model_size=CIS_BYTES if cis else MODEL_BYTES,
+                model_limit=MODEL_MAX_BYTES, check=check, component=stage, target=target, allow_flat=from_folder is not None)
             chosen_model = stage_model
             idx += 1
         elif local_model is not None:
@@ -578,20 +581,65 @@ def install(cache_dir: Path | str, *, accept_license: bool=False, on_progress: P
     return model_path(root, voice_id)
 
 
+def save_cpu_folder(destination: Path, target: str, *, voice_id: str | None, accept_license: bool) -> None:
+    cis = is_cis(voice_id)
+    if accept_license is not True:
+        raise ValueError("Accept the selected model licence before downloading")
+    inputs = runtime_inputs(_runtime_lock(cis), target)
+    destination = destination.absolute()
+    check_directory(destination.parent)
+    if os.path.lexists(destination):
+        raise FileExistsError("Choose a new folder; existing files were not changed")
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".silero-stage-") as temp:
+        stage = Path(temp) / "kit"
+        (stage / "wheels").mkdir(parents=True)
+        model_url = CIS_URL if cis else MODEL_URL
+        stream_artifact(model_url, stage / model_url.rsplit("/", 1)[1], origins=MODEL_ORIGINS,
+                        expected_size=CIS_BYTES if cis else MODEL_BYTES, expected_sha256=CIS_SHA256 if cis else MODEL_SHA256,
+                        max_bytes=MODEL_MAX_BYTES, pinned_runtime_transfer=True)
+        for path, artifact, cap in inputs:
+            origins = PYTHON_ORIGINS if path.name == "python.tar.gz" else TORCH_ORIGINS if path.name.startswith("torch-") else PYPI_ORIGINS
+            stream_artifact(artifact["url"], stage / path, origins=origins, expected_size=artifact.get("size"),
+                            expected_sha256=artifact["sha256"], max_bytes=cap, pinned_runtime_transfer=True)
+        licence = ("MIT: https://github.com/snakers4/silero-models/blob/master/LICENSE_CIS" if cis else
+                   "CC BY-NC-SA 4.0: https://creativecommons.org/licenses/by-nc-sa/4.0/")
+        (stage / "NOTICE.txt").write_text(f"Silero Team: https://github.com/snakers4/silero-models\nModel licence: {licence}\n", encoding="utf-8")
+        if cis:
+            (stage / "LICENSE-CIS.txt").write_bytes(files("lindoma").joinpath("assets", "SILERO-CIS-LICENSE.txt").read_bytes())
+        stage.rename(destination)
+
+
 def main(argv: Sequence[str] | None=None) -> int:
-    parser = argparse.ArgumentParser(description="Установка официальной модели Silero RU и отдельной CPU-среды")
-    parser.add_argument("--accept-license", action="store_true", help="Принимаю CC BY-NC-SA 4.0 (некоммерческая модель)")
+    parser = argparse.ArgumentParser(description="Install or prepare a verified Silero CPU package")
+    parser.add_argument("--accept-license", action="store_true", help="Accept the selected model licence (RU: CC BY-NC-SA 4.0; CIS: MIT)")
     parser.add_argument("--portable", type=Path, metavar="ROOT")
-    parser.add_argument("--offline-kit",type=Path, help="Activate a complete local Windows x64 v5.6 kit (no network)")
+    parser.add_argument("--package", choices=("ru", "cis"), default="ru")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--offline-kit", type=Path, help="Activate a bundled Windows x64 v5.6 kit (no network)")
+    source.add_argument("--from-folder", type=Path, help="Use only verified files from this local CPU folder")
+    source.add_argument("--save-to", type=Path, help="Download the required files into a new folder without installing them")
+    parser.add_argument("--system", choices=("windows", "linux"), help="Target computer for --save-to (default: windows)")
     args = parser.parse_args(argv)
+    if args.system and args.save_to is None:
+        parser.error("--system applies only to --save-to")
+    if args.offline_kit is not None and args.package != "ru":
+        parser.error("--offline-kit is the bundled v5.6 Windows package; use --from-folder for CIS")
+    voice_id = "silero_cis_ru_aigul" if args.package == "cis" else None
     from lindoma.user_paths import UserDataPaths, silero_cache_for
     up = UserDataPaths(args.portable, portable=args.portable is not None)
     try:
-        install(silero_cache_for(paths=up), accept_license=args.accept_license, legacy_cache=up.cache_dir / "silero",
-                offline_kit=args.offline_kit if args.offline_kit is not None else bundled_v56_kit(up))
+        if args.save_to is not None:
+            save_cpu_folder(args.save_to, args.system or "windows", voice_id=voice_id, accept_license=args.accept_license)
+            print("Silero CPU kit saved and verified. Nothing was installed.")
+            return 0
+        kit = args.offline_kit
+        if kit is None and args.from_folder is None and voice_id is None:
+            kit = bundled_v56_kit(up)
+        install(silero_cache_for(voice_id, paths=up), accept_license=args.accept_license, voice_id=voice_id,
+                legacy_cache=up.cache_dir / "silero", offline_kit=kit, from_folder=args.from_folder)
     except (OSError, ValueError, RuntimeError, DownloadError, tarfile.TarError) as exc:
         parser.exit(1, f"Silero: {exc}\n")
-    print("Silero RU: установлен, проверен локальный синтез.")
+    print("Silero: установлен, проверен локальный синтез.")
     return 0
 
 

@@ -115,3 +115,36 @@ Silero Team сохранять.
 
 Не считать mock-синтез или тесты Linux доказательством звучания на реальном
 устройстве или работы нативной Windows-сборки.
+
+### Transfer a verified CPU package to an offline computer
+
+With Lindoma's Python on an online computer, choose a **new** folder under
+an existing directory. This prepares data for the destination platform; it does
+not install or run the model. Use the same Lindoma version on both machines.
+
+```sh
+python -m lindoma.tts.silero_assets --package ru --system windows --save-to ./silero-ru-windows --accept-license
+```
+
+Use `--package cis` for the CIS Base package or `--system linux` for Linux
+x86_64. Linux activation requires CPython 3.12 with venv/ensurepip on the
+destination. Windows x64 uses the pinned private Python in the package.
+The v5.6 RU **model weights** use CC BY-NC-SA 4.0; CIS Base uses MIT.
+Keep the included notices with the files.
+
+Copy the whole folder. In **Voice catalog → Silero v5.6 RU** (or **Silero CIS
+Base · RU**) select **Install offline from folder…**, accept that package's
+licence, and select the directory containing the model. CLI equivalent:
+
+```sh
+python -m lindoma.tts.silero_assets --package ru --from-folder ./silero-ru-windows --accept-license
+```
+
+Choose the kit directory itself, not a ZIP or its parent. The installer
+checks the model and every target-platform runtime file against Lindoma's own
+pins before starting a runtime. Missing, incorrect or linked files stop
+installation without fetching replacements. Only required files are read.
+Previously prepared flat folders work when their component pins match;
+there is no mixing of layouts. The full Windows v5.6 Portable still detects
+its bundled kit automatically. This procedure neither installs CUDA nor
+changes device preferences.
