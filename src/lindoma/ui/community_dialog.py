@@ -37,6 +37,7 @@ from lindoma.ui.safe_text import plain
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from PyQt6.QtGui import QShowEvent
 
 _REMOVE = Qt.ItemDataRole.UserRole
 _REMOVED_TEXT = Qt.ItemDataRole.UserRole + 1
@@ -129,6 +130,16 @@ class CommunityDialog(QDialog):
         label.setWordWrap(True)
         return label
 
+    def _show_status(self, text: str) -> None:
+        self._status.setText(text)
+        self._fit_height()
+
+    def _fit_height(self) -> None:
+        """Qt does not count the lines of wrapped labels in the smallest size of a window."""
+        layout = self.layout()
+        if layout is not None:
+            self.setMinimumHeight(layout.minimumHeightForWidth(self.minimumWidth()))
+
     def _show_repositories(self) -> None:
         self._repositories.clear()
         voices = community_voices(self._directory).values()
@@ -201,7 +212,7 @@ class CommunityDialog(QDialog):
 
     def _run(self, work: Callable[[], tuple[int, str]], status: str) -> None:
         self._set_busy(busy=True)
-        self._status.setText(status)
+        self._show_status(status)
         request = _Request()
         request.finished.connect(self._on_added)
         pool = QThreadPool.globalInstance()
@@ -217,9 +228,9 @@ class CommunityDialog(QDialog):
         added = tr(f"Добавлено в каталог голосов: {count}", f"Voices added to the catalog: {count}")
         failed = tr(f"Не добавлено: {error}", f"Not added: {error}")
         if count and error:
-            self._status.setText(f"{added}\n{failed}")
+            self._show_status(f"{added}\n{failed}")
         else:
-            self._status.setText(added if count else failed)
+            self._show_status(added if count else failed)
         if not count:
             return
         self._url.clear()
@@ -232,12 +243,18 @@ class CommunityDialog(QDialog):
             return
         try:
             item.data(_REMOVE)(self._directory)
-        except OSError as exc:
-            self._status.setText(tr(f"Не убрано: {exc}", f"Not removed: {exc}"))
+        except (OSError, RuntimeError) as exc:
+            reason = error_text(exc)
+            self._show_status(tr(f"Не убрано: {reason}", f"Not removed: {reason}"))
             return
-        self._status.setText(item.data(_REMOVED_TEXT))
+        self._show_status(item.data(_REMOVED_TEXT))
         self._show_repositories()
         self.changed.emit()
+
+    @override
+    def showEvent(self, a0: QShowEvent | None) -> None:
+        super().showEvent(a0)
+        self._fit_height()
 
     @override
     def done(self, result: int) -> None:

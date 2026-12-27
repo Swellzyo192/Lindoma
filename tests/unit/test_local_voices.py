@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
 import time
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
@@ -11,13 +12,14 @@ from unittest.mock import Mock
 import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel
 
 from lindoma.core import community_voices as cv
 from lindoma.core import voice_downloader as vd
 from lindoma.core.model_transport import DownloadError
 from lindoma.core.voice_options import list_voice_options
 from lindoma.tts.piper_engine import PiperEngine
+from lindoma.ui import i18n
 from lindoma.ui import voice_catalog as vc
 from lindoma.ui.community_dialog import CommunityDialog
 
@@ -193,6 +195,43 @@ def _wait(done: Callable[[], bool]) -> None:
         QApplication.processEvents()
         time.sleep(0.005)
     assert done()
+
+
+def test_voice_in_use_is_removed_neither_from_the_disk_nor_from_the_list(
+    source: Path, cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    voice_id = _import(source, cache)
+    dialog = CommunityDialog(cache)
+    dialog._repositories.setCurrentRow(0)
+    unlink = pathlib.Path.unlink
+
+    def locked(path: Path, **options: bool) -> None:
+        if path.suffix == ".onnx":
+            raise PermissionError
+        unlink(path, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pathlib.Path, "unlink", locked)
+        dialog._remove.click()
+    assert "голос сейчас используется" in dialog._status.text()
+    assert vd.is_voice_intact(voice_id, cache)
+    assert dialog._repositories.count() == 1
+    dialog.close()
+
+
+@pytest.mark.parametrize("name", ["ru", "en"])
+def test_smallest_window_shows_every_line(
+    name: str, cache: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(i18n, "system_language", lambda: name)
+    dialog = CommunityDialog(cache)
+    dialog.show()
+    dialog._show_status("a long explanation " * 12)
+    dialog.resize(dialog.minimumSize())
+    QApplication.processEvents()
+    for label in dialog.findChildren(QLabel):
+        assert label.height() >= label.heightForWidth(label.width())
+    dialog.close()
 
 
 def test_window_imports_and_removes_files(source: Path, cache: Path) -> None:

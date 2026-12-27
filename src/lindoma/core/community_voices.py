@@ -453,8 +453,16 @@ def _pair_paths(voice_id: str, directory: Path) -> tuple[Path, Path]:
 
 def remove_local_voice(voice_id: str, directory: Path) -> None:
     """Delete the copy of an imported voice; the original file is not touched."""
-    for path in _pair_paths(voice_id, directory):
-        path.unlink(missing_ok=True)
+    config, model = _pair_paths(voice_id, directory)
+    try:
+        model.unlink(missing_ok=True)
+    except PermissionError as exc:  # Windows locks a file in use
+        reason = (
+            "голос сейчас используется. Остановите озвучку или перезапустите Lindoma.",
+            "the voice is in use. Stop the stream or restart Lindoma.",
+        )
+        raise DownloadError(*reason) from exc
+    config.unlink(missing_ok=True)
 
     def forget(voices: dict[str, CommunityVoice]) -> None:
         voices.pop(voice_id, None)
