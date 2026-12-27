@@ -68,11 +68,17 @@ def _fold(word: str) -> str:
                    if not (ch == "\u0301" and idx and text[idx-1] in "аеёиоуыэюя"))
 
 
+def enabled_terms(ids: object, platform: str | None) -> tuple[str, ...]:
+    """Use the same platform scope for exact and optional disguised matching."""
+    return tuple(term for pid in enabled_ids(ids)
+                 if platform == TEST_CHAT_SCOPE or _BY_ID[pid].platform == platform
+                 for term in _BY_ID[pid].terms)
+
+
 @lru_cache(maxsize=32)
 def _terms(ids: tuple[str, ...], platform: str | None) -> tuple[tuple[int, set[tuple[str, ...]]], ...]:
     """Fixed word tuples keyed by length; match longest phrase first."""
-    terms = {tuple(_fold(w) for w in term.split())
-             for pid in ids if (platform == TEST_CHAT_SCOPE or _BY_ID[pid].platform == platform) for term in _BY_ID[pid].terms}
+    terms = {tuple(_fold(w) for w in term.split()) for term in enabled_terms(ids, platform)}
     return tuple((n,{t for t in terms if len(t)==n}) for n in sorted({len(t) for t in terms},reverse=True))
 
 

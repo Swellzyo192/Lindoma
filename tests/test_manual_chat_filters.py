@@ -227,3 +227,31 @@ def test_marked_cyrillic_word_is_filtered_in_actual_test_chat(form, voice, sourc
     finish(chat)
     assert registry._get_engine.return_value.speak.call_args.args[0] == "до скрыто, сл+ово!"
     assert "пров+ерка" not in chat.history.toPlainText()
+
+
+@pytest.mark.parametrize("voice", ["local", "cloud", SILERO])
+def test_saved_disguise_option_reaches_manual_chat(form, voice):
+    chat, registry, path = form
+    panel = ChatFilterSettingsPanel(settings_path=path)
+    assert not panel.disguised_words.isChecked()
+    panel.words.setPlainText("маяк")
+    panel.disguised_words.setChecked(True)
+    panel.save.click()
+    from lindoma.core.message_filters import load_filter_settings
+    assert load_filter_settings(path, strict=True).match_disguised_words
+    raw = "до м.а.я.к после"
+    enter(chat, raw, voice)
+    finish(chat)
+    registry._get_engine.assert_not_called()
+    assert chat.input.text() == raw and not chat.history.toPlainText()
+    panel.swears.setCurrentIndex(panel.swears.findData("replace"))
+    panel.replacement.setText("скрыто")
+    panel.save.click()
+    restored = ChatFilterSettingsPanel(settings_path=path)
+    assert restored.disguised_words.isChecked()
+    restored.close()
+    panel.close()
+    enter(chat, raw, voice)
+    finish(chat)
+    assert registry._get_engine.return_value.speak.call_args.args[0] == "до скрыто после"
+    assert "м.а.я.к" not in chat.history.toPlainText()

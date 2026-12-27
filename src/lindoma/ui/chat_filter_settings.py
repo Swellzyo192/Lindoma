@@ -107,6 +107,12 @@ class ChatFilterSettingsPanel(QWidget):
                 col.addWidget(box)
             layout.addWidget(group)
         self._sync_presets()
+        self.disguised_words = QCheckBox(tr("Проверять замаскированные слова", "Match disguised words"))
+        self.disguised_words.setObjectName("filterDisguisedWords")
+        self.disguised_words.setChecked(current.match_disguised_words)
+        layout.addWidget(self.disguised_words)
+        note(tr("Для выбранных целых слов от четырёх букв: точки между буквами и похожие буквы кириллицы и латиницы. Не все способы маскировки распознаются.",
+                "For selected whole words of four or more letters: dots between letters and mixed Cyrillic/Latin lookalikes. Not all disguises are recognized."))
         intro = QLabel(tr("По умолчанию после принятого сообщения следующие сообщения того же зрителя пропускаются 5 секунд. Поставьте 0, чтобы озвучивать их без паузы. Фильтры ссылок и слов работают отдельно.",
                           "By default, messages from the same viewer are skipped for 5 seconds after an accepted message. Set 0 for no cooldown. Link and word filters still apply."))
         intro.setWordWrap(True)
@@ -230,7 +236,8 @@ class ChatFilterSettingsPanel(QWidget):
                 replacement = self._saved_replacement or SWEAR_REPLACEMENT
             save_filter_settings(FilterSettings(stream_text_limit=self.stream_limit.value(), test_text_limit=self.test_limit.value(), cooldown_seconds=self.cooldown.value(), max_message_age_s=self.age.value(),
                                                 link_mode=self.links.currentData(), swear_mode=self.swears.currentData(),
-                                                swear_words=terms, swear_replacement=replacement, preset_ids=[key for key, box in self.preset_checks.items() if box.isChecked()]), self._path)
+                                                swear_words=terms, swear_replacement=replacement, preset_ids=[key for key, box in self.preset_checks.items() if box.isChecked()],
+                                                match_disguised_words=self.disguised_words.isChecked()), self._path)
         except FilterPolicyError:
             self.status.setText(tr("Не сохранено. Проверьте личный список и наборы в settings.json.",
                                    "Not saved. Check the personal rules and presets in settings.json."))

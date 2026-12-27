@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import SupportsFloat, SupportsIndex, TypeGuard, cast
 
 from lindoma.core import filter_presets
+from lindoma.core.disguise_matching import TermKeys, masked_matches, term_keys
 from lindoma.core.filter_presets import TEST_CHAT_SCOPE, match_spans
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, text_limit
 from lindoma.core.settings_store import SettingsData, read_settings, update_settings
@@ -98,6 +99,7 @@ class FilterSettings:
     swear_replacement: str = SWEAR_REPLACEMENT
     stream_text_limit: int = DEFAULT_TEXT_LIMIT
     test_text_limit: int = DEFAULT_TEXT_LIMIT
+    match_disguised_words: bool = False
 
 
 @dataclass
@@ -240,14 +242,35 @@ def _stressless_copy(text: str, spans: Sequence[_Span]) -> _MappedText | None:
     return "".join(parts), offsets
 
 
+def _normalized_terms(words: tuple[str, ...]) -> tuple[str, ...]:
+    terms: list[str] = []
+    for word in words:
+        copy, spans = _matching_copy(word)
+        terms.append(copy)
+        alias = _stressless_copy(copy, spans)
+        if alias is not None:
+            terms.append(alias[0])
+    return tuple(terms)
+
+
+@lru_cache(maxsize=8)
+def _disguise_keys(manual: tuple[str, ...], presets: tuple[str, ...]) -> TermKeys:
+    return term_keys(_normalized_terms(manual), _normalized_terms(presets))
+
+
 def _word_hits(text: str, settings: FilterSettings, platform: str | None) -> _WordHits:
     plain, spans = _matching_copy(text)
+    keys = (_disguise_keys(tuple(settings.swear_words), filter_presets.enabled_terms(settings.preset_ids, platform))
+            if settings.match_disguised_words else None)
 
     def hits(copy: str, offsets: Sequence[_Span]) -> _WordHits:
-        return (
-            _source_spans(match_spans(copy, settings.preset_ids, platform), offsets),
-            _source_spans(_manual_spans(copy, settings.swear_words), offsets),
-        )
+        preset = _source_spans(match_spans(copy, settings.preset_ids, platform), offsets)
+        manual = _source_spans(_manual_spans(copy, settings.swear_words), offsets)
+        if keys is not None:
+            masked = masked_matches(copy, keys)
+            preset = chain(preset, _source_spans(((m.start, m.end) for m in masked if m.code == "blocked_preset"), offsets))
+            manual = chain(manual, _source_spans(((m.start, m.end) for m in masked if m.code == "blocked_word"), offsets))
+        return preset, manual
 
     original = hits(plain, spans)
     alias = _stressless_copy(plain, spans)
@@ -322,6 +345,8 @@ def _validate_policy(raw: object) -> None:
     if not isinstance(raw, dict):
         raise FilterPolicyError("Invalid filter settings")
     _validate_rule_lists(raw.get("swear_words", []), raw.get("preset_ids", []))
+    if type(raw.get("match_disguised_words", False)) is not bool:
+        raise FilterPolicyError("Invalid disguised-word filter option")
     for key in ("link_mode", "swear_mode"):
         mode = raw.get(key, "skip")
         if not isinstance(mode, str) or mode.strip().lower() not in ("skip", "replace"):
@@ -364,6 +389,7 @@ def _parse_filter_settings(raw: object, *, strict: bool) -> FilterSettings:
 
     settings.stream_text_limit = text_limit(values.get("stream_text_limit"))
     settings.test_text_limit = text_limit(values.get("test_text_limit"))
+    settings.match_disguised_words = values.get("match_disguised_words") is True
 
     lm = str(values.get("link_mode", LINK_MODE_SKIP)).strip().lower()
     if lm in (LINK_MODE_SKIP, LINK_MODE_REPLACE):
@@ -401,6 +427,7 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
     filters = {
         "stream_text_limit": settings.stream_text_limit,
         "test_text_limit": settings.test_text_limit,
+        "match_disguised_words": settings.match_disguised_words,
         "cooldown_seconds": settings.cooldown_seconds,
         "max_message_age_s": settings.max_message_age_s,
         "link_mode": settings.link_mode,
@@ -479,6 +506,8 @@ class MessageFilter:
         if self._policy_invalid:
             return FilterDecision("skip", "", "filter settings unavailable", "invalid_policy")
         s = self._settings
+        if s.match_disguised_words and len(text) > _MAX_REPLACED_MESSAGE:
+            return FilterDecision("skip", "", "input too long", "input_too_long")
         if platform != TEST_CHAT_SCOPE and not any(ch.isalnum() for ch in text):
             return FilterDecision("skip", "", "нет букв/цифр")
 
