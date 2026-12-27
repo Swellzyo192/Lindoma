@@ -73,7 +73,7 @@ def normalize_twitch_channel(target: str) -> str:
     name = value.removeprefix("#").removeprefix("@").lower()
     try:
         login = name if _LOGIN.fullmatch(name) else _linked_channel(value)
-    except ValueError:  # malformed host, for example an unclosed bracket
+    except ValueError:
         login = ""
     if not _LOGIN.fullmatch(login):
         raise TwitchSessionError(

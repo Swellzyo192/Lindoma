@@ -38,7 +38,6 @@ _MAX_AUDIO = 16 * 1024 * 1024
 _MAX_LIST = 1024 * 1024
 _MAX_NAME = 100
 _SAMPLE_RATES = range(8000, 96001)
-# How much longer or shorter the same message may become.
 _MAX_STRETCH = 2.0
 _KEY = "voice_effect"
 _HTTP_OK = 200
@@ -50,7 +49,6 @@ NO_MODEL = "effect_no_model"
 SERVER = "effect_server"
 REPLY = "effect_reply"
 
-# Code: text in Russian and in English.
 EFFECT_FAILURES: dict[str, tuple[str, str]] = {
     UNAVAILABLE: (
         "Нет эффекта голоса: сервер RVC не отвечает. Запустите его и проверьте порт.",
@@ -188,7 +186,7 @@ def list_models(port: int) -> list[VoiceModel]:
         return [
             VoiceModel(
                 str(model["model_id"]),
-                # Splits the paths of both systems.
+                # Accepts Windows and POSIX separators.
                 PureWindowsPath(str(model["loaded_model"])).stem[:_MAX_NAME],
             )
             for model in json.loads(body)["models"]

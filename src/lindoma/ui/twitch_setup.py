@@ -38,7 +38,7 @@ _KILL_DELAY_MS = 1000
 _DIALOG_WIDTH = 420
 _CONSOLE_URL = "https://dev.twitch.tv/console/apps"
 _CLIENT_ID_LENGTH = 128
-# Codes of lindoma.core.twitch_auth.SignInFailure, which would load an HTTP client here.
+# lindoma.core.twitch_auth.SignInFailure is not imported: it would load an HTTP client.
 _FAILURES = {
     "client_invalid": (
         "Twitch не принял приложение Lindoma. Проверьте Client ID, если задавали свой.",
@@ -390,9 +390,9 @@ class TwitchAccount(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.busy = False
-        # A thread is changing or checking the credentials; it ends within the network timeouts.
+        # The credential thread ends within the network timeouts.
         self.asking = False
-        # A running session uses the credentials, so they must not change under it.
+        # A running session uses the credentials, so they must not change.
         self.locked = False
         self.signed_in = False
         self.dialog: TwitchSetupDialog | None = None
@@ -420,8 +420,6 @@ class TwitchAccount(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.status, 1)
         layout.addWidget(self.button)
-
-    # -- status --------------------------------------------------------------
 
     def refresh(self) -> None:
         try:
@@ -452,8 +450,6 @@ class TwitchAccount(QWidget):
         if login:
             return tr("Вы вошли как {0}", "Signed in as {0}").format(login)
         return tr("Вход в Twitch настроен", "Twitch sign-in is set up")
-
-    # -- check and sign-out --------------------------------------------------
 
     def _available(self) -> bool:
         if self.locked:
@@ -494,8 +490,6 @@ class TwitchAccount(QWidget):
         self._set_busy(busy=False)
         self.refresh()
         self.notice.emit(text, kind)
-
-    # -- setup process -------------------------------------------------------
 
     def configure(self) -> None:
         """Sign in through the browser without blocking the interface."""

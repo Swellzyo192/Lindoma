@@ -142,8 +142,6 @@ class PhrasePage(QWidget):
         set_style_state(self.status, "role", role)
         self.status.setText(text)
 
-    # -- speech --------------------------------------------------------------
-
     def speak(self) -> None:
         if not self.text.text().strip():
             return
@@ -235,15 +233,13 @@ class PhrasePage(QWidget):
         self._output.finish(self)
         self._show(text, role)
 
-    # -- visibility ----------------------------------------------------------
-
     @override
     def showEvent(self, a0: QShowEvent | None) -> None:
         super().showEvent(a0)
         try:
             limit = load_filter_settings().test_text_limit
         except OSError:
-            limit = DEFAULT_TEXT_LIMIT  # speak() explains the damaged file
+            limit = DEFAULT_TEXT_LIMIT
         self.text.setMaxLength(limit)
         self.settings.refresh()
         self._sync()

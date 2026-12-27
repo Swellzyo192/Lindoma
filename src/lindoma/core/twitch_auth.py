@@ -211,8 +211,7 @@ def get_valid_token(
                 return AuthResult(
                     False, status="temporary", error="Проверка Twitch временно недоступна"
                 )
-    # Re-read after acquiring the lock: another connection may already have
-    # replaced the rejected/expired pair. Keep the rotating token serialized.
+    # Re-read under the lock: the rotating token pair may already have been replaced.
     if res.path is None:
         return AuthResult(False, status="reauth_required")
     try:
@@ -257,8 +256,8 @@ def get_valid_token(
                 ):
                     raise ValueError("Invalid OAuth response")
             except RefreshRejected:
-                # A non-cooperating older process or external credential manager
-                # might already have replaced this single-use token.
+                # An older process or a credential manager may already have replaced this
+                # single-use token.
                 current = resolve_twitch_env(env_path)
                 if (
                     current.source in _SOURCES

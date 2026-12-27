@@ -38,19 +38,14 @@ def main(argv: list[str] | None = None, *, default_gui: bool = True):
     if args.version:
         return show_version()
 
-    # Detect portable mode
     app_root = None
     if args.portable == "auto":
-        # Auto-detect: check if vendor/ exists next to us
         here = Path(__file__).resolve().parent.parent.parent
         if (here / "vendor").is_dir() or (here / "Lindoma.exe").exists():
             app_root = here
     elif args.portable and args.portable != "auto":
         app_root = Path(args.portable)
 
-    # G2: create the user-data paths object ONCE and inject it everywhere, so a
-    # single --portable flag relocates the whole application (settings, cache,
-    # models, previews, logs) — not just the bundle.
     paths = LindomaPaths(app_root=app_root)
     user_paths = paths.user_paths
     apply_user_paths(user_paths)
@@ -120,7 +115,7 @@ def launch_gui(paths, user_paths=None):
         return 1
     window.show()
     if os.environ.get("LINDOMA_GUI_SMOKE"):
-        # Gate smoke-hook: marker + auto-exit, no-op by default.
+        # release_gate.py waits for the GUI_READY marker.
         from PyQt6.QtCore import QTimer
 
         print(f"GUI_READY window={type(window).__name__} visible={window.isVisible()}", flush=True)

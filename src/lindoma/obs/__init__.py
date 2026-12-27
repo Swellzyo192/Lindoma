@@ -33,15 +33,10 @@ from lindoma.voices.registry import VoiceRegistry
 logger = logging.getLogger(__name__)
 
 
-# ─── OBS WebSocket constants ──────────────────────────────────
-
 OBS_DEFAULT_PORT = 4455
 OBS_PROTOCOL_VERSION = 5
 
 
-# ─── Browser Source HTML ──────────────────────────────────────
-
-# Treat chat and API fields as text; loopback does not make their contents trusted.
 BROWSER_SOURCE_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -238,9 +233,6 @@ setInterval(update, REFRESH_MS);
 """
 
 
-# ─── OBS WebSocket Client ─────────────────────────────────────
-
-
 def _loopback_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     """Return a literal loopback address, without resolving any network name."""
     if not isinstance(host, str):
@@ -250,7 +242,7 @@ def _loopback_address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Addres
         return ipaddress.IPv4Address("127.0.0.1")
     if value.startswith("[") and value.endswith("]"):
         value = value[1:-1]
-    if "%" in value:  # no zone/scope in a loopback WebSocket URI
+    if "%" in value:
         return None
     try:
         address = ipaddress.ip_address(value)
@@ -274,8 +266,7 @@ async def _open_loopback_websocket(
         sock.setblocking(False)
         endpoint = (str(address), port, 0, 0) if ipv6 else (str(address), port)
         await asyncio.wait_for(asyncio.get_running_loop().sock_connect(sock, endpoint), 5.0)
-        # With a pre-connected socket the client uses that connection directly
-        # and rejects redirects instead of dialing another host.
+        # A pre-connected socket makes the client reject redirects instead of dialing another host.
         return await connect(
             f"ws://{uri_host}:{port}",
             sock=sock,
@@ -299,7 +290,6 @@ class OBSConnection:
     auto_reconnect: bool = False
     reconnect_delay: float = 5.0
 
-    # Internal state
     _ws: Any = None
     _connected: bool = False
     _closed: bool = False
@@ -351,7 +341,6 @@ class OBSConnection:
                 await self.disconnect()
                 raise
             except Exception:
-                # Do not log request content, names supplied by remote peers, or secrets.
                 logger.warning("Could not establish OBS legacy loopback control")
                 await self.disconnect()
                 return False
@@ -414,7 +403,6 @@ class OBSConnection:
                 self._connected = False
                 self._closed = True
                 self._subscribed_events.clear()
-                # Wake a request immediately when its transport is gone.
                 for future in self._request_futures.values():
                     if not future.done():
                         future.set_exception(ConnectionError("OBS connection closed"))
@@ -432,8 +420,6 @@ class OBSConnection:
                     handler(data)
             except Exception:
                 logger.exception("Error in OBS event handler: %s", event_type)
-
-    # ─── Subscription ─────────────────────────────────────────
 
     async def subscribe_all_events(self) -> bool:
         all_events = [e.value for e in OBSEvent]
@@ -458,8 +444,6 @@ class OBSConnection:
         handlers = self._event_handlers.get(event.value, [])
         if handler in handlers:
             handlers.remove(handler)
-
-    # ─── Request/response ─────────────────────────────────────
 
     async def send_request(self, request_type: str, data: dict = None) -> dict | None:
         """Send a request and await the response. Returns None on error."""
@@ -499,8 +483,6 @@ class OBSConnection:
         finally:
             async with self._request_lock:
                 self._request_futures.pop(request_id, None)
-
-    # ─── Scene management ─────────────────────────────────────
 
     async def get_current_scene(self) -> str | None:
         """Get current program scene name."""
@@ -549,8 +531,6 @@ class OBSConnection:
         """Create a new scene."""
         result = await self.send_request("CreateScene", {"sceneName": scene_name})
         return result is not None
-
-    # ─── Media source control ─────────────────────────────────
 
     async def get_media_sources(self) -> list[dict]:
         """Get all media input sources across all scenes."""
@@ -635,15 +615,12 @@ class OBSConnection:
             is not None
         )
 
-    # ─── Hotkey triggering ────────────────────────────────────
-
     async def trigger_hotkey(self, hotkey_name: str) -> bool:
         """Trigger an OBS hotkey by name (OBS 30+ protocol v5)."""
         result = await self.send_request("TriggerHotkeyByName", {"hotkeyName": hotkey_name})
         if result:
             return True
 
-        # Fallback: find by key sequence
         hotkeys = await self.get_all_hotkeys()
         for hk in hotkeys:
             if hk.get("hotkeyName") == hotkey_name:
@@ -663,8 +640,6 @@ class OBSConnection:
         result = await self.send_request("GetHotkeyList")
         return result.get("hotkeys", []) if result else []
 
-    # ─── Transition control ───────────────────────────────────
-
     async def get_transitions(self) -> list[dict]:
         """List available transitions."""
         result = await self.send_request("GetTransitionList")
@@ -682,8 +657,6 @@ class OBSConnection:
             {"transitionName": transition_name},
         )
         return result is not None
-
-    # ─── Output control ───────────────────────────────────────
 
     async def start_stream(self) -> bool:
         """Start streaming."""
@@ -735,8 +708,6 @@ class OBSConnection:
         result = await self.send_request("GetRecordingStatus")
         return result.get("recording", False) if result else False
 
-    # ─── Browser source management ────────────────────────────
-
     async def create_browser_source(
         self,
         scene_name: str,
@@ -787,8 +758,6 @@ class OBSConnection:
             is not None
         )
 
-    # ─── Source visibility ────────────────────────────────────
-
     async def get_source_visible(self, scene_name: str, source_name: str) -> bool | None:
         """Check if a source is visible in a scene."""
         items = await self.get_scene_items(scene_name)
@@ -804,8 +773,6 @@ class OBSConnection:
             if item.get("sceneItemSource", {}).get("sourceName") == source_name:
                 return await self.toggle_scene_item(scene_name, item["sceneItemId"], visible)
         return False
-
-    # ─── Connection state ─────────────────────────────────────
 
     @property
     def connected(self) -> bool:
@@ -845,9 +812,6 @@ class OBSConnection:
         result["virtualcam"] = vc.get("active", False) if vc else False
 
         return result
-
-
-# ─── OBS Event types ──────────────────────────────────────────
 
 
 class OBSEvent(str, Enum):
@@ -935,9 +899,6 @@ class OBSTrigger:
             if not ok:
                 return False, f"action failed: {err}"
         return True, ""
-
-
-# ─── Trigger Engine ────────────────────────────────────────────
 
 
 class OBSTriggerEngine:
@@ -1076,9 +1037,6 @@ class OBSTriggerEngine:
 
     def disable_all(self):
         self._enabled = False
-
-
-# ─── Default triggers ──────────────────────────────────────────
 
 
 def create_default_triggers(obs: OBSConnection, settings: dict = None) -> OBSTriggerEngine:

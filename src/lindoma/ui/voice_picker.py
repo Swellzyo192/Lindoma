@@ -37,10 +37,6 @@ if TYPE_CHECKING:
     from lindoma.voices.model import Voice, VoiceFilter
     from lindoma.voices.registry import VoiceRegistry
 
-# ============================================
-# Voice Card Widget
-# ============================================
-
 
 def _is_local_engine(voice: Voice) -> bool:
     spec = ENGINES.get(voice.source.value)
@@ -89,13 +85,11 @@ class VoiceCard(QtWidget):
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(10)
 
-        # Voice icon / avatar
         self._icon_label = QLabel()
         self._icon_label.setFixedSize(36, 36)
         self._icon_label.setText(self._voice.name[:1].upper())
         self._icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        # Icon color based on engine
         icon_colors = {
             "edge": "#0078d4",
             "piper": "#2ecc71",
@@ -109,7 +103,6 @@ class VoiceCard(QtWidget):
         self._update_icon_style()
         layout.addWidget(self._icon_label)
 
-        # Voice info
         info_layout = QVBoxLayout()
         info_layout.setSpacing(2)
 
@@ -118,17 +111,14 @@ class VoiceCard(QtWidget):
         name_label.setStyleSheet("font-size:14px; font-weight:600;")
         info_layout.addWidget(name_label)
 
-        # Metadata row (language + engine badges)
         meta_layout = QHBoxLayout()
         meta_layout.setSpacing(6)
 
-        # Language badge
         lang_badge = plain(QLabel(self._language_text()))
         lang_badge.setObjectName("lang-badge")
         lang_badge.setProperty("role", "voiceChip")
         meta_layout.addWidget(lang_badge)
 
-        # Engine badge
         source_badge = plain(QLabel(self._voice.source.value.upper()))
         source_badge.setObjectName("engine-badge")
         source_colors = {
@@ -145,7 +135,6 @@ class VoiceCard(QtWidget):
         source_badge.setStyleSheet(f"border-left:3px solid {badge_color};")
         meta_layout.addWidget(source_badge)
 
-        # Quality badge
         quality = {
             "low": tr("Низкое", "Low"),
             "medium": tr("Среднее", "Medium"),
@@ -160,7 +149,6 @@ class VoiceCard(QtWidget):
         quality_badge.setProperty("role", "voiceChip")
         meta_layout.addWidget(quality_badge)
 
-        # Local/Cloud indicator
         symbol, availability = _availability(self._voice)
         indicator = QLabel(symbol)
         indicator.setAccessibleName(availability)
@@ -174,7 +162,6 @@ class VoiceCard(QtWidget):
         layout.addLayout(info_layout)
         layout.addStretch()
 
-        # Selection indicator
         select_icon = QLabel("◇")
         select_icon.setObjectName("select-icon")
         select_icon.setProperty("role", "muted")
@@ -212,15 +199,10 @@ class VoiceCard(QtWidget):
         super().leaveEvent(event)
 
 
-# ============================================
-# VoicePicker Widget
-# ============================================
-
-
 class _PreviewJob(QObject):
     """The running preview; its thread keeps it alive when the picker is gone."""
 
-    finished = pyqtSignal(object)  # error text or None
+    finished = pyqtSignal(object)
 
     def __init__(self) -> None:
         super().__init__()
@@ -237,7 +219,6 @@ class VoicePicker(QWidget):
     """Main voice picker with search, filters, and card list."""
 
     selectionChanged = pyqtSignal(str)
-    # The user asked to read the chat with this voice.
     voice_chosen = pyqtSignal(str)
     edge_voices_updated = pyqtSignal()
 
@@ -256,8 +237,8 @@ class VoicePicker(QWidget):
         self._lease = object()
         self._job = _PreviewJob()
         self._job.finished.connect(self._silero_preview_done)
-        # Not a lambda: the garbage collector may clear it before the signal arrives, and
-        # an exception in a slot aborts the process.
+        # Not a lambda: it may be collected before the signal arrives, and an exception
+        # in a slot aborts the process.
         self.destroyed.connect(self._job.cancel)
         QApplication.instance().aboutToQuit.connect(self._cancel_silero_preview)
         self._catalog_timer = QTimer(self)
@@ -307,7 +288,7 @@ class VoicePicker(QWidget):
     def _start_edge_refresh(self) -> None:
         self._edge_button.setEnabled(False)
         self._preview_status.setText(tr("Обновляю голоса Edge…", "Updating the Edge voices…"))
-        # The registry owns the thread: closing the picker does not have to wait for it.
+        # The registry owns the thread, so closing the picker does not wait for it.
         self._edge_refresh_done = self._registry.start_edge_refresh()
         self._catalog_timer.start()
 
@@ -338,8 +319,6 @@ class VoicePicker(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
-        # Search bar — kept as an explicit reference so _filter_voices()
-        # never has to walk the child tree with findChild().
         self._search_edit = QLineEdit(self)
         self._search_edit.setObjectName("search-input")
         self._search_edit.setAccessibleName(tr("Поиск голосов", "Find voices"))
@@ -347,7 +326,6 @@ class VoicePicker(QWidget):
         self._search_edit.textChanged.connect(self._filter_voices)
         layout.addWidget(self._search_edit)
 
-        # Filters row
         filter_layout = QGridLayout()
         filter_layout.setSpacing(8)
         filter_layout.setContentsMargins(0, 0, 0, 0)
@@ -396,7 +374,6 @@ class VoicePicker(QWidget):
 
         layout.addLayout(self._pager_row())
 
-        # Voice list with card widgets
         self._list_widget = QListWidget(self)
         self._list_widget.setObjectName("voice-list")
         self._list_widget.setAccessibleName(tr("Библиотека голосов", "Voice library"))
@@ -408,7 +385,6 @@ class VoicePicker(QWidget):
         )
         layout.addWidget(self._list_widget, 1)
 
-        # Preview controls
         preview_layout = QGridLayout()
         preview_layout.setSpacing(8)
         preview_layout.setContentsMargins(0, 8, 0, 0)
@@ -480,12 +456,10 @@ class VoicePicker(QWidget):
         )
         self._wide_controls = False
         self._compact_min_width = super().minimumSizeHint().width()
-        # Initial population so the list is not empty on start
         self._filter_voices()
 
     def minimumSizeHint(self):  # noqa: N802 - Qt naming
-        # The wide row needs more room than the point where it collapses. If it
-        # reported its own minimum, a parent could never shrink the picker back.
+        # The wide row's own minimum would stop a parent from shrinking the picker back.
         hint = super().minimumSizeHint()
         if getattr(self, "_wide_controls", False):
             hint.setWidth(min(hint.width(), self._compact_min_width))
@@ -640,7 +614,6 @@ class VoicePicker(QWidget):
             return
         self._current_voice_id = voice_id
 
-        # Update selection visual
         for i in range(self._list_widget.count()):
             widget = self._list_widget.itemWidget(self._list_widget.item(i))
             if widget and hasattr(widget, "set_selected"):

@@ -1,6 +1,6 @@
-"""Twitch -> audio vertical slice (step 3, reworked in step 6).
+"""Twitch -> audio end-to-end check.
 
-The pipeline now lives in ``lindoma.core.runtime.SimpleModeController``
+The pipeline lives in ``lindoma.core.runtime.SimpleModeController``
 (chat -> FIFO -> sequential synth->play worker + auto-reconnect); this
 script is a thin CLI around it, so there is exactly ONE copy of the logic.
 
@@ -45,7 +45,6 @@ def main() -> int:
         log("error", "empty --channel")
         return 1
 
-    # Fail fast on missing credentials (loads .env) before probing audio.
     from lindoma.chat.listeners import TwitchListener
 
     try:
@@ -54,7 +53,6 @@ def main() -> int:
         log("fatal", str(exc))
         return 1
 
-    # Audio check up front: exit 2 when no device, like the original slice.
     try:
         import sounddevice as sd
 

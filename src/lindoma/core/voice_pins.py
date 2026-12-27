@@ -37,9 +37,8 @@ def _piper(path: str, size: int, sha256: str) -> PinnedFile:
     return PinnedFile(url, size, sha256)
 
 
-# GitHub publishes no digests for this release. The same values are in the LFS metadata of
-# huggingface.co/fastrtc/kokoro-onnx and huggingface.co/ExNihilus/kokoro-onnx, and
-# github.com/nordwestt/kokoro-wyoming builds from these release URLs with them.
+# GitHub publishes no digests for this release; these match the LFS metadata of
+# huggingface.co/fastrtc/kokoro-onnx and huggingface.co/ExNihilus/kokoro-onnx.
 KOKORO_MODEL = PinnedFile(
     _KOKORO_RELEASE + "kokoro-v1.0.onnx",
     325_532_387,
@@ -51,7 +50,6 @@ KOKORO_STYLES = PinnedFile(
     "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
 )
 
-# SHA-256 from the LFS metadata of the publisher.
 KOKORO_RU_MODEL = _kokoro_ru(
     "onnx/model_quantized.onnx",
     138_285_043,
@@ -80,13 +78,12 @@ KOKORO_RU_STYLES = {
     ),
 }
 
-# The publisher gives no digests: these are of the files downloaded from its server.
+# The publisher gives no digests: these are of the downloaded files.
 SILERO_CIS_MODEL = PinnedFile(
     "https://models.silero.ai/models/tts/ru/v5_cis_base_nostress.pt",
     91_685_438,
     "0405777e332906f0644e08a680f7cfdc2137ea864090079c1fdd30a43c1b8761",
 )
-# SHA-256 from PyPI.
 SILERO_STRESS = PinnedFile(
     "https://files.pythonhosted.org/packages/d4/ca/"
     "e5af7cf4f85a1422824463ab885880f00ab39e0fe9589342eadfc98862de/"
@@ -95,7 +92,6 @@ SILERO_STRESS = PinnedFile(
     "408e333e67ebb407be656f32e8d5c46ad811c2598ebdbaed0e627ee980579e4a",
 )
 
-# Samples of the publishers by voice id.
 VOICE_SAMPLES = {
     "af_heart": _kokoro(
         "samples/af_heart_0.wav",

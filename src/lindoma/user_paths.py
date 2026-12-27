@@ -3,13 +3,11 @@
 Every module that reads or writes user data - settings, calibration, the voice
 index, Piper/Kokoro/Edge model caches, preview WAVs, logs and the ``.env``
 secret - resolves its location through a :class:`UserDataPaths` instance
-instead of calling ``Path.home()`` directly. That is the whole point of G2:
-before it, ten different modules each hard-coded their own ``Path.home()``
-location, so ``--portable <root>`` relocated nothing but the bundle.
+instead of calling ``Path.home()`` directly.
 
 Two modes:
 
-* **profile** (default, no ``--portable``) - the historical layout, unchanged:
+* **profile** (default, no ``--portable``) - the layout:
   config under ``~/.config/lindoma``, caches under ``~/.cache/lindoma``. A
   normal launch keeps writing to the user profile exactly as before.
 * **portable** (``--portable <root>``) - ALL user data lives under ``<root>``:
@@ -70,8 +68,6 @@ class UserDataPaths:
             self._cache_dir = home / ".cache" / "lindoma"
             self._log_dir = self._config_dir / "logs"
 
-    # -- mode / root -------------------------------------------------------
-
     @property
     def portable(self) -> bool:
         """True when user data is relocated under :attr:`root`."""
@@ -81,8 +77,6 @@ class UserDataPaths:
     def root(self) -> Path:
         """Portable root, or the user home in profile mode."""
         return self._root
-
-    # -- top-level directories --------------------------------------------
 
     @property
     def config_dir(self) -> Path:
@@ -98,8 +92,6 @@ class UserDataPaths:
     def log_dir(self) -> Path:
         """Rotating log files."""
         return self._log_dir
-
-    # -- concrete config files --------------------------------------------
 
     @property
     def settings_file(self) -> Path:
@@ -123,8 +115,6 @@ class UserDataPaths:
         """The ``.env`` secret file (portable: under root)."""
         return self._root / ".env"
 
-    # -- engine / cache sub-directories -----------------------------------
-
     @property
     def piper_cache_dir(self) -> Path:
         """Piper ``.onnx``/``.json`` models + their ``.part`` temporaries."""
@@ -144,8 +134,6 @@ class UserDataPaths:
     def edge_cache_dir(self) -> Path:
         """Edge-TTS cache (voice list + synthesized chunks)."""
         return self._cache_dir
-
-    # -- helpers -----------------------------------------------------------
 
     def ensure_dirs(self) -> None:
         """Create the three top-level directories if missing."""
@@ -184,9 +172,6 @@ def apply_user_paths(up: UserDataPaths) -> None:
     voice_downloader.CONFIG_DIR = up.config_dir
     voice_downloader.VOICE_INDEX_COPY = up.voice_index_file
 
-    # Logging follows the same single flag: <root>/logs in portable mode,
-    # ~/.config/lindoma/logs otherwise. Bound here so every later get_logger()
-    # call writes to the right place without being told where it is.
     from lindoma.core import logger as event_logger
 
     event_logger.configure_logging(up)

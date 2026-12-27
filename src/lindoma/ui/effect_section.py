@@ -38,7 +38,7 @@ _SERVER_PAGE = "https://github.com/uziproj/rvc"
 class _Request(QObject):
     """Outlives the section, so that a late answer has a receiver."""
 
-    finished = pyqtSignal(list, str)  # models, error
+    finished = pyqtSignal(list, str)
 
 
 class EffectSection(QWidget):

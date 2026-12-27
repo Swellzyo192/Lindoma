@@ -45,10 +45,7 @@ from lindoma.voices.model import (
 )
 
 
-# Disk cache for the real Edge TTS voice catalog (offline-friendly).
-# LAZY: the directory comes from the active UserDataPaths (current()), not
-# fixed at import-time — module import creates no directories and does not
-# bind the path to a profile before apply_user_paths.
+# Resolved lazily: import must not create directories or bind a profile before apply_user_paths.
 def _edge_cache_dir() -> Path:
     from lindoma.user_paths import current
 
@@ -65,7 +62,6 @@ class EdgeTTSEngine(BaseEngine):
     def __init__(self, cache_dir: Path | str | None = None) -> None:
         self._voice_cache: list[Voice] | None = None
         self._voice_cache_lock = threading.Lock()
-        # Portable override; None means "use the module-level profile default".
         self._cache_dir = Path(cache_dir) if cache_dir else None
 
     def _cache_root(self) -> Path:
@@ -280,8 +276,6 @@ class EdgeTTSEngine(BaseEngine):
         except (EOFError, wave.Error):
             return 0
         return int(frames * 1000 / rate) if rate else 0
-
-    # --- Helpers ---
 
     @staticmethod
     def _format_name(voice_id: str) -> str:

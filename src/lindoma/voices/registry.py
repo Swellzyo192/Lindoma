@@ -26,10 +26,6 @@ class VoiceRegistry:
     """
 
     def __init__(self, cache_dir: Path | str | None = None, user_paths=None):
-        # G2: a UserDataPaths object is the preferred source of truth. When one
-        # is injected (portable mode), every engine cache resolves under it; the
-        # ``cache_dir`` holds the registry's own voice_cache.json, and also the
-        # engine caches for callers that pass no user_paths.
         self._inject = user_paths is not None
         profile = cast("UserDataPaths", user_paths) if self._inject else UserDataPaths()
         self._user_paths = profile
@@ -37,16 +33,14 @@ class VoiceRegistry:
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         self._cache_file = self._cache_dir / "voice_cache.json"
 
-        # Engine instances (lazily created)
         self._engines: dict[str, BaseEngine] = {}
         self._edge_seed: list[Voice] | None = None
         self._refresh_lock = threading.Lock()
         self._refresh_done: threading.Event | None = None
         self._refresh_changed = False
 
-        # User preferences (persisted)
-        self._favorites: list[str] = []  # voice_ids
-        self._ratings: dict[str, float] = {}  # voice_id -> 1-5
+        self._favorites: list[str] = []
+        self._ratings: dict[str, float] = {}
 
         self._preferences_lock = threading.RLock()
         self._load_cache()
@@ -132,7 +126,6 @@ class VoiceRegistry:
                     else engine.list_voices()
                 )
             except Exception:
-                # A missing optional engine/cache must not block other sources.
                 continue
             if voices:
                 yield VoiceSource(name), voices
@@ -159,7 +152,7 @@ class VoiceRegistry:
                     engine = cast("EdgeTTSEngine", self._get_engine("edge"))
                     self._refresh_changed = bool(engine.refresh_voices())
                 except Exception:
-                    # Keep the previous snapshot, including the bundled seed.
+                    # The previous snapshot stays, including the bundled seed.
                     self._refresh_changed = False
                 finally:
                     done.set()
@@ -178,7 +171,6 @@ class VoiceRegistry:
         voices = self.get_all_voices()
 
         if filter_:
-            # Apply filters
             if filter_.language:
                 lang = filter_.language.lower()
                 voices = [v for v in voices if v.language == lang]
@@ -199,7 +191,6 @@ class VoiceRegistry:
             if filter_.show_local_only:
                 voices = [v for v in voices if v.is_local]
 
-        # Apply sorting
         sort_key: dict[str, Callable[[Voice], Any]] = {
             "recommended": recommended_order,
             "rating": lambda v: self._ratings.get(v.id, 0) / 5,

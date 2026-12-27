@@ -1,4 +1,4 @@
-"""Step 2 - vertical slice: Piper TTS -> WAV bytes -> sound.
+"""End-to-end check: Piper TTS -> WAV bytes -> sound.
 
 Run from the repo root:
 
@@ -20,7 +20,6 @@ import time
 import wave
 from pathlib import Path
 
-# Allow running the script from a checkout without installing the package.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from lindoma.tts.piper_engine import PiperEngine
@@ -60,7 +59,6 @@ def main() -> int:
     elapsed = time.perf_counter() - started
     print(f"Синтез завершён за {elapsed:.2f} сек ({len(wav_bytes)} байт WAV)")
 
-    # Check: the result is a valid WAV container.
     with wave.open(io.BytesIO(wav_bytes)) as wav:
         duration = wav.getnframes() / wav.getframerate()
         print(

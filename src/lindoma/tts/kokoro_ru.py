@@ -45,7 +45,7 @@ _MALE = "kokoro_ru_dima"
 MAX_PHONEMES = 510
 _STYLE_SHAPE = (MAX_PHONEMES, 1, 256)
 
-# The phonemes of eSpeak -> the vocabulary of the model, in the publisher's order.
+# eSpeak phonemes -> model vocabulary, in the publisher's order.
 _NORMALIZED = (
     ("a^ɪ", "I"),
     ("a^ʊ", "W"),
@@ -122,7 +122,7 @@ def _move_stress(word: str, ipa: str) -> str:
     if not before or len(vowels) != sum(letter in _STRESSED for letter in word.lower()):
         return ipa
     if sum(sound in _VOWELS for sound in ipa.partition("ˈ")[0]) == len(before) - 1:
-        return ipa  # eSpeak agrees
+        return ipa
     # An unstressed "е" sounds like "и".
     sounds = ["i" if sound == "e" else sound for sound in sounds if sound not in "ˈˌ"]
     place = [place for place, sound in enumerate(sounds) if sound in _VOWELS][len(before) - 1]
@@ -135,8 +135,8 @@ def _move_stress(word: str, ipa: str) -> str:
 
 def phonemize(backend: EspeakBackend, text: str) -> str:
     """Return eSpeak phonemes that follow the stress marks of the text."""
-    # A part ends with its marked word: eSpeak spells a preposition that stands last.
-    # It gets no acutes, because it does not find such words in its dictionary.
+    # A part ends with its marked word: eSpeak spells a final preposition differently.
+    # Acutes are removed because its dictionary does not find words with them.
     parts = _MARKED_WORD.findall(text)
     phonemes = backend.phonemize([part.replace(ACUTE, "") for part, _ in parts], strip=True)
     for place, (_, word) in enumerate(parts):

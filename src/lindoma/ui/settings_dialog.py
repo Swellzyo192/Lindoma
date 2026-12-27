@@ -112,7 +112,6 @@ class SettingsDialog(QDialog):
         show_control()
 
 
-# Title in Russian and English, factory.
 SECTIONS: tuple[tuple[str, str, Callable[[SettingsDialog], QWidget]], ...] = (
     ("Оформление", "Appearance", lambda _dialog: AppearanceSection()),
     ("Подключения", "Connections", _connections),

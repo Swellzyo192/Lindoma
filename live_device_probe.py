@@ -1,8 +1,8 @@
-"""Live end-to-end slice for step A1 device routing.
+"""Live end-to-end check of output-device routing.
 
 Real SimpleModeController + real Piper engine + real play_wav + real device
 enumeration. The chat source is a one-shot listener that injects exactly one
-message (the listener's only job is delivery), so the slice is deterministic
+message (the listener's only job is delivery), so the run is deterministic
 and needs no live Twitch connection. Everything downstream of the message is
 real: synthesis, playback, and output-device routing.
 
@@ -19,7 +19,6 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-# Load .env so any credentials are present (not strictly needed for the slice).
 env_path = Path(__file__).resolve().parent / ".env"
 if env_path.exists():
     for line in env_path.read_text(encoding="utf-8").splitlines():
@@ -70,7 +69,6 @@ class OneShotListener(BaseChatListener):
                 platform="twitch",
                 channel=channel,
             )
-            # Fire synchronously; the controller handler marshals onto its loop.
             self._event.on_message(msg)
 
     async def disconnect(self) -> None:
@@ -88,22 +86,17 @@ def main() -> int:
     print("LIVE SLICE — ШАГ A1 output-device routing")
     print("=" * 70)
 
-    # 1. Real device list.
     devices = audio_devices.list_output_devices()
     print(f"\n[devices] {len(devices)} output devices:")
     for d in devices:
         mark = "  <== DEFAULT" if d.is_default else ""
         print(f"  idx={d.index:>3} ch={d.max_output_channels} {d.name!r}{mark}")
 
-    # 2. Pick a NON-default device that PortAudio can actually open.
-    #    The same physical device is enumerated under several host APIs, so we
-    #    dedupe by the index the worker would resolve the name to, and keep the
-    #    first one that opens. This is the real, working non-default output.
+    # One device is listed under several host APIs: dedupe by the index the worker would resolve.
     non_default = [d for d in devices if not d.is_default]
     chosen = None
     resolved_index = None
     seen: set[int] = set()
-    # Prefer the configured device name if it is openable, else first openable.
     ordered = sorted(non_default, key=lambda d: 0 if d.name == PREFERRED else 1)
     for d in ordered:
         idx = audio_devices.resolve_device_index(d.name, devices)
@@ -127,7 +120,6 @@ def main() -> int:
             f"(openable={_can_open(resolved_index) if resolved_index is not None else False})"
         )
 
-    # 3. Recording player wrapper around the REAL play_wav.
     played: list[dict] = []
 
     def player(wav: bytes, volume: float, device) -> None:
@@ -151,7 +143,7 @@ def main() -> int:
         print(f"[status:{kind}] {text}")
 
     controller = SimpleModeController(
-        engines=None,  # real default engines (piper local)
+        engines=None,
         listener_factory=lambda: OneShotListener(),
         player=player,
         list_devices=audio_devices.list_output_devices,
@@ -164,7 +156,6 @@ def main() -> int:
     print(f"\n[start] channel=#{CHANNEL} voice={DEFAULT_VOICE} device={selected!r}")
     controller.start(CHANNEL, DEFAULT_VOICE, device=selected)
 
-    # 4. Wait for playback to actually COMPLETE (max_messages=1 self-stops after).
     deadline = time.time() + 40.0
     while time.time() < deadline:
         if played and played[0]["done"]:
@@ -175,7 +166,6 @@ def main() -> int:
             break
         time.sleep(0.1)
 
-    # Cleanup (worker already self-stops after max_messages=1).
     controller.stop()
 
     print("\n" + "=" * 70)
@@ -189,8 +179,6 @@ def main() -> int:
         print(f"playback bytes       : {rec['bytes']}")
         print(f"playback completed   : {rec['done']}")
         print(f"played count         : {controller.played}")
-        # The worker resolves the selected name to a concrete device index, so
-        # sd.play receives that index — verify it matches the chosen device.
         matches = rec["device"] == resolved_index if selected else rec["device"] is None
         ok = rec["done"] and matches
         print(f"device matches choice: {matches}")

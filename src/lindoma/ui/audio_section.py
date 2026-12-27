@@ -66,8 +66,6 @@ class AudioSection(Card):
             self.body.addWidget(widget)
         self._show_volume()
 
-    # -- volume --------------------------------------------------------------
-
     def reflect_volume(self, value: int) -> None:
         """Show a volume that another control has already applied."""
         with QSignalBlocker(self.volume):
@@ -85,8 +83,6 @@ class AudioSection(Card):
     def hide_volume(self) -> None:
         self.volume_caption.hide()
         self.volume.hide()
-
-    # -- output device -------------------------------------------------------
 
     def _fill_devices(self) -> None:
         self.devices.addItem(

@@ -83,15 +83,13 @@ class EngineSpec:
     create: Callable[[Path | None], BaseEngine]
     cache_dir: Callable[[UserDataPaths], Path]
     cloud: bool = False
-    # speak() takes cancel_event; the engine must be cancelled on Stop and closed after use.
+    # The engine must be cancelled on Stop and closed after use.
     own_process: bool = False
     # speak() needs the text of speech_text.checked_silero_text().
     silero_text: bool = False
-    # Voices come in packages that must be installed before a session starts.
     packaged: bool = False
     # An ID with this prefix belongs to this engine or to none.
     id_prefix: str = ""
-    # The fixed voices of the engine; empty when they come from the index or the disk.
     voice_ids: Callable[[], Collection[str]] = tuple
 
 

@@ -35,13 +35,11 @@ class StreamDeckActionHandler:
         self.registry = voice_registry
         self.api_base = api_base_url.rstrip("/")
 
-        # Register all key callbacks
         self._register_all()
 
     def _register_all(self) -> None:
         """Map every DeckAction to its handler."""
         mapping = {
-            # OBS actions
             "switch_scene": self._handle_switch_scene,
             "toggle_stream": self._handle_toggle_stream,
             "toggle_recording": self._handle_toggle_recording,
@@ -51,7 +49,6 @@ class StreamDeckActionHandler:
             "play_media": lambda k: self._handle_media(k, "play"),
             "pause_media": lambda k: self._handle_media(k, "pause"),
             "stop_media": lambda k: self._handle_media(k, "stop"),
-            # TTS actions
             "speak_selected": self._handle_speak_selected,
             "speak_prompt": self._handle_speak_prompt,
             "queue_play": self._handle_queue_play,
@@ -63,7 +60,6 @@ class StreamDeckActionHandler:
             "speed_up": self._handle_speed_up,
             "speed_down": self._handle_speed_down,
             "select_voice": lambda k: self._handle_select_voice(k),
-            # UI actions
             "open_queue_panel": self._handle_open_queue_panel,
             "open_settings": self._handle_open_settings,
             "reload_config": self._handle_reload_config,
@@ -78,8 +74,6 @@ class StreamDeckActionHandler:
                         on_press=handler,
                     )
 
-    # ─── OBS handlers ───────────────────────────────────────
-
     async def _handle_switch_scene(self, key: DeckKeyState) -> None:
         """Switch OBS scene."""
         if not key.param:
@@ -88,13 +82,11 @@ class StreamDeckActionHandler:
         self.deck.flash_key(key.key_index)
 
         if self.obs:
-            # Use the OBS WebSocket client directly
             try:
                 await self.obs.set_current_program_scene(key.param)
             except Exception as e:
                 logger.error("OBS scene switch failed: %s", e)
 
-        # Fallback: HTTP API
         await self._api_post("/obs/scene/program", {"scene_name": key.param})
 
     async def _handle_toggle_stream(self, key: DeckKeyState) -> None:
@@ -157,8 +149,6 @@ class StreamDeckActionHandler:
         method = action if action == "play" else f"media_{action}"
         await self._api_post(f"/obs/media/{method}", {"input": key.param})
 
-    # ─── TTS handlers ───────────────────────────────────────
-
     async def _handle_speak_selected(self, key: DeckKeyState) -> None:
         """Speak selected text from queue."""
         self.deck.flash_key(key.key_index)
@@ -220,8 +210,6 @@ class StreamDeckActionHandler:
         self.deck.flash_key(key.key_index)
         await self._api_json("/voice/select", {"voice_id": key.param})
 
-    # ─── UI handlers ────────────────────────────────────────
-
     async def _handle_open_queue_panel(self, key: DeckKeyState) -> None:
         """Open the queue panel window."""
         self.deck.flash_key(key.key_index)
@@ -236,8 +224,6 @@ class StreamDeckActionHandler:
         """Reload application config."""
         self.deck.flash_key(key.key_index)
         await self._api_post("/config/reload")
-
-    # ─── HTTP helper ────────────────────────────────────────
 
     async def _api_post(self, path: str, body: dict | None = None) -> None:
         """POST to the local API server."""

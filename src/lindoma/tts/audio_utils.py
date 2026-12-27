@@ -109,7 +109,7 @@ def mix_audio_streams(audio_streams: list[tuple[bytes, float]]) -> bytes:
             samples, rate = _decode_wav(audio)
         else:
             samples = np.frombuffer(audio[: len(audio) // 2 * 2], dtype="<i2").astype(np.float64)
-            rate = None  # legacy raw PCM has no metadata; use the mix rate
+            rate = None
         decoded.append((samples, rate, gain))
 
     sample_rate = max(rate for _, rate, _ in decoded if rate is not None)

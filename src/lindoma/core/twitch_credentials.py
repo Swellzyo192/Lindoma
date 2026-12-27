@@ -93,8 +93,8 @@ def _check_values(values: dict) -> dict[str, str]:
 
 
 def _profile_target(profile: Path) -> str:
-    # Stable identity only, not password processing. Different portable roots
-    # are isolated and cannot carry credentials by copying a folder.
+    # An identifier, not password hashing; portable roots are isolated, so copying a folder
+    # carries no credentials.
     identity = os.path.normcase(str(profile.parent.resolve() / profile.name))
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     return f"Lindoma/Twitch/v1/{digest}"

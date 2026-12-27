@@ -37,7 +37,7 @@ class VoiceQuality(str, Enum):
     MEDIUM = "medium"
     HIGH = "high"
     STANDARD = "standard"
-    NEURAL = "neural"  # for cloud engines
+    NEURAL = "neural"
 
     @classmethod
     def from_string(cls, value: str) -> VoiceQuality:
@@ -68,7 +68,6 @@ class VoiceGender(str, Enum):
         return self.value
 
 
-# Languages of the main audience, shown before the others.
 FIRST_LANGUAGES = ("ru", "en")
 
 
@@ -86,36 +85,31 @@ def recommended_order(voice: Voice) -> tuple[int, str, str]:
 class Voice:
     """Unified voice model — works across all TTS engines."""
 
-    # Identity
-    id: str  # unique identifier (engine-specific)
-    name: str  # display name
-    source: VoiceSource  # which engine provides this voice
-    language: str  # ISO 639-1 (en, ru, fr...)
-    language_name: str  # "English", "Russian"...
-    quality: VoiceQuality  # quality tier
+    id: str
+    name: str
+    source: VoiceSource
+    language: str
+    language_name: str
+    quality: VoiceQuality
     gender: VoiceGender | None = None
-    accent: str | None = None  # regional accent (us, gb, ru...)
+    accent: str | None = None
 
-    # Location
-    is_local: bool = False  # model downloaded locally
-    download_size_mb: float = 0.0  # MB (0 for cloud voices)
+    is_local: bool = False
+    download_size_mb: float = 0.0
 
-    # Metadata
-    popularity: float = 0.0  # popularity score (computed or explicit)
+    popularity: float = 0.0
     rating: float = 0.0  # user rating 0.0-5.0
-    usage_count: int = 0  # times played
+    usage_count: int = 0
     tags: tuple[str, ...] = field(default_factory=tuple)
-    preview_path: Path | None = None  # cached 3-sec preview WAV
+    preview_path: Path | None = None
 
-    # Computed
     @property
     def is_cloud(self) -> bool:
         if self.source in (VoiceSource.SILERO, VoiceSource.SILERO_CIS, VoiceSource.KOKORO_RU):
-            return False  # an uninstalled local-only pack is not a cloud engine
+            return False
         return not self.is_local
 
     def __post_init__(self):
-        # Normalize language to lowercase
         if self.language:
             object.__setattr__(self, "language", self.language.lower())
 
@@ -129,13 +123,13 @@ class Voice:
 class VoiceFilter:
     """Filter for voice discovery."""
 
-    language: str | None = None  # ISO 639-1
+    language: str | None = None
     source: VoiceSource | None = None
     quality: VoiceQuality | None = None
     gender: VoiceGender | None = None
-    query: str | None = None  # full-text search
-    sort: str = "recommended"  # "recommended" | "rating" | "name" | "downloads"
-    show_local_only: bool = False  # filter to local voices only
+    query: str | None = None
+    sort: str = "recommended"
+    show_local_only: bool = False
 
 
 @dataclass
@@ -143,6 +137,6 @@ class VoicePreview:
     """Result of a voice preview request."""
 
     voice_id: str
-    audio_data: bytes  # WAV bytes
+    audio_data: bytes
     duration_ms: int
     engine: str

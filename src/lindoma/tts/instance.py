@@ -33,10 +33,6 @@ from lindoma.tts.types import (
 from lindoma.voices.engines import ENGINES
 from lindoma.voices.model import Voice, VoiceSource
 
-# ============================================
-# Instance config
-# ============================================
-
 
 @dataclass
 class InstanceConfig:
@@ -50,11 +46,6 @@ class InstanceConfig:
     priority: InstancePriority = InstancePriority.NORMAL
     language: str | None = None
     enabled: bool = True
-
-
-# ============================================
-# TTS Instance
-# ============================================
 
 
 class TTSInstance:
@@ -76,7 +67,6 @@ class TTSInstance:
         """Return the Voice object for this instance's voice_id."""
         if not self.config.voice_id:
             return None
-        # Will be populated by InstanceManager when voices are discovered
         return None
 
     @property
@@ -154,7 +144,6 @@ class TTSInstance:
             return audio
 
         except (SileroNotReadyError, SileroInputError, KokoroModelNotReady):
-            # The instance works: the user can install the pack or send another text.
             self.state = InstanceState.IDLE
             self._current_text = None
             raise
@@ -206,11 +195,6 @@ class TTSInstance:
             "enabled": self.config.enabled,
             "current_text": self._current_text,
         }
-
-
-# ============================================
-# Instance Manager
-# ============================================
 
 
 class InstanceManager:
@@ -304,7 +288,6 @@ class InstanceManager:
 
     def get_or_create_instance(self, name: str, voice_id: str, source: VoiceSource) -> TTSInstance:
         """Get existing instance or create new one."""
-        # Try to find matching instance
         for inst in self._instances.values():
             if (
                 inst.config.name == name
@@ -346,7 +329,6 @@ class InstanceManager:
         """Add an audio route to the priority queue. Returns False if full."""
         if len(self._routing_queue) >= self._max_queue_size:
             return False
-        # Insert by priority (HIGH first, then NORMAL, then LOW)
         insert_idx = len(self._routing_queue)
         for i, existing in enumerate(self._routing_queue):
             if _PRIORITY_ORDER.get(route.priority, 0) > _PRIORITY_ORDER.get(existing.priority, 0):
@@ -423,8 +405,6 @@ class InstanceManager:
             if created and temporary:
                 self.remove_instance(target.id)
             elif temporary and ENGINES[source].own_process:
-                # The HTTP gate caps concurrent work, not the number of named
-                # instances. Leave no idle Torch workers behind on this path.
                 target._engine.close()
 
     async def mix_routes(
@@ -452,9 +432,6 @@ class InstanceManager:
                     temporary=True,
                 )
 
-        # Within a batch, don't run two requests on the same explicit ID at
-        # once, and don't let automatic selection occupy an explicitly named
-        # instance ahead of its own work.
         results: list[bytes | Exception | None] = [None] * len(routes)
         explicit: dict[str, list[int]] = {}
         automatic = []

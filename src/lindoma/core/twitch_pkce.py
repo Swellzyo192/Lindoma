@@ -25,12 +25,12 @@ from .twitch_auth import SignInError, SignInFailure, request_token
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# Twitch application "Lindoma Auth", type Public: the id is not a secret and has none.
+# A Public Twitch application: the id is not a secret.
 PROJECT_CLIENT_ID = "wjvdh6i3njwhdq9sahhh9nganmxovd"
 SCOPE = "user:read:chat"
 AUTHORIZE_URL = "https://id.twitch.tv/oauth2/authorize"
 SIGN_IN_SECONDS = 180
-# Registered in the Twitch console, so neither the port nor the path can vary.
+# Port and path are registered in the Twitch console.
 _PORT = 17843
 _PATH = "/lindoma/oauth/callback"
 REDIRECT_URI = f"http://localhost:{_PORT}{_PATH}"
@@ -41,7 +41,7 @@ class _CallbackServer(ThreadingMixIn, TCPServer):
     """Loopback server that keeps the first answer carrying our ``state``."""
 
     daemon_threads = True
-    # On Windows this option would let another process share the port.
+    # On Windows SO_REUSEADDR lets another process share the port.
     allow_reuse_address = os.name != "nt"
     timeout = 0.5
 
@@ -52,7 +52,7 @@ class _CallbackServer(ThreadingMixIn, TCPServer):
 
     @override
     def server_bind(self) -> None:
-        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
         if exclusive is not None:
             self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
         super().server_bind()

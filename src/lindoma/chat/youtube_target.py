@@ -29,7 +29,7 @@ def youtube_video_id(target: str) -> str:
     value = target.strip()
     try:
         video_id = value if _ID.fullmatch(value) else _linked_id(value)
-    except ValueError:  # malformed host, for example an unclosed bracket
+    except ValueError:
         video_id = ""
     if not _ID.fullmatch(video_id):
         message = "Укажите ссылку на YouTube-стрим или его ID."

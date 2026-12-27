@@ -172,8 +172,6 @@ def migrate_legacy_credentials(source: Path, profile: Path, *, assume_yes: bool)
         _say("Перенос в диспетчер учётных данных доступен только на Windows.")
         return 1
     try:
-        # Migration never follows an indirect file or uses one from an
-        # implicit search path. All unrelated settings are excluded.
         if source.is_symlink() or not source.is_file():
             raise OSError("Unusable migration source")
         data = _read_env_dict(source)
@@ -256,7 +254,7 @@ async def _device_sign_in(client_id: str, *, gui: bool) -> dict[str, object]:
         code = SignInFailure.EXPIRED if expired else SignInFailure.REJECTED
         raise SignInError(code) from None
     except (HTTPException, KeyError, TypeError, ValueError):
-        # TwitchIO turns a refusal it does not know, such as access_denied, into ValueError.
+        # TwitchIO raises ValueError for refusals it does not know, such as access_denied.
         raise SignInError(SignInFailure.REJECTED) from None
     finally:
         await oauth.close()

@@ -1,6 +1,6 @@
 """Per-voice volume/speed tuning persisted in ``settings.json``.
 
-Advanced-mode slice 1: every voice can carry its own playback volume and
+Every voice can carry its own playback volume and
 synthesis speed. The values live under the ``voice_settings`` key of
 ``~/.config/lindoma/settings.json`` — the same merged file that stores the
 output-device selection — so other keys survive every write. Everything is
@@ -17,13 +17,10 @@ from typing import Any
 from lindoma.core.audio_devices import SETTINGS_PATH
 from lindoma.core.settings_store import read_settings, update_settings
 
-#: Allowed range for the per-voice volume multiplier.
 MIN_VOLUME = 0.0
 MAX_VOLUME = 1.0
-#: Allowed range for the per-voice speech-rate multiplier.
 MIN_SPEED = 0.5
 MAX_SPEED = 2.0
-#: Defaults used when a voice has no saved tuning.
 DEFAULT_VOLUME = 1.0
 DEFAULT_SPEED = 1.0
 

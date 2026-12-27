@@ -1,11 +1,10 @@
 <!DOCTYPE html>
-<!-- Lindoma Mobile Panel — local API queue control -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <!-- Keep the inline hashes in sync; see test_mobile_panel_policy.py. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'self'; script-src 'sha256-j/WJSDb5P7bamZwkr+a6+mdbZmlRrX2t7+BaYjhbvjU='; style-src 'sha256-W5hcKaHoy2weMrAnPAMfgyIARDkylmLxbLosfeUdsL8='">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'self'; script-src 'sha256-SBoZmILO3YviQ9dvFVlTqx1Rc6bhMa2rGqKGKxlIzT8='; style-src 'sha256-Kn84hNhZvp9JJems9n3IO02UeMWfK2M+wbK0GyFfECs='">
 <title>Lindoma Mobile</title>
 <style>
   :root {
@@ -52,7 +51,6 @@
     letter-spacing: 0.5px;
     margin-bottom: 12px;
   }
-  /* Speak form */
   .speak-input {
     width: 100%;
     background: var(--surface2);
@@ -102,7 +100,6 @@
   .btn-sm { padding: 8px 12px; font-size: 13px; }
   .btn-row { display: flex; gap: 8px; }
   .btn-row .btn { flex: 1; }
-  /* Queue list */
   .queue-item {
     display: flex;
     align-items: center;
@@ -115,7 +112,6 @@
   .queue-item.current { color: var(--accent); font-weight: 600; }
   .queue-item .q-voice { color: var(--muted); font-size: 11px; }
   .queue-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 20px 0; }
-  /* Status bar */
   .status-bar {
     display: flex;
     align-items: center;
@@ -132,7 +128,6 @@
     background: var(--muted);
   }
   .status-dot.connected { background: var(--success); box-shadow: 0 0 6px var(--success); }
-  /* Toast */
   .toast {
     position: fixed;
     bottom: 24px;
@@ -152,7 +147,6 @@
     opacity: 1;
     transform: translateX(-50%) translateY(0);
   }
-  /* Language filter */
   .lang-tabs {
     display: flex;
     flex-wrap: wrap;
@@ -176,7 +170,6 @@
     background: var(--accent);
     color: white;
   }
-  /* Voice list in dropdown */
   .voice-group-label {
     font-size: 11px;
     color: var(--accent);
@@ -184,7 +177,6 @@
     font-weight: 600;
     text-transform: uppercase;
   }
-  /* Settings */
   .setting-row {
     display: flex;
     align-items: center;
@@ -210,7 +202,6 @@
     cursor: pointer;
   }
   .volume-value { font-size: 12px; color: var(--muted); min-width: 36px; text-align: right; }
-  /* Tab navigation */
   .tab-nav {
     display: flex;
     gap: 4px;
@@ -237,7 +228,6 @@
   }
   .tab-content { display: none; }
   .tab-content.active { display: block; }
-  /* Spinner */
   .spinner {
     display: inline-block;
     width: 14px; height: 14px;
@@ -247,7 +237,6 @@
     animation: spin 0.6s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
-  /* Connection config */
   .conn-row { display: flex; gap: 10px; }
   .conn-row input { flex: 1; }
   input[type="text"], input[type="number"] {
@@ -287,14 +276,12 @@
   <span id="statusText">Connecting...</span>
 </div>
 
-<!-- Tab nav -->
 <div class="tab-nav">
   <button class="tab-btn active" data-tab="speak" aria-controls="tab-speak" aria-pressed="true">🎤 Speak</button>
   <button class="tab-btn" data-tab="queue" aria-controls="tab-queue" aria-pressed="false">📋 Queue</button>
   <button class="tab-btn" data-tab="settings" aria-controls="tab-settings" aria-pressed="false">⚙️ Settings</button>
 </div>
 
-<!-- SPEAK TAB -->
 <div class="tab-content active" id="tab-speak">
   <p>Experimental API queue. Messages do not play on the desktop.</p>
   <div class="card">
@@ -315,7 +302,6 @@
   </div>
 </div>
 
-<!-- QUEUE TAB -->
 <div class="tab-content" id="tab-queue">
   <div class="card">
     <div class="card-title">Queue Status</div>
@@ -337,7 +323,6 @@
   </div>
 </div>
 
-<!-- SETTINGS TAB -->
 <div class="tab-content" id="tab-settings">
   <div class="card">
     <div class="card-title">Connection</div>
@@ -357,7 +342,6 @@
   </div>
 </div>
 
-<!-- Toast -->
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -379,7 +363,6 @@
   const currentSpeaking = $('currentSpeaking');
   const statusDot = $('statusDot');
   const statusText = $('statusText');
-  // Edge voices that read both Russian and English.
   const BILINGUAL = new Set(['Andrew', 'Ava', 'Brian', 'Emma'].map(name => 'en-US-' + name + 'MultilingualNeural'));
   const languageOf = voice => String(voice.language || '').toLowerCase().split(/[-_]/)[0];
   const selectedLanguages = new Set();
@@ -388,8 +371,6 @@
   let queuePending = false;
 
   async function request(path, options = {}) {
-    // All callers use fixed, root-relative paths (or an action from an
-    // allowlist). Never follow redirects or send requests to other origins.
     const response = await fetch(path, {
       ...options,
       mode: 'same-origin',

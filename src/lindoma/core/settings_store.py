@@ -60,8 +60,7 @@ def _read_for_update(path: Path) -> dict[str, Any]:
 
 @contextmanager
 def _writer_lock(target: Path):
-    # Stable sidecar: replacing target changes its inode, so never lock the
-    # target itself or unlink the lock file. Closing fd releases the OS lock.
+    # Replacing the target changes its inode, so lock a sidecar file and never unlink it.
     fd = os.open(
         target.with_name(target.name + ".lock"),
         os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),

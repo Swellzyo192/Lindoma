@@ -8,10 +8,6 @@ from typing import Optional
 
 from lindoma.voices.model import VoiceSource
 
-# ============================================
-# Instance priorities
-# ============================================
-
 
 class InstancePriority(Enum):
     LOW = "low"
@@ -20,11 +16,6 @@ class InstancePriority(Enum):
 
 
 _PRIORITY_ORDER = {InstancePriority.HIGH: 3, InstancePriority.NORMAL: 2, InstancePriority.LOW: 1}
-
-
-# ============================================
-# Audio routing
-# ============================================
 
 
 @dataclass(frozen=True)
@@ -47,11 +38,6 @@ class AudioMixResult:
     mixed_audio: bytes
     active_count: int
     failed: list[str]
-
-
-# ============================================
-# State
-# ============================================
 
 
 class InstanceState(Enum):

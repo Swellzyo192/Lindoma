@@ -52,16 +52,13 @@ class VoiceSection(Card):
     def __init__(self, controller: SimpleModeController) -> None:
         super().__init__(tr("Голос", "Voice"))
         self.controller = controller
-        # A saved voice that is not listed yet: it may appear after a download.
+        # A saved voice that is not listed yet may appear after a download.
         self.missing = ""
-        # The list keeps showing the voice of a running session.
         self.locked = False
         self._known_tuning: dict[str, tuple[int, int]] = {}
         self._build_filters()
         self._build_list()
         self._build_tuning()
-
-    # -- widgets -------------------------------------------------------------
 
     def _build_filters(self) -> None:
         self.search = QLineEdit()
@@ -125,8 +122,6 @@ class VoiceSection(Card):
         self.body.addWidget(self.volume)
         self.body.addWidget(self.speed_caption)
         self.body.addWidget(rate_row(self.speed))
-
-    # -- voices --------------------------------------------------------------
 
     def _items(self) -> Iterator[QListWidgetItem]:
         for row in range(self.list.count()):
@@ -230,8 +225,6 @@ class VoiceSection(Card):
                 self.list.scrollToItem(item)
         self.hint.setText(text)
 
-    # -- filters -------------------------------------------------------------
-
     def _fill_filters(self) -> None:
         engines = sorted({str(item.data(_ENGINE)) for item in self._items()})
         with QSignalBlocker(self.engine_filter):
@@ -270,8 +263,6 @@ class VoiceSection(Card):
         self.search.clear()
         self.engine_filter.setCurrentIndex(0)
         self.language_filter.select(())
-
-    # -- tuning --------------------------------------------------------------
 
     def load_tuning(self) -> None:
         """Show the saved volume and rate of the selected voice."""

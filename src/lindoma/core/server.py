@@ -60,10 +60,6 @@ from lindoma.tts.silero_worker import MAX_TEXT as SILERO_MAX_TEXT
 if TYPE_CHECKING:
     from lindoma.voices.registry import VoiceRegistry
 
-# ============================================
-# Origin / Host guard (G6 / M1)
-# ============================================
-
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _DEFAULT_ALLOWED_HOSTS = frozenset({"localhost"})
 _MAX_BODY = 24 * 1024
@@ -75,13 +71,12 @@ _MAX_SYNTH = 2
 _MAX_AUDIO_BYTES = 16 * 1024 * 1024
 _QUEUE_SECONDS = 300
 _MAX_TRIGGERS = 32
-# Restricted strings are used as model identifiers or labels, not paths.
 _VOICE_ID = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
 
 
 def _loopback_ip(value: str) -> bool:
     try:
-        # Only numeric IP addresses. Never resolve hostnames or trust their DNS.
+        # Never resolve hostnames: DNS is not trusted.
         return "%" not in value and ipaddress.ip_address(value).is_loopback
     except (ValueError, TypeError):
         return False
@@ -271,11 +266,6 @@ def local_uvicorn_config(app, host: str, port: int, *, log_level: str = "warning
     )
 
 
-# ============================================
-# API Models
-# ============================================
-
-
 def _validate_silero_route(source: str, voice: str, speed: float = 1.0) -> None:
     spec = ENGINES[source]
     if spec.own_process:
@@ -372,11 +362,6 @@ class TriggerRequest(BaseModel):
     condition: str | None = Field(default=None, max_length=96)
 
 
-# ============================================
-# Server state
-# ============================================
-
-
 class APIServer:
     """HTTP API server for OBS/Stream Deck."""
 
@@ -392,7 +377,6 @@ class APIServer:
         self.trigger_engine = OBSTriggerEngine(self.obs, self.obs_config)
         self._setup_default_triggers()
 
-        # Stream Deck
         self.deck = StreamDeckManager(
             host=self.deck_config.get("host", "127.0.0.1"),
             port=self.deck_config.get("port", 5250),
@@ -425,7 +409,7 @@ class APIServer:
 
         @self.app.exception_handler(RequestValidationError)
         async def invalid_request(_request, _error):
-            # Pydantic's default errors include input values; never echo text.
+            # Pydantic's default errors echo input values.
             return JSONResponse({"detail": "Invalid request"}, status_code=422)
 
         self._setup_routes()
@@ -443,7 +427,6 @@ class APIServer:
         }
         self._obs_status_cache: dict = {"connected": False}
 
-        # ─── TTS Instance Manager ─────────────────────────────────
         self.instance_manager = InstanceManager()
 
     def _setup_default_triggers(self):
@@ -528,7 +511,6 @@ class APIServer:
                     for v in voices
                 ]
             except Exception as e:
-                # Only failures reach the log — a successful request says nothing.
                 logger.warning("list_voices failed: %s", e)
                 raise HTTPException(status_code=500, detail=str(e))
 
@@ -641,8 +623,6 @@ class APIServer:
                 "registered_voices": len(self.registry.get_all_voices()),
             }
 
-        # ─── OBS endpoints ────────────────────────────────────────
-
         @self.app.get("/obs/status", response_class=HTMLResponse)
         async def obs_status():
             """Browser Source HTML — shows queue + current speaking."""
@@ -650,8 +630,6 @@ class APIServer:
                 content=BROWSER_SOURCE_HTML,
                 media_type="text/html; charset=utf-8",
             )
-
-        # ─── Mobile Panel ─────────────────────────────────────────
 
         @self.app.get("/mobile/panel", response_class=HTMLResponse)
         async def mobile_panel():
@@ -861,8 +839,6 @@ class APIServer:
             ok = self.trigger_engine.remove_trigger(tid)
             return {"ok": ok}
 
-        # ─── Instance Management endpoints ────────────────────────
-
         @self.app.get("/instances", response_model=list[dict])
         async def list_instances():
             """List all TTS instances and their status."""
@@ -1041,8 +1017,6 @@ class APIServer:
                     "Cache-Control": "no-store",
                 },
             )
-
-        # ─── Stream Deck endpoints ────────────────────────────────
 
         @self.app.get("/deck/status")
         async def deck_status():

@@ -87,8 +87,6 @@ __all__ = [
     "synthesize_with_fallback",
 ]
 
-# G4: a single synthesis/playback failure only skips that message; the stream
-# stops after this many failures IN A ROW. Named constant, not a magic number.
 MAX_CONSECUTIVE_FAILURES = 3
 
 
@@ -152,7 +150,6 @@ class SimpleModeController:
     lasts until the next one; an empty text removes it.
     """
 
-    # Set by the GUI: no other output than the selected one, errors in its language.
     strict_device = False
     describe_error: Callable[[BaseException], str] = str
     _sound_delay_s: float | None = None
@@ -186,26 +183,20 @@ class SimpleModeController:
         self._max_text = max_text
         self._queue_settings = QueueSettings()
         self._max_consecutive_failures = max_consecutive_failures
-        # G4: consecutive synthesis/playback failures within one active run.
         self._consecutive_failures = 0
         self._join_timeout = join_timeout
         self._reconnect_delay = reconnect_delay
         self._list_devices = list_devices or audio_devices.list_output_devices
         self._filter_settings = filter_settings
-        # D4: a deadline on every synthesis call; None means "read the setting"
-        # (synthesis_timeout_s in settings.json, default 10 s).
         self._synthesis_timeout_s = (
             synthesis_timeout_s if synthesis_timeout_s is not None else load_synthesis_timeout_s()
         )
         self._model_prepare_timeout_s = model_prepare_timeout_s
         self._clock = clock
         self._platform = (platform or "twitch").lower()
-        # Structured event log for this controller; the level is read from the
-        # environment and the destination from apply_user_paths().
         self._log = get_logger("runtime")
         self._run_started_at: float | None = None
         self._current_channel: str = ""
-        # start() replaces it with a filter of the saved settings.
         self._filter = MessageFilter(
             filter_settings or FilterSettings(), clock, platform=self._platform
         )
@@ -223,26 +214,15 @@ class SimpleModeController:
         self._device: str | int | None = None
         self._played = 0
         self._error: BaseException | None = None
-        # Set by stop() so session_stopped can tell "user stopped" from
-        # "the work finished on its own" without guessing.
         self._stop_requested = False
-        # Messages skipped because synthesis/playback failed; reported by
-        # system_health and reset per session.
         self._dropped = 0
-        # Per-reason drop counters - D1: every drop
-        # is logged AND counted, so 'received' can be reconciled from the log.
         self._dropped_by_reason: dict[str, int] = {}
-        # message_id: monotonic per-session counter, joined through every
-        # synthesis_*/playback_*/message_dropped event so accounting can be
-        # per-message, not just per-count.
         self._message_ids = _message_ids()
         self._last_message_at: float | None = None
         self._idle_emitted = False
         self._messages = PendingMessages()
         self._history = SpokenHistory()
         self._pause_clock = PauseClock()
-
-    # -- public API ---------------------------------------------------------
 
     @property
     def running(self) -> bool:
@@ -390,7 +370,7 @@ class SimpleModeController:
 
         ``device`` is the output device name (or None for the system default);
         it is resolved against the enumerated outputs and forwarded to every
-        :func:`sounddevice.play` call (step A1).
+        :func:`sounddevice.play` call.
         """
         channel = (channel or "").lstrip("#").strip()
         if not channel:
@@ -401,13 +381,11 @@ class SimpleModeController:
         if platform is not None:
             self._platform = platform.lower()
         channel = _chat_target(channel, self._platform)
-        # A fresh filter also resets the cooldown of every viewer.
         self._filter = MessageFilter(self._filter_settings, self._clock, platform=self._platform)
         self._stop_requested = False
         self._final_status = "Остановлено"
         self._thread_stop.clear()
         self._error = None
-        # G4: the consecutive-failure counter lives within one active session.
         self._consecutive_failures = 0
         self._played = 0
         self._dropped = 0
@@ -460,8 +438,6 @@ class SimpleModeController:
         if thread is not None and thread.is_alive():
             thread.join(timeout=timeout)
         return self._error
-
-    # -- internals ----------------------------------------------------------
 
     def _emit(self, text: str, kind: str) -> None:
         callback = self.on_status
@@ -518,7 +494,6 @@ class SimpleModeController:
         def note_delay() -> None:
             self._sound_delay_s = self._pause_clock.now() - received_at
 
-        # Per-voice volume multiplies the master volume (slice 1).
         voice_gain = get_voice_tuning(self._voice_id).volume
         if self._thread_stop.is_set():
             raise StageStoppedError
@@ -578,9 +553,8 @@ class SimpleModeController:
                 pass
 
     def _record_failure(self, exc: BaseException, what: str) -> None:
-        """G4: stop the stream after N failures in a row; only a played message resets them."""
+        """Stop the stream after N failures in a row; only a played message resets them."""
         self._consecutive_failures += 1
-        # Counted by system_health as "processed but dropped"; reset per session.
         self._dropped += 1
         self._count_drop("failed")
         limit = self._max_consecutive_failures
@@ -688,7 +662,6 @@ class SimpleModeController:
     ) -> None:
         """Let the worker finish the queue of a broadcast that is over."""
         self._emit("Трансляция завершена, дочитываю очередь", "info")
-        # A full queue has no room for the mark until the worker takes a message.
         end_mark = asyncio.create_task(queue.put(None))
         try:
             await worker
@@ -726,7 +699,6 @@ class SimpleModeController:
                 uptime_s=monotonic_ms(self._run_started_at or time.perf_counter()) / 1000.0,
                 dropped_by_reason=dict(self._dropped_by_reason),
             )
-            # R1: a gap in chat_message_received must be explainable from the log.
             if self._last_message_at is not None and not self._idle_emitted:
                 silent = time.perf_counter() - self._last_message_at
                 if silent >= 120.0:
@@ -744,7 +716,7 @@ class SimpleModeController:
         queue_size: int | None = None,
         message_id: str | None = None,
     ) -> None:
-        """D1: count and log one dropped message. Never raises."""
+        """Count and log one dropped message. Never raises."""
         self._count_drop(reason)
         try:
             self._log.message_dropped(
@@ -820,7 +792,6 @@ class SimpleModeController:
         queue.put_nowait(QueueItem(user, text, msg_id, received_at))
         self._messages.add(PendingMessage(user, text, platform=self._platform, message_id=msg_id))
         self._prepare_next()
-        # Queue size AFTER the put: it is the backlog a monitor cares about.
         self._log.chat_message_received(
             platform=self._platform,
             channel=self._current_channel,
@@ -870,7 +841,7 @@ class SimpleModeController:
             item = await queue.get()
             if item is None:
                 break
-            # The chat connects before the voice has loaded; that wait does not age a message.
+            # Waiting for the voice to load does not age a message.
             item = item._replace(received_at=max(item.received_at, ready_at))
             cancel = await self._wait_turn(item, queue, stop)
             spoken = skipped = False
@@ -1075,8 +1046,7 @@ class SimpleModeController:
                 raise  # credentials / bad channel — fatal
             except Exception as exc:
                 attempt += 1
-                # M2: a finished stream / broken ID never heals by retrying —
-                # stop after 3 attempts with a clear status, not forever.
+                # A finished stream or broken ID never recovers on retry.
                 if self._platform == "youtube" and attempt >= 3:
                     raise RuntimeError(
                         "YouTube: 3 попытки не помогли — стрим завершён или ID битый"
@@ -1101,15 +1071,11 @@ class SimpleModeController:
             broadcast_over = await _until_disconnected(listener.wait_disconnected(), stop)
             if stop.is_set() or broadcast_over:
                 break
-            # G5: a mid-stream fatal disconnect (e.g. the chat subscription was
-            # revoked because the token expired) must stop the stream with a clear
-            # status instead of reconnecting into a 401 loop.
+            # E.g. a revoked chat subscription: reconnecting would loop on 401.
             fatal = getattr(listener, "fatal_disconnect_reason", None)
             if fatal:
                 raise RuntimeError(fatal)
             self._emit("Соединение потеряно — переподключаюсь…", "reconnecting")
-            # A mid-stream drop must be as visible as a failed first connect,
-            # otherwise the reconnect branch is untestable from the log alone.
             attempt += 1
             delay = min(self._reconnect_delay * 2 ** (attempt - 1), 30.0)
             self._log.reconnect_attempt(
