@@ -134,14 +134,15 @@ def _cached_snapshot(path: Path,size: int,mtime: int,ctime: int,ino: int) -> Cat
     return _shape(read_settings(path))
 
 
-def _update(root: Path | str | None, edit: Callable[[CatalogState], None]) -> None:
+def _update(root: Path | str | None, edit: Callable[[CatalogState], None], *,
+            rollback: Callable[[], None] | None = None) -> None:
     path=_state_path(root)
     if path.exists() and path.stat().st_size>16*MIB: raise ValueError("Файл каталога слишком велик.")
     def guarded(st: dict[str, object]) -> None:
         edit(_shape(st))
         if len(json.dumps(st,ensure_ascii=False,indent=2).encode())>16*MIB:
             raise ValueError("Слишком большой каталог.")
-    update_settings(path,guarded)
+    update_settings(path, guarded, rollback=rollback)
 
 
 def _text(value: object, limit: int=96) -> str:
@@ -340,8 +341,12 @@ def _publish(root: Path,model: Path,cfg: Path,*,vid: str | None,name: str,langua
         "language": language_cfg if language == "und" else language, "origin": origin,
         "model_hash": a, "config_hash": b, "model_size": model.stat().st_size,
         "config_size": cfg.stat().st_size}
-    # No existing pair is overwritten. Checked immutable content names and a
-    # stable settings write lock coordinate simultaneous imports from two apps.
+    created: list[Path] = []
+
+    def rollback() -> None:
+        for path in reversed(created):
+            path.unlink(missing_ok=True)
+
     def edit(st: CatalogState) -> None:
         entries=st.setdefault('installed',{})
         if voice_key not in entries and len(entries)>=MAX_VOICES: raise ValueError("Лимит локальных голосов исчерпан.")
@@ -351,12 +356,11 @@ def _publish(root: Path,model: Path,cfg: Path,*,vid: str | None,name: str,langua
                 raise ValueError("Другая или неполная пара уже существует; файлы не изменены.")
         else:
             cfg.rename(conf)
-            try: model.rename(dst)
-            except BaseException:
-                conf.unlink(missing_ok=True)
-                raise
+            created.append(conf)
+            model.rename(dst)
+            created.append(dst)
         entries[voice_key]=receipt
-    _update(root,edit)
+    _update(root, edit, rollback=rollback)
     return voice_key
 
 
