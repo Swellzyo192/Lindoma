@@ -223,7 +223,9 @@ def _community_entry(voice: CommunityVoice) -> CatalogVoice:
         gender="",
         quality="",
         size_mb=voice.model_size / 1e6,
-        origin=f"huggingface.co/{voice.repository}",
+        origin=tr("Файл с этого компьютера", "A file from this computer")
+        if voice.is_local_file
+        else f"huggingface.co/{voice.repository}",
     )
 
 
@@ -1009,6 +1011,7 @@ class VoiceCatalogWindow(QMainWindow):
 
     voice_installed = pyqtSignal(str)  # voice_id — a Piper model finished downloading
     voice_selected = pyqtSignal(str)  # voice_id — the Selected button was clicked
+    voices_changed = pyqtSignal()  # the user added or removed own voices
 
     def __init__(
         self,
@@ -1146,7 +1149,7 @@ class VoiceCatalogWindow(QMainWindow):
     def _build_header(self) -> QHBoxLayout:
         heading = QLabel(tr("Каталог голосов", "Voice catalog"))
         heading.setProperty("role", "heading")
-        community = QPushButton(tr("Голоса с Hugging Face…", "Hugging Face voices…"))
+        community = QPushButton(tr("Свои голоса…", "Your voices…"))
         community.setProperty("role", "subtle")
         community.clicked.connect(self._open_community)
         header = QHBoxLayout()
@@ -1210,14 +1213,19 @@ class VoiceCatalogWindow(QMainWindow):
             self._language_combo.clear()
             self._fill_combo(self._language_combo, language_options(languages))
 
-    # -- voices of other repositories --------------------------------------
-
     def _community_directory(self) -> Path:
         return self._cache_dir or voice_downloader.PIPER_CACHE_DIR
 
     def _community_entries(self) -> list[CatalogVoice]:
-        voices = community_voices(self._community_directory()).values()
-        return [_community_entry(voice) for voice in voices]
+        directory = self._community_directory()
+        entries: list[CatalogVoice] = []
+        for voice in community_voices(directory).values():
+            entry = _community_entry(voice)
+            entry.is_local = is_voice_installed(voice.id, directory)
+            # A damaged copy of a file cannot be downloaded again.
+            if entry.is_local or not voice.is_local_file:
+                entries.append(entry)
+        return entries
 
     def _open_community(self) -> None:
         dialog = CommunityDialog(self._community_directory(), self)
@@ -1227,12 +1235,12 @@ class VoiceCatalogWindow(QMainWindow):
 
     def _reload_community(self) -> None:
         """Show the added voices first: they are what the user is looking for."""
-        entries = self._community_entries()
-        for entry in entries:
-            entry.is_local = is_voice_installed(entry.id, self._community_directory())
-        self._entries = entries + [entry for entry in self._entries if not entry.origin]
+        self._entries = self._community_entries() + [
+            entry for entry in self._entries if not entry.origin
+        ]
         self._fill_languages()
         self._reset_filters()
+        self.voices_changed.emit()
 
     def _place_filters(self, columns: int) -> None:
         boxes = (

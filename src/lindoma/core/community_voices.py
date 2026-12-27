@@ -1,4 +1,4 @@
-"""Piper voices from other Hugging Face repositories, chosen by the user.
+"""Piper voices that the user adds: from other Hugging Face repositories or from own files.
 
 The list lives next to the models in ``community_voices.json``. A voice gets an id
 of its own, so that it never takes the place of a pinned voice of the same name.
@@ -9,7 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import tempfile
+import time
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
@@ -43,10 +45,13 @@ _BAD_MODEL = (
     "the model does not load as a Piper voice.",
 )
 _MAX_VOICES = 1000
+_IMPORT_PREFIX = ".voice-import-"
+_ABANDONED_AFTER = 3600  # seconds; a running import takes less
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 _PATH = re.compile(
     r"(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,120}/){0,8}[A-Za-z0-9_-][A-Za-z0-9._-]{0,120}"
 )
+_FILE_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,115}\.onnx")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _LANGUAGE = re.compile(r"[a-z]{2,3}")
@@ -56,7 +61,10 @@ _PIPER_INPUTS = {"input", "input_lengths", "scales"}
 
 @dataclass(frozen=True)
 class CommunityVoice:
-    """One ``.onnx`` + ``.onnx.json`` pair at a fixed commit of a repository."""
+    """One ``.onnx`` + ``.onnx.json`` pair at a fixed commit of a repository.
+
+    A voice from a file of the user has neither a repository nor a commit.
+    """
 
     repository: str
     commit: str
@@ -70,8 +78,7 @@ class CommunityVoice:
 
     def __post_init__(self) -> None:
         if not (
-            _REPOSITORY.fullmatch(self.repository)
-            and _COMMIT.fullmatch(self.commit)
+            self._has_valid_source()
             and _PATH.fullmatch(self.path)
             and self.path.endswith(".onnx")
             and (not self.language or _LANGUAGE.fullmatch(self.language))
@@ -83,6 +90,15 @@ class CommunityVoice:
             message = "Недопустимая запись голоса."
             raise ValueError(message)
 
+    def _has_valid_source(self) -> bool:
+        if self.is_local_file:
+            return not self.commit and "/" not in self.path and self.pin is not None
+        return bool(_REPOSITORY.fullmatch(self.repository) and _COMMIT.fullmatch(self.commit))
+
+    @property
+    def is_local_file(self) -> bool:
+        return not self.repository
+
     @property
     def name(self) -> str:
         return self.path.rsplit("/", 1)[-1].removesuffix(".onnx")
@@ -90,6 +106,8 @@ class CommunityVoice:
     @property
     def id(self) -> str:
         source = f"{self.repository}/{self.path}:{self.model_sha256}"
+        if self.is_local_file:
+            source += f":{self.config_sha256}"
         digest = hashlib.sha256(source.encode()).hexdigest()
         return f"{ID_PREFIX}{self.name[:60]}-{digest[:10]}"
 
@@ -317,8 +335,7 @@ def install_community_voice(
     check_cancelled: Callable[[], None] | None = None,
 ) -> None:
     """Download, check and publish one voice of an added repository."""
-    model_dest = checked_cache_path(directory, f"{voice.id}.onnx")
-    config_dest = checked_cache_path(directory, f"{voice.id}.onnx.json")
+    config_dest, model_dest = _pair_paths(voice.id, directory)
     with tempfile.TemporaryDirectory(prefix=".voice-download-", dir=directory) as work:
         model = Path(work) / "model" / "model.onnx"
         config = Path(work) / "model.onnx.json"
@@ -352,3 +369,94 @@ def install_community_voice(
             check_cancelled()
         publish_pair(config, model, config_dest, model_dest)
     _update(directory, lambda voices: voices.update({installed.id: installed}))
+
+
+def _copy_file(source: Path, destination: Path, max_bytes: int, check: Callable[[], None]) -> str:
+    """Copy a file of the user and return the SHA-256 of the copy."""
+    if not source.is_file():
+        reason = (f"нет файла {source.name}.", f"there is no file {source.name}.")
+        raise DownloadError(*reason)
+    digest = hashlib.sha256()
+    written = 0
+    with source.open("rb") as original, destination.open("xb") as copy:
+        while chunk := original.read(MIB):
+            check()
+            written += len(chunk)
+            if written > max_bytes:
+                reason = (
+                    f"файл {source.name} больше {max_bytes // MIB} МБ.",
+                    f"the file {source.name} is larger than {max_bytes // MIB} MB.",
+                )
+                raise DownloadError(*reason)
+            digest.update(chunk)
+            copy.write(chunk)
+    return digest.hexdigest()
+
+
+def import_voice(source: Path, directory: Path, check_cancelled: Callable[[], None]) -> str:
+    """Copy a ``.onnx`` with its ``.onnx.json``, check the copy, publish it; return its id."""
+    if not _FILE_NAME.fullmatch(source.name):
+        reason = (
+            "в имени файла допустимы латинские буквы, цифры, точка, дефис и подчёркивание.",
+            "a file name can have Latin letters, digits, dots, hyphens and underscores.",
+        )
+        raise DownloadError(*reason)
+    directory.mkdir(parents=True, exist_ok=True)
+    _delete_abandoned_imports(directory)
+    with tempfile.TemporaryDirectory(prefix=_IMPORT_PREFIX, dir=directory) as work:
+        model = Path(work) / "model" / "model.onnx"
+        config = Path(work) / "model.onnx.json"
+        model.parent.mkdir()
+        config_sha256 = _copy_file(
+            source.with_name(f"{source.name}.json"), config, MAX_CONFIG_BYTES, check_cancelled
+        )
+        language = _check_config(config)
+        model_sha256 = _copy_file(source, model, MAX_MODEL_BYTES, check_cancelled)
+        _check_model(model, config)
+        voice = CommunityVoice(
+            repository="",
+            commit="",
+            path=source.name,
+            language=language,
+            model_size=model.stat().st_size,
+            model_sha256=model_sha256,
+            config_size=config.stat().st_size,
+            config_sha256=config_sha256,
+        )
+        check_cancelled()
+        is_new = voice.id not in community_voices(directory)
+        # The record goes first: files without it would be a voice that the window cannot remove.
+        _update(directory, lambda voices: voices.update({voice.id: voice}))
+        try:
+            publish_pair(config, model, *_pair_paths(voice.id, directory))
+        except OSError:
+            if is_new:
+                remove_local_voice(voice.id, directory)
+            raise
+    return voice.id
+
+
+def _delete_abandoned_imports(directory: Path) -> None:
+    """Delete the working folders that a killed program has left."""
+    for folder in directory.glob(f"{_IMPORT_PREFIX}*"):
+        if time.time() - folder.stat().st_mtime > _ABANDONED_AFTER:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _pair_paths(voice_id: str, directory: Path) -> tuple[Path, Path]:
+    """Return the config and the model, in the order of ``publish_pair``."""
+    return (
+        checked_cache_path(directory, f"{voice_id}.onnx.json"),
+        checked_cache_path(directory, f"{voice_id}.onnx"),
+    )
+
+
+def remove_local_voice(voice_id: str, directory: Path) -> None:
+    """Delete the copy of an imported voice; the original file is not touched."""
+    for path in _pair_paths(voice_id, directory):
+        path.unlink(missing_ok=True)
+
+    def forget(voices: dict[str, CommunityVoice]) -> None:
+        voices.pop(voice_id, None)
+
+    _update(directory, forget)

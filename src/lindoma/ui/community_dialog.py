@@ -1,14 +1,17 @@
-"""Dialog that adds Piper voices from Hugging Face repositories to the catalog."""
+"""Dialog that adds Piper voices of the user: from Hugging Face repositories and from files."""
 
 from __future__ import annotations
 
 from collections import Counter
+from functools import partial
+from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QObject, Qt, QThreadPool, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -20,13 +23,23 @@ from PyQt6.QtWidgets import (
 )
 from typing_extensions import override
 
-from lindoma.core.community_voices import add_repository, community_voices, remove_repository
+from lindoma.core.community_voices import (
+    add_repository,
+    community_voices,
+    import_voice,
+    remove_local_voice,
+    remove_repository,
+)
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.safe_text import plain
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Callable
+
+
+_REMOVE = Qt.ItemDataRole.UserRole
+_REMOVED_TEXT = Qt.ItemDataRole.UserRole + 1
 
 
 class _Request(QObject):
@@ -36,7 +49,7 @@ class _Request(QObject):
 
 
 class CommunityDialog(QDialog):
-    """Add a repository or remove one; the voices themselves are installed in the catalog."""
+    """Add repositories and own files, or remove them."""
 
     changed = pyqtSignal()
 
@@ -44,7 +57,7 @@ class CommunityDialog(QDialog):
         super().__init__(parent)
         self._directory = directory
         self._stop = Event()
-        self.setWindowTitle(tr("Голоса с Hugging Face", "Hugging Face voices"))
+        self.setWindowTitle(tr("Свои голоса", "Your voices"))
         self.setMinimumWidth(320)
         self.resize(440, 400)
         self._build()
@@ -55,10 +68,10 @@ class CommunityDialog(QDialog):
         layout.addWidget(
             self._text(
                 tr(
-                    "Вставьте ссылку на репозиторий с голосами Piper. Его голоса появятся "
-                    "первыми в каталоге, модели скачиваются оттуда по одной.",
-                    "Paste a link to a repository with Piper voices. Its voices appear first "
-                    "in the catalog, where each model is downloaded separately.",
+                    "Вставьте ссылку на репозиторий с голосами Piper: они появятся первыми "
+                    "в каталоге, скачать их можно там.",
+                    "Paste a link to a repository with Piper voices: they appear first in the "
+                    "catalog and are downloaded there.",
                 )
             )
         )
@@ -73,20 +86,32 @@ class CommunityDialog(QDialog):
         row.addWidget(self._url, 1)
         row.addWidget(self._add)
         layout.addLayout(row)
+        layout.addWidget(
+            self._text(
+                tr(
+                    "Или выберите файл .onnx, рядом с которым лежит .onnx.json. "
+                    "Lindoma сделает свою копию.",
+                    "Or choose an .onnx file with its .onnx.json next to it. "
+                    "Lindoma makes its own copy.",
+                )
+            )
+        )
+        self._import = QPushButton(tr("Выбрать файлы…", "Choose files…"))
+        self._import.setAutoDefault(False)
+        self._import.clicked.connect(self._on_import)
+        layout.addWidget(self._import, 0, Qt.AlignmentFlag.AlignLeft)
         self._repositories = QListWidget()
-        self._repositories.setAccessibleName(tr("Добавленные репозитории", "Added repositories"))
+        self._repositories.setAccessibleName(tr("Добавленные голоса", "Added voices"))
         self._repositories.itemSelectionChanged.connect(self._sync)
         layout.addWidget(self._repositories, 1)
         self._status = self._text(
             tr(
-                "Условия использования голоса задаёт его автор: проверьте лицензию на "
-                "странице репозитория.",
-                "The author sets the terms of use of a voice: check the licence on the "
-                "page of the repository.",
+                "Условия использования голоса задаёт его автор: проверьте лицензию.",
+                "The author sets the terms of use of a voice: check the licence.",
             )
         )
         layout.addWidget(self._status)
-        self._remove = QPushButton(tr("Убрать из каталога", "Remove from the catalog"))
+        self._remove = QPushButton(tr("Убрать", "Remove"))
         self._remove.setAutoDefault(False)
         self._remove.clicked.connect(self._on_remove)
         close = QPushButton(tr("Закрыть", "Close"))
@@ -106,14 +131,34 @@ class CommunityDialog(QDialog):
 
     def _show_repositories(self) -> None:
         self._repositories.clear()
-        counts = Counter(voice.repository for voice in community_voices(self._directory).values())
+        voices = community_voices(self._directory).values()
+        counts = Counter(voice.repository for voice in voices if not voice.is_local_file)
         for repository, count in counts.items():
-            item = QListWidgetItem(
-                tr(f"{repository} · голосов: {count}", f"{repository} · voices: {count}")
+            self._add_row(
+                tr(f"{repository} · голосов: {count}", f"{repository} · voices: {count}"),
+                partial(remove_repository, repository),
+                tr(
+                    "Установленные голоса остались в каталоге.",
+                    "Installed voices stay in the catalog.",
+                ),
             )
-            item.setData(Qt.ItemDataRole.UserRole, repository)
-            self._repositories.addItem(item)
+        for voice in voices:
+            if voice.is_local_file:
+                self._add_row(
+                    tr(f"{voice.name} · из файла", f"{voice.name} · from a file"),
+                    partial(remove_local_voice, voice.id),
+                    tr(
+                        "Копия голоса удалена, исходный файл остался.",
+                        "The copy of the voice is deleted, the original file stays.",
+                    ),
+                )
         self._sync()
+
+    def _add_row(self, text: str, remove: Callable[[Path], None], removed: str) -> None:
+        item = QListWidgetItem(text)
+        item.setData(_REMOVE, remove)
+        item.setData(_REMOVED_TEXT, removed)
+        self._repositories.addItem(item)
 
     def _sync(self) -> None:
         self._remove.setEnabled(bool(self._repositories.selectedItems()))
@@ -124,43 +169,73 @@ class CommunityDialog(QDialog):
 
     def _on_add(self) -> None:
         text, directory = self._url.text(), self._directory
-        self._add.setEnabled(False)
-        self._status.setText(tr("Читаем список голосов…", "Reading the list of voices…"))
+
+        def read() -> tuple[int, str]:
+            try:
+                return add_repository(text, directory, self._check_stopped), ""
+            except (OSError, RuntimeError, ValueError) as exc:
+                return 0, error_text(exc)
+
+        self._run(read, tr("Читаем список голосов…", "Reading the list of voices…"))
+
+    def _on_import(self) -> None:
+        names, _filter = QFileDialog.getOpenFileNames(
+            self, tr("Модели Piper", "Piper models"), "", "Piper (*.onnx)"
+        )
+        if names:
+            self.import_files([Path(name) for name in names])
+
+    def import_files(self, paths: list[Path]) -> None:
+        directory = self._directory
+
+        def copy() -> tuple[int, str]:
+            errors: list[str] = []
+            for path in paths:
+                try:
+                    import_voice(path, directory, self._check_stopped)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    errors.append(f"{path.name}: {error_text(exc)}")
+            return len(paths) - len(errors), "\n".join(errors)
+
+        self._run(copy, tr("Проверяем и копируем…", "Checking and copying…"))
+
+    def _run(self, work: Callable[[], tuple[int, str]], status: str) -> None:
+        self._set_busy(busy=True)
+        self._status.setText(status)
         request = _Request()
         request.finished.connect(self._on_added)
-
-        def read() -> None:
-            try:
-                request.finished.emit(add_repository(text, directory, self._check_stopped), "")
-            except (OSError, RuntimeError, ValueError) as exc:
-                request.finished.emit(0, error_text(exc))
-
         pool = QThreadPool.globalInstance()
         if pool is not None:
-            pool.start(read)
+            pool.start(lambda: request.finished.emit(*work()))
+
+    def _set_busy(self, *, busy: bool) -> None:
+        self._add.setEnabled(not busy)
+        self._import.setEnabled(not busy)
 
     def _on_added(self, count: int, error: str) -> None:
-        self._add.setEnabled(True)
-        if error:
-            self._status.setText(tr(f"Не добавлено: {error}", f"Not added: {error}"))
+        self._set_busy(busy=False)
+        added = tr(f"Добавлено в каталог голосов: {count}", f"Voices added to the catalog: {count}")
+        failed = tr(f"Не добавлено: {error}", f"Not added: {error}")
+        if count and error:
+            self._status.setText(f"{added}\n{failed}")
+        else:
+            self._status.setText(added if count else failed)
+        if not count:
             return
         self._url.clear()
-        self._status.setText(
-            tr(f"Добавлено в каталог голосов: {count}", f"Voices added to the catalog: {count}")
-        )
         self._show_repositories()
         self.changed.emit()
 
     def _on_remove(self) -> None:
-        for item in self._repositories.selectedItems():
-            try:
-                remove_repository(item.data(Qt.ItemDataRole.UserRole), self._directory)
-            except OSError as exc:
-                self._status.setText(tr(f"Не убрано: {exc}", f"Not removed: {exc}"))
-                return
-        self._status.setText(
-            tr("Установленные голоса остались в каталоге.", "Installed voices stay in the catalog.")
-        )
+        item = self._repositories.currentItem()
+        if item is None:
+            return
+        try:
+            item.data(_REMOVE)(self._directory)
+        except OSError as exc:
+            self._status.setText(tr(f"Не убрано: {exc}", f"Not removed: {exc}"))
+            return
+        self._status.setText(item.data(_REMOVED_TEXT))
         self._show_repositories()
         self.changed.emit()
 
