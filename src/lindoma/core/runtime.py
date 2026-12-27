@@ -51,7 +51,7 @@ from lindoma.core.speech import (
     Speaker,
     Speech,
 )
-from lindoma.core.speech_text import checked_silero_text
+from lindoma.core.speech_text import spoken_text
 from lindoma.core.voice_effect import EffectError, SessionEffect
 from lindoma.core.voice_options import (
     CURATED_VOICES,
@@ -1027,8 +1027,7 @@ class SimpleModeController:
         )
 
     def _synthesize(self, text: str, voice_id: str) -> Speech:
-        if self._engine_spec.silero_text:
-            text = checked_silero_text(text, voice_id, self._filter)
+        text = spoken_text(text, self._engine_name, voice_id, self._filter)
         return self._speaker(voice_id).synthesize(text)
 
     def _prepare_speech(self, message_id: str, text: str) -> Speech:

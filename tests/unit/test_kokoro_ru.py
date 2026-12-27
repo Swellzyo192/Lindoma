@@ -103,6 +103,23 @@ def test_word_without_vowels_is_kept() -> None:
     assert _phonemes("играю в доту") == "ɪɡrˈɑju v dˈotu"
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("старый за́мок", "stˈɑryj zˈɑmək"),
+        ("в за́мок, (замо́к)!", "v zˈɑmək, (zɐmˈok)!"),
+        ("щаве́ль", "ɕːɐvʲˈel"),
+        ("свёкла́", "svʲɪklˈɑ"),
+        ("же́на", "ʒˈɛnə"),
+        ("коне́чно", "kɐnʲˈeʃnə"),
+        ("С́ША", "sɛʃɛˈɑ"),
+    ],
+)
+def test_stress_marks_move_the_stress(text: str, expected: str) -> None:
+    ipa = kokoro_ru.phonemize(kokoro_ru._espeak(), text)
+    assert kokoro_ru.to_model_phonemes(ipa) == expected
+
+
 def test_long_text_is_split_at_spaces() -> None:
     text = " ".join(["слово"] * 300)
     parts = kokoro_ru.split_phonemes(text)
