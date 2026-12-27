@@ -103,8 +103,6 @@ class MainWindow(QMainWindow):
         self._appearance_window.tabs.setCurrentWidget(self._appearance_window.connections)
 
     def _open_settings(self) -> None:
-        if self._manual_chat is not None:
-            self._manual_chat.cancel_prepare()
         from lindoma.ui.appearance import AppearanceDialog
         if self._appearance_window is None:
             self._appearance_window = AppearanceDialog(self, settings_path=self._settings_path)
@@ -234,7 +232,7 @@ class MainWindow(QMainWindow):
         self._stream_host = True
         self._simple_window = SimpleModeWindow(parent=self, settings_path=self._settings_path)
         self._simple_window.account_requested.connect(self._open_accounts)
-        self._simple_window.signed_in.connect(self._open_simple_mode)
+        self._simple_window.signed_in.connect(self._return_after_sign_in)
         self._simple_window.setWindowFlags(Qt.WindowType.Widget)
         self._simple_window.setMinimumSize(346, 360)
         self._simple_window.catalog_requested.connect(self._open_voice_catalog)
@@ -392,9 +390,8 @@ class MainWindow(QMainWindow):
         self._catalog_window.show_cis_pack()
 
     def _open_voice_catalog(self) -> None:
-        if self._appearance_window:
-            self._appearance_window.hide()
         self.tabs.setCurrentWidget(self.catalog_page)
+        self._present(self)
 
     def _load_catalog(self) -> None:
         if self._manual_chat is not None:
@@ -465,11 +462,12 @@ class MainWindow(QMainWindow):
             self._appearance_window.connections.set_account(summary)
             self._appearance_window.connections.set_saved(self._simple_window._account_configured)
 
-    def _open_simple_mode(self) -> None:
-        if self._manual_chat is not None:
-            self._manual_chat.cancel_prepare()
+    def _return_after_sign_in(self) -> None:
         if self._appearance_window is not None:
-            self._appearance_window.hide()
+            self._appearance_window.close()
+        self._open_simple_mode()
+
+    def _open_simple_mode(self) -> None:
         self.tabs.setCurrentWidget(self.workspace)
         self._refresh_connection_policy()
         self.raise_()

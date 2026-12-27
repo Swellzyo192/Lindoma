@@ -26,6 +26,7 @@ class DiagnosticsPanel(QWidget):
         super().__init__(parent)
         self._paths = paths
         self._busy = False
+        self._file_dialog: QFileDialog | None = None
         layout = QVBoxLayout(self)
         heading = QLabel(tr("Диагностика", "Diagnostics"))
         heading.setProperty("role", "heading")
@@ -138,15 +139,38 @@ class DiagnosticsPanel(QWidget):
         self.check_status.setText(text.format(result.passed, result.attempted, result.stage))
 
     def _choose(self) -> None:
-        if self._busy:
+        if self._busy or self._file_dialog is not None:
             return
         json_filter = "JSON Lines (*.jsonl)"
         txt_filter = tr("Текст (*.txt)", "Text (*.txt)")
-        selected, chosen_filter = QFileDialog.getSaveFileName(self, tr("Новый файл диагностики", "New diagnostic file"),
-                                                  "Lindoma-diagnostics", json_filter + ";;" + txt_filter,
-                                                  options=QFileDialog.Option.DontConfirmOverwrite)
-        if not selected:
+        dialog = QFileDialog(self, tr("Новый файл диагностики", "New diagnostic file"))
+        # Native save dialogs can block other application windows.
+        dialog.setOption(QFileDialog.Option.DontUseNativeDialog)
+        dialog.setOption(QFileDialog.Option.DontConfirmOverwrite)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
+        dialog.setNameFilters([json_filter, txt_filter])
+        dialog.selectFile("Lindoma-diagnostics")
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self._file_dialog = dialog
+        self.export.setEnabled(False)
+        dialog.finished.connect(self._file_chosen)
+        dialog.show()
+
+    def _file_chosen(self, result: int) -> None:
+        dialog, self._file_dialog = self._file_dialog, None
+        if dialog is None:
             return
+        if result != QFileDialog.DialogCode.Accepted or self._busy:
+            self.export.setEnabled(not self._busy)
+            return
+        files = dialog.selectedFiles()
+        if not files:
+            self.export.setEnabled(True)
+            return
+        selected, chosen_filter = files[0], dialog.selectedNameFilter()
+        txt_filter = tr("Текст (*.txt)", "Text (*.txt)")
         destination = Path(selected)
         if not destination.suffix:
             destination = destination.with_suffix(".txt" if chosen_filter == txt_filter else ".jsonl")

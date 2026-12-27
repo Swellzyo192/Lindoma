@@ -146,7 +146,7 @@ def twitch_reauth_needed(res: ResolveResult) -> bool:
 
 
 class TwitchSetupDialog(QDialog):
-    """Modal dialog showing the device code + URL while setup_twitch.py runs.
+    """Non-modal dialog showing the device code + URL while setup_twitch.py runs.
 
     The script (``--gui`` mode) emits JSON lines; this dialog renders them:
     device_code -> code/URL + "Открыть браузер", polling -> status line,
@@ -156,7 +156,7 @@ class TwitchSetupDialog(QDialog):
     def __init__(self, parent: QWidget | None=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr('Настройка Twitch', 'Twitch setup'))
-        self.setModal(True)
+        self.setWindowModality(Qt.WindowModality.NonModal)
         fit_initial(self, 490, 260)
         layout = QVBoxLayout(self)
         self._code_label = QLabel("")
@@ -336,6 +336,7 @@ class SimpleModeWindow(QMainWindow):
         self._deferred_voice = None
         self._calibrating = False
         self._setup_busy = False
+        self._account_prompt: QDialog | None = None
         self._account_configured = False
         self._account_verified = ""
         self._account_invalid = False
@@ -991,22 +992,64 @@ class SimpleModeWindow(QMainWindow):
         except Exception:
             self._twitch_callback_failed()
 
+    def _focus_account_prompt(self) -> bool:
+        if self._account_prompt is None:
+            return False
+        self._account_prompt.showNormal()
+        self._account_prompt.raise_()
+        self._account_prompt.activateWindow()
+        return True
+
+    def _show_account_prompt(self, dialog: QDialog, complete: Callable[[int], None]) -> None:
+        self._account_prompt = dialog
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+
+        def finish(result: int) -> None:
+            self._account_prompt = None
+            try:
+                complete(result)
+            except Exception:
+                self._twitch_callback_failed()
+            finally:
+                dialog.deleteLater()
+
+        dialog.finished.connect(finish)
+        dialog.show()
+
     def _run_account_operation(self, action: str) -> None:
-        if action not in {"verify", "logout"} or self._running or self._setup_busy:
+        if self._focus_account_prompt():
+            return
+        if action not in {"verify", "logout"} or self._running or self._setup_busy or self._calibrating:
             return
         from lindoma.core.privacy import offline_enabled
         if action == "verify" and offline_enabled():
             self.refresh_connection_policy()
             return
         if action == "logout":
-            if self._auth_source not in {"primary", "windows_vault"}:
+            from lindoma.core.env import resolve_twitch_env
+            snapshot = resolve_twitch_env()
+            if snapshot.source not in {"primary", "windows_vault"}:
                 return
-            result = QMessageBox.question(self, tr("Выйти из Twitch?", "Sign out of Twitch?"),
+            dialog = QMessageBox(
+                QMessageBox.Icon.Question, tr("Выйти из Twitch?", "Sign out of Twitch?"),
                 tr("Удалить сохранённый вход для этого профиля Lindoma? Это не завершит сеанс в браузере и не отзовёт разрешение приложения на Twitch.",
                    "Remove saved sign-in for this Lindoma profile? This won’t sign you out of your browser or revoke the app’s permission on Twitch."),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-            if result != QMessageBox.StandardButton.Yes:
-                return
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self.account_tools)
+            dialog.setDefaultButton(QMessageBox.StandardButton.No)
+
+            def confirmed(result: int) -> None:
+                if result != QMessageBox.StandardButton.Yes.value:
+                    return
+                current_account = resolve_twitch_env()
+                # A modeless question may outlive the account it referred to.
+                if (current_account.source, current_account.path, current_account.client_id, current_account.token) != (
+                        snapshot.source, snapshot.path, snapshot.client_id, snapshot.token):
+                    self.refresh_connection_policy()
+                    return
+                self._launch_twitch_operation("logout")
+
+            self._show_account_prompt(dialog, confirmed)
+            return
         self._launch_twitch_operation(action)
 
     def _on_configure_twitch(self, checked: bool=False, *, force_client: bool=False, flow: str="pkce") -> None:
@@ -1017,6 +1060,8 @@ class SimpleModeWindow(QMainWindow):
 
     def _configure_twitch(self, *, force_client: bool, flow: str) -> None:
         """Run the packaged Twitch setup module without blocking the GUI."""
+        if self._focus_account_prompt():
+            return
         if self._running:
             self._on_status(tr('Остановите чтение чата перед настройкой Twitch.', 'Stop reading chat before setting up Twitch.'), "info")
             return
@@ -1043,13 +1088,13 @@ class SimpleModeWindow(QMainWindow):
             self._on_status(tr("Вход проекта ещё не настроен. Откройте «Дополнительно» для своего Client ID.", "Project sign-in is not configured. Open Advanced to use your client ID."), "info")
             return
         if force_client:
-            client_id, accepted = self._ask_twitch_client_id(credentials.client_id or os.environ.get("LINDOMA_TWITCH_CLIENT_ID", ""))
-            if not accepted or not client_id.strip():
-                return
+            self._ask_twitch_client_id(
+                credentials.client_id or os.environ.get("LINDOMA_TWITCH_CLIENT_ID", ""), flow=flow)
+            return
         self._launch_twitch_operation("authorize", client_id.strip(), flow=flow)
 
-    def _ask_twitch_client_id(self, previous: str="") -> tuple[str, bool]:
-        dialog = QDialog(self)
+    def _ask_twitch_client_id(self, previous: str="", *, flow: str="pkce") -> None:
+        dialog = QDialog(self.account_tools)
         dialog.setWindowTitle(tr("Вход в Twitch · Client ID", "Twitch sign-in · Client ID"))
         fit_initial(dialog, 520, 300)
         layout = QVBoxLayout(dialog)
@@ -1087,10 +1132,18 @@ class SimpleModeWindow(QMainWindow):
             proceed.setEnabled(bool(re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", field.text().strip())))
         field.textChanged.connect(sync)
         sync()
-        accepted = dialog.exec() == QDialog.DialogCode.Accepted
-        value = field.text().strip() if accepted else ""
-        dialog.deleteLater()
-        return value, accepted
+        def confirmed(result: int) -> None:
+            value = field.text().strip()
+            if result != QDialog.DialogCode.Accepted.value or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", value):
+                return
+            from lindoma.core.privacy import offline_enabled
+            from lindoma.core.env import resolve_twitch_env
+            if offline_enabled() or resolve_twitch_env().source == "environment":
+                self.refresh_connection_policy()
+                return
+            self._launch_twitch_operation("authorize", value, flow=flow)
+
+        self._show_account_prompt(dialog, confirmed)
 
     def _trace_twitch(self, outcome: str, code: str | None=None) -> None:
         from lindoma.ui.twitch_connection import log_account_action
@@ -1101,7 +1154,7 @@ class SimpleModeWindow(QMainWindow):
         log_account_action(self._twitch_action, outcome, code)
 
     def _launch_twitch_operation(self, action: str, client_id: str | None=None, *, flow: str="pkce") -> None:
-        if self._setup_busy:
+        if self._running or self._setup_busy or self._calibrating:
             return
         previous = getattr(self, "_twitch_process", None)
         # After a guarded failure kill() is asynchronous. Do not delete/reuse
@@ -1830,6 +1883,8 @@ class SimpleModeWindow(QMainWindow):
             self._refresh_twitch_status()
 
     def closeEvent(self, event: QCloseEvent | None) -> None:
+        if self._account_prompt is not None:
+            self._account_prompt.reject()
         if self._setup_busy and hasattr(self, "_twitch_process"):
             try:
                 self._cancel_twitch_setup()

@@ -53,7 +53,15 @@ class SettingsFlowTests(unittest.TestCase):
         class Sync:
             def __init__(self,*,target,**kw):self.target=target
             def start(self):self.target()
-        with patch.object(m.QFileDialog,"getSaveFileName",return_value=("report",m.tr("Текст (*.txt)","Text (*.txt)"))),patch.object(m,"Thread",Sync),patch.object(diagnostics,"export_support_log",return_value={"log_status":"no_logs","records":0}) as export:
+        from PyQt6.QtWidgets import QDialogButtonBox, QLineEdit
+        with tempfile.TemporaryDirectory() as td, patch.object(m,"Thread",Sync),patch.object(diagnostics,"export_support_log",return_value={"log_status":"no_logs","records":0}) as export:
             w.export.click();self.app.processEvents()
-            self.assertEqual(export.call_args.args[1],Path("report.txt"))
+            dialog = w._file_dialog
+            dialog.selectNameFilter(m.tr("Текст (*.txt)","Text (*.txt)"))
+            dialog.setDirectory(str(td))
+            dialog.findChild(QLineEdit,"fileNameEdit").setText("report")
+            self.app.processEvents()
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
+            self.app.processEvents()
+            self.assertEqual(export.call_args.args[1],Path(td)/"report.txt")
             self.assertTrue(w.export.isEnabled())

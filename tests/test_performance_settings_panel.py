@@ -35,11 +35,13 @@ class PerformancePanelTest(unittest.TestCase):
             self.assertFalse(panel.mode.model().item(panel.mode.findData("cuda")).isEnabled())
             with patch.object(ui.sys,"platform","win32"), patch.object(ui.platform,"machine",return_value="AMD64"), \
                     patch("lindoma.core.privacy.offline_enabled", return_value=False), \
-                    patch.object(ui.QMessageBox,"question",return_value=ui.QMessageBox.StandardButton.No) as confirm, \
                     patch.object(ui,"Thread") as worker:
                 panel._update()
                 panel.accelerator_install.click()
-                confirm.assert_called_once()
+                box = panel._cuda_confirmation
+                self.assertIsNotNone(box)
+                box.button(ui.QMessageBox.StandardButton.No).click()
+                self.assertIsNone(panel._cuda_confirmation)
                 worker.assert_not_called()
             for key in ("edge","rvc"):
                 panel.engine.setCurrentIndex(panel.engine.findData(key))

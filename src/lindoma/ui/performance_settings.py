@@ -18,6 +18,7 @@ from lindoma.hardware import performance
 from lindoma.ui.i18n import tr
 from lindoma.ui.number_stepper import add_number_row
 from lindoma.ui.safe_text import plain
+from lindoma.ui.settings_prompt import settings_confirmation
 
 
 _NAMES = (("silero", "Silero v5.6 RU"), ("silero_cis", "Silero CIS Base"),
@@ -152,6 +153,7 @@ class PerformanceSettingsPanel(QScrollArea):
         self._devices = ()
         self._silero = {}
         self._install_event = None
+        self._cuda_confirmation: QMessageBox | None = None
         self.install_progress.connect(self._progress)
         self.install_done.connect(self._finish_cuda)
         self._busy = False
@@ -298,6 +300,10 @@ class PerformanceSettingsPanel(QScrollArea):
 
     def _install_cuda(self) -> None:
         engine = self.engine.currentData()
+        if self._cuda_confirmation is not None:
+            self._cuda_confirmation.raise_()
+            self._cuda_confirmation.activateWindow()
+            return
         if self._install_event is not None or not self.accelerator_install.isEnabled() or engine not in ("silero", "silero_cis"):
             return
         from lindoma.core.privacy import offline_enabled
@@ -310,8 +316,20 @@ class PerformanceSettingsPanel(QScrollArea):
         if engine == "silero":
             consent += tr(" Только некоммерческое использование; монетизация может потребовать отдельного разрешения.", " Noncommercial use only; monetization may require separate permission.")
         consent += tr(" Принять условия и установить?", " Accept and install?")
-        if QMessageBox.question(self, tr("Установка CUDA", "CUDA installation"), consent,
-                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+        box = settings_confirmation(self, tr("Установка CUDA", "CUDA installation"), consent)
+        self._cuda_confirmation = box
+        box.finished.connect(lambda result: self._confirm_cuda(result, engine))
+        box.show()
+
+    def _confirm_cuda(self, result: int, engine: str) -> None:
+        self._cuda_confirmation = None
+        if (result != QMessageBox.StandardButton.Yes.value or self._install_event is not None
+                or engine != self.engine.currentData() or not self.accelerator_install.isEnabled()
+                or engine not in ("silero", "silero_cis")):
+            return
+        from lindoma.core.privacy import offline_enabled
+        if offline_enabled():
+            self.status.setText(tr("Автономный режим: загрузка CUDA отключена.", "Offline mode: CUDA downloads are disabled."))
             return
         stop = self._install_event = Event()
         self.destroyed.connect(lambda _, event=stop: event.set())

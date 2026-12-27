@@ -106,7 +106,12 @@ class AppearanceDialog(QDialog):
     plugin_changed = pyqtSignal()
 
     def __init__(self, parent: QWidget | None=None, *, settings_path: Path | None=None) -> None:
-        super().__init__(parent)
+        # A native transient of the workspace stays above it on Windows.
+        # Keep lifetime ownership without making its window the transient parent.
+        super().__init__(None, Qt.WindowType.Window)
+        if parent is not None:
+            parent.destroyed.connect(self.deleteLater)
+            self.setScreen(parent.screen())
         self._settings_path = settings_path
         self.manager = theme_manager()
         self.setWindowTitle(tr('Настройки · Lindoma', 'Settings · Lindoma'))
@@ -309,6 +314,12 @@ class AppearanceDialog(QDialog):
     def reload_plugins_if_built(self) -> None:
         if self._plugins_page.content is not None:
             self._plugins_page.content.reload()
+
+    def done(self, result: int) -> None:
+        for prompt in self.findChildren(QDialog):
+            if prompt.isVisible():
+                prompt.reject()
+        super().done(result)
 
     def resizeEvent(self, event: QResizeEvent | None) -> None:
         super().resizeEvent(event)

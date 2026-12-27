@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import (QComboBox, QFormLayout, QLabel, QMessageBox, QPlain
                              QPushButton, QScrollArea, QWidget, QVBoxLayout)
 from lindoma.tts import accent_config as config
 from lindoma.ui.i18n import tr
+from lindoma.ui.settings_prompt import settings_confirmation
 
 LABELS = {
     "auto": ("Автоматически", "Automatic"), "ruaccent": ("RUAccent · пословный", "RUAccent · word-level"),
@@ -67,6 +68,7 @@ class AccentSettings(QScrollArea):
         box = QVBoxLayout(body)
         self._epoch = 0
         self._busy = False
+        self._ruaccent_confirmation: QMessageBox | None = None
         self._cancel = threading.Event()
         self.destroyed.connect(lambda _, event=self._cancel: event.set())
         self.checked.connect(self._checked)
@@ -211,17 +213,30 @@ class AccentSettings(QScrollArea):
                                tr("не готов, установите или восстановите", "not ready; install or repair")))
 
     def _install_ruaccent(self) -> None:
-        if self._busy:
+        if self._ruaccent_confirmation is not None:
+            self._ruaccent_confirmation.raise_()
+            self._ruaccent_confirmation.activateWindow()
+            return
+        if self._busy or self._effective() != "ruaccent":
             return
         from lindoma.core.privacy import offline_enabled
         if offline_enabled():
             self.status.setText(tr("Автономный режим: загрузка запрещена.", "Offline mode: downloads are blocked."))
             return
-        answer = QMessageBox.question(self, tr("Установка RUAccent", "Install RUAccent"),
+        box = settings_confirmation(self, tr("Установка RUAccent", "Install RUAccent"),
             tr("Скачать пословную модель RUAccent (0,8 МБ)? Контекстные омографы не различаются. Текст сообщений не отправляется. Для синтеза сеть не используется.",
-               "Download the word-level RUAccent model (0.8 MB)? It does not disambiguate homographs in context. Chat text is not sent. Synthesis does not use the network."),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes:
+               "Download the word-level RUAccent model (0.8 MB)? It does not disambiguate homographs in context. Chat text is not sent. Synthesis does not use the network."))
+        self._ruaccent_confirmation = box
+        box.finished.connect(self._confirm_ruaccent)
+        box.show()
+
+    def _confirm_ruaccent(self, result: int) -> None:
+        self._ruaccent_confirmation = None
+        if result != QMessageBox.StandardButton.Yes.value or self._busy or self._effective() != "ruaccent":
+            return
+        from lindoma.core.privacy import offline_enabled
+        if offline_enabled():
+            self.status.setText(tr("Автономный режим: загрузка запрещена.", "Offline mode: downloads are blocked."))
             return
         self._busy = True
         self._cancel.clear()
