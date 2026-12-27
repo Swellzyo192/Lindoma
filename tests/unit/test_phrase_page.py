@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from threading import Event
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock
 
 import pytest
@@ -33,6 +33,12 @@ from lindoma.user_paths import current
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
+
+    from PyQt6.QtWidgets import QWidget
+
+# QTest is a C++ namespace even though its PyQt stub omits staticmethod.
+mouse_click = cast("Callable[[QWidget, Qt.MouseButton], None]", QTest.mouseClick)
+
 
 OPTIONS = [
     VoiceOption(VOICE, "Ирина (Piper, RU, локально)", "piper"),
@@ -308,7 +314,7 @@ def test_effect_changes_the_test_message(
     assert played == [server.reply, make_wav()]
 
 
-@pytest.mark.parametrize("handoff", ["before_audio", "after_audio"])
+@pytest.mark.parametrize("handoff", ["before_audio", "cancelled_backend_return"])
 def test_stop_during_playback_handoff_never_records_history(
     page: PhrasePage, speakers: Speakers, monkeypatch: pytest.MonkeyPatch, handoff: str
 ) -> None:
@@ -326,10 +332,10 @@ def test_stop_during_playback_handoff_never_records_history(
 
     monkeypatch.setattr(page._output, "play", delayed_play)
     page.text.setText("проверка")
-    QTest.mouseClick(page.speak_button, Qt.MouseButton.LeftButton)
+    mouse_click(page.speak_button, Qt.MouseButton.LeftButton)
     try:
         assert wait_for(entered.is_set)
-        QTest.mouseClick(page.stop_button, Qt.MouseButton.LeftButton)
+        mouse_click(page.stop_button, Qt.MouseButton.LeftButton)
     finally:
         proceed.set()
     assert _settled(page)
@@ -349,9 +355,9 @@ def test_stop_during_actual_audio_write_keeps_only_completed_history(
     assert before.endswith(": прошлая реплика")
     speakers.hold()
     page.text.setText("незаконченная реплика")
-    QTest.mouseClick(page.speak_button, Qt.MouseButton.LeftButton)
+    mouse_click(page.speak_button, Qt.MouseButton.LeftButton)
     assert wait_for(lambda: len(speakers.started) == 2)
-    QTest.mouseClick(page.stop_button, Qt.MouseButton.LeftButton)
+    mouse_click(page.stop_button, Qt.MouseButton.LeftButton)
     assert _settled(page)
     assert page.status.text() == "Остановлено."
     assert page.history.toPlainText() == before
@@ -380,10 +386,10 @@ def test_effect_failure_preserves_completed_dry_audio_but_stop_overrides_it(
     assert speakers.finished == ["сухой голос"]
     block = True
     page.text.setText("не озвучивать")
-    QTest.mouseClick(page.speak_button, Qt.MouseButton.LeftButton)
+    mouse_click(page.speak_button, Qt.MouseButton.LeftButton)
     try:
         assert wait_for(entered.is_set)
-        QTest.mouseClick(page.stop_button, Qt.MouseButton.LeftButton)
+        mouse_click(page.stop_button, Qt.MouseButton.LeftButton)
     finally:
         proceed.set()
     assert _settled(page)

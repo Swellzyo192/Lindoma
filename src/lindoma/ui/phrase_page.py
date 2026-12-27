@@ -211,6 +211,7 @@ class PhrasePage(QWidget):
         _check_stopped(cancel)
         speaker = self._speaker = self._session.controller.test_speaker(voice_id, cancel)
         speaker.wait_until_idle()
+        _check_stopped(cancel)
         if speaker.needs_loading:
             speaker.load()
         _check_stopped(cancel)
