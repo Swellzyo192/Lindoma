@@ -8,6 +8,24 @@ Setup, once per clone:
 
 On Windows use `.venv\Scripts\` instead of `.venv/bin/`.
 
+How to write code:
+
+- The simplest code that solves a problem present now. No options, layers or patterns
+  for a future need.
+- Reuse an existing function or component before adding one. The same logic lives in one place.
+- One responsibility per module. Add to the module that owns it, not to the largest file.
+- No odd constructs, such as a regex where a string method does the job. Code that needs
+  a comment to be understood has to be rewritten first.
+- A comment gives a reason or a constraint that the code does not show, in as few words
+  as possible. Otherwise delete it.
+- Port the behaviour and the tests of another branch, not its files over ours.
+
+Commits and pull requests:
+
+- One topic each. Dry text: what changed, with numbers as before -> after.
+- No obvious remarks and no mention of AI tools.
+- Never force-push `main` or replace its tree. Conflicts are resolved in the branch.
+
 Before you say that a task is done:
 
 1. `python scripts/quality.py fix` formats, applies safe fixes, checks and must print `OK`.
