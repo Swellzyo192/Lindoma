@@ -3,6 +3,7 @@ import io
 import threading
 import time
 import wave
+from collections.abc import Callable
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -11,7 +12,7 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets")
 from PyQt6.QtWidgets import QApplication
 
-from lindoma.ui.manual_chat import MAX_HISTORY, MAX_TEXT
+from lindoma.ui.manual_chat import MAX_HISTORY, MAX_TEXT, ManualChat
 from lindoma.ui.main_window import MainWindow
 
 
@@ -194,6 +195,43 @@ def test_stop_interrupts_active_playback(desktop, monkeypatch):
     chat.stop_button.click()
     _wait(app, lambda: not chat.output.busy)
     assert interrupted.is_set() and chat.status.text() == "Остановлено."
+
+
+def test_stop_on_audio_handoff_does_not_record_unplayed_phrase(
+    desktop: tuple[
+        QApplication, MainWindow, ManualChat, MagicMock,
+        list[tuple[bytes, dict[str, object]]],
+    ],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, _, chat, _, played = desktop
+    entered, resume = threading.Event(), threading.Event()
+    original = chat.output.play
+
+    def gated_play(
+        audio: bytes, cancel: threading.Event, *, gain_scale: float,
+        device_name: str | None, on_first_write: Callable[[], None],
+    ) -> None:
+        entered.set()
+        assert resume.wait(3)
+        original(
+            audio, cancel, gain_scale=gain_scale, device_name=device_name,
+            on_first_write=on_first_write,
+        )
+
+    monkeypatch.setattr(chat.output, "play", gated_play)
+    chat.input.setText("Проверка")
+    chat.send.click()
+    try:
+        assert entered.wait(2)
+        chat.stop_button.click()
+    finally:
+        resume.set()
+    _wait(app, lambda: not chat.output.busy)
+    assert not played
+    assert not chat.history.toPlainText()
+    assert chat.input.text() == "Проверка"
+    assert chat.status.text() == "Остановлено."
 
 
 def test_import_signal_refreshes_voice_and_selects_exact_id(desktop):
