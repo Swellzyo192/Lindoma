@@ -152,6 +152,8 @@ QProgressBar::chunk { background: @PROGRESS@; border-radius: 3px; }
 QCheckBox, QRadioButton { spacing: 6px; }
 QTabWidget::pane { border: none; padding-top: 10px; }
 QTabBar { qproperty-drawBase: 0; }
+/* The scroll arrows are 16 px wide: with the padding of a button no room is left for them. */
+QTabBar QToolButton, QTabBar QToolButton:focus { padding: 0px; }
 QTabBar::tab { background: @BG_SECONDARY@; color: @FG_SECONDARY@; padding: 6px 12px; }
 QTabBar::tab:selected { color: @FG_PRIMARY@; border-bottom: 2px solid @ACCENT@; }
 QStatusBar { background: @BG_PRIMARY@; color: @FG_SECONDARY@; border-top: 1px solid @BORDER@; }

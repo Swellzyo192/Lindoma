@@ -95,6 +95,29 @@ def test_permanent_failure_is_named_and_not_retried(
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (lambda: URLError(ssl.SSLCertVerificationError("hidden")), "certificate"),
+        (lambda: URLError(socket.gaierror("hidden")), "DNS"),
+        (lambda: TimeoutError("hidden"), "in time"),
+        (lambda: ConnectionResetError("hidden"), "broken"),
+        (lambda: URLError(OSError("Tunnel connection failed: 407")), "proxy"),
+        (lambda: _status(404), "error 404"),
+        (lambda: _Response(b"other bytes"), "checksum"),
+        (lambda: _Response(MODEL, 5), "size"),
+    ],
+)
+def test_reason_is_named_in_english_too(
+    server: Mock, tmp_path: Path, failure: Callable[[], object], reason: str
+) -> None:
+    server.side_effect = [failure() for _attempt in range(1 + len(mt.RETRY_DELAYS))]
+    with pytest.raises(mt.DownloadError) as caught:
+        vd.download_voice(VOICE, tmp_path)
+    assert reason in caught.value.english
+    assert caught.value.english.isascii()
+
+
 def test_cancel_works_during_the_pause(
     server: Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

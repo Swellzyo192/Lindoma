@@ -1289,7 +1289,6 @@
 },
 "src/lindoma/core/voice_downloader.py": {
 "BLE001:403b0636d45a": 1,
-"EM101:405828f9be8b": 1,
 "EM101:b61814cc0cac": 1,
 "EM101:ee40dd5e2ff8": 1,
 "EM102:6659b24b5b63": 1,
@@ -1298,7 +1297,6 @@
 "PLR0913:13b9ed5f5cd5": 6,
 "PLR0917:13b9ed5f5cd5": 6,
 "PLR2004:a5b2a0a2467f": 1,
-"TRY003:405828f9be8b": 1,
 "TRY003:6659b24b5b63": 1,
 "TRY003:a0153c36dbdf": 1,
 "TRY003:b61814cc0cac": 1,

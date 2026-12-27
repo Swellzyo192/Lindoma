@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 from typing_extensions import override
 
 from lindoma.core.community_voices import add_repository, community_voices, remove_repository
+from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.safe_text import plain
 
@@ -132,7 +133,7 @@ class CommunityDialog(QDialog):
             try:
                 request.finished.emit(add_repository(text, directory, self._check_stopped), "")
             except (OSError, RuntimeError, ValueError) as exc:
-                request.finished.emit(0, str(exc))
+                request.finished.emit(0, error_text(exc))
 
         pool = QThreadPool.globalInstance()
         if pool is not None:

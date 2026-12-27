@@ -34,6 +34,14 @@ HUB = "https://huggingface.co/"
 ID_PREFIX = "custom-"
 MAX_CONFIG_BYTES = MIB
 _MAX_LISTING_BYTES = 8 * MIB
+_BAD_LISTING = (
+    "Hugging Face вернул непонятный список файлов.",
+    "Hugging Face returned an unreadable list of files.",
+)
+_BAD_MODEL = (
+    "модель не загружается как голос Piper.",
+    "the model does not load as a Piper voice.",
+)
 _MAX_VOICES = 1000
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 _PATH = re.compile(
@@ -143,8 +151,11 @@ def _update(directory: Path, edit: Callable[[dict[str, CommunityVoice]], None]) 
         voices = _parse_state(data)
         edit(voices)
         if len(voices) > _MAX_VOICES:
-            message = f"в списке может быть не больше {_MAX_VOICES} голосов."
-            raise DownloadError(message)
+            reason = (
+                f"в списке может быть не больше {_MAX_VOICES} голосов.",
+                f"the list can hold at most {_MAX_VOICES} voices.",
+            )
+            raise DownloadError(*reason)
         data["voices"] = [asdict(voice) for voice in voices.values()]
 
     directory.mkdir(parents=True, exist_ok=True)
@@ -155,8 +166,11 @@ def parse_repository(text: str) -> str:
     """Accept ``owner/name`` and any page of the repository on huggingface.co."""
     repository = "/".join(text.strip().removeprefix(HUB).split("/")[:2])
     if not _REPOSITORY.fullmatch(repository):
-        message = "нужна ссылка вида https://huggingface.co/автор/репозиторий."
-        raise DownloadError(message)
+        reason = (
+            "нужна ссылка вида https://huggingface.co/автор/репозиторий.",
+            "a link like https://huggingface.co/author/repository is needed.",
+        )
+        raise DownloadError(*reason)
     return repository
 
 
@@ -166,8 +180,7 @@ def _voices_of(repository: str, listing: dict[str, Any]) -> list[CommunityVoice]
         files = {file["rfilename"]: file for file in listing["siblings"]}
         commit = listing["sha"]
     except (KeyError, TypeError) as exc:
-        message = "Hugging Face вернул непонятный список файлов."
-        raise DownloadError(message) from exc
+        raise DownloadError(*_BAD_LISTING) from exc
     voices: list[CommunityVoice] = []
     for path, model in files.items():
         config = files.get(f"{path}.json")
@@ -208,12 +221,14 @@ def add_repository(
         try:
             content: dict[str, Any] = json.loads(listing.read_bytes())
         except (ValueError, RecursionError) as exc:
-            message = "Hugging Face вернул непонятный список файлов."
-            raise DownloadError(message) from exc
+            raise DownloadError(*_BAD_LISTING) from exc
     found = _voices_of(repository, content)
     if not found:
-        message = "в репозитории нет голосов Piper: пар .onnx и .onnx.json."
-        raise DownloadError(message)
+        reason = (
+            "в репозитории нет голосов Piper: пар .onnx и .onnx.json.",
+            "the repository has no Piper voices: pairs of .onnx and .onnx.json.",
+        )
+        raise DownloadError(*reason)
 
     def merge(voices: dict[str, CommunityVoice]) -> None:
         _forget(voices, repository)
@@ -259,11 +274,17 @@ def _check_config(path: Path) -> str:
         )
         language = config["espeak"]["voice"].split("-")[0]
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as exc:
-        message = "файл .onnx.json не похож на конфигурацию Piper."
-        raise DownloadError(message) from exc
+        reason = (
+            "файл .onnx.json не похож на конфигурацию Piper.",
+            "the .onnx.json file does not look like a Piper configuration.",
+        )
+        raise DownloadError(*reason) from exc
     if not valid:
-        message = "конфигурация Piper не поддерживается: нужны фонемы espeak или text."
-        raise DownloadError(message)
+        reason = (
+            "конфигурация Piper не поддерживается: нужны фонемы espeak или text.",
+            "this Piper configuration is not supported: espeak or text phonemes are needed.",
+        )
+        raise DownloadError(*reason)
     return language if _LANGUAGE.fullmatch(language) else ""
 
 
@@ -281,13 +302,12 @@ def _check_model(model: Path, config: Path) -> None:
     """Load the pair once. The model is alone in its folder, so it cannot use other files."""
     from piper_tts.voice import PiperVoice
 
-    message = "модель не загружается как голос Piper."
     try:
         voice = PiperVoice.load(model, config)
     except Exception as exc:
-        raise DownloadError(message) from exc
+        raise DownloadError(*_BAD_MODEL) from exc
     if not _input_names(voice.session).issuperset(_PIPER_INPUTS):
-        raise DownloadError(message)
+        raise DownloadError(*_BAD_MODEL)
 
 
 def install_community_voice(
