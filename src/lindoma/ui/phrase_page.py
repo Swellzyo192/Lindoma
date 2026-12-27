@@ -122,7 +122,7 @@ class PhrasePage(QWidget):
                 "The whole message is filtered; the number on the right is the speech limit.",
             )
         )
-        # Qt counts UTF-16 units. Leave room for one over-budget Unicode character.
+        # Qt counts an emoji as two characters.
         self.text.setMaxLength(2 * (MAX_RAW_CHAT + 1))
         note = tr(
             "Сообщение проходит те же фильтры, что и чат стрима. Подключаться к чату не нужно, "
@@ -245,7 +245,6 @@ class PhrasePage(QWidget):
             failure = exc
         _check_stopped(cancel)
         self._output.play(wav, cancel, phrase.volume, phrase.output)
-        # The preview can return without writing a sample if cancellation wins the handoff.
         _check_stopped(cancel)
         self._spoken.emit(f"{phrase.voice_name}: {spoken}")
         if failure is not None:

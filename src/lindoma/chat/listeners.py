@@ -599,7 +599,12 @@ class YouTubeListener(BaseChatListener):
     def _pump(self) -> None:
         """Poll ``pytchat`` for new messages until stopped or the chat dies."""
         import httpx
-        from pytchat.exceptions import ChatDataFinished, NoContents, RetryExceedMaxCount
+        from pytchat.exceptions import (
+            ChatDataFinished,
+            FailedExtractContinuation,
+            NoContents,
+            RetryExceedMaxCount,
+        )
 
         while not self._stop.is_set():
             chat = self._chat
@@ -622,8 +627,9 @@ class YouTubeListener(BaseChatListener):
             except Exception as exc:
                 if self._stop.is_set():
                     break
-                # FailedExtractContinuation inherits ChatDataFinished but is a parser error.
-                if isinstance(exc, NoContents) or type(exc) is ChatDataFinished:
+                if isinstance(exc, (NoContents, ChatDataFinished)) and not isinstance(
+                    exc, FailedExtractContinuation
+                ):
                     self._note_end()
                     break
                 self._poll_failures += 1

@@ -36,7 +36,6 @@ if TYPE_CHECKING:
 
     from PyQt6.QtWidgets import QWidget
 
-# QTest is a C++ namespace even though its PyQt stub omits staticmethod.
 mouse_click = cast("Callable[[QWidget, Qt.MouseButton], None]", QTest.mouseClick)
 
 
@@ -360,7 +359,6 @@ def test_stop_during_playback_handoff_never_records_history(
         if handoff == "before_audio":
             real_play(wav, cancel, gain, output)
         else:
-            # An audio backend can return normally after noticing cancellation.
             assert cancel.is_set()
 
     monkeypatch.setattr(page._output, "play", delayed_play)
