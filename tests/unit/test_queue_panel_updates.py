@@ -34,6 +34,11 @@ class FakeController:
     drop_counts: dict[str, int] = field(default_factory=dict[str, int])
     sound_delay_s: float | None = None
     volume: float = 1.0
+    skipped: list[str] = field(default_factory=list[str])
+
+    def skip(self, message_id: str) -> bool:
+        self.skipped.append(message_id)
+        return True
 
 
 def make_message(name: str, text: str = "hello") -> PendingMessage:
@@ -88,6 +93,16 @@ def test_head_removal_keeps_the_other_cards(panel: QueuePanel, controller: FakeC
     del controller.pending_messages[0]
     sync(panel)
     assert cards(panel) == before[1:]
+
+
+def test_skip_keeps_the_message_of_the_press(panel: QueuePanel, controller: FakeController) -> None:
+    controller.inflight_message = make_message("first")
+    sync(panel)
+    panel.skip_btn.pressed.emit()
+    controller.inflight_message = make_message("second")
+    sync(panel)
+    panel.skip_btn.clicked.emit()
+    assert controller.skipped == ["first"]
 
 
 @pytest.mark.parametrize("language", ["ru", "en"])

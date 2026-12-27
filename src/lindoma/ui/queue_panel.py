@@ -148,10 +148,12 @@ class QueuePanel(QWidget):
         self._volume = 1.0
         self._controller: SimpleModeController | None = controller
         self._controls_allowed = True
-        self._inflight_id = None
+        self._inflight_id: str | None = None
+        self._skip_target: str | None = None
         self._controller_timer = None
         self._controller_sig = None
         self._setup_ui()
+        self.skip_btn.pressed.connect(self._aim_skip)
         self._render_queue()
         self._update_controls()
         if controller is not None:
@@ -434,10 +436,14 @@ class QueuePanel(QWidget):
         self._is_playing = not self._is_playing
         self._update_status()
 
+    def _aim_skip(self) -> None:
+        """Remember the message on the screen: the next one can start before the release."""
+        self._skip_target = self._inflight_id
+
     def _skip_message(self):
         if self._controller is not None:
-            if self._inflight_id:
-                self._controller.skip(self._inflight_id)
+            if self._skip_target:
+                self._controller.skip(self._skip_target)
                 self._sync_from_controller()
             return
         if self._messages:
