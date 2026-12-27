@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A message removed from a full queue no longer costs another one.
+
 ## [0.5.3] - 2026-12-27
 
 ### Added
