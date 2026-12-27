@@ -42,7 +42,6 @@ SAMPLE_RATE = 24000
 # Kokoro.create() refuses any other speed.
 MIN_SPEED, MAX_SPEED = 0.5, 2.0
 
-# The keys of voices-v1.0.bin.
 KOKORO_VOICE_IDS: tuple[str, ...] = (
     "af_alloy",
     "af_aoede",
@@ -100,7 +99,6 @@ KOKORO_VOICE_IDS: tuple[str, ...] = (
     "zm_yunyang",
 )
 
-# First letter of a voice id -> (language, accent).
 _KOKORO_LANG: dict[str, tuple[str, str | None]] = {
     "a": ("en", "us"),
     "b": ("en", "gb"),
@@ -145,7 +143,7 @@ def _build_kokoro_voice(voice_id: str, is_local: bool) -> Voice:
         gender=gender,
         accent=accent,
         is_local=is_local,
-        download_size_mb=0.0,  # the package is shared
+        download_size_mb=0.0,
         tags=[quality.value, gender.value, "neural"],
     )
 
@@ -195,7 +193,7 @@ class KokoroEngine(BaseEngine):
 
     def __init__(self, cache_dir: Path | str | None = None):
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
-        self._loaded: tuple[str, Kokoro] | None = None  # with the SHA-256 of the model
+        self._loaded: tuple[str, Kokoro] | None = None
         self._load_lock = threading.Lock()
 
     @property

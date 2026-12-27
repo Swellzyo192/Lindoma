@@ -37,7 +37,6 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 STYLE_SUFFIXES = (".npy", ".npz", ".bin")
-# The first letter of a Kokoro voice name -> the eSpeak language of its phonemes.
 KOKORO_LANGUAGES = {
     "a": "en-us",
     "b": "en-gb",
@@ -51,7 +50,7 @@ KOKORO_LANGUAGES = {
 }
 _VOICE_NAME = re.compile(r"[abefhijpz][fm]_.+")
 _STYLE_SIZE = 256
-_STYLE_ROWS = (510, 511, 512)  # one row per number of phonemes
+_STYLE_ROWS = (510, 511, 512)
 
 _NO_PACKAGE = (
     "сначала установите пакет Kokoro в каталоге голосов.",

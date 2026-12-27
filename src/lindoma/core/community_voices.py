@@ -82,7 +82,7 @@ class CommunityVoice:
     config_size: int
     # Hugging Face gives no SHA-256 for a small file; it is known after the installation.
     config_sha256: str = ""
-    kokoro_language: str = ""  # the eSpeak language of a Kokoro voice; empty for Piper
+    kokoro_language: str = ""
 
     def __post_init__(self) -> None:
         if not (
@@ -540,7 +540,7 @@ def remove_local_voice(voice_id: str, directory: Path) -> None:
         for path in _files_of(voice, directory):  # the model first: only it can be locked
             if path not in shared:
                 path.unlink(missing_ok=True)
-    except PermissionError as exc:  # Windows locks a file in use
+    except PermissionError as exc:
         reason = (
             "голос сейчас используется. Остановите озвучку или перезапустите Lindoma.",
             "the voice is in use. Stop the stream or restart Lindoma.",
