@@ -60,6 +60,8 @@ MAX_TEXT = 1000
 # Every vowel can carry a stress mark.
 MAX_MARKED_TEXT = 2 * MAX_TEXT
 MAX_REQUEST = 8192
+# 4 threads are 12-25% faster than 2, but take 40-75% more CPU time from a game.
+THREADS = min(2, os.cpu_count() or 1)
 MAX_WAV = 16 * 1024 * 1024
 
 # The first byte of every reply. The first reply comes when the model is ready.
@@ -171,6 +173,8 @@ def _synthesize(
         kwargs = {
             "ssml_text": f'<speak><prosody rate="{named}">' + escape(text) + "</prosody></speak>"
         }
+    # Here, because the Russian model and every accentor set 1 thread when they load.
+    torch.set_num_threads(THREADS)
     with torch.inference_mode():
         audio = model.apply_tts(**kwargs, speaker=speaker, sample_rate=SAMPLE_RATE)
     if getattr(audio, "ndim", None) != 1 or not 0 < audio.numel() <= (MAX_WAV - 44) // 2:
@@ -229,7 +233,6 @@ def _allow_foreign_letters(model: Model) -> None:
 def _load(path: str, digest: str, size: str) -> tuple[Model, ModuleType, BinaryIO]:
     import torch
 
-    torch.set_num_threads(min(4, os.cpu_count() or 1))
     f = _open_pinned(path, digest, size)
     try:
         model = torch.package.PackageImporter(f).load_pickle("tts_models", "model")

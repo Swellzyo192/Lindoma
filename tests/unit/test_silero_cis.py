@@ -6,14 +6,17 @@ import io
 import json
 import types
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
+import pytest
+
 from lindoma.core.message_filters import FilterSettings, MessageFilter
 from lindoma.core.runtime import SimpleModeController
 from lindoma.core.speech_text import phrase_text
-from lindoma.tts import silero_assets
+from lindoma.tts import silero_assets, silero_worker
 from lindoma.tts.silero_cis import SILERO_CIS_VOICE_IDS, SILERO_CIS_VOICES, SileroCisEngine
 from lindoma.tts.silero_engine import SileroEngine
 from lindoma.tts.silero_worker import Accentor
@@ -23,7 +26,6 @@ from lindoma.ui.voice_packs import pack_for
 from lindoma.voices.index import filter_voices
 
 if TYPE_CHECKING:
-    import pytest
     from fastapi.testclient import TestClient
 
 KAZAKH = "silero_cis_kaz_zhadyra"
@@ -155,3 +157,22 @@ def test_api_requires_the_matching_source(
     for source, status in (("silero", 422), ("piper", 422), ("silero_cis", 409)):
         response = client.post("/instances/speak", json={**payload, "source": source})
         assert response.status_code == status
+
+
+def test_loading_a_model_does_not_leave_one_thread() -> None:
+    torch = Mock(inference_mode=nullcontext)
+
+    def load_and_mark(text: str, _speaker: str) -> str:
+        torch.set_num_threads(1)
+        return text
+
+    model = Mock(speakers=("ukr_igor",))
+    model.apply_tts.side_effect = LookupError
+    with pytest.raises(LookupError):
+        silero_worker._synthesize(
+            model,
+            torch,
+            {"text": "Привіт", "speaker": "ukr_igor", "speed": 1},
+            Mock(mark=load_and_mark),
+        )
+    torch.set_num_threads.assert_called_with(silero_worker.THREADS)
