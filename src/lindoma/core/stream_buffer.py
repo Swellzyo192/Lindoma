@@ -11,10 +11,11 @@ from typing import TYPE_CHECKING, TypeAlias, TypedDict, cast
 
 if TYPE_CHECKING:
     from lindoma.core.runtime import SimpleModeController
+    from lindoma.core.author_speech import AuthorKey
 
 SynthesisResult: TypeAlias = tuple[bytes, bool]
 _RenderResult: TypeAlias = tuple[SynthesisResult | Exception, int, int]
-_BufferKey: TypeAlias = tuple[str, str, int, int]
+_BufferKey: TypeAlias = tuple[str, str, int, int, str | None]
 
 
 class _StreamOptionValues(TypedDict, total=False):
@@ -144,7 +145,7 @@ class SpeechBuffer:
     def prune(self) -> None:
         c = self.owner
         self.ready = {k: v for k, v in self.ready.items()
-                      if c._has_pending(k[0]) and k[1:] == self.signature()}
+                      if c._has_pending(k[0]) and k[1:4] == self.signature()}
         # Do not let a single large speculative result overflow the byte budget.
         # An uncached result is synthesized on demand; the FIFO is never dropped.
         budget = 32 * 1024**2
@@ -163,14 +164,15 @@ class SpeechBuffer:
         c = self.owner
         return c._voice_id, c._speed_revision, c._model_revision
 
-    async def render(self, mid: str, text: str, voice: str, received: float) -> _RenderResult:
+    async def render(self, mid: str, text: str, voice: str, received: float,
+                     author_input: str | None = None) -> _RenderResult:
         c = self.owner
         start = perf_counter()
         c._log.synthesis_started(engine=c._engine_name, voice_id=voice, message_id=mid)
         c.rendering = True
         result: SynthesisResult | Exception
         try:
-            spoken, _ = c._mention_text(text, voice, mid)
+            spoken = author_input if author_input is not None else c._mention_text(text, voice, mid)[0]
             result = await asyncio.to_thread(c._render_stream, spoken, voice)
         except Exception as exc:
             result = exc
@@ -190,29 +192,37 @@ class SpeechBuffer:
         if self.active is not None and self.active.done():
             await self.collect()
 
-    async def take(self, mid: str, text: str, voice: str, received: float) -> _RenderResult:
+    async def take(self, mid: str, text: str, voice: str, received: float,
+                   author_input: str | None = None) -> _RenderResult:
         # If B is ready while speculative C is still synthesizing, play B
         # now. Waiting for C here wastes the buffer and can expire B's TTL.
         await self.collect_done()
         self.prune()
-        key = (mid, *self.signature())
+        key = (mid, *self.signature(), author_input)
         if key not in self.ready and self.active is not None:
             await self.collect()
         cached = self.ready.pop(key, None)
+        self.ready = {k: v for k, v in self.ready.items() if k[0] != mid}
         self.owner.ready_count = len(self.ready)
         if cached is not None:
             return cached
         # The worker may be cancelled during native synthesis. Keep the task
         # owned and shielded until the session's finally block can join it.
         self.key = key
-        self.active = asyncio.create_task(self.render(mid, text, voice, received))
+        self.active = asyncio.create_task(self.render(mid, text, voice, received, author_input))
         result = await asyncio.shield(self.active)
         self.active = None
         return result
 
-    async def during(self, playback: asyncio.Task[None], current_id: str, remaining: int) -> None:
+    async def during(self, playback: asyncio.Task[None], current_id: str, remaining: int,
+                     expected_author: AuthorKey | None = None) -> None:
         c = self.owner
         depth = min(c.options.depth, remaining)
+        if c._author_mode == "change":
+            # Beyond the immediate successor, the actual previous speaker is
+            # unknown. A speculative first successor is reusable only if the
+            # completed playback gives it the same exact author input.
+            depth = min(depth, 1)
         if not depth or c._engine_name not in ("silero", "piper", "kokoro"):
             return
         if c._engine_name == "silero" and not getattr(c._engines["silero"], "has_warm_worker", True):
@@ -236,14 +246,15 @@ class SpeechBuffer:
                    if not isinstance(result, Exception)) >= 32 * 1024**2:
                 return
             for m in waiting[:depth]:
-                key = (m.message_id, *self.signature())
+                author_input = c._author_input(m.message_id, m.message, c._voice_id, expected_author)
+                key = (m.message_id, *self.signature(), author_input)
                 received = c._received.get(m.message_id)
                 if key in self.ready or received is None:
                     continue
                 if c._expired(m.message_id):
                     continue
                 self.key = key
-                self.active = asyncio.create_task(self.render(m.message_id, m.message, c._voice_id, received))
+                self.active = asyncio.create_task(self.render(m.message_id, m.message, c._voice_id, received, author_input))
                 break
             else:
                 await asyncio.wait((playback,), timeout=.025)

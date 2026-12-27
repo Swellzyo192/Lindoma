@@ -79,7 +79,7 @@ def test_every_settings_stepper_mirrors_readonly_disabled_and_real_increment(mon
     filters = ChatFilterSettingsPanel()
     performance = perf.PerformanceSettingsPanel()
     plugins = plugin.PluginSettingsPanel()
-    for panel, count in ((filters, 4), (performance, 4), (plugins, 1)):
+    for panel, count in ((filters, 4), (performance, 5), (plugins, 1)):
         numbers = panel.findChildren(QtWidgets.QAbstractSpinBox)
         assert len(numbers) == count
         for number in numbers:
@@ -100,6 +100,25 @@ def test_every_settings_stepper_mirrors_readonly_disabled_and_real_increment(mon
     assert not gap.parentWidget().plus.isEnabled()
     gap.setReadOnly(False)
     assert gap.parentWidget().plus.isEnabled()
+    group = performance.group_window
+    group_row = group.parentWidget()
+    performance.flags["group_duplicates"].setChecked(False)
+    assert not group_row.minus.isEnabled() and not group_row.plus.isEnabled()
+    performance.flags["group_duplicates"].setChecked(True)
+    assert (group.minimum(), group.maximum()) == (2, 5)
+    group.setValue(3)
+    group_row.plus.click()
+    assert group.value() == 4
+    group_row.plus.click()
+    assert group.value() == 5 and not group_row.plus.isEnabled()
+    group_row.minus.click()
+    assert group.value() == 4
+    group.setReadOnly(True)
+    assert not group_row.minus.isEnabled() and not group_row.plus.isEnabled()
+    group.setReadOnly(False)
+    assert group_row.minus.isEnabled() and group_row.plus.isEnabled()
+    group.setValue(2)
+    assert not group_row.minus.isEnabled()
     plugins.enabled.setChecked(False)
     assert not plugins.port.parentWidget().plus.isEnabled()
     plugins.enabled.setChecked(True)

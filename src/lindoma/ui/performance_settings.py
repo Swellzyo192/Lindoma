@@ -145,6 +145,8 @@ class PerformanceSettingsPanel(QScrollArea):
             self.flags[key] = box
             if key == "group_duplicates":
                 box.setObjectName("chorus-enabled")
+                box.setToolTip(tr("Объединение не действует при включённой озвучке авторов; настройка сохраняется.",
+                                   "Grouping is inactive while author announcements are enabled; the preference is retained."))
                 self.group_window.setEnabled(box.isChecked())
                 box.toggled.connect(self.group_window.setEnabled)
         self.save_stream = QPushButton(tr("Сохранить настройки озвучки", "Save speech settings"))

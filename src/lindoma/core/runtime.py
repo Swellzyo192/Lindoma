@@ -27,7 +27,7 @@ from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypeVar, TypedDict, Unpack, cast
 
-from lindoma.core import focus_mode, mention_speech
+from lindoma.core import author_speech, focus_mode, mention_speech
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.chat.twitch_session import TwitchSessionError, normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
@@ -655,6 +655,8 @@ class SimpleModeController:
         self._focus_lock = threading.Lock()
         self._focus_revision = 0
         self._mention_languages: dict[str, str] = {}
+        self._author_mode = author_speech.load()
+        self._last_spoken_author: author_speech.AuthorKey | None = None
 
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -926,6 +928,34 @@ class SimpleModeController:
             text, self._mentions, self._filter, russian=mention_speech.is_russian_voice(voice, language),
             platform=self._platform, trusted=trusted)
 
+    def _author_identity(self, mid: str) -> author_speech.AuthorKey | None:
+        if self._author_mode == "never":
+            return None
+        with self._pending_lock:
+            pending = self._pending.get(mid)
+        return author_speech.identity(pending.platform, pending.user) if pending is not None else None
+
+    def _author_input(self, mid: str, text: str, voice: str,
+                      previous: author_speech.AuthorKey | None) -> str | None:
+        key = self._author_identity(mid)
+        if key is None or (self._author_mode == "change" and key == previous):
+            return None
+        with self._pending_lock:
+            pending = self._pending.get(mid)
+        if pending is None:
+            return None
+        from lindoma.tts.silero_engine import SileroTextError
+        try:
+            spoken, _ = self._mention_text(text, voice, mid)
+            if self._engine_name == "silero":
+                spoken = self._silero_checked_text(spoken, voice)
+        except (_FilteredSynthesis, SileroTextError):
+            return None
+        return author_speech.compose(
+            spoken, pending.user, voice, self._filter, platform=self._platform,
+            limit=self._max_text or text_limit(self._filter.settings.stream_text_limit),
+            silero=self._engine_name == "silero")
+
     def _render_stream(self, text: str, voice: str) -> SynthesisResult:
         from lindoma.tts.silero_engine import SileroWorkerError
         while not self._lane.acquire(timeout=.05):
@@ -1093,6 +1123,8 @@ class SimpleModeController:
         # an engine. The run keeps this snapshot until the next connection.
         self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
         self._mentions = mention_speech.load()
+        self._author_mode = author_speech.load()
+        self._last_spoken_author = None
         self._filter.require_valid_policy()
         self._platform = selected_platform
         self._stop_requested = False
@@ -1705,7 +1737,7 @@ class SimpleModeController:
     def _group_waiting(self, key: chorus.GroupKey, viewer: bytes, arrived: float, seconds: int) -> bool:
         with self._pending_lock:
             if (self._thread_stop.is_set() or self._chorus_switching or self._pending_change is not None
-                    or key.generation != self._chorus_revision or key.focus_revision != self._focus_revision
+                    or self._author_mode != "never" or key.generation != self._chorus_revision or key.focus_revision != self._focus_revision
                     or not self.options.group_duplicates
                     or seconds != self.options.group_window_s or key.voice != self._voice_id
                     or key.model_revision != self._model_revision or key.speed_revision != self._speed_revision):
@@ -1805,7 +1837,7 @@ class SimpleModeController:
             group_key: chorus.GroupKey | None = None
             viewer = chorus.viewer_key(user) if original is not None else None
             seconds = options.group_window_s
-            if (options.group_duplicates and 2 <= seconds <= 5 and original is not None
+            if (options.group_duplicates and self._author_mode == "never" and 2 <= seconds <= 5 and original is not None
                     and viewer is not None and group_role is not None
                     and self._pending_change is None and not self._chorus_switching):
                 group_key = chorus.GroupKey(original, text, group_role, self._voice_id, self._model_revision,
@@ -1844,7 +1876,8 @@ class SimpleModeController:
                 self._pending[msg_id] = PendingMessage(
                     user=user, message=text, platform=self._platform, message_id=msg_id, mention_spans=trusted
                 )
-                if (group_key is not None and viewer is not None and group_key.generation == self._chorus_revision
+                if (group_key is not None and viewer is not None and self._author_mode == "never"
+                        and group_key.generation == self._chorus_revision
                         and group_key.focus_revision == self._focus_revision):
                     self._chorus.add(group_key, msg_id, viewer, received_at)
             if dropped_id is not None:
@@ -1862,7 +1895,8 @@ class SimpleModeController:
             raw_length = len(raw)
             text = clamp_text(raw, MAX_RAW_CHAT) if raw_length <= MAX_RAW_CHAT else ""
             trusted = getattr(msg, "mention_spans", ()) if text == raw else ()
-            group_role = chorus.role_key(msg) if self.options.group_duplicates and text == raw else None
+            group_role = chorus.role_key(msg) if (self.options.group_duplicates and self._author_mode == "never"
+                                                  and text == raw) else None
             group_generation = self._chorus_revision if group_role is not None else -1
             # Sequence, per-viewer cooldown, eviction and FIFO must all observe
             # the same order, including callbacks arriving from other threads.
@@ -1943,6 +1977,7 @@ class SimpleModeController:
         engine = self._engines[self._engine_name]
         sequence = 0
         played = 0
+        self._last_spoken_author = None
         self._age_clock.freeze("startup")
         if self._engine_name == "silero" and self._shared:
             self.warm_voice(voice_id)
@@ -2049,15 +2084,18 @@ class SimpleModeController:
                         spoken = self._silero_checked_text(spoken)
                 if "@" not in text or redacted:
                     text = spoken
+                author_input = self._author_input(msg_id, render_input, voice_id, self._last_spoken_author)
+                author_key = self._author_identity(msg_id)
+                expected_author = author_key if author_input is not None or author_key == self._last_spoken_author else None
                 self._emit(f"{user}: {text}", "info")
                 # Lazy Silero startup (also after a worker crash/unload) is
                 # model preparation rather than viewer backlog. Warm calls
                 # retain the usual end-to-end freshness policy.
                 if self._engine_name == "silero" and not getattr(engine, "has_warm_worker", True):
                     with self._age_clock.hold():
-                        result, synth_ms, wait_ms = await buffer.take(msg_id, render_input, voice_id, received_at)
+                        result, synth_ms, wait_ms = await buffer.take(msg_id, render_input, voice_id, received_at, author_input)
                 else:
-                    result, synth_ms, wait_ms = await buffer.take(msg_id, render_input, voice_id, received_at)
+                    result, synth_ms, wait_ms = await buffer.take(msg_id, render_input, voice_id, received_at, author_input)
                 if isinstance(result, Exception):
                     raise result
                 wav, fell_back = result
@@ -2178,7 +2216,7 @@ class SimpleModeController:
                     # Cancelling to_thread alone does not stop its native thread.
                     remaining = max(0, self._max_messages-played-1) if self._max_messages else 3
                     try:
-                        await buffer.during(playback, msg_id, remaining)
+                        await buffer.during(playback, msg_id, remaining, expected_author)
                     except Exception:
                         # A failed optimisation must never release the player early.
                         self._log.log("session_failure", stage="prefetch", engine=self._engine_name)
@@ -2221,6 +2259,8 @@ class SimpleModeController:
                 duration_ms=monotonic_ms(t_play), device=self._device,
                 fallback=fell_back, message_id=msg_id,
             )
+            if not stop.is_set() and not self._thread_stop.is_set():
+                self._last_spoken_author = expected_author
             with self._pending_lock:
                 self._played_history.append(PlayedMessage(
                     user, text, self._platform, msg_id, time.time()

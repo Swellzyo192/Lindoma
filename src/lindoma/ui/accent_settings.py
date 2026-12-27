@@ -125,6 +125,9 @@ class AccentSettings(QScrollArea):
         from lindoma.ui.mention_settings import MentionSpeechSettings
         self.mentions = MentionSpeechSettings(settings_path=settings_path)
         box.addWidget(self.mentions)
+        from lindoma.ui.author_settings import AuthorSpeechSettings
+        self.authors = AuthorSpeechSettings(settings_path=settings_path)
+        box.addWidget(self.authors)
         self.profile.currentIndexChanged.connect(self._profile)
         self.mode.currentIndexChanged.connect(self._mode)
         self._profile()
