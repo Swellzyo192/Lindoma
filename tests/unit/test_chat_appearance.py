@@ -1,4 +1,4 @@
-"""Rendering regression: switch themes on open chat, queue, OAuth and toast widgets."""
+"""Rendering regression: switch themes on open chat, queue and OAuth widgets."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from lindoma.core.runtime import CURATED_VOICES
 from lindoma.ui.queue_panel import QueuePanel
 from lindoma.ui.simple_mode import SimpleModeWindow, TwitchSetupDialog
 from lindoma.ui.theme import ACCENTS, MODES, Appearance, palette_for, theme_manager
-from lindoma.ui.toast import ToastType, ToastWidget
 
 
 def foreground(label):
@@ -92,10 +91,6 @@ class ChatAppearanceTests(unittest.TestCase):
         dialog.setModal(False)
         dialog.show_code("TESTCODE", "https://www.twitch.tv/activate")
         dialog.show()
-        toast = ToastWidget("Внимание", "Тест оформления", ToastType.WARNING, duration=60000)
-        self.addCleanup(toast.close)
-        toast.show()
-        icon = toast.findChild(QLabel, "toastIcon")
 
         for mode in MODES:
             for accent in ACCENTS:
@@ -108,7 +103,6 @@ class ChatAppearanceTests(unittest.TestCase):
                     self.assertEqual(foreground(queue.status_label), tokens.FG_SECONDARY.lower())
                     self.assertEqual(foreground(badge), tokens.ACCENT.lower())
                     self.assertEqual(foreground(card._status_icon), tokens.SUCCESS.lower())
-                    self.assertEqual(foreground(icon), tokens.WARNING.lower())
                     for fg, bg in (
                         (tokens.ERROR, tokens.BG_PRIMARY),
                         (tokens.ACCENT, tokens.LIST_SELECTED),
@@ -126,7 +120,6 @@ class ChatAppearanceTests(unittest.TestCase):
                     self.assertTrue(card.property("active"))
                     self.assertIn("TESTCODE", dialog._code_label.text())
                     self.assertTrue(dialog._browser_button.isEnabled())
-                    self.assertTrue(toast.isVisible())
         # Dynamic properties must change color within a mode as well.
         simple._on_status("Речь", "playing")
         self.assertEqual(foreground(simple._status_label), tokens.SUCCESS.lower())

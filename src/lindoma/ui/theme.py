@@ -169,7 +169,6 @@ QLabel[role="accent"] { color: @ACCENT@; }
 QLabel[role="success"] { color: @SUCCESS@; }
 QLabel[role="warning"] { color: @WARNING@; }
 QLabel[role="error"] { color: @ERROR@; }
-QFrame[role="toast"] { background: @BG_SECONDARY@; border: 1px solid @BORDER_LIGHT@; border-radius: 8px; }
 QWidget#queueCard[active="true"] { background: @LIST_SELECTED@; border: 1px solid @ACCENT@; border-radius: 5px; }
 """
 

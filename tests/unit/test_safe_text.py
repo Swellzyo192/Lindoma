@@ -9,7 +9,6 @@ text goes through :func:`lindoma.ui.safe_text.tooltip` (``html.escape``).
 
 Surfaces covered:
   * queue_panel  - QueueCard message/user/platform labels, QueuePanel status
-  * toast        - ToastWidget title + message labels
   * voice_picker - VoiceCard name + language/engine/quality badges
   * voice_catalog- VoiceCatalogCard name + status labels
   * simple_mode  - status + recommendation labels
@@ -24,10 +23,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-
-QtWidgets = pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QLabel, QWidget
+from PyQt6.QtWidgets import QApplication, QLabel
 
 from lindoma.ui.safe_text import plain, tooltip
 
@@ -150,41 +147,6 @@ class TestQueuePanelPlainText:
         panel.status_label.setText("<img src=x>")
         assert panel.status_label.text() == "<img src=x>"
         _assert_plain(panel.status_label)
-
-
-# ─── toast ────────────────────────────────────────────────────────
-
-
-def _toast(message, title="title"):
-    from lindoma.ui.toast import ToastWidget
-
-    # A real QWidget parent: ToastWidget calls super().__init__(parent), which
-    # rejects a MagicMock. Keep a Python reference to the parent on the toast so
-    # GC does not delete the C++ parent (and with it the child toast) while we
-    # still inspect the labels.
-    parent = QWidget()
-    toast = ToastWidget(title, message, duration=1000, parent=parent)
-    toast._keepalive_parent = parent
-    return toast
-
-
-class TestToastPlainText:
-    @pytest.mark.parametrize("payload", PAYLOADS)
-    def test_message_label_is_plain(self, qapp, payload):
-        toast = _toast(payload)
-        found = _labels_with_text(toast, payload)
-        assert found, "message label not found in ToastWidget"
-        for lbl in found:
-            _assert_plain(lbl)
-
-    @pytest.mark.parametrize("payload", PAYLOADS)
-    def test_title_label_is_plain(self, qapp, payload):
-        toast = _toast("body", title=payload)
-        # The title is rendered verbatim (no type prefix) and must stay plain.
-        found = _labels_with_text(toast, payload)
-        assert found, "title label not found in ToastWidget"
-        for lbl in found:
-            _assert_plain(lbl)
 
 
 # ─── voice_picker ─────────────────────────────────────────────────
