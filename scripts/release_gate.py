@@ -226,8 +226,40 @@ def _run_launcher(bundle: Path, launcher: str, *args: str, env: dict[str, str]):
     )
 
 
+def _run_exe(bundle: Path, *args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    command = [str(bundle / "Lindoma.exe"), *args]
+    return subprocess.run(
+        command, env=env, capture_output=True, encoding="utf-8", timeout=90, check=False
+    )
+
+
+def _launcher_checks(
+    bundle: Path, version: str, env: dict[str, str]
+) -> tuple[tuple[str, subprocess.CompletedProcess[str], bool], ...]:
+    """Start every launcher; each entry has the output condition of its run."""
+    version_run = _run_launcher(bundle, "lindoma.bat", "--version", env=env)
+    deps_run = _run_launcher(bundle, "lindoma.bat", "--check-deps", env=env)
+    gui_run = _run_launcher(bundle, "lindoma.bat", env=env)
+    setup_run = _run_launcher(bundle, "setup_twitch.bat", "--help", env=env)
+    # Without the smoke variable a lost --version opens the window and times out.
+    exe_version_run = _run_exe(bundle, "--version", env={**env, "LINDOMA_GUI_SMOKE": ""})
+    exe_gui_run = _run_exe(bundle, env=env)
+    return (
+        ("version", version_run, f"Lindoma {version}" in version_run.stdout.splitlines()),
+        ("dependencies", deps_run, "0 missing" in deps_run.stdout),
+        (
+            "GUI",
+            gui_run,
+            "GUI_READY" in gui_run.stdout and "visible=True" in gui_run.stdout,
+        ),
+        ("Twitch setup CLI", setup_run, "--client-id" in setup_run.stdout),
+        ("Lindoma.exe arguments", exe_version_run, True),
+        ("Lindoma.exe GUI", exe_gui_run, True),
+    )
+
+
 def scenario_c(zip_path: Path, version: str) -> bool:
-    """Run both user launchers from a relocated release ZIP on Windows."""
+    """Run the user launchers from a relocated release ZIP on Windows."""
     import json
     import tempfile
     import zipfile
@@ -250,6 +282,7 @@ def scenario_c(zip_path: Path, version: str) -> bool:
             bundle = launchers[0].parent
             for entry in (
                 "python/python.exe",
+                "Lindoma.exe",
                 "setup_twitch.bat",
                 "LICENSE",
                 "src/lindoma/voices/voice_index.json",
@@ -281,22 +314,8 @@ def scenario_c(zip_path: Path, version: str) -> bool:
                 LINDOMA_GUI_SMOKE="1",
                 LINDOMA_LAUNCHER_SMOKE="1",
             )
-            version_run = _run_launcher(bundle, "lindoma.bat", "--version", env=env)
-            deps_run = _run_launcher(bundle, "lindoma.bat", "--check-deps", env=env)
-            gui_run = _run_launcher(bundle, "lindoma.bat", env=env)
-            setup_run = _run_launcher(bundle, "setup_twitch.bat", "--help", env=env)
-            checks = (
-                ("version", version_run, f"Lindoma {version}" in version_run.stdout.splitlines()),
-                ("dependencies", deps_run, "0 missing" in deps_run.stdout),
-                (
-                    "GUI",
-                    gui_run,
-                    "GUI_READY" in gui_run.stdout and "visible=True" in gui_run.stdout,
-                ),
-                ("Twitch setup CLI", setup_run, "--client-id" in setup_run.stdout),
-            )
             ok = True
-            for label, result, marker in checks:
+            for label, result, marker in _launcher_checks(bundle, version, env):
                 passed = result.returncode == 0 and marker
                 print(f"  {label}: {'PASS' if passed else 'FAIL'} (exit {result.returncode})")
                 if not passed:

@@ -4,10 +4,13 @@ import hashlib
 import importlib.util
 import subprocess
 import sys
+import zipfile
 from io import BytesIO
 from pathlib import Path
 
 import pytest
+
+from lindoma import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("verified_portable", ROOT / "build_portable.py")
@@ -93,3 +96,33 @@ def test_prune_keeps_only_what_the_gui_and_catalog_voices_load(tmp_path: Path) -
 def test_prune_stops_when_a_needed_qt_file_is_missing(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         build.prune_packages(tmp_path)
+
+
+def test_exe_carries_the_version_and_icon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    commands: list[list[str]] = []
+
+    def fake_download(_url: str, sha256: str, dest: Path, _open_response: object) -> None:
+        assert sha256 == build.NSIS_SHA256
+        with zipfile.ZipFile(dest, "w") as archive:
+            archive.writestr("nsis-3.13/makensis.exe", b"")
+
+    monkeypatch.setattr(build, "BUILD_DIR", tmp_path)
+    monkeypatch.setattr(build, "project_version", lambda: "0.5.3rc2")
+    monkeypatch.setattr(build, "download_verified", fake_download)
+    monkeypatch.setattr(build, "run", commands.append)
+
+    build.create_exe()
+
+    (command,) = commands
+    assert {
+        "/DVERSION=0.5.3rc2",
+        "/DFILE_VERSION=0.5.3.2",
+        f"/DOUTPUT={tmp_path / 'Lindoma.exe'}",
+        str(ROOT / "scripts" / "launcher.nsi"),
+    } <= set(command)
+    icon = next(part.removeprefix("/DICON=") for part in command if part.startswith("/DICON="))
+    assert Path(icon).is_file()
+
+
+def test_checked_in_version_is_readable() -> None:
+    assert build.project_version() == __version__
