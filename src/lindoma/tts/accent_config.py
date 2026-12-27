@@ -27,7 +27,7 @@ _MARKED = re.compile(r"[А-Яа-яЁё+]{1,65}\Z")
 # Marked Russian words only. URLs, usernames and non-Cyrillic tokens are inert.
 _TOKEN = re.compile(r"https?://[^\s]+|www\.[^\s]+|[@#][\w.+-]+|(?<![\w+])[А-Яа-яЁё+]+(?![\w+])", re.I)
 _ACUTE = re.compile(r"([" + _VOWELS + r"])\u0301")
-_MAX_ENTRIES = 256
+MAX_DICTIONARY_ENTRIES = 256
 
 
 class AccentNotReadyError(RuntimeError):
@@ -78,19 +78,29 @@ def _identity(text: str) -> str:
     return text.casefold().replace("ё", "е").replace("+", "")
 
 
+class DictionaryEntryError(ValueError):
+    """Invalid entry; the argument is a fixed reason, never the supplied text."""
+
+
+class DictionaryChangedError(ValueError):
+    """The saved dictionary no longer matches the editor's snapshot."""
+
+
 def validate_dictionary(mapping: object) -> dict[str, str]:
-    if not isinstance(mapping, Mapping) or len(cast(Mapping[object, object], mapping)) > _MAX_ENTRIES:
+    if not isinstance(mapping, Mapping) or len(cast(Mapping[object, object], mapping)) > MAX_DICTIONARY_ENTRIES:
         raise ValueError("Dictionary must contain at most 256 word entries")
     result: dict[str, str] = {}
     for raw, value in cast(Mapping[object, object], mapping).items():
         if not isinstance(raw, str) or not isinstance(value, str):
             raise ValueError("Dictionary entries must be strings")
         key, value = raw.strip(), normalize_marks(value.strip())
-        if (not _WORD.fullmatch(key) or not _MARKED.fullmatch(value)
-                or value.count("+") != 1
-                or not re.search(r"\+[" + _VOWELS + "]", value)
-                or _identity(key) != _identity(value)):
-            raise ValueError("Use one Russian word and the same word with + before a vowel")
+        if not _WORD.fullmatch(key):
+            raise DictionaryEntryError("word")
+        if (not _MARKED.fullmatch(value) or value.count("+") != 1
+                or not re.search(r"\+[" + _VOWELS + "]", value)):
+            raise DictionaryEntryError("mark")
+        if _identity(key) != _identity(value):
+            raise DictionaryEntryError("mismatch")
         key = key.casefold()
         if key in result:
             raise ValueError("Duplicate dictionary entry")
@@ -98,17 +108,31 @@ def validate_dictionary(mapping: object) -> dict[str, str]:
     return result
 
 
-def get_dictionary(settings: Mapping[str, object] | None=None) -> dict[str, str]:
+def get_dictionary(settings: Mapping[str, object] | None=None, *, strict: bool = False) -> dict[str, str]:
+    if strict:
+        source = read_settings(current().settings_file, strict=True) if settings is None else settings
+        return validate_dictionary(source.get("accent_dictionary", {}))
     try:
         return validate_dictionary(_snapshot(settings).get("accent_dictionary", {}))
     except ValueError:
         return {}
 
 
-def set_dictionary(mapping: object, settings_path: Path | str | None=None) -> None:
+def set_dictionary(mapping: object, settings_path: Path | str | None=None, *,
+                   previous: Mapping[str, str] | None = None) -> None:
     validated = validate_dictionary(mapping)
-    update_settings(Path(settings_path) if settings_path is not None else current().settings_file,
-                    lambda data: data.update(accent_dictionary=validated))
+
+    def mutate(data: dict[str, object]) -> None:
+        if previous is not None:
+            try:
+                saved = get_dictionary(data, strict=True)
+            except ValueError as exc:
+                raise DictionaryChangedError from exc
+            if previous != saved:
+                raise DictionaryChangedError
+        data["accent_dictionary"] = validated
+
+    update_settings(Path(settings_path) if settings_path is not None else current().settings_file, mutate)
 
 
 def _case_like(marked: str, original: str) -> str:
