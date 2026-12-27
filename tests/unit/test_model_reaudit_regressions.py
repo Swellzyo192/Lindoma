@@ -108,7 +108,6 @@ def test_local_voice_preferences_recover_without_overwriting_on_start(tmp_path, 
     reg = VoiceRegistry(tmp_path)
     assert not reg.is_favorite("a") and path.read_bytes() == invalid
     if invalid == b'{"favorites":0,"ratings":[]}':
-        # Valid object; malformed preference fields can be normalized.
         reg.favorite_voice("a")
         assert VoiceRegistry(tmp_path).is_favorite("a")
     else:

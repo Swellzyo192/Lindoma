@@ -53,9 +53,6 @@ def failure_code(wav: bytes | None = None) -> str:
     return failure.value.code
 
 
-# -- settings ----------------------------------------------------------------
-
-
 def test_effect_is_off_by_default() -> None:
     assert load_effect_settings() == EffectSettings(enabled=False, port=8000)
     assert apply_effect(b"anything", never) == b"anything"
@@ -84,9 +81,6 @@ def test_malformed_settings_turn_the_effect_off(change: dict[str, Any]) -> None:
 
     update_settings(current().settings_file, damage)
     assert not load_effect_settings().enabled
-
-
-# -- exchange ----------------------------------------------------------------
 
 
 def test_server_gets_only_the_sound_and_the_model(
@@ -179,9 +173,6 @@ def test_models_are_listed_by_the_name_of_their_file(server: RvcServer) -> None:
             list_models(server.port)
 
 
-# -- session -----------------------------------------------------------------
-
-
 def test_reason_is_reported_when_it_changes(
     server: RvcServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -235,7 +226,6 @@ def test_stream_plays_the_converted_speech(server: RvcServer, session: EffectSes
     with session:
         session.speakers.hold()
         session.push("раз", "два")
-        # The second one is converted while the first one plays.
         assert wait_for(lambda: len(server.requests) == 2)
         assert len(session.played) == 1
         session.speakers.free.set()

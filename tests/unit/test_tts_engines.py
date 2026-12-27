@@ -21,7 +21,6 @@ from lindoma.voices.model import (
 )
 
 
-# ─── TTSEngine Protocol ───────────────────────────────────────────
 class TestTTSEngineProtocol:
     """TTSEngine protocol should match all three engines."""
 
@@ -44,7 +43,6 @@ class TestTTSEngineProtocol:
         assert isinstance(engine, TTSEngine)
 
 
-# ─── BaseEngine defaults ──────────────────────────────────────────
 class TestBaseEngineDefaults:
     def test_cloud_engine_default_cpu_impact(self):
         """Cloud engines default to 'none' CPU impact."""
@@ -69,7 +67,6 @@ class TestBaseEngineDefaults:
 
     def test_local_engine_default_ram_impact(self):
         """Base default is 100 MB RAM (both Piper and Kokoro override)."""
-        # Piper overrides to 200, Kokoro to 800 — base default is 100
         from lindoma.tts.kokoro_engine import KokoroEngine
         from lindoma.tts.piper_engine import PiperEngine
 
@@ -77,7 +74,6 @@ class TestBaseEngineDefaults:
         assert KokoroEngine().ram_impact_mb == 800
 
 
-# ─── EdgeTTSEngine ────────────────────────────────────────────────
 class TestEdgeTTSEngine:
     """Tests for Microsoft Edge TTS engine adapter."""
 
@@ -152,7 +148,7 @@ class TestEdgeTTSEngine:
             assert v.source == VoiceSource.EDGE
             assert v.is_cloud is True
             assert v.quality == VoiceQuality.NEURAL
-            assert v.language  # ISO 639-1 code, not empty
+            assert v.language
             assert v.language == v.language.lower()
 
     def test_list_voices_mapping(self, engine):
@@ -244,7 +240,7 @@ class TestEdgeTTSEngine:
             w.setnchannels(1)
             w.setsampwidth(2)
             w.setframerate(24000)
-            w.writeframes(b"\x00\x00" * 24000)  # 1.0 s
+            w.writeframes(b"\x00\x00" * 24000)
         wav_bytes = buf.getvalue()
         monkeypatch.setattr(engine, "speak", lambda text, vid, speed=1.0: wav_bytes)
         preview = engine.preview("ru-RU-SvetlanaNeural", "Привет")
@@ -261,7 +257,7 @@ class TestEdgeTTSEngine:
             w.setnchannels(1)
             w.setsampwidth(2)
             w.setframerate(24000)
-            w.writeframes(b"\x00\x00" * 12000)  # 0.5 s
+            w.writeframes(b"\x00\x00" * 12000)
         out = tmp_path / "nested" / "out.wav"
         monkeypatch.setattr(engine, "speak", lambda text, vid, speed=1.0: buf.getvalue())
         result = engine.generate_file("привет", "ru-RU-SvetlanaNeural", out)
@@ -326,7 +322,6 @@ class TestEdgeTTSEngine:
         assert EdgeTTSEngine._guess_tags(voice_id, lang) == expected_tags
 
 
-# ─── KokoroEngine ─────────────────────────────────────────────────
 class TestKokoroEngine:
     """Tests for Kokoro-82M TTS engine adapter."""
 
@@ -421,7 +416,6 @@ class TestKokoroEngine:
         assert engine._is_model_downloaded() is False
 
 
-# ─── KokoroEngine (headless, fake kokoro_onnx) ────────────────────
 class TestKokoroEngineHeadless:
     """Headless tests using a fake ``kokoro_onnx`` — no network, no real model.
 
@@ -451,7 +445,6 @@ class TestKokoroEngineHeadless:
             def create(
                 self, text, voice=None, speed=1.0, lang="en-us", is_phonemes=False, trim=True
             ):
-                # 0.1 s of deterministic float32 audio at 24 kHz.
                 n = 2400
                 audio = (np.sin(np.linspace(0.0, 8.0 * np.pi, n)) * 0.5).astype(np.float32)
                 return audio, 24000
@@ -463,7 +456,6 @@ class TestKokoroEngineHeadless:
         cache = tmp_path / "kokoro_cache"
         cache.mkdir(parents=True, exist_ok=True)
         engine = KokoroEngine(cache_dir=cache)
-        # Pre-create the model + voices files so ensure_model() skips download.
         from lindoma.core.voice_pins import PinnedFile
         from lindoma.tts import kokoro_engine as kokoro_mod
 
@@ -522,7 +514,6 @@ class TestKokoroEngineHeadless:
         assert any(v.id == "af_heart" for v in kokoro)
 
 
-# ─── PiperEngine ──────────────────────────────────────────────────
 class TestPiperEngine:
     """Tests for Piper TTS engine adapter."""
 
@@ -591,7 +582,6 @@ class TestPiperEngine:
         assert engine._cache_dir == cache
 
 
-# ─── VoicePreview ─────────────────────────────────────────────────
 class TestVoicePreview:
     def test_preview_creation(self):
         preview = VoicePreview(
@@ -606,14 +596,13 @@ class TestVoicePreview:
 
     def test_preview_duration_calculation(self):
         """Test that duration_ms is correctly calculated from audio bytes."""
-        # 32000 bytes ≈ 1 second at 16kHz/16bit mono
         audio = b"\x00" * 32000
         duration_ms = len(audio) * 1000 // 32000
         assert duration_ms == 1000
 
     def test_preview_edge_estimate(self):
         """Edge engine uses the same duration formula."""
-        audio = b"\x00" * 16000  # ~0.5 second
+        audio = b"\x00" * 16000
         duration_ms = len(audio) * 1000 // 32000
         assert duration_ms == 500
 

@@ -79,7 +79,6 @@ _ENUMS = {
         "input_length",
         "expanded_length",
     },
-    # The steps of a Twitch connection.
     "stage": {"login", "validate", "channel", "subscribe"},
     "error_type": {
         "Timeout",
@@ -149,8 +148,7 @@ def export_diagnostics(source: Path, destination: Path) -> int:
                 if record is not None:
                     output.write(json.dumps(record, ensure_ascii=False) + "\n")
                     count += 1
-        # Create a new name atomically, without clobbering the original or an
-        # unrelated existing file. Same directory keeps the link on one volume.
+        # os.link creates the new name atomically and cannot clobber an existing file.
         os.link(temporary, destination)
     finally:
         if temporary is not None:

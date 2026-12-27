@@ -1,8 +1,7 @@
-"""Step-3 slice tests: env loader, credentials, clamp, slice-script CLI.
+"""Tests of env loader, credentials, clamp, slice-script CLI.
 
 All tests run offline against fakes — no Twitch network, no audio device.
-The chat-handler/worker semantics moved to ``tests/unit/test_runtime.py``
-in step 6, when the slice became a thin CLI around SimpleModeController.
+The chat-handler/worker semantics are in ``tests/unit/test_runtime.py``.
 """
 
 from __future__ import annotations
@@ -55,12 +54,10 @@ class TestEnvLoader:
         found = load_env_file(env_file)
         assert found == env_file
         assert os.environ["LINDOMA_TEST_A"] == "1"
-        # real environment wins over the file
         assert os.environ["LINDOMA_TEST_B"] == "from-env"
 
     def test_missing_file_returns_none(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-        # hermetic: a real .env in the repo root must not leak into this test
         monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         assert load_env_file(tmp_path / "nope.env") is None
 
@@ -69,7 +66,6 @@ class TestTwitchCredentials:
     def test_missing_credentials_raise(self, tmp_path, monkeypatch):
         monkeypatch.delenv("LINDOMA_TWITCH_CLIENT_ID", raising=False)
         monkeypatch.delenv("LINDOMA_TWITCH_TOKEN", raising=False)
-        # hermetic: a real .env in the repo root must not leak into this test
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         import lindoma.core.env as ce
@@ -113,7 +109,6 @@ class TestSliceScript:
         mod = load_slice()
         for name in ("LINDOMA_TWITCH_CLIENT_ID", "LINDOMA_TWITCH_TOKEN"):
             monkeypatch.delenv(name, raising=False)
-        # hermetic: a real .env in the repo root must not leak into this test
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("lindoma.core.env._repo_root", lambda: tmp_path)
         monkeypatch.setattr(sys, "argv", ["test_twitch_slice.py", "--channel", "test"])

@@ -4,7 +4,6 @@ import asyncio
 
 import pytest
 
-# Use pytest so circular imports resolve correctly
 from lindoma.tts.instance import (
     AudioMixResult,
     AudioRoute,
@@ -17,10 +16,6 @@ from lindoma.tts.instance import (
     _mix_pcm_streams,
 )
 from lindoma.voices.model import VoiceSource
-
-# ============================================
-# Audio utilities: _apply_volume
-# ============================================
 
 
 class TestApplyVolume:
@@ -36,23 +31,17 @@ class TestApplyVolume:
 
     def test_clamp_high_volume(self):
         """Volume >1.0 should still work (no upper clamp in current impl)."""
-        data = b"\x01\x80" * 2  # small values
+        data = b"\x01\x80" * 2
         result = _apply_volume(data, 2.0)
         assert result == _apply_volume(data, 2.0)
 
     def test_volume_reduces_amplitude(self):
-        data = b"\xff\x7f" * 5  # large positive values
+        data = b"\xff\x7f" * 5
         result = _apply_volume(data, 0.5)
-        # All samples should be smaller than original
         for i in range(len(data) // 2):
             orig = int.from_bytes(data[i * 2 : (i + 1) * 2], "little", signed=True)
             scaled = int.from_bytes(result[i * 2 : (i + 1) * 2], "little", signed=True)
-            assert abs(scaled) <= abs(orig) + 1  # floating-point tolerance
-
-
-# ============================================
-# Audio utilities: _mix_pcm_streams
-# ============================================
+            assert abs(scaled) <= abs(orig) + 1
 
 
 class TestMixPCMStreams:
@@ -65,14 +54,13 @@ class TestMixPCMStreams:
         assert len(result) == len(data)
 
     def test_mixed_streams_same_length(self):
-        s1 = b"\x00\x00" * 10  # silence
-        s2 = b"\x00\x00" * 10  # silence
+        s1 = b"\x00\x00" * 10
+        s2 = b"\x00\x00" * 10
         result = _mix_pcm_streams([(s1, 1.0), (s2, 1.0)])
         assert len(result) == len(s1)
-        assert result == s1  # silence + silence = silence
+        assert result == s1
 
     def test_mixed_streams_clamp(self):
-        # Two max-amplitude signals → should clamp to int16 max
         s1 = b"\xff\x7f" * 100
         s2 = b"\xff\x7f" * 100
         result = _mix_pcm_streams([(s1, 1.0), (s2, 1.0)])
@@ -80,11 +68,6 @@ class TestMixPCMStreams:
         for i in range(len(result) // 2):
             val = int.from_bytes(result[i * 2 : (i + 1) * 2], "little", signed=True)
             assert -32768 <= val <= 32767
-
-
-# ============================================
-# InstancePriority enum
-# ============================================
 
 
 class TestInstancePriority:
@@ -96,11 +79,6 @@ class TestInstancePriority:
     def test_priority_values_unique(self):
         values = set(p.value for p in InstancePriority)
         assert len(values) == 3
-
-
-# ============================================
-# AudioRoute dataclass
-# ============================================
 
 
 class TestAudioRoute:
@@ -127,11 +105,6 @@ class TestAudioRoute:
         assert route.instance_id == "abc123"
 
 
-# ============================================
-# AudioMixResult dataclass
-# ============================================
-
-
 class TestAudioMixResult:
     def test_creation(self):
         result = AudioMixResult(
@@ -141,11 +114,6 @@ class TestAudioMixResult:
         )
         assert result.active_count == 2
         assert result.failed == ["inst1"]
-
-
-# ============================================
-# InstanceManager: queue operations
-# ============================================
 
 
 class TestInstanceManagerQueue:
@@ -225,11 +193,6 @@ class TestInstanceManagerQueue:
         assert self.manager.dequeue() == r2
 
 
-# ============================================
-# InstanceManager: instance creation/deletion
-# ============================================
-
-
 class TestInstanceManagerBasics:
     def test_initial_state(self):
         manager = InstanceManager()
@@ -302,11 +265,6 @@ class TestInstanceManagerBasics:
         assert manager.get_available_instance() is None
 
 
-# ============================================
-# InstanceManager: get_available_instance_by_priority
-# ============================================
-
-
 class TestPriorityInstanceSelection:
     def test_returns_first_idle_high(self):
         manager = InstanceManager()
@@ -365,11 +323,6 @@ class TestPriorityInstanceSelection:
         assert manager.get_available_instance_by_priority() == inst
 
 
-# ============================================
-# InstanceManager: speak() routing
-# ============================================
-
-
 class TestSpeakRouting:
     @pytest.fixture
     def manager(self):
@@ -387,12 +340,10 @@ class TestSpeakRouting:
 
     @pytest.mark.network
     def test_speak_creates_new_when_no_idle(self, manager):
-        # Mark all as busy
         for inst in manager.instances.values():
             inst.state = InstanceState.SPEAKING
-        # Max instances is 10, we have 2, so new instance should be created
         result = asyncio.run(manager.speak("hello", "en-US-JennyNeural", VoiceSource.EDGE))
-        assert result is not None  # new instance created and spoke
+        assert result is not None
         assert len(manager.instance_ids) == 3
 
     @pytest.mark.network
@@ -432,6 +383,5 @@ class TestSpeakRouting:
             manager.enqueue(route)
         assert manager.queue_size == 3
         result = asyncio.run(manager.process_queue(max_processes=3))
-        # Should process items
         assert isinstance(result, list)
         assert manager.queue_size == 0

@@ -27,7 +27,7 @@ def test_favorite_is_reported_without_rebuilding_the_catalog(
 ) -> None:
     """A favourite is flagged, and the catalog is not rebuilt for every voice."""
     registry = api_server.registry
-    # One voice would hide a rebuild per voice, so pick a language with several.
+    # One voice would hide a rebuild per voice.
     favorite = next(
         voice
         for voice in registry.get_all_voices()

@@ -10,8 +10,6 @@ from lindoma.voices.model import (
     VoiceSource,
 )
 
-# ─── VoiceSource ───────────────────────────────────────────────
-
 
 class TestVoiceSource:
     def test_edge_member(self):
@@ -40,9 +38,6 @@ class TestVoiceSource:
             VoiceSource.from_string("unknown")
 
 
-# ─── VoiceQuality ──────────────────────────────────────────────
-
-
 class TestVoiceQuality:
     def test_neural_member(self):
         assert VoiceQuality.NEURAL.value == "neural"
@@ -64,9 +59,6 @@ class TestVoiceQuality:
             VoiceQuality.from_string("unknown")
 
 
-# ─── VoiceGender ───────────────────────────────────────────────
-
-
 class TestVoiceGender:
     def test_male_member(self):
         assert VoiceGender.MALE.value == "male"
@@ -83,9 +75,6 @@ class TestVoiceGender:
     def test_from_string_invalid(self):
         with pytest.raises(ValueError):
             VoiceGender.from_string("unknown")
-
-
-# ─── Voice dataclass ──────────────────────────────────────────
 
 
 class TestVoice:
@@ -225,9 +214,6 @@ class TestVoice:
         )
         assert local_voice.is_local is True
         assert cloud_voice.is_local is False
-
-
-# ─── VoiceFilter dataclass ─────────────────────────────────────
 
 
 class TestVoiceFilter:

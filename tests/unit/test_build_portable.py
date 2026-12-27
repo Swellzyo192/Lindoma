@@ -1,6 +1,6 @@
-"""v0.3.1 G2 regression - the portable build and its launchers.
+"""The portable build and its launchers.
 
-Pins the contract introduced by the bat/build substep:
+Pins the contract:
 
 * the build aborts while the secret repo-root ``.env`` is present, so the
   Twitch token can never leak into the bundle or the artifacts;
@@ -25,10 +25,6 @@ if str(REPO_ROOT) not in sys.path:
 
 import build_portable as bp  # noqa: E402
 
-# ---------------------------------------------------------------------------
-# .env secret guard
-# ---------------------------------------------------------------------------
-
 
 def test_build_aborts_when_env_present(tmp_path, monkeypatch):
     """The build must return non-zero while the secret .env is present."""
@@ -43,7 +39,6 @@ def test_build_aborts_when_env_present(tmp_path, monkeypatch):
     rc = bp.main()
 
     assert rc == 1
-    # The guard fires before any heavy work, so the build dir is untouched.
     assert not (tmp_path / "dist" / "Lindoma-Portable").exists()
 
 
@@ -69,12 +64,6 @@ def test_build_does_not_abort_without_env(tmp_path, monkeypatch):
 
     with pytest.raises(_Sentinel):
         bp.main()
-    # If we got here, the .env guard did NOT abort (no .env was present).
-
-
-# ---------------------------------------------------------------------------
-# lindoma.bat launcher
-# ---------------------------------------------------------------------------
 
 
 def test_launcher_runs_gui_with_portable(tmp_path, monkeypatch):
@@ -85,12 +74,9 @@ def test_launcher_runs_gui_with_portable(tmp_path, monkeypatch):
     bat = (tmp_path / "lindoma.bat").read_text(encoding="utf-8")
     assert "--gui" in bat, "launcher must start the GUI, not the bare server"
     assert "--portable" in bat
-    # Trailing backslash of %~dp0 is stripped before the path is quoted, so a
-    # path with spaces cannot let the quoted --portable argument escape.
     assert 'set "APP_ROOT=%APP_DIR:~0,-1%"' in bat
     assert '--portable "%APP_ROOT%"' in bat
-    # CRLF line endings for a Windows batch file (binary read: read_text()
-    # would collapse \r\n to \n in universal-newline mode).
+    # Binary read: read_text() would collapse CRLF.
     assert b"\r\n" in (tmp_path / "lindoma.bat").read_bytes()
 
 
@@ -102,14 +88,8 @@ def test_launcher_works_from_path_with_spaces(tmp_path, monkeypatch):
     bp.create_launcher()
 
     bat = (spaced / "lindoma.bat").read_text(encoding="utf-8")
-    # Every %APP_DIR% expansion that reaches a command is wrapped in quotes.
     assert 'set "PYTHONPATH=%APP_DIR%src;' in bat
     assert '--portable "%APP_ROOT%"' in bat
-
-
-# ---------------------------------------------------------------------------
-# setup_twitch.bat + bundled setup script
-# ---------------------------------------------------------------------------
 
 
 def test_setup_twitch_launcher_created(tmp_path, monkeypatch):

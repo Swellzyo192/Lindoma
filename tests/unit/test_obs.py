@@ -10,8 +10,6 @@ from lindoma.obs import (
     OBS_DEFAULT_PORT,
 )
 
-# ─── Browser Source HTML ───────────────────────────────────────
-
 
 class TestBrowserSourceHTML:
     def test_html_is_valid_html(self):
@@ -39,14 +37,11 @@ class TestBrowserSourceHTML:
 
     def test_html_contains_status_dot(self):
         assert "status-dot" in BROWSER_SOURCE_HTML
-        assert "#4caf50" in BROWSER_SOURCE_HTML  # green
-        assert "#f44336" in BROWSER_SOURCE_HTML  # red
+        assert "#4caf50" in BROWSER_SOURCE_HTML
+        assert "#f44336" in BROWSER_SOURCE_HTML
 
     def test_html_contains_voice_count_display(self):
         assert "voice-count" in BROWSER_SOURCE_HTML
-
-
-# ─── Constants ─────────────────────────────────────────────────
 
 
 class TestConstants:

@@ -1,5 +1,6 @@
-"""Twitch token lifecycle regressions (STEP T): refresh, rotation, reauth,
-one attempt per call.
+"""Twitch token lifecycle regressions.
+
+Refresh, rotation, reauth, one attempt per call.
 """
 
 import logging

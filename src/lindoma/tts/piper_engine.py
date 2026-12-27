@@ -22,13 +22,9 @@ from lindoma.voices.model import (
     VoiceSource,
 )
 
-# Real Piper voices (rhasspy/piper-voices on HuggingFace, medium/high quality).
-# voice_id is the canonical download name accepted by piper_tts.download_voices.
-# download_size_mb - the real .onnx size (HTTP content-length from the HF API,
-# measured 2026-12-06; MB = bytes / 1e6, one decimal place).
-# Format: (voice_id, name, language, language_name, quality, gender, accent, download_size_mb)
+# voice_id is the download name of rhasspy/piper-voices; download_size_mb = bytes / 1e6.
+# Columns: voice_id, name, language, language_name, quality, gender, accent, download_size_mb.
 PIPER_VOICES = [
-    # Russian
     (
         "ru_RU-irina-medium",
         "Irina (female)",
@@ -59,7 +55,6 @@ PIPER_VOICES = [
         None,
         63.2,
     ),
-    # English
     (
         "en_US-lessac-medium",
         "Lessac (male)",
@@ -90,7 +85,6 @@ PIPER_VOICES = [
         "gb",
         63.2,
     ),
-    # German
     (
         "de_DE-thorsten-high",
         "Thorsten (male)",
@@ -121,7 +115,6 @@ PIPER_VOICES = [
         None,
         76.7,
     ),
-    # French
     (
         "fr_FR-siwis-medium",
         "Siwis (female)",
@@ -142,7 +135,6 @@ PIPER_VOICES = [
         None,
         63.5,
     ),
-    # Spanish
     (
         "es_MX-claude-high",
         "Claude (male)",
@@ -153,7 +145,6 @@ PIPER_VOICES = [
         "mx",
         63.1,
     ),
-    # Italian
     (
         "it_IT-serena-medium",
         "Serena (female)",
@@ -174,7 +165,6 @@ PIPER_VOICES = [
         None,
         63.2,
     ),
-    # Dutch
     (
         "nl_BE-nathalie-medium",
         "Nathalie (female)",
@@ -185,7 +175,6 @@ PIPER_VOICES = [
         None,
         63.2,
     ),
-    # Portuguese (Brazil)
     (
         "pt_BR-cadu-medium",
         "Cadu (male)",
@@ -218,7 +207,7 @@ class PiperEngine(BaseEngine):
 
     def __init__(self, cache_dir: Path | str | None = None):
         self._cache_dir = Path(cache_dir) if cache_dir else self._default_cache()
-        self._loaded_voices: dict[str, object] = {}  # voice_id -> PiperVoice
+        self._loaded_voices: dict[str, object] = {}
         self._load_lock = threading.Lock()
 
     @property
@@ -253,7 +242,6 @@ class PiperEngine(BaseEngine):
         """List all known Piper voices."""
         voices: list[Voice] = []
         for vid, name, lang, lang_name, quality, gender, accent, size in PIPER_VOICES:
-            # Check if model is downloaded
             is_local = self._is_model_downloaded(vid)
             voices.append(
                 Voice(
@@ -289,10 +277,6 @@ class PiperEngine(BaseEngine):
             for voice in community_voices(self._cache_dir).values()
             if self._is_model_downloaded(voice.id)
         ]
-
-    # ------------------------------------------------------------------
-    # Model cache / download
-    # ------------------------------------------------------------------
 
     def _model_path(self, voice_id: str) -> Path:
         from lindoma.core.voice_downloader import model_path
@@ -349,7 +333,6 @@ class PiperEngine(BaseEngine):
             return voice
 
         with self._load_lock:
-            # Double-check: another thread may have loaded it while we waited.
             voice = self._loaded_voices.get(voice_id)
             if voice is not None:
                 return voice
@@ -360,15 +343,10 @@ class PiperEngine(BaseEngine):
 
             from piper_tts.voice import PiperVoice
 
-            # Do not delete the live pair merely because its backend failed
-            # to initialize; the failure may be an unavailable local runtime.
+            # A failed load may be a runtime problem: keep the downloaded files.
             voice = PiperVoice.load(model_path, config_path)
             self._loaded_voices[voice_id] = voice
             return voice
-
-    # ------------------------------------------------------------------
-    # Synthesis
-    # ------------------------------------------------------------------
 
     def _synthesize_wav(self, text: str, voice_id: str, speed: float = 1.0) -> bytes:
         """Run local inference and wrap the PCM output in a WAV container."""
@@ -378,8 +356,7 @@ class PiperEngine(BaseEngine):
         from piper_tts.config import SynthesisConfig
 
         voice = self._load_voice(voice_id)
-        # Piper's length_scale is the inverse of speech speed:
-        # speed=2.0 -> length_scale=0.5 (twice as fast).
+        # length_scale is the inverse of speed.
         syn_config = SynthesisConfig(length_scale=1.0 / speed) if speed != 1.0 else None
 
         pcm = bytearray()
@@ -391,7 +368,7 @@ class PiperEngine(BaseEngine):
                 channels = chunk.sample_channels
             pcm.extend(chunk.audio_int16_bytes)
 
-        if sample_rate is None:  # empty input — still return a valid empty WAV
+        if sample_rate is None:
             sample_rate, sample_width, channels = 22050, 2, 1
 
         buf = io.BytesIO()

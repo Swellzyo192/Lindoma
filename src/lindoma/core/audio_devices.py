@@ -1,6 +1,6 @@
 """Output-device enumeration + persisted selection for stream audio routing.
 
-Step A1: let a streamer point Lindoma's TTS at a specific output device
+Lets a streamer point Lindoma's TTS at a specific output device
 (e.g. a VB-Cable input or separate headphones) so OBS can capture the voice
 separately from the game. The selection is stored in
 ``~/.config/lindoma/settings.json`` and re-applied at startup.
@@ -18,12 +18,9 @@ from pathlib import Path
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import UserDataPaths
 
-#: First entry of the device dropdown — play on whatever the OS uses.
 DEFAULT_DEVICE_LABEL = "System default"
 
-#: Persisted settings file (merged; other keys are preserved).
-# Profile-mode default via the user-data paths object; portable mode overrides
-# it by re-pointing this module constant (see lindoma.cli).
+# Portable mode re-points this constant (see lindoma.cli).
 SETTINGS_PATH = UserDataPaths().settings_file
 
 
@@ -61,11 +58,7 @@ def _import_sounddevice():
     return sd
 
 
-#: Name fragments that mark a Windows pseudo-device rather than real hardware.
-#: The localized Sound Mapper shows up as <<Sound device remapping -
-#: Output» (full or abbreviated); the English build uses "Sound Mapper".
-#: These mirror the whole OS but are not physical endpoints, so they are
-#: hidden from the device dropdown.
+# Windows pseudo-devices mirror the OS; "Sound Mapper" is localized in Russian builds.
 _PSEUDO_DEVICE_PATTERNS = (
     "sound mapper",
     "переназначение звуковых устр",
@@ -175,7 +168,7 @@ def list_output_devices(
                 except Exception:  # pragma: no cover — host-API table unavailable
                     hostapi_names = {}
         elif query is None:
-            return []  # no backend and nothing injected -> nothing to enumerate
+            return []
 
     if hostapi_names is None:
         hostapi_names = {}
@@ -197,14 +190,14 @@ def list_output_devices(
         except (TypeError, ValueError):
             max_out = 0
         if max_out <= 0:
-            continue  # input-only device
+            continue
         try:
             index = int(entry.get("index", pos))
         except (TypeError, ValueError):
             index = pos
         name = str(entry.get("name", "") or f"Device {index}")
         if _is_pseudo_device(name):
-            continue  # Sound Mapper / remap pseudo-device, not real hardware
+            continue
         hostapi_index = entry.get("hostapi")
         hostapi = ""
         if isinstance(hostapi_index, int):

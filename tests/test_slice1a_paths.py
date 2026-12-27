@@ -1,4 +1,4 @@
-"""Slice 1A: active UserDataPaths (_CURRENT) visible to engines; smoke hook off by default."""
+"""Active UserDataPaths (_CURRENT) visible to engines; smoke hook off by default."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ def test_profile_mode_standard_paths(tmp_path, monkeypatch):
     assert PiperEngine()._cache_dir == home / ".cache" / "lindoma" / "piper"
 
 
-# Stops the app later than the smoke hook would (1.5 s) and says who did it.
+# Outlasts the smoke hook (1.5 s).
 _OUTLIVE_SMOKE_HOOK = """
 import sys
 from PyQt6.QtCore import QTimer

@@ -27,7 +27,7 @@ class PipelineState(Enum):
 class PipelineEvent:
     """An event emitted by the pipeline."""
 
-    type: str  # "route_enqueued", "instance_selected", "speaking", "mixed", "error"
+    type: str
     data: dict = field(default_factory=dict)
 
 
@@ -81,10 +81,6 @@ class AudioPipeline:
     def _emit(self, event_type: str, data: dict = None) -> None:
         if self._on_event:
             self._on_event(PipelineEvent(type=event_type, data=data or {}))
-
-    # =========================================================
-    # Main speak entry point
-    # =========================================================
 
     async def speak(
         self,

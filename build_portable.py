@@ -24,8 +24,6 @@ from typing import IO, TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from importlib.metadata import PackageMetadata
 
-# ─── Configuration ─────────────────────────────────────────────
-
 ROOT = Path(__file__).resolve().parent
 BUILD_DIR = ROOT / "dist" / "Lindoma-Portable"
 VENDOR_DIR = BUILD_DIR / "vendor"
@@ -35,7 +33,6 @@ CACHE_DIR = BUILD_DIR / "cache"
 CONFIG_DIR = BUILD_DIR / "config"
 LOGS_DIR = BUILD_DIR / "logs"
 
-# Packages and transitive dependencies resolved for the embedded ABI.
 PORTABLE_LOCK = ROOT / "requirements" / "portable-win.lock"
 PYPI_INDEX = "https://pypi.org/simple"
 
@@ -47,7 +44,7 @@ EMBEDDED_PYTHON_URL = (
     f"{EMBEDDED_PYTHON_VERSION}/python-{EMBEDDED_PYTHON_VERSION}-embed-amd64.zip"
 )
 
-# Compiler of Lindoma.exe. The publisher lists only an MD5; the same SHA-256 is in
+# The publisher lists only an MD5; the same SHA-256 is in
 # https://github.com/conda-forge/nsis-feedstock/blob/main/recipe/meta.yaml
 NSIS_SHA256 = "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8"
 NSIS_URL = "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
@@ -68,9 +65,6 @@ NSIS (start code of Lindoma.exe): zlib/libpng
 eSpeak NG (inside espeakng-loader and piper-tts): GPL-3.0-or-later
   https://github.com/espeak-ng/espeak-ng
 """
-
-
-# ─── Utility ───────────────────────────────────────────────────
 
 
 class OpenUrl(Protocol):
@@ -143,9 +137,6 @@ def cleanup():
     if BUILD_DIR.exists():
         print(f"Cleaning {BUILD_DIR}")
         shutil.rmtree(BUILD_DIR)
-
-
-# ─── Build steps ───────────────────────────────────────────────
 
 
 def create_directory_structure():
@@ -269,7 +260,6 @@ def bundle_source_code():
     if src.exists():
         shutil.rmtree(dst, ignore_errors=True)
         shutil.copytree(src, dst)
-        # Also ship the project's redistribution notice.
         shutil.copy2(ROOT / "LICENSE", BUILD_DIR / "LICENSE")
         shutil.copy2(src / "assets" / "lindoma.ico", BUILD_DIR / "Lindoma.ico")
         shutil.copy2(ROOT / "PORTABLE.md", BUILD_DIR / "PORTABLE.md")
@@ -293,7 +283,6 @@ def bundle_source_code():
 
 def create_manifest() -> None:
     """Create models manifest.json."""
-    # The helpers come from this checkout, not from an installed Lindoma.
     sys.path.insert(0, str(ROOT / "src"))
     try:
         from lindoma.portable import LindomaPaths, ModelManager, register_core_models
@@ -436,14 +425,12 @@ def bundle_embedded_python():
         zf.extractall(py_dir)
     zip_path.unlink()
 
-    # Rewrite the ._pth file: keep the stdlib zip, add src + vendor/site-packages,
-    # and turn on site initialisation.
     pth_files = list(py_dir.glob("python*._pth"))
     if not pth_files:
         print("No ._pth file found in embedded Python!", file=sys.stderr)
         sys.exit(1)
     pth_file = pth_files[0]
-    stdlib_zip = pth_file.name[: -len("._pth")] + ".zip"  # python314.zip
+    stdlib_zip = pth_file.name[: -len("._pth")] + ".zip"
     pth_file.write_text(
         f"{stdlib_zip}\n.\n..\\vendor\\site-packages\n..\\src\nimport site\n",
         encoding="utf-8",
@@ -522,13 +509,11 @@ def create_zip():
     print("\nCreating zip archive...")
     zip_path = ROOT / "dist" / f"Lindoma-Portable-v{project_version()}.zip"
     zip_path.parent.mkdir(parents=True, exist_ok=True)
-    # Детерминированная упаковка (фикс. mtime, сортировка, чистка RECORD/bin):
-    # shutil.make_archive плывёт по mtime — воспроизводимость терялась.
+    # shutil.make_archive output varies with mtime; pack_portable is reproducible.
     sys.path.insert(0, str(ROOT / "scripts"))
     import pack_portable
 
     pack_portable.write_build_info(BUILD_DIR, source_root=ROOT)
-    # Restrict the input to this bundle, not other artifacts in dist/.
     fd, name = tempfile.mkstemp(prefix=".pack-", suffix=".zip", dir=zip_path.parent)
     os.close(fd)
     tmp_zip = Path(name)
@@ -554,9 +539,6 @@ def print_summary():
         if sub.exists():
             print(f"    {d}/  ({size_mb(sub):.1f} MB)")
     print("=" * 60)
-
-
-# ─── Main ──────────────────────────────────────────────────────
 
 
 def supports_build_host() -> bool:
@@ -586,9 +568,6 @@ def main():
         parser.error(
             "Only the complete locked bundle is supported; unlocked models are not shipped"
         )
-    # v0.3.1 G2: the repo-root .env holds the Twitch token - a secret. Abort the
-    # build while it is present so it can never leak into the bundle, the log
-    # archives or the diagnostic reports.
     env_file = ROOT / ".env"
     if env_file.exists():
         print(
@@ -601,7 +580,7 @@ def main():
         parser.error(f"Build requires standard Windows x64 CPython {EMBEDDED_PYTHON_VERSION}")
     validated_lock(PORTABLE_LOCK)
 
-    # v0.3.1 G2: clean BEFORE building so no stale artifact (or stale .env) survives.
+    # Clean first so that no stale .env survives.
     cleanup()
     print(f"[clean] Removed {BUILD_DIR}")
 
@@ -616,19 +595,15 @@ def main():
 
     create_manifest()
 
-    # Launcher (chat-reader GUI) + Twitch setup (script + batch)
     create_launcher()
     create_exe()
     bundle_setup_twitch()
     create_setup_twitch_launcher()
 
-    # Embedded Python — the whole point: run with no system Python installed.
     bundle_embedded_python()
 
-    # Strip build detritus before zipping.
     clean_build_junk()
 
-    # Zip the distribution for release.
     create_zip()
 
     print_summary()

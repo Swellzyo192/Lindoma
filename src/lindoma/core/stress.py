@@ -28,7 +28,7 @@ TOO_MANY = "too_many"
 _KEY = "accent_dictionary"
 _SILERO = "silero_"
 _SILERO_RUSSIAN = ("silero_ru_", "silero_cis_ru_")
-# Edge is absent: nothing confirms that it follows the acute.
+# Edge is left out: nothing confirms that it follows the acute.
 _ACUTE_VOICES = ("ru_", "kokoro_ru_")
 
 _VOWEL = "[аеёиоуыэюя]"
@@ -47,9 +47,6 @@ class StressDictionaryError(ValueError):
         self.line = line
         self.code = code
         super().__init__(code)
-
-
-# -- dictionary ----------------------------------------------------------------
 
 
 def _entry_problem(word: str, marked: str) -> str | None:
@@ -101,9 +98,6 @@ def save_dictionary(entries: dict[str, str]) -> None:
     update_settings(current().settings_file, lambda data: data.update({_KEY: entries}))
 
 
-# -- text ----------------------------------------------------------------------
-
-
 def _with_dictionary(text: str, entries: dict[str, str]) -> str:
     """Add an acute to the words of the dictionary that have none."""
 
@@ -122,7 +116,7 @@ def _with_dictionary(text: str, entries: dict[str, str]) -> str:
 def apply_stress(text: str, voice_id: str) -> str:
     """Write the stress the way the voice understands it, or drop the marks."""
     if voice_id.startswith(_SILERO) and not voice_id.startswith(_SILERO_RUSSIAN):
-        return text  # the model has its own marks for other languages
+        return text
     text = _PLUS_MARK.sub(rf"\1\2{ACUTE}\3", text)
     silero = voice_id.startswith(_SILERO_RUSSIAN)
     if not silero and not (custom_name(voice_id) or voice_id).startswith(_ACUTE_VOICES):

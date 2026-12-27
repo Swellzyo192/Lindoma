@@ -101,7 +101,6 @@ class TestSileroSupply(unittest.TestCase):
 
     def test_partial_runtime_is_not_ready(self):
         tmp_path = self.tmp
-        # A leftover directory without the commit marker cannot be selected.
         generation = tmp_path / ("runtime-" + "0" * 32)
         exe = assets._exe(generation)
         exe.parent.mkdir(parents=True)
@@ -178,8 +177,6 @@ class TestSileroSupply(unittest.TestCase):
 
     def test_all_checks_before_publication_and_retry_without_download(self):
         tmp_path = self.tmp
-        # Only network fragments and native execution substituted. Staging, model
-        # replacement, OS lock, filesystem receipts and CPU lock are real.
         if sys.platform != "linux" or sys.version_info[:2] != (3, 12):
             self.skipTest("Linux 3.12 fixture")
 

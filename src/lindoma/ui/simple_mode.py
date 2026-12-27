@@ -122,8 +122,6 @@ class SimpleModeWindow(QMainWindow):
     def platform(self) -> str:
         return str(self._platform_combo.currentData())
 
-    # -- widgets -------------------------------------------------------------
-
     def _create_controls(self) -> None:
         self._platform_combo = QComboBox()
         name_widget(self._platform_combo, "platform")
@@ -158,7 +156,6 @@ class SimpleModeWindow(QMainWindow):
         name_widget(self._status_label, "status")
         self.warning = plain(label("", "warning"))
         self.warning.hide()
-        # The controls of the cards that the session reads or locks.
         self._voice_list = self.voice.list
         self._voice_volume_slider = self.voice.volume
         self._voice_speed_slider = self.voice.speed
@@ -238,8 +235,6 @@ class SimpleModeWindow(QMainWindow):
         self._shell.setContentsMargins(0, 0, 8, 0)
         self.audio.hide_volume()
 
-    # -- navigation from other pages -----------------------------------------
-
     def _show_control(self, control: QWidget) -> None:
         self._scroll.ensureWidgetVisible(control, 0, 16)
         control.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -251,8 +246,6 @@ class SimpleModeWindow(QMainWindow):
 
     def show_audio(self) -> None:
         self._show_control(self._device_combo)
-
-    # -- saved session -------------------------------------------------------
 
     def _restore_session(self) -> None:
         saved = load_session()
@@ -275,8 +268,6 @@ class SimpleModeWindow(QMainWindow):
         if voice_id:
             changes["voice_id"] = voice_id
         save_session(None, **changes)
-
-    # -- voice ---------------------------------------------------------------
 
     def refresh_voices(self) -> None:
         """Read the voices again, for example after an installation."""
@@ -320,8 +311,6 @@ class SimpleModeWindow(QMainWindow):
                 "info",
             )
 
-    # -- audio ---------------------------------------------------------------
-
     def _selected_device(self) -> str | None:
         return self.audio.selected_device()
 
@@ -334,8 +323,6 @@ class SimpleModeWindow(QMainWindow):
         preview_controller().set_gain(value / 100)
         self._controller.set_volume(value / 100)
         self.master_volume_changed.emit(value)
-
-    # -- state of the controls -----------------------------------------------
 
     def _is_youtube(self) -> bool:
         return self.platform == "youtube"
@@ -369,8 +356,6 @@ class SimpleModeWindow(QMainWindow):
         )
         self._target_label.setBuddy(self._video_id_edit if youtube else self._channel_edit)
         self._sync_controls()
-
-    # -- start and stop ------------------------------------------------------
 
     def _on_start_stop(self) -> None:
         if self._running:

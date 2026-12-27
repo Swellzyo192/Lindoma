@@ -103,7 +103,6 @@ def test_windows_files_are_saved_on_any_system(tmp_path: Path, network: Mock) ->
     silero_assets.save_files(tmp_path, PACKAGE, "windows", accept_license=True)
     names = {path.name for path in tmp_path.iterdir()}
     assert names == {"model.pt", "python.tar.gz", "a-1-any.whl", "Test LICENSE.txt"}
-    # The second run downloads the damaged file only.
     network.reset_mock()
     (tmp_path / "a-1-any.whl").write_text("damaged")
     silero_assets.save_files(tmp_path, PACKAGE, "windows", accept_license=True)
@@ -117,9 +116,6 @@ def test_saving_needs_the_licence(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="CC BY-NC-SA"):
         silero_assets.save_files(folder, silero_assets.RU, "windows")
     assert not folder.exists()
-
-
-# -- question ------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -147,7 +143,7 @@ def test_folder_is_asked_with_the_licence(
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", Mock(return_value=str(tmp_path)))
     chosen = ask_install(parent, pack)
     assert chosen is not None
-    with pytest.raises(RuntimeError):  # the fake installs nothing
+    with pytest.raises(RuntimeError):
         chosen(tmp_path / "cache", Mock(), Mock())
     assert install.call_args.kwargs["transfer"].source == tmp_path
 

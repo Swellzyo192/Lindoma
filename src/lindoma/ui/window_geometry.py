@@ -9,7 +9,6 @@ from PyQt6.QtWidgets import QApplication
 if TYPE_CHECKING:
     from PyQt6.QtWidgets import QWidget
 
-# Room for the window frame and its title bar.
 FRAME_WIDTH = 24
 FRAME_HEIGHT = 56
 

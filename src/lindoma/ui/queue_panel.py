@@ -31,10 +31,6 @@ if TYPE_CHECKING:
 _SHOWN_REASONS = 2
 _LIST_HEIGHT = 96
 
-# ============================================
-# Queue Item Card
-# ============================================
-
 
 def _card_key(message: object) -> tuple[str, ...]:
     """Identify a message by its ID and by everything its card displays.
@@ -85,7 +81,6 @@ class QueueCard(QtWidget):
         self.setAccessibleName(f"{self._msg.platform}, {self._msg.user}: {self._msg.message}")
 
     def row_height(self, available: int) -> int:
-        # Up to three lines on narrow panels; full literal message via tooltip.
         line = self._body.fontMetrics().lineSpacing()
         height = self._body.heightForWidth(max(60, available - 28))
         return max(
@@ -140,11 +135,6 @@ def _drops_text(drops: dict[str, int], shown: int) -> str:
     return text.format(sum(drops.values()), ", ".join(reasons))
 
 
-# ============================================
-# QueuePanel Widget
-# ============================================
-
-
 class QueuePanel(QWidget):
     """Message queue display with playback controls."""
 
@@ -155,8 +145,6 @@ class QueuePanel(QWidget):
         self._is_playing = False
         self._current_index = -1
         self._volume = 1.0
-        # SimpleModeController (slice 1): when bound, pause/resume/skip
-        # act on the real worker, and the list mirrors its queue.
         self._controller: SimpleModeController | None = controller
         self._controls_allowed = True
         self._inflight_id = None
@@ -180,7 +168,6 @@ class QueuePanel(QWidget):
         self.stats.hide()
         layout.addWidget(self.stats)
 
-        # Queue list
         self._queue_list = QListWidget(self)
         self._queue_list.setObjectName("queue-list")
         self._queue_list.setMinimumHeight(_LIST_HEIGHT)
@@ -191,7 +178,6 @@ class QueuePanel(QWidget):
         self._queue_list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         layout.addWidget(self._queue_list)
 
-        # Controls row
         controls = QHBoxLayout()
         controls.setSpacing(8)
         controls.setContentsMargins(0, 8, 0, 0)
@@ -228,7 +214,6 @@ class QueuePanel(QWidget):
         controls.addWidget(self.clear_btn)
         layout.addLayout(controls)
 
-        # Volume slider
         vol_layout = QHBoxLayout()
         vol_layout.setSpacing(10)
         vol_layout.setContentsMargins(0, 12, 0, 0)
@@ -288,7 +273,6 @@ class QueuePanel(QWidget):
         keys = [_card_key(message) for message in self._messages]
         ahead = Counter(keys)
         for row, key in enumerate(keys):
-            # Rows that no remaining message needs, including the placeholder.
             while (shown := self._row_key(row)) is not None and not ahead[shown]:
                 self._remove_row(row)
             if shown != key:
@@ -340,8 +324,6 @@ class QueuePanel(QWidget):
         # Qt lays the rows out again only when a height changes, not the width.
         self._queue_list.scheduleDelayedItemsLayout()
 
-    # -- Controller binding (slice 1) ----------------------------------------
-
     def set_controls_enabled(self, enabled: bool) -> None:
         self._controls_allowed = bool(enabled)
         self._update_controls()
@@ -356,7 +338,7 @@ class QueuePanel(QWidget):
     def _update_controls(self):
         running = bool(getattr(self._controller, "running", True))
         enabled = self._controls_allowed
-        # Master gain is also used for previews before a session exists.
+        # Master gain also applies to previews before a session exists.
         self.volume_slider.setEnabled(True)
         self.pause_btn.setEnabled(enabled and running)
         active = enabled and running

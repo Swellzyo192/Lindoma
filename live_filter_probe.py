@@ -1,4 +1,4 @@
-"""Live filter probe (step A2): real controller + real filter, curated messages.
+"""Live filter probe: real controller + real filter, curated messages.
 
 Runs the real ``SimpleModeController`` against the real Twitch channel and
 injects a curated set of chat messages that trigger every message-hygiene
@@ -32,13 +32,13 @@ CHANNEL = "stalflamma"
 
 # (user, text) — curated so each filter fires at least once.
 CURATED: list[tuple[str, str]] = [
-    ("mush", "("),  # no letters/digits
-    ("emoji", "😂😂"),  # no letters/digits (emoji only)
-    ("linker", "смотри https://example.com ок"),  # link (skipped by default)
-    ("anna", "привет всем на стриме"),  # passes all filters -> voiced
-    ("anna", "ещё разок"),  # same user within cooldown -> cooldown
-    ("swearer", "это крол тут"),  # swear word (list defined below) -> skip
-    ("bob", "отличное сообщение, продолжай"),  # passes all filters -> voiced
+    ("mush", "("),
+    ("emoji", "😂😂"),
+    ("linker", "смотри https://example.com ок"),
+    ("anna", "привет всем на стриме"),
+    ("anna", "ещё разок"),
+    ("swearer", "это крол тут"),
+    ("bob", "отличное сообщение, продолжай"),
 ]
 
 
@@ -64,7 +64,6 @@ class InjectListener(BaseChatListener):
                     platform="twitch",
                     channel=channel,
                 )
-                # Fire synchronously; the controller handler marshals onto its loop.
                 self._event.on_message(msg)
 
     async def disconnect(self) -> None:
@@ -82,8 +81,6 @@ def main() -> int:
     print("LIVE SLICE — ШАГ A2 message-hygiene filters")
     print("=" * 70)
 
-    # Swear list is configured here ONLY so the swear filter is demonstrable;
-    # the production default is an empty list (blocks nothing).
     filter_settings = FilterSettings(
         swear_words=["крол"],
         swear_mode="skip",
@@ -97,11 +94,11 @@ def main() -> int:
         print(f"[status:{kind}] {text}", flush=True)
 
     controller = SimpleModeController(
-        engines=None,  # real default engines (piper local)
+        engines=None,
         listener_factory=lambda: InjectListener(),
         on_status=on_status,
         filter_settings=filter_settings,
-        max_messages=2,  # stop once the 2 passing messages are voiced
+        max_messages=2,
         reconnect_delay=0.2,
         join_timeout=30.0,
     )
@@ -114,7 +111,6 @@ def main() -> int:
     )
     controller.start(CHANNEL, DEFAULT_VOICE)
 
-    # Wait for the worker to voice the 2 passing messages (max_messages=2 stops it).
     deadline = time.time() + 90.0
     while time.time() < deadline:
         if controller.played >= 2:

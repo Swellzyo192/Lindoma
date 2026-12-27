@@ -1,14 +1,12 @@
 """Hardware profiler - scans system and recommends TTS engines.
 
-Step 8: the profiler MEASURES instead of guessing. :func:`calibrate`
+The profiler MEASURES instead of guessing. :func:`calibrate`
 synthesises a fixed test phrase through each engine and records the real
 wall-time / RTF, peak RSS (psutil) and latency, persisting them to
 ``~/.config/lindoma/calibration.json``. :func:`recommend_engine` then picks
 the default engine from those measurements (Piper when its RTF is acceptable,
-otherwise Edge) and returns the choice with a justification. The fabricated
-engine-load numbers that used to live in ``get_engine_recommendations()``
-("0% CPU", "1-3% CPU", "1500+ voices", "178 voices", "8GB+ RAM", "54 voices")
-are gone; reasons are either neutral or cite the real calibration figures.
+otherwise Edge) and returns the choice with a justification.
+Reasons are either neutral or cite the real calibration figures.
 """
 
 from __future__ import annotations
@@ -36,28 +34,17 @@ except ImportError:  # pragma: no cover — psutil is a declared dependency
     psutil = None  # type: ignore[assignment]
 
 
-# ---------------------------------------------------------------------------
-# Calibration constants (step 8)
-# ---------------------------------------------------------------------------
-
-#: Fixed test phrase synthesised by every engine during calibration. Chosen so
-#: the produced audio is a few seconds long — long enough to measure RTF and
-#: peak RSS reliably, short enough to keep calibration fast.
+# Long enough to measure RTF and peak RSS reliably.
 CALIBRATION_PHRASE = "Проверка связи. Раз, два, три — микрофон на столе."
 
-#: Piper voice used for calibration (matches the simple-mode default voice).
 CALIBRATION_PIPER_VOICE = "ru_RU-irina-medium"
-#: Edge voice used for calibration.
 CALIBRATION_EDGE_VOICE = "ru-RU-SvetlanaNeural"
 
-#: Real-time factor threshold. RTF = synthesis wall-time / audio duration.
-#: RTF <= 1.0 means the engine synthesises at least as fast as real time, so
-#: it can keep up with a live chat; above that it falls behind and Edge wins.
+# RTF = synthesis time / audio duration.
 RTF_GOOD = 1.0
 
 
-#: Where calibration results are persisted. LAZY: current() per call,
-#: module import does not fix the path and creates no directories.
+# Resolved per call: import must not create directories.
 def calibration_path() -> Path:
     from lindoma.user_paths import current
 
@@ -65,10 +52,10 @@ def calibration_path() -> Path:
 
 
 class HardwareProfile(Enum):
-    ENTRY = "entry"  # Low-end: only cloud TTS
-    MID = "mid"  # Mid-range: cloud + Piper
-    HIGH = "high"  # High-end: + Kokoro
-    ULTRA = "ultra"  # High-end + GPU: + Bark/Coqui
+    ENTRY = "entry"
+    MID = "mid"
+    HIGH = "high"
+    ULTRA = "ultra"
 
 
 @dataclass
@@ -259,7 +246,6 @@ class HardwareScanner:
                 )
                 name = result.stdout.strip()
                 if name:
-                    # Extract GPU model (e.g., "NVIDIA GeForce RTX 4090")
                     parts = name.split()
                     if len(parts) >= 3:
                         return " ".join(parts[:3])
@@ -314,7 +300,6 @@ class HardwareScanner:
                 timeout=5,
             )
             if result.returncode == 0:
-                # Parse "time=XXms" from output
                 match = re.search(r"time=(\d+)", result.stdout)
                 if match:
                     return float(match.group(1))
@@ -325,7 +310,6 @@ class HardwareScanner:
     @staticmethod
     def recommend(info: SystemInfo) -> HardwareProfile:
         """Recommend hardware profile based on system specs."""
-        # Check GPU first (Kokoro needs it)
         has_gpu = info.gpu_available and info.gpu_vram_gb >= 2
         ram = info.ram_total_gb
         cores = info.cpu_cores
@@ -345,7 +329,7 @@ class HardwareScanner:
     ) -> list[dict]:
         """Get engine recommendations for a hardware profile.
 
-        Step 8: no fabricated engine-load numbers. Reasons are neutral, or —
+        No fabricated engine-load numbers. Reasons are neutral, or —
         when a ``calibration`` is supplied — cite the REAL measured RTF / peak
         RSS for that engine.
         """
@@ -411,11 +395,6 @@ class HardwareScanner:
         return "\n".join(lines)
 
 
-# ---------------------------------------------------------------------------
-# Audio duration helpers (step 8)
-# ---------------------------------------------------------------------------
-
-
 def _audio_duration_seconds(data: bytes) -> float | None:
     """Return the duration of an audio blob in seconds, or None.
 
@@ -425,7 +404,6 @@ def _audio_duration_seconds(data: bytes) -> float | None:
     """
     if not data:
         return None
-    # WAV (the normal case — both engines return WAV)
     try:
         with wave.open(io.BytesIO(data)) as w:
             framerate = w.getframerate()
@@ -433,7 +411,6 @@ def _audio_duration_seconds(data: bytes) -> float | None:
                 return w.getnframes() / framerate
     except Exception:
         pass
-    # soundfile (MP3/OGG/FLAC via libsndfile)
     try:
         import soundfile as sf
 
@@ -442,7 +419,6 @@ def _audio_duration_seconds(data: bytes) -> float | None:
             return float(info.duration)
     except Exception:
         pass
-    # MP3 frame-walk estimate (fallback)
     return _mp3_duration_estimate(data)
 
 
@@ -475,11 +451,6 @@ def _mp3_duration_estimate(data: bytes) -> float | None:
                 continue
         i += 1
     return total if found else None
-
-
-# ---------------------------------------------------------------------------
-# Calibration (step 8) — measure, don't guess
-# ---------------------------------------------------------------------------
 
 
 def _measure_engine(

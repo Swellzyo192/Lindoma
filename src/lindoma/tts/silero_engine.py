@@ -65,7 +65,6 @@ SILERO_VOICES = tuple(
 )
 SILERO_VOICE_IDS = tuple(voice.id for voice in SILERO_VOICES)
 
-# What the process reports; anything else means that it crashed or is not ours.
 _REPORTED = {
     silero_worker.DAMAGED: DAMAGED,
     silero_worker.NO_MEMORY: NO_MEMORY,
@@ -157,7 +156,7 @@ class _Session:
         except (OSError, subprocess.TimeoutExpired):
             pass
         finally:
-            # Pipes are unbuffered. Kill before close to unblock I/O on Windows.
+            # Kill before close: it unblocks pipe I/O on Windows.
             _close_pipes(p)
 
 
@@ -169,13 +168,12 @@ class SileroEngine(BaseEngine):
     ram_impact_mb = 600  # planning estimate, not a measured working set
     voices: ClassVar[tuple[Voice, ...]] = SILERO_VOICES
     id_prefix = _PREFIX
-    package_name = "ru"  # a key of silero_assets.PACKAGES
+    package_name = "ru"
 
     def __init__(self, cache_dir: Path | str | None = None) -> None:
         self._cache = Path(cache_dir) if cache_dir is not None else current().cache_dir / "silero"
         self._session = _Session()
         self._active = threading.Lock()
-        # Of the engine itself, for callers without limits of their own.
         self._deadline = 45.0
         self._loading_limit = 120.0
         self._finalizer = weakref.finalize(self, self._session.stop)
@@ -219,7 +217,7 @@ class SileroEngine(BaseEngine):
 
         try:
             installed = file_path(self._cache, self._package.model).exists()
-        except ValueError:  # a link in place of the package
+        except ValueError:
             installed = True
         return DAMAGED if installed else NOT_INSTALLED
 
@@ -314,7 +312,7 @@ class SileroEngine(BaseEngine):
                 self._session.warm = True
                 return p
             if p is not None:
-                # It crashed between two messages, which must not cost the next one.
+                # A crash between two messages must not cost the next one.
                 _close_pipes(p)
             self._session.process = None
             self._session.warm = False

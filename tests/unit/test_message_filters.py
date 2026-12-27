@@ -1,4 +1,4 @@
-"""Message-hygiene filter tests (step A2).
+"""Message-hygiene filter tests.
 
 Headless and deterministic: each filter is exercised in isolation, the cooldown
 is driven by a fake clock, settings are read from / written to an explicit path,
@@ -45,9 +45,6 @@ def make_filter(**settings_kwargs) -> tuple[MessageFilter, FakeClock]:
     return MessageFilter(settings=settings, clock=clock), clock
 
 
-# --- 1. no letters/digits ---------------------------------------------------
-
-
 @pytest.mark.parametrize("text", ["(", ")))", "...", "!!!", "🙂", "😂😂", "—", "  "])
 def test_no_alnum_skipped(text):
     f, _ = make_filter()
@@ -69,11 +66,8 @@ def test_no_alnum_kept(text):
     assert d.text == text
 
 
-# --- 2. links ---------------------------------------------------------------
-
-
 def test_link_skip_is_default():
-    f, _ = make_filter()  # default link_mode = skip
+    f, _ = make_filter()
     assert f.settings.link_mode == LINK_MODE_SKIP
     d = f.check("u", "смотри https://example.com")
     assert d.action == "skip"
@@ -144,7 +138,7 @@ def test_link_search_visits_every_label_once() -> None:
     started = time.process_time()
     f, _ = make_filter()
     assert f.check("u", text).action == "keep"
-    assert time.process_time() - started < 1  # took 12 s before
+    assert time.process_time() - started < 1
 
 
 def test_link_replace_bare_domain_keeps_surrounding_text():
@@ -173,14 +167,11 @@ def test_link_replace_case_insensitive():
     assert d.text == "ссылка"
 
 
-# --- 3. per-user cooldown (fake clock) --------------------------------------
-
-
 def test_cooldown_skips_repeat_within_window():
     f, clock = make_filter(cooldown_seconds=5.0)
     assert f.check("u", "первое").action == "keep"
     f.mark_seen("u")
-    clock.advance(2.0)  # within the 5 s window
+    clock.advance(2.0)
     d = f.check("u", "снова")
     assert d.action == "skip"
     assert d.reason == "кулдаун"
@@ -190,18 +181,17 @@ def test_cooldown_allows_after_window():
     f, clock = make_filter(cooldown_seconds=5.0)
     f.check("u", "первое")
     f.mark_seen("u")
-    clock.advance(5.0)  # exactly at the window boundary -> allowed
+    clock.advance(5.0)
     assert f.check("u", "третье").action == "keep"
 
 
 def test_cooldown_window_measured_from_accepted_not_ignored():
-    # Ignored repeats must NOT push the window forward.
     f, clock = make_filter(cooldown_seconds=5.0)
     f.check("u", "первое")
-    f.mark_seen("u")  # accepted at t=0
+    f.mark_seen("u")
     clock.advance(3.0)
-    assert f.check("u", "игнор").action == "skip"  # ignored at t=3
-    clock.advance(2.0)  # t=5; last accepted was t=0 -> 5-0 >= 5 -> allowed
+    assert f.check("u", "игнор").action == "skip"
+    clock.advance(2.0)
     assert f.check("u", "третье").action == "keep"
 
 
@@ -210,7 +200,7 @@ def test_cooldown_is_per_user():
     f.check("alice", "привет")
     f.mark_seen("alice")
     clock.advance(1.0)
-    assert f.check("bob", "привет").action == "keep"  # different user, not blocked
+    assert f.check("bob", "привет").action == "keep"
 
 
 def test_cooldown_zero_disables():
@@ -218,10 +208,7 @@ def test_cooldown_zero_disables():
     f.check("u", "первое")
     f.mark_seen("u")
     clock.advance(0.0)
-    assert f.check("u", "второе").action == "keep"  # 0 s window -> never blocked
-
-
-# --- 4. swear ---------------------------------------------------------------
+    assert f.check("u", "второе").action == "keep"
 
 
 def test_empty_swear_list_blocks_nothing():
@@ -260,12 +247,8 @@ def test_swear_multiple_words():
 
 def test_swear_word_with_regex_chars_is_literal():
     f, _ = make_filter(swear_words=["а.b"], swear_mode=SWEAR_MODE_REPLACE)
-    # "a.b" must match literally, not as a regex dot.
     assert f.check("u", "а.b").text == "***"
     assert f.check("u", "аxb").action == "keep"
-
-
-# --- settings storage -------------------------------------------------------
 
 
 def test_settings_defaults_when_no_file(tmp_path):
@@ -336,10 +319,8 @@ def test_save_preserves_other_keys(tmp_path):
         p,
     )
     data = json.loads(p.read_text(encoding="utf-8"))
-    # foreign keys untouched
     assert data["output_device"] == "CABLE Input"
     assert data["theme"] == "dark"
-    # our keys written
     assert data["filters"]["cooldown_seconds"] == 7.5
     assert data["filters"]["link_mode"] == LINK_MODE_REPLACE
     assert data["filters"]["swear_words"] == ["крол"]
@@ -360,7 +341,7 @@ def test_roundtrip_settings(tmp_path):
 
 
 class TestSynthesisTimeoutSetting:
-    """D4: synthesis_timeout_s — key in settings.json, default 10 s."""
+    """synthesis_timeout_s — key in settings.json, default 10 s."""
 
     def test_default_is_10(self, monkeypatch, tmp_path):
         from pathlib import Path

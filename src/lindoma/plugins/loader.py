@@ -35,7 +35,6 @@ class PluginLoader:
                 if not manifest.exists():
                     manifest = entry / "manifest.json"
                 if not manifest.exists():
-                    # Try by convention: directory name = plugin name
                     found[entry.name] = PluginMetadata(
                         id=entry.name,
                         name=entry.name,
@@ -90,10 +89,8 @@ class PluginLoader:
         if not entry:
             return Plugin(metadata)
 
-        # Try importing the module
         module = importlib.import_module(entry)
 
-        # Look for a class that subclasses Plugin
         for name in dir(module):
             obj = getattr(module, name)
             if isinstance(obj, type) and issubclass(obj, Plugin) and obj is not Plugin:

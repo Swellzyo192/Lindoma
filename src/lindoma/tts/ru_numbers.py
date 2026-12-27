@@ -193,15 +193,14 @@ _NEUTER = frozenset({"очко", "место", "слово", "сообщение
 
 _GROUPED = r"[1-9]\d{0,2}(?: \d{3}(?!\d))+"
 _SUFFIX = "|".join(["-[йяюехм]", "-ом", *(f"-?{tail}" for tail in (*_GLUED_SUFFIXES, "ти", "ми"))])
-# One token takes the whole dotted, slashed or timed run, so a version or an
-# address is never read as a decimal fraction plus a remainder.
+# One token takes a whole dotted, slashed or timed run, so a version or an address
+# is not read as a decimal fraction.
 _TOKEN = re.compile(
     r"(?P<label>№\s*)?(?P<currency>[$€₽]\s?)?(?P<sign>(?<![\w+\-−])[-+−])?"
     rf"(?P<number>(?:{_GROUPED}|\d+)(?:[-–]{_GROUPED}|[.,:/\-–−]\d+)*)"
     rf"(?:\s*(?P<unit>[%$€₽]|(?i:руб|р)\b)|(?P<suffix>(?i:{_SUFFIX}))(?!\w))?"
     r"(?P<plus>\+)?"
 )
-# "+7 999 123-45-67" and "89991234567".
 _PHONE = re.compile(
     r"(?<![\w+.,:/-])(\+7|8)[ -]?\(?(\d{3})\)?[ -]?(\d{3})[ -]?(\d{2})[ -]?(\d{2})(?![\w-])"
 )
@@ -297,7 +296,7 @@ def _suffixed(number: int, suffix: str, following: str) -> str | None:
     if few or suffix in _GENITIVE_SUFFIXES:
         return _genitive(number) if number in range(1, 100) else None
     if suffix == "е" and number and number % 10 == 0 and following not in _NEUTER_AFTER_ORDINAL:
-        return _ordinal(number, "ые")  # "90-е", "2000-е"
+        return _ordinal(number, "ые")
     return _ordinal(number, _ORDINAL_SUFFIXES.get(suffix, suffix))
 
 
@@ -440,7 +439,7 @@ def _speak(match: re.Match[str], text: str) -> str:
     elif match["sign"] == "+" and number.isdecimal() and len(number) >= _MIN_PHONE_DIGITS:
         spoken = _spell_digits(number)
     elif text[: match.start()][-1:].isalpha() and not number.isdecimal():
-        spoken = _literal(number) + suffix  # "v2.0" is a version, "2.0" is a fraction
+        spoken = _literal(number) + suffix  # "v2.0" is a version, "2.0" is a fraction.
     else:
         spoken = _number(number, previous, following) + suffix
     label = "номер " if match["label"] else ""

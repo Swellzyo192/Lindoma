@@ -1,4 +1,4 @@
-"""Slice 1C regression: Twitch .env resolver (core/env.resolve_twitch_env)."""
+"""Twitch .env resolver (core/env.resolve_twitch_env)."""
 
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ def test_incomplete_when_new_has_one_key_no_fallback_no_merge(env):
     assert r.path == new
     assert r.client_id == "cid" and r.token is None
     assert r.missing_keys == (K2,)
-    assert r.env == {K1: "cid"}  # старый НЕ подмешан
+    assert r.env == {K1: "cid"}
 
 
 def test_missing_when_neither_has_keys(env):

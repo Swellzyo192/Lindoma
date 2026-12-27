@@ -26,18 +26,17 @@ class VoicePack:
 
     key: str
     engine: str
-    sample_voice: str  # announced after the installation so that lists refresh
+    sample_voice: str  # Announced after the installation so that voice lists refresh.
     install: Install
     is_installed: Callable[[Path], bool]
-    # Texts are (ru, en).
+    # Each text is a Russian and English pair.
     button: tuple[str, str]
     tooltip: tuple[str, str]
     question_title: tuple[str, str]
     question: tuple[str, str]
     notice: str = ""
-    # install() from a folder prepared on another computer, without the network.
+    # Installs from a folder prepared on another computer, without the network.
     install_from: Callable[[Path, Path, ProgressCallback, Callable[[], None]], None] | None = None
-    # Set when an installed package can be checked and installed again.
     repair_button: tuple[str, str] | None = None
 
     def directory(self) -> Path:
@@ -85,7 +84,6 @@ def _silero_cis_installed(directory: Path) -> bool:
     return SileroCisEngine(directory).is_ready()
 
 
-# By the key in silero_assets.PACKAGES.
 _SILERO_INSTALLED = {"ru": _silero_installed, "cis": _silero_cis_installed}
 
 
@@ -102,11 +100,11 @@ def _install_silero_package(
         install(
             directory,
             PACKAGES[name],
-            accept_license=True,  # the question of the pack
+            accept_license=True,  # The pack has already asked the user.
             transfer=Transfer(on_progress, check_cancelled, source),
         )
     except SileroError as exc:
-        # The card shows the text of the error.
+        # The card shows this text.
         raise RuntimeError(error_text(exc)) from exc
     if not _SILERO_INSTALLED[name](directory):
         raise RuntimeError(error_text(SileroError(DAMAGED)))

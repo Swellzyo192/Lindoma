@@ -1,4 +1,4 @@
-"""Headless tests for lindoma.core.audio_devices (step A1).
+"""Headless tests for lindoma.core.audio_devices.
 
 Fake devices via an injected ``query`` callable and a tmp settings path - no
 sounddevice backend, no network, no Qt. Covers: output filtering, default
@@ -19,8 +19,6 @@ from lindoma.core.runtime import play_wav
 if TYPE_CHECKING:
     import pytest
 
-# --- Fake query devices ------------------------------------------------------
-
 
 def _fake_query(devices):
     """Return a query callable that yields the given raw device dicts."""
@@ -29,13 +27,10 @@ def _fake_query(devices):
 
 RAW_MIXED = [
     {"index": 0, "name": "Speakers", "max_output_channels": 2},
-    {"index": 1, "name": "Microphone", "max_output_channels": 0},  # input-only
+    {"index": 1, "name": "Microphone", "max_output_channels": 0},
     {"index": 2, "name": "CABLE Input", "max_output_channels": 2},
     {"index": 3, "name": "Headset (no out)", "max_output_channels": 0},
 ]
-
-
-# --- list_output_devices -----------------------------------------------------
 
 
 class TestListOutputDevices:
@@ -71,9 +66,6 @@ class TestListOutputDevices:
         assert [d.name for d in devices] == ["Speakers"]
 
 
-# --- save / load -------------------------------------------------------------
-
-
 class TestSaveLoad:
     def test_roundtrip(self, tmp_path):
         path = tmp_path / "settings.json"
@@ -105,9 +97,6 @@ class TestSaveLoad:
         assert data["output_device"] == "CABLE Input"
 
 
-# --- resolve_device ----------------------------------------------------------
-
-
 class TestResolveDevice:
     def test_found_returns_name(self):
         device, found = audio_devices.resolve_device("CABLE Input", ["Speakers", "CABLE Input"])
@@ -130,9 +119,6 @@ class TestResolveDevice:
         assert found is True
 
 
-# --- resolve_device_index ----------------------------------------------------
-
-
 class TestResolveDeviceIndex:
     def test_returns_first_matching_index(self):
         devices = [
@@ -142,7 +128,6 @@ class TestResolveDeviceIndex:
         assert audio_devices.resolve_device_index("CABLE Input", devices) == 7
 
     def test_first_match_wins_when_name_duplicated(self):
-        # Same physical device under two host APIs -> first enumerated index.
         devices = [
             OutputDevice(index=22, name="M27Q"),
             OutputDevice(index=29, name="M27Q"),
@@ -157,9 +142,6 @@ class TestResolveDeviceIndex:
         devices = [OutputDevice(index=0, name="Speakers", is_default=True)]
         assert audio_devices.resolve_device_index("", devices) is None
         assert audio_devices.resolve_device_index("   ", devices) is None
-
-
-# --- resolve_playback_device -------------------------------------------------
 
 
 class TestResolvePlaybackDevice:
@@ -187,9 +169,6 @@ class TestResolvePlaybackDevice:
     def test_returns_none_when_nothing_saved(self, monkeypatch):
         monkeypatch.setattr(audio_devices, "load_output_device", lambda path=None: "")
         assert audio_devices.resolve_playback_device() is None
-
-
-# --- Fake sounddevice for play_wav tests ------------------------------------
 
 
 def _fake_sounddevice(
@@ -230,39 +209,29 @@ def _fake_sounddevice(
     return opened
 
 
-# --- Step 10: the four spec-named audio-routing tests ------------------------
-
-
 class TestStep10AudioRouting:
-    """The four tests required by step 10 (TTS routing to OBS)."""
+    """TTS routing to OBS."""
 
     def test_list_output_devices(self):
-        # list_output_devices returns the output-capable devices from the query.
         devices = audio_devices.list_output_devices(query=_fake_query(RAW_MIXED), default_output=0)
         assert [d.name for d in devices] == ["Speakers", "CABLE Input"]
         assert all(d.max_output_channels > 0 for d in devices)
 
     def test_save_load_device_setting(self, tmp_path):
-        # The selection round-trips through settings.json and survives a re-read.
         path = tmp_path / "settings.json"
         audio_devices.save_output_device("CABLE Input", path=path)
         assert audio_devices.load_output_device(path=path) == "CABLE Input"
         assert audio_devices.load_output_device(path=path) == "CABLE Input"
 
     def test_play_wav_with_device(self, monkeypatch):
-        # play_wav plays on the requested device via sounddevice.OutputStream.
         opened = _fake_sounddevice(monkeypatch)
         play_wav(b"RIFF....WAVE", volume=0.5, device="CABLE Input")
         assert {device for device, _ in opened} == {"CABLE Input"}
 
     def test_fallback_to_default(self, monkeypatch):
-        # When the device is unavailable, play_wav falls back to the default.
         opened = _fake_sounddevice(monkeypatch, fail_devices=("Gone",))
         play_wav(b"RIFF....WAVE", device="Gone")
         assert {device for device, _ in opened} == {None}
-
-
-# ── Pseudo-device filter (Sound Mapper) ────────────────────────────────────
 
 
 class TestPseudoDeviceFilter:
@@ -296,9 +265,6 @@ class TestPseudoDeviceFilter:
             default_output=1,
         )
         assert [d.name for d in devices] == ["Speakers"]
-
-
-# ── Dedup by physical name, WASAPI preferred ───────────────────────────────
 
 
 class TestDedupByPhysicalName:
@@ -356,9 +322,6 @@ class TestDedupByPhysicalName:
             default_output=99,
         )
         assert devices[0].hostapi == ""
-
-
-# ── resolve_device_index prefers the WASAPI endpoint ───────────────────────
 
 
 class TestResolveWasapiPreference:

@@ -10,7 +10,6 @@ from . import twitch_credentials as credential_store
 
 
 def _repo_root() -> Path:
-    # .../Lindoma/src/lindoma/core/env.py -> .../Lindoma
     return Path(__file__).resolve().parents[3]
 
 
@@ -54,8 +53,6 @@ def get_secret(name: str) -> str:
         raise RuntimeError(f"{name} is not configured (see README — 'Twitch credentials').")
     return value
 
-
-# -- срез 1C: центральный резолвер Twitch .env -------------------------------
 
 TWITCH_KEYS = (credential_store.CLIENT_KEY, credential_store.ACCESS_KEY)
 
@@ -127,8 +124,8 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
     from lindoma.user_paths import current
 
     if path is None:
-        # Only settings provided by the caller, not stale values exported from
-        # a file by load_env_file(). Never combine credential halves.
+        # Values exported from a file by load_env_file() may be stale; never combine credential
+        # halves.
         env = {
             key: os.environ[key]
             for key in TWITCH_KEYS
@@ -140,18 +137,15 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
             )
     new_path = Path(path) if path is not None else current().env_file
     if path is None and credential_store.using_windows():
-        # A Windows profile path identifies the vault target, never a secret
-        # file. The legacy file may only be read by explicit migration.
+        # A Windows profile path only identifies the vault target; the legacy file is read by
+        # explicit migration alone.
         saved = credential_store.read_windows(new_path)
         if saved:
             return ResolveResult(
                 "windows_vault", new_path, saved[TWITCH_KEYS[0]], saved[TWITCH_KEYS[1]], (), saved
             )
         if current().portable:
-            # Portable mode: the vault is authoritative; plaintext is ignored
-            # until an explicit migration.
             return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
-        # Non-portable: fall through to the file-based resolution below.
     new_env = _parse_env(read_private_env_text(new_path))
     filled_new = _filled(new_env)
     portable = current().portable
@@ -174,7 +168,6 @@ def resolve_twitch_env(path: Path | None = None) -> ResolveResult:
                     old_env,
                 )
         return ResolveResult("missing", None, None, None, TWITCH_KEYS, {})
-    # ровно один ключ: incomplete, без fallback и без слияния
     missing = tuple(k for k in TWITCH_KEYS if k not in filled_new)
     return ResolveResult(
         "incomplete",

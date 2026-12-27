@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from lindoma.ui.simple_mode import SimpleModeWindow
 
 _NAME_WIDTH = 12
-# The slider counts in hundredths of a percent, the smallest volume of the test.
+# Hundredths of a percent: the smallest volume of the test.
 _VOLUME_STEPS = 100
 
 

@@ -133,7 +133,7 @@ def test_scene_label_update():
     """update_scene_label highlights active scene, dims others."""
     deck = StreamDeckManager()
     deck.apply_layout(DeckLayout.OBS_CONTROL)
-    deck.update_scene_label("3")  # scene 3 is active
+    deck.update_scene_label("3")
     for key in deck.key_states:
         if key.action == DeckAction.SWITCH_SCENE:
             if str(key.param) == "3":

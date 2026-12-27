@@ -1,4 +1,4 @@
-"""STEP 0A regressions: packer exclusion rule and GUI start with --portable."""
+"""Regressions: packer exclusion rule and GUI start with --portable."""
 
 from __future__ import annotations
 

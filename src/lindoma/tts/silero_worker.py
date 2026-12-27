@@ -57,19 +57,17 @@ class Request(TypedDict):
 SPEAKERS = ("aidar", "baya", "kseniya", "xenia", "eugene")
 SAMPLE_RATE = 24000
 MAX_TEXT = 1000
-# Every vowel can carry a stress mark.
 MAX_MARKED_TEXT = 2 * MAX_TEXT
 MAX_REQUEST = 8192
-# 4 threads are 12-25% faster than 2, but take 40-75% more CPU time from a game.
+# 4 threads are 12-25% faster than 2 but take 40-75% more CPU time from a game.
 THREADS = min(2, os.cpu_count() or 1)
 MAX_WAV = 16 * 1024 * 1024
 
-# The first byte of every reply. The first reply comes when the model is ready.
+# The first byte of every reply; the first reply means the model is ready.
 OK, DAMAGED, NO_MEMORY, PHRASE = range(4)
 _SELF_CHECK = "Проверка."
-# Linux, Windows, and a Windows page file too small to load the torch libraries.
+# WinError 1455: the Windows page file is too small for the torch libraries.
 _NO_MEMORY_SIGNS = ("can't allocate memory", "not enough memory", "WinError 1455")
-# What torch and the model can raise; anything else ends the process.
 _ERRORS = (
     ArithmeticError,
     AssertionError,
@@ -128,8 +126,7 @@ class Accentor:
         return self._loaded[language](text)
 
     def _load(self, language: str) -> Callable[[str], str]:
-        # silero_stress.load_accentor() does the same, but needs unpacked files and
-        # limits torch to one thread.
+        # silero_stress.load_accentor() needs unpacked files and limits torch to one thread.
         data = io.BytesIO(self._wheel.read(f"silero_stress/data/{self._FILES[language]}"))
         package = self._torch.package.PackageImporter(data)
         accentor = package.load_pickle("accentor_models", "accentor")
@@ -161,8 +158,7 @@ def _synthesize(
         raise ValueError("invalid request")
     if accentor is not None:
         text = accentor.mark(text, speaker)
-    # Chat is always data; don't allow untrusted users to supply SSML tags.
-    # Upstream documents five named rate presets, not numeric percentages.
+    # Chat is data: no SSML from users. Silero takes five named rates, not percentages.
     if float(rate) == 1:
         kwargs = {"text": text}
     else:
@@ -173,14 +169,13 @@ def _synthesize(
         kwargs = {
             "ssml_text": f'<speak><prosody rate="{named}">' + escape(text) + "</prosody></speak>"
         }
-    # Here, because the Russian model and every accentor set 1 thread when they load.
+    # Set here: the Russian model and every accentor set 1 thread when they load.
     torch.set_num_threads(THREADS)
     with torch.inference_mode():
         audio = model.apply_tts(**kwargs, speaker=speaker, sample_rate=SAMPLE_RATE)
     if getattr(audio, "ndim", None) != 1 or not 0 < audio.numel() <= (MAX_WAV - 44) // 2:
         raise ValueError("invalid audio length")
-    # Construct explicit little-endian PCM without requiring NumPy in this
-    # interpreter. The detached tensor owns contiguous native int16 storage.
+    # Little-endian PCM without NumPy in this interpreter.
     pcm = (
         audio.detach()
         .to(device="cpu", dtype=torch.float32)
@@ -244,8 +239,7 @@ def _load(path: str, digest: str, size: str) -> tuple[Model, ModuleType, BinaryI
 
 
 def _offline(event, args):
-    # Prevent accidental Python-level network traffic by the optional runtime.
-    # This is NOT a native-code sandbox; only pinned trusted packages may run.
+    # Blocks Python-level network access only; not a sandbox for native code.
     if event in ("socket.connect", "socket.bind", "socket.sendto", "socket.getaddrinfo"):
         raise PermissionError("offline synthesis")
 
@@ -285,13 +279,12 @@ def main() -> int:
     """Load the model, check it with a phrase nobody hears, then answer the requests."""
     sys.addaudithook(_offline)
     if os.name == "nt":
-        # Explicitly avoid CRT newline translation in binary pipe frames.
+        # No CRT newline translation in binary frames.
         import msvcrt
 
         msvcrt.setmode(0, os.O_BINARY)
         msvcrt.setmode(1, os.O_BINARY)
-    # Keep upstream prints (including native writes to fd 1) out of framing.
-    # A reply never carries chat text, paths or exception messages.
+    # Upstream prints, native ones included, must not corrupt the framing.
     with os.fdopen(os.dup(1), "wb", buffering=0) as response:
         os.dup2(2, 1)
         try:

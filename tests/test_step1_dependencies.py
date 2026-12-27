@@ -14,8 +14,7 @@ def test_pytchat_import():
 
 
 def test_obsws_import():
-    # obsws-python ships in the optional [obs] extra; verify it only when
-    # the extra is installed (CI runs plain `pip install -e .`).
+    # CI installs without the [obs] extra.
     pytest.importorskip(
         "obsws_python",
         reason="obsws-python is an optional [obs] extra dependency",

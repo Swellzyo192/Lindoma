@@ -1,4 +1,4 @@
-"""Tests for ``lindoma.core.voice_downloader`` (step 8 - voice catalog).
+"""Tests for ``lindoma.core.voice_downloader``.
 
 Covers URL construction, cache path helpers, installed-voice detection, the
 streaming ``download_voice`` (with a fake URL opener, no network) and the
@@ -11,10 +11,6 @@ import pytest
 
 from lindoma.core import model_transport
 from lindoma.core import voice_downloader as vd
-
-# ============================================
-# Fake HTTP response / opener (no network)
-# ============================================
 
 
 class _FakeResponse:
@@ -42,7 +38,7 @@ _TEST_CONFIG = b'{"audio": {"sample_rate": 22050}}'
 
 @pytest.fixture(autouse=True)
 def _fixture_assets_are_not_upstream_models(monkeypatch: pytest.MonkeyPatch) -> None:
-    # These synthetic byte fixtures aren't the real pinned artifacts.
+    # The synthetic bytes do not match the pinned digests.
     monkeypatch.setattr(vd, "PINNED_VOICES", {})
     monkeypatch.setattr(model_transport, "RETRY_DELAYS", ())
 
@@ -56,11 +52,6 @@ def _fake_opener(onnx_bytes: bytes = b"MODEL", config_bytes: bytes = _TEST_CONFI
         return _FakeResponse(onnx_bytes)
 
     return opener
-
-
-# ============================================
-# _parse_voice_id
-# ============================================
 
 
 class TestParseVoiceId:
@@ -83,11 +74,6 @@ class TestParseVoiceId:
         assert vd._parse_voice_id("ru_RU-irina-") is None
 
 
-# ============================================
-# piper_urls / _config_url_from
-# ============================================
-
-
 class TestPiperUrls:
     def test_urls_from_voice_id(self):
         onnx, config = vd.piper_urls("ru_RU-irina-medium")
@@ -106,11 +92,6 @@ class TestPiperUrls:
     def test_bad_id_without_url_raises(self):
         with pytest.raises(ValueError):
             vd.piper_urls("badid")
-
-
-# ============================================
-# Path helpers
-# ============================================
 
 
 class TestPathHelpers:
@@ -135,11 +116,6 @@ class TestPathHelpers:
         assert p == tmp_path / "v1.wav"
 
 
-# ============================================
-# is_voice_installed
-# ============================================
-
-
 class TestIsVoiceInstalled:
     def test_not_installed_when_missing(self, tmp_path):
         assert vd.is_voice_installed("v1", cache_dir=tmp_path) is False
@@ -157,11 +133,6 @@ class TestIsVoiceInstalled:
         (tmp_path / "v1.onnx").write_bytes(b"")
         (tmp_path / "v1.onnx.json").write_bytes(b"{}")
         assert vd.is_voice_installed("v1", cache_dir=tmp_path) is False
-
-
-# ============================================
-# installed_piper_voices
-# ============================================
 
 
 class TestInstalledPiperVoices:
@@ -187,11 +158,6 @@ class TestInstalledPiperVoices:
         (tmp_path / "v1.onnx").write_bytes(b"")
         (tmp_path / "v1.onnx.json").write_bytes(b"{}")
         assert vd.installed_piper_voices(cache_dir=tmp_path) == []
-
-
-# ============================================
-# download_voice
-# ============================================
 
 
 class TestDownloadVoice:
@@ -232,11 +198,6 @@ class TestDownloadVoice:
             vd.download_voice("ru_RU-irina-medium", cache_dir=tmp_path, url_opener=boom)
 
 
-# ============================================
-# ensure_voice_index_copy
-# ============================================
-
-
 class TestEnsureVoiceIndexCopy:
     def test_copies_bundled_index(self, tmp_path, monkeypatch):
         bundled = tmp_path / "bundled_index.json"
@@ -258,11 +219,6 @@ class TestEnsureVoiceIndexCopy:
         monkeypatch.setattr(vd, "CONFIG_DIR", tmp_path / "config")
         monkeypatch.setattr(vd, "VOICE_INDEX_COPY", tmp_path / "config" / "voice_index.json")
         assert vd.ensure_voice_index_copy() is None
-
-
-# ============================================
-# G3-lite regression: hardened download and validation
-# ============================================
 
 
 class _TruncatingResponse:
@@ -290,7 +246,7 @@ class _TruncatingResponse:
 
 
 class TestG3HardenedDownload:
-    """G3-lite: truncation -> not installed + .part removed; timeout; Content-Length."""
+    """Truncation -> not installed + .part removed; timeout; Content-Length."""
 
     def test_truncated_download_raises_and_cleans_part(self, tmp_path):
         """Content-Length declared but fewer bytes arrived -> truncation.
@@ -300,7 +256,7 @@ class TestG3HardenedDownload:
         """
         voice_id = "ru_RU-irina-medium"
         full_len = 1000
-        truncated = b"X" * 400  # fewer bytes than the declared Content-Length
+        truncated = b"X" * 400
 
         def opener(url: str):
             return _TruncatingResponse(truncated, full_len)
@@ -308,22 +264,17 @@ class TestG3HardenedDownload:
         with pytest.raises(vd.DownloadError):
             vd.download_voice(voice_id, cache_dir=tmp_path, url_opener=opener)
 
-        # The final .onnx is NOT published (a truncated file must never become a model).
         assert not vd.model_path(voice_id, tmp_path).exists()
-        # .part removed on error.
         assert not (tmp_path / f"{voice_id}.onnx.part").exists()
-        # is_voice_installed()==False.
         assert vd.is_voice_installed(voice_id, tmp_path) is False
 
     def test_download_without_content_length_uses_reasonable_max(self, tmp_path, monkeypatch):
         """No Content-Length -> a sensible ceiling; an oversized stream is cut at it."""
         voice_id = "en_US-lessac-medium"
-        # announce a max far below the payload so the max actually bites.
         monkeypatch.setattr(vd, "_MAX_DOWNLOAD_BYTES", 128)
         big = b"Y" * 129
 
         def opener(url: str):
-            # No Content-Length (empty headers) -> work against the ceiling.
             resp = _TruncatingResponse(big, len(big))
             resp.headers = {}
             return resp
@@ -350,7 +301,7 @@ class TestG3HardenedDownload:
 
 
 class TestG3PiperSharedLoader:
-    """G3-lite: the Piper chat path goes through the shared downloader."""
+    """The Piper chat path goes through the shared downloader."""
 
     def test_piper_ensure_voice_uses_shared_loader(self, tmp_path):
         """PiperEngine.ensure_voice must call voice_downloader.download_voice,
@@ -432,7 +383,6 @@ class TestG3ModelValidation:
             with pytest.raises(RuntimeError):
                 eng.speak("привет", voice_id)
 
-        # the model was NOT deleted - the error was in the text, not the model
         assert model.exists()
         assert config.exists()
 

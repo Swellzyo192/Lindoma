@@ -1,7 +1,4 @@
-"""Slice 1B: import-time path hygiene and order in cli.main.
-
-Red on the parent (pre-slice).
-"""
+"""Import-time path hygiene and order in cli.main."""
 
 from __future__ import annotations
 
@@ -24,7 +21,6 @@ def test_paths_follow_current_after_apply(tmp_path, monkeypatch):
     scanner = importlib.import_module("lindoma.hardware.scanner")
     assert edge._edge_cache_dir() == tmp_path / "cache"
     assert scanner.calibration_path() == tmp_path / "config" / "calibration.json"
-    # engine without override takes the directory from current(), not import-time
     assert edge.EdgeTTSEngine()._cache_root() == tmp_path / "cache"
 
 

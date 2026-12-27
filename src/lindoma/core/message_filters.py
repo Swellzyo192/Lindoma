@@ -1,4 +1,4 @@
-"""Chat-message hygiene filters (step A2).
+"""Chat-message hygiene filters.
 
 Filters run in the controller BEFORE a message is enqueued, so junk and spam
 never reach the TTS queue. All settings live in ``~/.config/lindoma/settings.json``
@@ -47,8 +47,7 @@ from lindoma.core.text_limits import (
 )
 from lindoma.user_paths import UserDataPaths
 
-# Profile-mode default via the user-data paths object; portable mode overrides
-# it by re-pointing this module constant (see lindoma.cli).
+# Portable mode re-points this constant (see lindoma.cli).
 SETTINGS_PATH = UserDataPaths().settings_file
 
 DEFAULT_COOLDOWN_SECONDS = 5.0
@@ -65,20 +64,17 @@ MAX_SWEAR_WORD_LENGTH = 100
 MAX_REPLACEMENT_LENGTH = 80
 _BAD_FORMAT = "Неверный формат фильтров чата в файле настроек."
 
-# Endings that are recognised without a path.
 _BARE_TLDS = (
     "com|net|org|info|biz|ru|su|рф|рус|ua|by|kz|uk|de|eu|tv|gg|cc|xyz|top|app|"
     "site|online|shop|store|casino|bet"
 )
-# Endings that are also everyday words or parts of project names ("gg.win",
-# "socket.io") only count when a path follows.
+# These endings are also everyday words or project names ("socket.io"): links only with a path.
 _PATH_TLDS = (
     "io|me|be|gl|ly|to|co|ai|im|gd|la|us|fr|it|es|pl|cz|nl|cn|jp|br|tr|am|ge|kg|uz|"
     "win|live|link|club|fun|pro|dev|page|space|website|world|today|vip|games|game|media|"
     "news|blog|cloud|life|team|chat|stream|video|wiki|москва|онлайн|сайт"
 )
-# A URL: http(s)://..., www...., or a domain with a known ending. A match never
-# starts after "word.", which keeps long dotted text linear.
+# Never start after "word.": that keeps long dotted text linear.
 _URL_RE = re.compile(
     r"(?:https?://|www\.)\S+"
     r"|(?<![\w-])(?<!\w\.)(?!(?:asp|ado|vb)\.net(?![\w.-]))(?:[\w-]+\.)+"
@@ -93,13 +89,11 @@ class FilterSettings:
     """Tunable message-hygiene settings (all under ``filters`` in settings.json)."""
 
     cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
-    # Stale-skip policy: a message older than this on dequeue is dropped
-    # (reason=stale) instead of synthesized, so the streamer hears FRESH chat.
     # 0 keeps messages of any age.
     max_message_age_s: float = DEFAULT_MAX_MESSAGE_AGE_S
-    link_mode: str = LINK_MODE_SKIP  # "skip" | "replace"
-    swear_words: list[str] = field(default_factory=list)  # default empty
-    swear_mode: str = SWEAR_MODE_SKIP  # "skip" | "replace"
+    link_mode: str = LINK_MODE_SKIP
+    swear_words: list[str] = field(default_factory=list)
+    swear_mode: str = SWEAR_MODE_SKIP
     swear_replacement: str = SWEAR_REPLACEMENT
     preset_ids: list[str] = field(default_factory=list)
     stream_text_limit: int = DEFAULT_TEXT_LIMIT
@@ -114,7 +108,6 @@ class FilterSettingsError(ValueError):
         super().__init__(field)
 
 
-# Stable codes for logs and counters -> the text of the "filtered (reason)" line.
 SKIP_REASONS = {
     "no_alphanumeric": "нет букв/цифр",
     "link": "ссылка",
@@ -122,7 +115,6 @@ SKIP_REASONS = {
     "blocked_word": "мат",
     "blocked_preset": "словарь платформы",
     "replacement_invalid": "недопустимая замена",
-    # SileroInputError
     "no_speech": "нечего произнести",
     "unreadable": "нет букв, которые читает этот голос",
     "input_length": "слишком длинное сообщение",
@@ -134,17 +126,14 @@ SKIP_REASONS = {
 class FilterDecision:
     """Outcome of running one message through the filters."""
 
-    action: str  # "keep" | "skip"
-    text: str  # text to enqueue (possibly replaced); "" when skipped
-    reason: str  # human-readable why (for the "filtered (reason)" log)
+    action: str
+    text: str
+    reason: str
     reason_code: str = "accepted"
 
     @classmethod
     def skip(cls, code: str) -> FilterDecision:
         return cls("skip", "", SKIP_REASONS[code], code)
-
-
-# -- word matching ------------------------------------------------------------
 
 
 def _without_disguise(text: str) -> str:
@@ -175,9 +164,6 @@ def _word_patterns(settings: FilterSettings, platform: str | None) -> dict[str, 
 
 def _first_hit(text: str, patterns: dict[str, re.Pattern[str]]) -> str | None:
     return next((code for code, pattern in patterns.items() if pattern.search(text)), None)
-
-
-# -- settings storage (merge; other keys preserved) -------------------------
 
 
 def _seconds(value: object, default: float) -> float:
@@ -300,9 +286,6 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
     update_settings(path or SETTINGS_PATH, merge)
 
 
-# -- the filter --------------------------------------------------------------
-
-
 class MessageFilter:
     """Stateful per-run message filter (owns the per-user cooldown clock).
 
@@ -336,18 +319,14 @@ class MessageFilter:
         this method does not mutate that state — call :meth:`mark_seen` when the
         message is actually enqueued.
         """
-        # 1. no letters/digits — junk like "(", emoji-only, punctuation-only.
-        # 2. links - skip, or replace each URL with the word "link".
         decision = self._check_shape(text)
         if decision.action == "skip":
             return decision
 
-        # 3. per-user cooldown — ignore repeats inside the window.
         last = self._last_seen.get(user)
         if last is not None and (self._clock() - last) < self._settings.cooldown_seconds:
             return FilterDecision.skip("cooldown")
 
-        # 4. swear — configurable word list (default empty = nothing blocked).
         return self._check_words(decision.text)
 
     def check_content(self, text: str) -> FilterDecision:
@@ -388,8 +367,8 @@ class MessageFilter:
 
 
 def load_synthesis_timeout_s(path: Path | None = None) -> float:
-    """D4: top-level ``synthesis_timeout_s`` from settings.json (default 10 s)."""
-    default = 10.0  # keep in sync with runtime.DEFAULT_SYNTHESIS_TIMEOUT_S
+    """Top-level ``synthesis_timeout_s`` from settings.json (default 10 s)."""
+    default = 10.0  # Same as runtime.DEFAULT_SYNTHESIS_TIMEOUT_S.
     raw = read_settings(path or SETTINGS_PATH).get("synthesis_timeout_s")
     try:
         val = float(raw)

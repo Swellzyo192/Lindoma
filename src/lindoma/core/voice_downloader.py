@@ -1,4 +1,4 @@
-"""Piper voice download with progress reporting (step 8 - voice catalog).
+"""Piper voice download with progress reporting.
 
 The catalog needs to fetch a Piper ``.onnx`` model (plus its ``.onnx.json``
 config) and show a real progress bar. ``piper_tts.download_voices.download_voice``
@@ -10,7 +10,7 @@ bytes. This module re-implements the same transfer - same HuggingFace source
 but writes chunk-by-chunk to the final location so a callback can report
 percent + megabytes as the bytes arrive.
 
-Storage layout (matches ``PiperEngine._default_cache()`` and the task spec):
+Storage layout (matches ``PiperEngine._default_cache()``):
 
 - models:  ``~/.cache/lindoma/piper/{voice_id}.onnx`` (+ ``.onnx.json``)
 - previews: ``~/.cache/lindoma/previews/{voice_id}.wav``
@@ -55,16 +55,13 @@ _PIPER_PATTERN = re.compile(
 _MAX_DOWNLOAD_BYTES = MAX_MODEL_BYTES
 _MAX_CONFIG_BYTES = 1024 * 1024
 
-# --- canonical storage locations -------------------------------------------
-# Profile-mode defaults resolved through the user-data paths object; portable
-# mode re-points these module constants (see lindoma.cli).
+# Portable mode re-points these constants (see lindoma.cli).
 _user_paths = UserDataPaths()
 PIPER_CACHE_DIR = _user_paths.piper_cache_dir
 PREVIEWS_DIR = _user_paths.previews_dir
 CONFIG_DIR = _user_paths.config_dir
 VOICE_INDEX_COPY = _user_paths.voice_index_file
 
-# A progress callback receives (percent, downloaded_mb, total_mb).
 ProgressCallback = Callable[[float, float, float], None]
 
 
@@ -95,15 +92,14 @@ def piper_urls(voice_id: str, download_url: str | None = None) -> tuple[str, str
         )
 
     onnx_url = canonical(".onnx", PIPER_REVISION)
-    # The shipped index has a legacy /main/ URL; use the pinned equivalent.
-    # Do not silently allow other owners, paths or additional query parameters.
+    # The shipped index has a legacy /main/ URL; other owners, paths and query parameters are
+    # rejected.
     if download_url not in (None, onnx_url, canonical(".onnx", "main")):
         raise ValueError("The Piper model must come from its canonical upstream path")
     return onnx_url, canonical(".onnx.json", PIPER_REVISION)
 
 
 def _validate_cache_id(voice_id: str) -> None:
-    # Preserve local custom models but reject anything beyond a single slug.
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}", voice_id):
         raise ValueError(f"Invalid voice identifier: {voice_id!r}")
 
@@ -208,7 +204,6 @@ def download_voice(
     started = time.perf_counter()
     written = 0
     try:
-        # Download both members into private staging before touching the visible pair.
         with tempfile.TemporaryDirectory(prefix=".voice-download-", dir=directory) as work:
             stage = Path(work)
             staged_model = stage / "model.onnx"
@@ -254,8 +249,8 @@ def download_voice(
 def ensure_voice_index_copy() -> Path | None:
     """Seed ``~/.config/lindoma/voice_index.json`` from the bundled repo copy.
 
-    The catalog reads the bundled index; this produces the user-facing copy the
-    task spec asks for (``~/.config/…/voice_index.json``). Best-effort: returns
+    The catalog reads the bundled index; this produces the user-facing copy
+    (``~/.config/…/voice_index.json``). Best-effort: returns
     the copy path on success, ``None`` when the bundled index is missing or the
     copy cannot be written.
     """

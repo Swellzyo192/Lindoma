@@ -1,4 +1,4 @@
-"""Build the community voice index seed data (step B1).
+"""Build the community voice index seed data.
 
 Generates ``src/lindoma/voices/voice_index.json`` from:
 - all 17 Piper voices in ``PIPER_VOICES`` (license Apache-2.0),
@@ -30,10 +30,8 @@ VOICES_DIR = SRC / "lindoma" / "voices"
 OUT = VOICES_DIR / "voice_index.json"
 SCHEMA = VOICES_DIR / "voice_index_schema.json"
 
-# rhasspy/piper-voices output sample rates by quality tier.
 PIPER_SAMPLE_RATE = {"x_low": 16000, "low": 22050, "medium": 22050, "high": 32000}
 
-# Same URL template piper_tts.download_voices uses to fetch a .onnx from HF.
 HF_URL_FORMAT = (
     "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
     "{lang_family}/{lang_code}/{voice_name}/{voice_quality}/"
@@ -62,8 +60,8 @@ def piper_entries() -> list[dict]:
             voice_quality=voice_quality,
             extension=".onnx",
         )
-        quality_str = quality.value  # "medium" | "high"
-        gender_str = gender.value  # "female" | "male"
+        quality_str = quality.value
+        gender_str = gender.value
         tags = ["piper", "local", lang, quality_str, gender_str]
         if accent:
             tags.append(accent)
@@ -92,9 +90,7 @@ def _edge_sample_rate(codec: str) -> int:
     return int(m.group(1)) * 1000 if m else 24000
 
 
-# Real edge_tts.list_voices() output captured earlier (315 voices). The network
-# is flaky from this host, so the generator reads this dump instead of refetching;
-# it is byte-for-byte the real list_voices() payload.
+# A saved edge_tts.list_voices() dump: the network is unreliable on the generator host.
 EDGE_DUMP = Path(__file__).resolve().parent / "edge_voices_raw.json"
 
 
@@ -102,9 +98,9 @@ async def edge_entries() -> list[dict]:
     voices = json.loads(EDGE_DUMP.read_text(encoding="utf-8"))
     entries = []
     for v in voices:
-        locale = v["Locale"]  # e.g. "af-ZA"
-        lang = locale.split("-")[0].lower()  # ISO 639-1 language code
-        gender = v["Gender"].lower()  # "female" | "male"
+        locale = v["Locale"]
+        lang = locale.split("-")[0].lower()
+        gender = v["Gender"].lower()
         tags = ["edge", "cloud", lang, gender, "neural"]
         for personality in v.get("VoiceTag", {}).get("VoicePersonalities", []):
             tags.append(personality.lower())

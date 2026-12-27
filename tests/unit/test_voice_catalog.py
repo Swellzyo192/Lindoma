@@ -1,4 +1,4 @@
-"""Tests for ``lindoma.ui.voice_catalog`` (step 8 - voice catalog).
+"""Tests for ``lindoma.ui.voice_catalog``.
 
 Covers the catalog model helpers, the per-voice card (badges, preview caching,
 download state transitions) and the filterable grid window. Engines and the
@@ -38,11 +38,6 @@ if TYPE_CHECKING:
 def qapp():
     app = QApplication.instance() or QApplication(sys.argv)
     yield app
-
-
-# ============================================
-# Helpers / fakes
-# ============================================
 
 
 def _cv(
@@ -98,11 +93,6 @@ def fake_index_copy(monkeypatch):
     monkeypatch.setattr(vc.voice_downloader, "ensure_voice_index_copy", lambda: None)
 
 
-# ============================================
-# preview_text / display_name
-# ============================================
-
-
 class TestPreviewText:
     def test_russian(self):
         assert preview_text("ru_RU") == "Привет, это тест голоса"
@@ -128,11 +118,6 @@ class TestDisplayName:
         assert display_name("en-US-JennyMultilingualNeural", "edge") == "Jenny"
 
 
-# ============================================
-# catalog_voice_from_metadata
-# ============================================
-
-
 class TestCatalogVoiceFromMetadata:
     def test_maps_fields(self):
         meta = MagicMock()
@@ -150,11 +135,6 @@ class TestCatalogVoiceFromMetadata:
         assert entry.size_mb == 61.5
         assert entry.is_local is False
         assert entry.name == "Irina"
-
-
-# ============================================
-# VoiceCatalogCard
-# ============================================
 
 
 class TestVoiceCatalogCard:
@@ -214,7 +194,6 @@ class TestVoiceCatalogCard:
         _wait_for(qapp, card._preview_btn.isEnabled)
         card._on_preview()
         _wait_for(qapp, card._preview_btn.isEnabled)
-        # Engine invoked only once; the second call reads from cache.
         assert len(engine.calls) == 1
 
     def test_preview_player_receives_audio(self, qapp, tmp_path):
@@ -282,11 +261,6 @@ class TestVoiceCatalogCard:
         assert not card._select_btn.isHidden()
 
 
-# ============================================
-# VoiceCatalogWindow — filtering
-# ============================================
-
-
 @pytest.fixture
 def window(qapp, fake_index_copy, tmp_path):
     """Window over a fixed, fully-determined entry set."""
@@ -333,7 +307,6 @@ class TestVoiceCatalogWindow:
         assert all(c.voice.engine == "edge" for c in window.cards())
 
     def test_language_filter(self, window):
-        # Language combo: index 0 = "all", 1.. = sorted languages [en, ru]
         idx = window._language_combo.findData("ru")
         window._language_combo.setCurrentIndex(idx)
         assert window.card_count() == 2
@@ -361,13 +334,8 @@ class TestVoiceCatalogWindow:
     def test_reset_filter_restores_all(self, window: VoiceCatalogWindow) -> None:
         window._engine_combo.setCurrentIndex(window._engine_combo.findData("piper"))
         assert window.card_count() == 2
-        window._engine_combo.setCurrentIndex(0)  # "all"
+        window._engine_combo.setCurrentIndex(0)
         assert window.card_count() == 4
-
-
-# ============================================
-# VoiceCatalogWindow — installed signal
-# ============================================
 
 
 class TestInstalledSignal:
@@ -405,11 +373,6 @@ class TestSelectedSignal:
         assert received == [card.voice.id]
 
 
-# ============================================
-# MainWindow integration — button wiring
-# ============================================
-
-
 class TestMainWindowButton:
     def test_catalog_button_of_the_session_opens_the_catalog_page(
         self, main_window: MainWindow
@@ -418,11 +381,6 @@ class TestMainWindowButton:
         main_window._session().voice.catalog_button.click()
         assert main_window.tabs.currentWidget() is main_window.catalog_page
         assert main_window.catalog_page.widget() is main_window._catalog_window
-
-
-# ============================================
-# Integration — catalog install → simple-mode dropdown
-# ============================================
 
 
 def _dropdown_ids(list_widget):
@@ -489,7 +447,7 @@ class TestMainWindowSimpleMode:
     def test_open_simple_mode_binds_controller_to_queue_panel(
         self, main_window: MainWindow, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Slice 1: opening simple mode wires its controller into the queue panel."""
+        """Opening simple mode wires its controller into the queue panel."""
         from lindoma.ui import simple_mode as sm
 
         monkeypatch.setattr(sm, "SimpleModeController", type("FakeCtrl", (MagicMock,), {}))
@@ -500,7 +458,6 @@ class TestMainWindowSimpleMode:
         main_window._session().close()
 
     def test_open_voice_catalog_creates_window(self, main_window, monkeypatch):
-        # Keep the grid tiny and hermetic instead of building the full index.
         from lindoma.ui import voice_catalog as catalog_module
 
         tiny = [_cv("p-ru-fem", engine="piper")]
@@ -535,19 +492,15 @@ class TestCatalogSimpleModeIntegration:
         simple = SimpleModeWindow(controller=controller)
         main_window._simple_window = simple
 
-        # Initially only the Edge voice is present in the dropdown.
         assert _dropdown_ids(simple._voice_list) == ["ru-RU-SvetlanaNeural"]
 
-        # Open the catalog — this wires its voice_installed signal to MainWindow.
         main_window._open_voice_catalog()
         catalog = main_window._catalog_window
         assert catalog is not None
 
-        # The catalog installs the Piper voice and announces it.
         controller.list_voices.return_value = [edge, piper]
         catalog._on_voice_installed("ru_RU-irina-medium")
 
-        # The simple-mode dropdown now shows the newly installed voice.
         assert "ru_RU-irina-medium" in _dropdown_ids(simple._voice_list)
         simple.close()
 
@@ -692,7 +645,7 @@ def test_download_survives_filter_and_window_destruction(
         card = reopened.cards()[0]
         assert card._progress.value() == 40
         assert not card._download_btn.isEnabled()
-        card._on_download()  # even a duplicate request cannot spawn another worker
+        card._on_download()
         release.set()
         _wait_for(qapp, lambda: installed == [voice_id])
         assert calls == [voice_id]

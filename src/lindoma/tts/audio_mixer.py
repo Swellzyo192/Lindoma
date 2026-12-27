@@ -16,9 +16,9 @@ from lindoma.tts.types import AudioMixResult
 class DuckMode(Enum):
     """How to handle overlapping speech."""
 
-    MIX = "mix"  # Sum all streams
-    DUCK = "duck"  # Lower non-high priority by 70%
-    PREEMPT = "preempt"  # Stop lower priority, play high priority
+    MIX = "mix"
+    DUCK = "duck"
+    PREEMPT = "preempt"
 
 
 @dataclass
@@ -28,8 +28,8 @@ class MixSlot:
     instance_id: str
     audio: bytes
     volume: float
-    priority: str  # "high", "normal", "low"
-    started_at: float  # monotonic time
+    priority: str
+    started_at: float
     finished: bool = False
 
 
@@ -83,7 +83,6 @@ class AudioMixer:
         if not active:
             return AudioMixResult(mixed_audio=b"", active_count=0, failed=[])
 
-        # Apply ducking if needed
         has_high = any(s.priority == "high" for s in active)
 
         audio_streams = []

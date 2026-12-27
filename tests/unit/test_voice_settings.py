@@ -1,6 +1,6 @@
 """Tests for lindoma/core/voice_settings.py — per-voice volume/speed persistence.
 
-Advanced-mode slice 1: every voice carries its own playback volume and synthesis
+Every voice carries its own playback volume and synthesis
 speed, stored under the ``voice_settings`` key of settings.json. Each function
 accepts an optional ``path``, so tests point it at a temp file and never touch
 the real settings.
@@ -67,7 +67,6 @@ class TestSaveAndLoad:
         loaded = get_voice_tuning("voice-a", settings_file)
         assert loaded.volume == pytest.approx(0.2)
         assert loaded.speed == pytest.approx(1.5)
-        # Only one entry for the voice, not two.
         assert len(load_voice_settings(settings_file)) == 1
 
     def test_empty_voice_id_raises(self, settings_file):

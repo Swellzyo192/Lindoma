@@ -11,12 +11,11 @@ _PREFIX = "silero_cis_"
 
 
 class _Language(NamedTuple):
-    code: str  # ISO 639, as in the catalog
+    code: str
     name: str
     speakers: tuple[str, ...]
 
 
-# By the prefix of the speakers in the model.
 _LANGUAGES = {
     "aze": _Language("az", "Азербайджанский", ("gamat",)),
     "bak": _Language("ba", "Башкирский", ("aigul", "alfia", "alfia2", "miyau", "ramilia")),

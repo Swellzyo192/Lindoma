@@ -1,4 +1,4 @@
-"""SimpleModeController headless tests (step 6).
+"""SimpleModeController headless tests.
 
 Fake engines, fake listener, recording player - no Qt, no network, no audio.
 Covers: start/stop, FIFO order, volume passthrough, Piper fallback on network
@@ -39,9 +39,6 @@ from lindoma.core.speech import Speech
 from lindoma.core.voice_settings import VoiceTuning
 
 EDGE_VOICE = "ru-RU-SvetlanaNeural"
-
-
-# --- Fakes ------------------------------------------------------------------
 
 
 class FakeEngine:
@@ -96,7 +93,7 @@ class FakeListener:
         self._listener = None
         self._loop = None
         self._disconnected = asyncio.Event()
-        self.fatal_disconnect_reason: str | None = None  # G5: mid-stream fatal cause
+        self.fatal_disconnect_reason: str | None = None
 
     def set_event_listener(self, listener) -> None:
         self._listener = listener
@@ -129,8 +126,7 @@ class FakeListener:
         )
 
     def drop(self) -> None:
-        # Mirror production: the real listener sets the event from inside the
-        # controller's loop, so marshal the set onto that loop here too.
+        # The real listener sets the event inside the controller's loop.
         loop = self._loop
         if loop is not None and loop.is_running():
             loop.call_soon_threadsafe(self._disconnected.set)
@@ -138,7 +134,6 @@ class FakeListener:
             self._disconnected.set()
 
     def revoke(self, reason: str) -> None:
-        # the snapshot is a copy; the controller must not change
         self.fatal_disconnect_reason = reason
         self.drop()
 
@@ -172,10 +167,7 @@ def make_controller(**kwargs) -> tuple[SimpleModeController, list, list]:
         "edge": FakeEngine(),
     }
     listener_kwargs = kwargs.pop("listener_kwargs", {})
-    # Message-hygiene filters are OFF by default in this test helper so the
-    # controller's other behaviours (FIFO, drop-oldest, fallback, reconnect) are
-    # not affected by the per-user cooldown. Filter-specific tests inject their
-    # own FilterSettings explicitly via the ``filter_settings`` kwarg.
+    # Filters are off so that the per-user cooldown does not affect other behaviour.
     filter_settings = kwargs.pop("filter_settings", None) or FilterSettings(cooldown_seconds=0.0)
     listener_holder: list[FakeListener] = []
 
@@ -196,9 +188,6 @@ def make_controller(**kwargs) -> tuple[SimpleModeController, list, list]:
     )
     controller._listener_holder = listener_holder  # type: ignore[attr-defined]
     return controller, played, statuses
-
-
-# --- Curated voice list contract (item 2) -----------------------------------
 
 
 class TestBuildListener:
@@ -254,9 +243,6 @@ class TestCuratedVoices:
         assert resolve_engine_name("some-unknown-voice") == "piper"
 
 
-# --- synthesize_with_fallback (module-level function) ------------------------
-
-
 class TestSynthesizeWithFallback:
     def test_success_no_fallback(self):
         engine = FakeEngine()
@@ -280,7 +266,6 @@ class TestSynthesizeWithFallback:
         engine = FakeEngine(fail_with=OSError("net down"))
         fallback = FakeEngine()
         synthesize_with_fallback(engine, fallback, "т", "v1", speed=1.25)
-        # FakeEngine.speak accepts **kwargs and ignores them; the call must not raise.
         assert fallback.speak_calls == [("т", FALLBACK_VOICE)]
 
     def test_no_fallback_reraises(self):
@@ -292,9 +277,6 @@ class TestSynthesizeWithFallback:
         engine = FakeEngine(fail_with=OSError("net down"))
         with pytest.raises(OSError):
             synthesize_with_fallback(engine, engine, "привет", "v1")
-
-
-# --- Controller: start/stop, FIFO, volume ------------------------------------
 
 
 class TestControllerLifecycle:
@@ -320,7 +302,6 @@ class TestControllerLifecycle:
         texts = [text for text, _ in statuses]
         assert "stopped" in kinds
         assert any("Остановлено" in t for t in texts)
-        # item 3: ensure_voice status around the load
         assert any("Загрузка голоса" in t for t in texts)
         assert any("Голос готов" in t for t in texts)
 
@@ -346,7 +327,7 @@ class TestControllerLifecycle:
             listener.push(f"user{i}", f"текст {i}")
         assert wait_for(lambda: len(played) >= 3)
         controller.stop()
-        assert piper.ensure_calls == [DEFAULT_VOICE]  # loaded once, not per message
+        assert piper.ensure_calls == [DEFAULT_VOICE]
 
     def test_no_overlapping_playback(self):
         busy: list[int] = []
@@ -381,7 +362,7 @@ class TestControllerLifecycle:
             listener.push(f"user{i}", f"текст {i}")
         assert wait_for(lambda: len(done) >= 3, timeout=8.0)
         controller.stop()
-        assert not overlap  # one message at a time, never two simultaneously
+        assert not overlap
 
     def test_volume_reaches_player(self):
         controller, played, _ = make_controller()
@@ -411,7 +392,7 @@ class TestControllerLifecycle:
 
     def test_stop_before_start_is_safe(self):
         controller, _, _ = make_controller()
-        controller.stop()  # must not raise
+        controller.stop()
         assert controller.running is False
 
     def test_max_messages_auto_stop(self):
@@ -424,9 +405,6 @@ class TestControllerLifecycle:
         assert controller.played == 2
         assert len(played) == 2
         assert any("Готово: озвучено 2" in t for t, _ in statuses)
-
-
-# --- Controller: fallback (item 2: Piper on network error) -------------------
 
 
 class TestControllerFallback:
@@ -451,9 +429,6 @@ class TestControllerFallback:
         assert any("fallback" in t for t, _ in statuses)
 
     def test_fallback_is_reprobed_each_message(self):
-        # G4: the fallback is no longer sticky. Edge fails on the FIRST message
-        # only, then recovers; the worker must re-probe Edge on the second message
-        # instead of staying stuck on Piper.
         edge = FakeEngine(fail_times=1)
         piper = FakeEngine()
         controller, played, statuses = make_controller(
@@ -466,15 +441,11 @@ class TestControllerFallback:
         listener.push("u", "второе")
         assert wait_for(lambda: len(played) >= 2)
         controller.stop()
-        # Edge was probed on BOTH messages (re-probe, not a sticky fallback).
         assert len(edge.speak_attempts) == 2
-        # Message 1 fell back to Piper; message 2 succeeded on the recovered Edge.
         assert piper.speak_calls == [("первое", FALLBACK_VOICE)]
         assert edge.speak_calls == [("второе", EDGE_VOICE)]
 
     def test_consecutive_synthesis_failures_stop_controller(self):
-        # G4: N consecutive synthesis failures (both engines down) stop the
-        # stream; the failure counter — not a single error — is the stop condition.
         edge = FakeEngine(fail_with=OSError("net down"))
         piper = FakeEngine(fail_with=OSError("piper down"))
         controller, played, statuses = make_controller(
@@ -488,11 +459,8 @@ class TestControllerFallback:
             listener.push("u", f"тест {i}")
         assert wait_for(lambda: controller.running is False, timeout=8.0)
         assert isinstance(controller.error, OSError)
-        assert not played  # nothing ever played
+        assert not played
         assert any("Сбоев подряд: 3 из 3" in t for t, _ in statuses)
-
-
-# --- Controller: reconnect / fatal errors -------------------------------------
 
 
 class TestControllerReconnect:
@@ -525,21 +493,17 @@ class TestControllerReconnect:
         assert any("Ошибка" in t for t, _ in statuses)
 
     def test_mid_stream_revocation_stops_without_reconnect(self):
-        # G5: a mid-stream subscription revocation (expired token) must stop
-        # the stream with a clear fatal status, not reconnect into a 401 loop.
         controller, _, statuses = make_controller()
         controller.start("chan", DEFAULT_VOICE)
         listener = wait_listener(controller)
-        assert wait_for(lambda: listener._loop is not None)  # connect fully done
+        assert wait_for(lambda: listener._loop is not None)
         listener.revoke("Подписка на чат отозвана — вероятно, истёк токен")
         assert wait_for(lambda: controller.running is False, timeout=8.0)
-        assert listener.connect_attempts == 1  # no reconnect after revocation
+        assert listener.connect_attempts == 1
         assert isinstance(controller.error, RuntimeError)
         assert any("отозвана" in t for t, _ in statuses)
 
     def test_player_failure_stops_controller(self):
-        # G4: a single playback error only skips that message; the stream stops
-        # after MAX_CONSECUTIVE_FAILURES consecutive playback errors.
         statuses: list = []
         holder: list = []
 
@@ -571,8 +535,6 @@ class TestControllerReconnect:
         assert any("Сбоев подряд: 3 из 3" in t for t, _ in statuses)
 
     def test_single_playback_failure_skips_message_and_continues(self):
-        # G4: one playback error skips that message; the stream keeps going and
-        # the next message is still played.
         statuses: list = []
         holder: list = []
         played: list = []
@@ -604,15 +566,10 @@ class TestControllerReconnect:
         assert wait_for(lambda: len(holder) >= 1)
         holder[0].push("u", "первое")
         holder[0].push("u", "второе")
-        # First message's playback failed (skipped); the second one played.
         assert wait_for(lambda: len(played) >= 1, timeout=8.0)
-        # One failure did NOT stop the stream.
         assert controller.running is True
         assert any("Воспроизведение не удалось" in t for t, _ in statuses)
         controller.stop()
-
-
-# --- Handler: clamp + drop-oldest (slice semantics) -------------------------
 
 
 class TestHandler:
@@ -664,12 +621,9 @@ class TestHandler:
 
         push("первое")
         push("второе")
-        push("третье")  # queue full -> oldest ("first") dropped
+        push("третье")
         items = [queue.get_nowait()[1] for _ in range(queue.qsize())]
         assert items == ["второе", "третье"]
-
-
-# --- Handler: message-hygiene filters (step A2) -----------------------------
 
 
 class _HandlerClock:
@@ -769,7 +723,6 @@ class TestHandlerFilters:
         assert queue.qsize() == 1
 
     def test_filter_runs_before_clamp_truncation_kept(self):
-        # the clamp at 200 holds: long text is cut, filters never see all of it.
         controller, _, statuses = make_controller(
             max_text=10,
             filter_settings=FilterSettings(swear_words=["крол"], swear_mode="skip"),
@@ -777,13 +730,9 @@ class TestHandlerFilters:
         )
         queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=100)
         handler = controller._make_handler(queue)
-        # "krol" lands in the first 10 chars -> filtered out.
         handler(_msg("u", "крол " + "х" * 50))
         assert queue.empty()
         assert any("отфильтровано" in t and "мат" in t for t, _ in statuses)
-
-
-# --- Output-device routing (step A1) ----------------------------------------
 
 
 def _device_controller(played, statuses=None, devices=None, **kwargs):
@@ -828,14 +777,12 @@ class TestOutputDeviceRouting:
         listener.push("user", "привет")
         assert wait_for(lambda: len(played) >= 1, timeout=8.0), "ничего не воспроизведено"
         controller.stop()
-        # The worker resolves the device name to its concrete index so
-        # sounddevice.play is unambiguous across host APIs (step A1).
         assert played[0][2] == 1, "воркер передал device (индекс) в play"
 
     def test_worker_forwards_none_for_system_default(self):
         played: list = []
         controller = _device_controller(played, devices=lambda: list(self._DEVICES))
-        controller.start("chan", DEFAULT_VOICE)  # no device -> system default
+        controller.start("chan", DEFAULT_VOICE)
         listener = wait_listener(controller)
         listener.push("user", "привет")
         assert wait_for(lambda: len(played) >= 1, timeout=8.0)
@@ -857,7 +804,6 @@ class TestOutputDeviceRouting:
         assert any("пропало" in text for text, _ in statuses), "предупреждение в статусе"
 
     def test_unverifiable_device_kept_as_is(self):
-        # No enumerated devices -> selection cannot be verified, keep it.
         played: list = []
         controller = _device_controller(played, devices=list)
         controller.start("chan", DEFAULT_VOICE, device="CABLE Input")
@@ -928,11 +874,8 @@ class TestPlayWavDevice:
         monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
         monkeypatch.setitem(sys.modules, "soundfile", fake_sf)
 
-        play_wav(b"RIFF....WAVE")  # no device -> None
+        play_wav(b"RIFF....WAVE")
         assert {device for device, _ in opened} == {None}, "без device -> None"
-
-
-# --- slice 1: real queue - pause/resume/skip/clear + visibility -------------
 
 
 class _BlockingPlayer:
@@ -948,7 +891,6 @@ class _BlockingPlayer:
         self._release = threading.Event()
 
     def __call__(self, wav, volume):
-        # FakeEngine returns b"RIFF{voice_id}:{text}" — store just the text.
         self.played.append(wav.decode().split(":", 1)[-1])
         self._release.wait(timeout=5.0)
 
@@ -1008,7 +950,7 @@ class TestQueuePauseResumeSkip:
         listener.push("u3", "три")
         assert wait_for(lambda: "два" in _pending_texts(controller))
         assert wait_for(lambda: "три" in _pending_texts(controller))
-        player.release()  # "one" finishes playing; the worker takes "two" and pauses
+        player.release()
         assert wait_for(lambda: "одно" not in _pending_texts(controller))
         time.sleep(0.3)
         assert player.played == ["одно"], "пауза не удержала воркер между сообщениями"
@@ -1046,7 +988,7 @@ class TestQueuePauseResumeSkip:
         assert wait_for(lambda: "три" in _pending_texts(controller))
         controller.clear()
         assert wait_for(lambda: len(controller.pending_messages) == 0)
-        player.release()  # "one" finishes playing; "two"/"three" were already cleared
+        player.release()
         time.sleep(0.3)
         controller.stop()
         assert player.played == ["одно"], "clear должен оставить только текущее сообщение"
@@ -1058,8 +1000,6 @@ class TestQueuePauseResumeSkip:
             listener = wait_listener(controller)
             controller.pause()
             listener.push("u", "remove me")
-            # Pending is nonempty but the asyncio queue is empty: the worker
-            # already holds this item while paused.
             assert wait_for(
                 lambda: len(controller.pending_messages) == 1 and controller._queue.qsize() == 0
             )
@@ -1307,15 +1247,12 @@ class TestQueuePauseResumeSkip:
             ("u1", "одно", "twitch"),
             ("u2", "два", "twitch"),
         ]
-        snap.clear()  # the snapshot is a copy; the controller must not change
+        snap.clear()
         assert len(controller.pending_messages) == 2
         player.release()
         controller.resume()
         assert wait_for(lambda: len(player.played) >= 2, timeout=8.0)
         controller.stop()
-
-
-# --- slice 1: per-voice volume/speed -----------------------------------------
 
 
 class TestPerVoiceSettings:
@@ -1332,7 +1269,6 @@ class TestPerVoiceSettings:
         loaded = controller.voice_tuning("voice-a")
         assert loaded.volume == pytest.approx(0.7)
         assert loaded.speed == pytest.approx(1.3)
-        # Another voice - defaults; the foreign setting did not leak over.
         assert controller.voice_tuning("voice-b") == VoiceTuning()
 
     def test_per_voice_volume_reaches_player(self, tmp_path, monkeypatch):
@@ -1347,7 +1283,6 @@ class TestPerVoiceSettings:
         listener.push("u", "тише")
         assert wait_for(lambda: len(played) >= 1)
         controller.stop()
-        # Master volume 1.0 x per-voice 0.5 = 0.5 reaches the player.
         assert played[0][2] == pytest.approx(0.5)
 
     def test_per_voice_speed_reaches_engine(self, tmp_path, monkeypatch):
@@ -1380,9 +1315,6 @@ class TestPerVoiceSettings:
         assert "speed" not in piper.speak_kwargs[0], "дефолтная скорость не передаётся"
 
 
-# --- Stability ch.5: stale-skip policy + message_id -------------------------
-
-
 class TestStaleSkipPolicy:
     def test_stale_message_dropped_not_synthesized(self):
         controller, played, _ = make_controller(
@@ -1393,7 +1325,7 @@ class TestStaleSkipPolicy:
         listener.push("u1", "устаревшее сообщение")
         assert wait_for(lambda: controller._dropped_by_reason.get("stale") == 1)
         time.sleep(0.1)
-        assert played == []  # stale message is NOT synthesized
+        assert played == []
         controller.stop()
 
     def test_age_is_rechecked_after_pause(self):
@@ -1407,8 +1339,7 @@ class TestStaleSkipPolicy:
             assert wait_for(
                 lambda: len(controller.pending_messages) == 1 and controller._queue.qsize() == 0
             )
-            # Tighten the age budget after dequeue to make the age change
-            # deterministic, without relying on a narrowly timed sleep.
+            # Tightened after dequeue: deterministic without a timed sleep.
             settings.max_message_age_s = 1e-9
             controller.resume()
             assert wait_for(lambda: controller._dropped_by_reason.get("stale") == 1)
@@ -1424,7 +1355,7 @@ class TestStaleSkipPolicy:
         try:
             listener = wait_listener(controller)
             controller.pause()
-            controller.pause()  # a repeated pause must not restart the clock
+            controller.pause()
             for i in range(3):
                 listener.push(f"u{i}", "сообщение на паузе")
             assert wait_for(lambda: len(controller.pending_messages) == 3)
@@ -1516,14 +1447,14 @@ class _SlowThenFastEngine:
 
     def speak(self, text: str, voice_id: str, **kwargs) -> bytes:
         self.calls += 1
-        self.speak_calls.append((text, voice_id))  # до сна: иначе гонка
+        self.speak_calls.append((text, voice_id))  # Recorded before the sleep to avoid a race.
         if self.calls == 1:
             time.sleep(self.delay)
         return b"RIFFslow"
 
 
 class TestSynthesisDeadline:
-    """D4: synthesis_timeout_s cuts a slow engine instead of a 30s tail."""
+    """synthesis_timeout_s cuts a slow engine instead of a 30s tail."""
 
     def test_edge_timeout_falls_back_to_piper(self):
         slow = FakeEngine(delay=1.5)
@@ -1539,35 +1470,30 @@ class TestSynthesisDeadline:
         assert wait_for(lambda: len(played) >= 1)
         controller.stop()
         assert controller.error is None, "воркер умер на таймауте"
-        # Edge passed the deadline → synthesis went to Piper fallback.
         assert slow.speak_attempts == [("длинное", EDGE_VOICE)]
         assert piper.speak_calls == [("длинное", FALLBACK_VOICE)]
 
     def test_piper_timeout_skips_message_and_worker_survives(self):
-        # Without a fallback engine the timeout = synthesis_failed (error_type=Timeout),
-        # message skipped, worker alive, G4 counter incremented.
         slow = _SlowThenFastEngine(1.5)
         controller, played, statuses = make_controller(
             engines={"piper": slow, "edge": FakeEngine()},
             fallback_engine=None,
             synthesis_timeout_s=0.3,
         )
-        controller.start("chan", FALLBACK_VOICE)  # piper — основной движок
+        controller.start("chan", FALLBACK_VOICE)
         listener = wait_listener(controller)
         listener.push("u", "длинное")
         assert wait_for(lambda: controller._consecutive_failures == 1)
         assert controller.error is None, "воркер умер на таймауте"
         assert any("Синтез не удался" in t for t, _ in statuses)
-        # Do not call the same engine concurrently with an abandoned attempt.
-        # Once the engine really finishes, a fresh message can recover normally.
         assert wait_for(lambda: not is_busy(slow))
         listener.push("u", "короткое")
         assert wait_for(lambda: len(played) >= 1)
         # The player gets the clip before the controller counts it.
         assert wait_for(lambda: controller._consecutive_failures == 0)
         assert slow.speak_calls == [
-            ("длинное", FALLBACK_VOICE),  # просроченный первый вызов
-            ("короткое", FALLBACK_VOICE),  # следующее сообщение прошло
+            ("длинное", FALLBACK_VOICE),
+            ("короткое", FALLBACK_VOICE),
         ]
         controller.stop()
 
@@ -1576,7 +1502,7 @@ class TestSynthesisDeadline:
     ) -> None:
         from lindoma.core import speech
 
-        # Force one slot: an expired call must not release it before the worker exits.
+        # One slot: an expired call must not release it before the worker exits.
         monkeypatch.setattr(speech, "SYNTHESIS", Stage("синтез", threading.BoundedSemaphore(1)))
         entered = threading.Event()
         unblock = threading.Event()
@@ -1701,7 +1627,7 @@ class TestSynthesisDeadline:
 
 @pytest.mark.asyncio
 async def test_youtube_stops_after_3_attempts() -> None:
-    """M2: finished stream / broken ID — stop after 3 attempts, not forever."""
+    """Finished stream / broken ID — stop after 3 attempts, not forever."""
 
     class _BadListener:
         def __init__(self) -> None:
@@ -1759,8 +1685,6 @@ def test_stop_owns_legacy_playback_until_it_returns_and_clears_session():
     assert not controller.running
     assert controller.pending_messages == []
     assert controller.active_message_id is None
-    # An obsolete transport callback cannot repopulate a closed queue, even
-    # after another session clears its stop flag and takes ownership.
     controller.start("otherstream")
     try:
         listener.push("late", "obsolete")
@@ -1847,7 +1771,6 @@ def test_output_applies_master_volume_changes_to_current_clip(
     samples = [sample for block in blocks for sample in block]
     assert samples[:40] == [1.0] * 20 + [0.25] * 20
     assert latencies == [PLAYBACK_LATENCY_S]
-    # Silence longer than the buffer pushes the end of the speech out.
     assert len(samples) - 40 >= 1000 * PLAYBACK_LATENCY_S
     assert not any(samples[40:])
 

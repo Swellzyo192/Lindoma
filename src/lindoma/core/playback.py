@@ -15,11 +15,9 @@ if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
 
-# The default buffer (about 35 ms) runs dry while synthesis keeps the CPU busy,
-# which is heard as crackling.
+# The default buffer (about 35 ms) runs dry under synthesis load, which is heard as crackling.
 PLAYBACK_LATENCY_S = 0.2
-# Some backends drop the buffered end of a stream when it stops, so push the
-# speech out with silence that is slightly longer than the buffer.
+# Some backends drop the buffered tail on stop, so the silence outlasts the buffer.
 _TAIL_SILENCE_S = PLAYBACK_LATENCY_S + 0.05
 # Short blocks let Stop and the volume act at once.
 _BLOCK_S = 0.02
@@ -40,9 +38,8 @@ class Output:
     device: str | int | None = None
     volume: Callable[[], float] = _full_volume
     cancel: threading.Event = field(default_factory=threading.Event)
-    # Fail instead of playing on the system default when the device is unavailable.
     strict: bool = False
-    # Opening the device can take longer than the synthesis, so this comes after it.
+    # Opening the device can take longer than synthesis, so it is called after the device is open.
     started: Callable[[], None] = _ignore
 
 

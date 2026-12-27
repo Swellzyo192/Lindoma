@@ -45,8 +45,7 @@ if TYPE_CHECKING:
     from lindoma.core.voice_downloader import ProgressCallback
 
 MODEL_URL = "https://models.silero.ai/models/tts/ru/v5_6_ru.pt"
-# Independently published pin, not a publisher signature. Only official HTTPS bytes
-# matching this fingerprint can ever be loaded (see docs/silero-supply.md).
+# Our own pin, not a publisher signature (see docs/silero-supply.md).
 MODEL_SHA256 = "04cc9b1d08ce38bcaa9d02c488d80d3e6806d17f7eaa7c95982f36a3cbf50b2e"
 MODEL_BYTES = 147_664_410
 MODEL_ORIGINS = frozenset({"models.silero.ai"})
@@ -69,7 +68,6 @@ class SileroPackage:
     licence: str
     licence_url: str
     model: PinnedFile
-    # Marks the stress for a model that cannot do it itself.
     accentor: PinnedFile | None = None
 
     @property
@@ -142,7 +140,7 @@ def python_path(cache_dir: Path | str) -> Path:
     cache_dir = _private_dir(Path(cache_dir))
     generation = _generation(cache_dir)
     if generation is None:
-        # Nonexistent name is for diagnostics only; never execute an uncommitted runtime.
+        # A nonexistent path for diagnostics: never execute an uncommitted runtime.
         return cache_dir / "active.txt" / ("python.exe" if os.name == "nt" else "python")
     path = _exe(generation)
     if _is_redirect(path):
@@ -236,7 +234,7 @@ def _unpack_python(archive, target, check):
 
 
 def _run(args: list[Path | str], check: Callable[[], None], cwd: Path, timeout: float) -> None:
-    # No shell, system/user PYTHONPATH, pip mirror/configuration or inherited chat secrets.
+    # No system PYTHONPATH, pip configuration or inherited chat secrets.
     keep = {
         "SYSTEMROOT",
         "WINDIR",
@@ -288,8 +286,7 @@ def _run(args: list[Path | str], check: Callable[[], None], cwd: Path, timeout: 
                 proc.wait()
 
 
-# Run pip from ensurepip's bundled, offline wheel (not installed into the base).
-# Linux distributions that split ensurepip must install python3.12-venv.
+# pip comes from ensurepip's bundled wheel, offline; some Linux distributions need python3.12-venv.
 _PIP_BOOTSTRAP = """import ensurepip, pathlib, runpy, sys
 wheels = list((pathlib.Path(ensurepip.__file__).parent / '_bundled').glob('pip-*.whl'))
 if not wheels:
@@ -396,7 +393,7 @@ class _Downloads:
     """Fetches the files of one installation and reports them as a single progress."""
 
     def __init__(self, folder: Path, steps: int, transfer: Transfer) -> None:
-        self.folder = folder  # temporary, for this installation only
+        self.folder = folder
         self.check = transfer.check
         self._steps = steps
         self._done = 0
@@ -447,7 +444,6 @@ def _target_system() -> str:
     """Return the platform of the wheels; SileroError when there are none."""
     target = "windows" if os.name == "nt" else "linux" if sys.platform == "linux" else ""
     x64 = platform.machine().lower() in ("amd64", "x86_64") and sys.maxsize > 2**32
-    # On Linux the runtime is a copy of this interpreter.
     ours = sys.version_info[:2] == (3, 12) and sys.implementation.name == "cpython"
     if not x64 or not target or (target == "linux" and not ours):
         raise SileroError(UNSUPPORTED_SYSTEM)
@@ -603,8 +599,7 @@ def install(
 
         pointer = tmp / "active.txt"
         active = _generation(root)
-        # A damaged model does not need the hundreds of MiB of untouched dependencies
-        # again. Never probe a runtime that failed its receipt.
+        # A damaged model does not need the dependencies (hundreds of MiB) again.
         if active is not None and _intact(active, lock, check):
             verify(active)
         else:

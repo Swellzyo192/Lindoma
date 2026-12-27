@@ -1,4 +1,4 @@
-"""Slice 1D regression: all .env readers go through the resolver."""
+"""All .env readers go through the resolver."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ ALLOWED = {
     "user_paths.py",
     "setup_twitch.py",
     "scripts/e2e_long_run.py",
-}  # e2e: явный путь осознанно (треб. 5)
+}
 
 
 def test_no_independent_env_paths():

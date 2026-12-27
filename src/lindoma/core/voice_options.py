@@ -30,8 +30,6 @@ class VoiceOption:
     is_default: bool = False
 
 
-# Piper first: it is the default engine. Edge voices are cloud and fall back to
-# Piper on network errors.
 CURATED_VOICES: tuple[VoiceOption, ...] = (
     VoiceOption(DEFAULT_VOICE, "Ирина (Piper, RU, локально)", "piper", is_default=True),
     VoiceOption("ru_RU-denis-medium", "Денис (Piper, RU, локально)", "piper"),
@@ -80,7 +78,6 @@ def find_engine_name(voice_id: str, live_edge_ids: Collection[str] = ()) -> str:
     entry = _index().get(voice_id)
     if entry is not None:
         return entry.engine
-    # The index can be missing, so ask the engines that know their voices.
     owners = (spec.name for spec in ENGINES.values() if voice_id in spec.voice_ids())
     return next(owners, "piper")
 
@@ -95,7 +92,7 @@ def _display_name(voice_id: str, engine: str) -> str:
         name = voice_id.rsplit("-", 1)[-1].removesuffix("Neural")
     elif custom := custom_name(voice_id):
         return custom
-    elif "-" in voice_id:  # Piper: <lang>_<region>-<name>-<quality>
+    elif "-" in voice_id:
         name = voice_id.split("-")[1]
     return name.replace("_", " ").strip() or voice_id
 

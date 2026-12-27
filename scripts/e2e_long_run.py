@@ -1,6 +1,6 @@
 """30+ min E2E run with live chat, portable root and master volume 0.01.
 
-Deliberately NOT part of the product: a harness for the stabilisation step.
+Deliberately NOT part of the product: a test harness.
 Writes a start/stop marker file so the operator can watch progress, and keeps
 the runtime log inside the portable root (that is the thing under test).
 """
@@ -44,8 +44,7 @@ def main() -> int:
     root = Path(args.root)
     paths = UserDataPaths(root=root, portable=True)
     apply_user_paths(paths)
-    # Service script: explicit path to repo-.env on purpose — the resolver's
-    # independent lookup is not needed here (resolver watches ~/.env and portable root).
+    # The repo .env explicitly: the resolver only looks at ~/.env and the portable root.
     load_env_file(REPO / ".env")
     os.environ.setdefault("LINDOMA_LOG_LEVEL", "INFO")
 
@@ -56,7 +55,7 @@ def main() -> int:
     note(f"log_dir={paths.log_dir}")
 
     controller = SimpleModeController()
-    controller.set_volume(args.volume)  # master volume for the whole run
+    controller.set_volume(args.volume)
     note(f"volume set to {controller._volume}")
 
     started = time.monotonic()
@@ -75,7 +74,7 @@ def main() -> int:
     finally:
         stopped = time.monotonic() - started
         controller.stop()
-        controller.set_volume(1.0)  # back to default, per the step spec
+        controller.set_volume(1.0)
         note(f"run stop duration_s={int(stopped)} volume_restored=1.0")
     return 0
 

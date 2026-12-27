@@ -101,8 +101,6 @@ class Plugin:
     def error(self) -> Exception | None:
         return self._error
 
-    # ---- Lifecycle hooks (override in subclasses) ----
-
     def on_enable(self) -> None:
         """Called when the plugin is enabled."""
         self.state = PluginState.ENABLED
@@ -116,8 +114,6 @@ class Plugin:
         self._error = error
         self.state = PluginState.ERROR
 
-    # ---- Status ----
-
     def get_status(self) -> PluginStatus:
         """Return the current status."""
         if self._error:
@@ -127,8 +123,6 @@ class Plugin:
         if self.state == PluginState.DISABLED:
             return PluginStatus.INACTIVE
         return PluginStatus.UNKNOWN
-
-    # ---- String representation ----
 
     def __repr__(self) -> str:
         return f"<Plugin:{self.name} state={self.state.value}>"

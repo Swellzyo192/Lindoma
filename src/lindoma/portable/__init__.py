@@ -19,8 +19,6 @@ from typing import Optional
 
 from lindoma.user_paths import UserDataPaths
 
-# ─── Portable directory layout ─────────────────────────────────
-
 
 class LindomaPaths:
     """Resolve bundle paths and editable user data without writing into a wheel."""
@@ -32,9 +30,9 @@ class LindomaPaths:
             user_paths = UserDataPaths(app_root, portable=app_root is not None)
         self.user_paths = user_paths
         self.app_root = app_root if app_root is not None else user_paths.root
-        self.python_bin = self.app_root / "python" / "python.exe"  # Windows
+        self.python_bin = self.app_root / "python" / "python.exe"
         self.vendor_dir = self.app_root / "vendor"
-        self.bin_dir = self.app_root / "bin"  # piper, kokoro CLI binaries
+        self.bin_dir = self.app_root / "bin"
         self.models_dir = (self.app_root if self.portable else user_paths.cache_dir) / "models"
         self.cache_dir = user_paths.cache_dir
         self.config_dir = user_paths.config_dir
@@ -58,30 +56,23 @@ class LindomaPaths:
         return self.models_dir / "manifest.json"
 
 
-# ─── Settings ──────────────────────────────────────────────────
-
-
 @dataclass
 class LindomaSettings:
     """Portable app settings stored as JSON."""
 
-    # TTS engines
     edge_tts_enabled: bool = True
     piper_enabled: bool = True
     kokoro_enabled: bool = True
     elevenlabs_enabled: bool = False
     azure_enabled: bool = False
 
-    # Paths
     models_dir: str = "models"
     cache_dir: str = "cache"
 
-    # Audio
-    output_device: str = ""  # empty = default
+    output_device: str = ""  # Empty is the default device.
     default_volume: float = 1.0
     default_speed: float = 1.0
 
-    # OBS integration
     obs_enabled: bool = False
     obs_host: str = "127.0.0.1"
     obs_port: int = 4455
@@ -89,7 +80,6 @@ class LindomaSettings:
     obs_browser_source: str = "Lindoma Queue"
     obs_scene: str = "Default"
 
-    # Queue
     max_queue_size: int = 50
     auto_play: bool = True
     pause_on_speak: bool = False
@@ -108,9 +98,6 @@ class LindomaSettings:
         from lindoma.core.settings_store import update_settings
 
         update_settings(path, lambda data: data.update(asdict(self)))
-
-
-# ─── Model manager ─────────────────────────────────────────────
 
 
 class ModelType(Enum):
@@ -210,11 +197,7 @@ class ModelManager:
         self._save_manifest()
 
 
-# ─── Predefined portable models ────────────────────────────────
-
-# Core models that come with the portable package
 CORE_MODELS = [
-    # Kokoro (required for local TTS)
     ModelInfo(
         id="kokoro-main",
         name="Kokoro-82M (main model)",
@@ -231,7 +214,6 @@ CORE_MODELS = [
         url="https://huggingface.co/hexgrad/Kokoro-82M/resolve/main/voices-v1.0.bin",
         filename="voices-v1.0",
     ),
-    # Popular Piper voices
     ModelInfo(
         id="piper-ru-irina",
         name="Piper: Irina (Russian female)",
@@ -256,9 +238,6 @@ def register_core_models(manager: ModelManager):
     for model in CORE_MODELS:
         model.installed = manager.is_installed(model.id)
         manager.register_model(model)
-
-
-# ─── Dependency checker ────────────────────────────────────────
 
 
 class DependencyStatus(Enum):
@@ -318,8 +297,7 @@ class DependencyChecker:
                 __import__(import_name)
                 results.append(DependencyCheck(pkg_name, DependencyStatus.OK))
             except ModuleNotFoundError as exc:
-                # A missing transitive dependency is not the same as a
-                # missing top-level distribution.
+                # A missing transitive dependency is not a missing package.
                 package_missing = exc.name in (import_name, import_name.partition(".")[0])
                 results.append(
                     DependencyCheck(
@@ -334,10 +312,7 @@ class DependencyChecker:
                     )
                 )
             except Exception as exc:
-                # Installed, but fails to initialize on this host — e.g.
-                # sounddevice/PortAudioError when no sound server exists
-                # (headless Linux CI). Report it instead of crashing the
-                # whole dependency check.
+                # Installed but failing to initialize, e.g. PortAudioError without a sound server.
                 results.append(
                     DependencyCheck(
                         pkg_name,
@@ -373,16 +348,11 @@ class DependencyChecker:
         return results
 
 
-# ─── Portable server wrapper ───────────────────────────────────
-
-
 class PortableAPIServer:
     """HTTP server that runs in portable mode."""
 
     def __init__(self, paths: LindomaPaths, user_paths=None):
         self.paths = paths
-        # G2: the injected user-data paths object (portable or profile). Used for
-        # the voice registry so every cache resolves under it.
         self._user_paths = user_paths if user_paths is not None else paths.user_paths
         self.settings = LindomaSettings.load(paths.config_file)
 
@@ -395,7 +365,6 @@ class PortableAPIServer:
 
         require_loopback_bind(host)
 
-        # Create API server with portable paths
         up = self._user_paths
         up.ensure_dirs()
         registry = VoiceRegistry(user_paths=up)

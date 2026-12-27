@@ -15,24 +15,18 @@ import sys
 import zipfile
 
 FIXED_MTIME = (1980, 1, 1, 0, 0, 0)
-# Runtime artifacts not part of the release artifact: pyc embeds source mtime,
-# cache/logs change between builds — without excluding them the zip is not reproducible.
-# pip console-script exe is a zip with install mtime inside, and RECORD hashes them:
-# both drift between builds, so exclude them too (bundle entry is lindoma.bat).
+# pyc and pip's console-script stubs embed mtimes, and RECORD hashes the stubs:
+# including them makes the zip unreproducible.
 
 
 def _skip(p: pathlib.Path) -> bool:
     parts = p.parts
-    # __pycache__ embeds source mtime — everywhere.
     if "__pycache__" in parts:
         return True
-    # Bundle runtime directories sit at the ROOT; directories named logs/cache
-    # inside packages (opentelemetry/logs etc.) must not be touched.
+    # Only at the root: packages have their own logs/cache directories (opentelemetry/logs).
     if parts and parts[0] in ("cache", "logs"):
         return True
-    # Exclude ONLY the top-level console-script directory
-    # (…/site-packages/bin/*.exe — pip stubs with install mtime inside).
-    # Qt6/bin and other bin inside packages MUST stay in the archive.
+    # Only the top-level bin: Qt6/bin and other bin directories inside packages must stay.
     if "site-packages" in parts:
         i = parts.index("site-packages")
         if i + 1 < len(parts) and parts[i + 1] == "bin":

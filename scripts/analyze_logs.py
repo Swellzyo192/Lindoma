@@ -27,10 +27,6 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-# --------------------------------------------------------------------------
-# reading
-# --------------------------------------------------------------------------
-
 
 def iter_log_files(target: Path) -> list[Path]:
     """Resolve ``target`` into the log files to read, oldest first.
@@ -41,9 +37,7 @@ def iter_log_files(target: Path) -> list[Path]:
     if target.is_dir():
         files = [p for p in target.glob("runtime.log*") if p.is_file()]
 
-        # Oldest first: runtime.log.5, .4, ... .1, then the live runtime.log.
-        # Higher rotation index = older content, so the numbers sort descending
-        # while the un-suffixed live file always goes last.
+        # A higher rotation index is older; the live runtime.log goes last.
         def sort_key(p: Path) -> tuple[int, int]:
             suffix = p.name[len("runtime.log") :].lstrip(".")
             if suffix.isdigit():
@@ -77,11 +71,6 @@ def iter_events(files: Iterable[Path]) -> tuple[list[dict[str, Any]], int]:
         except OSError:
             bad += 1
     return events, bad
-
-
-# --------------------------------------------------------------------------
-# statistics
-# --------------------------------------------------------------------------
 
 
 def percentile(values: list[float], q: float) -> float | None:
@@ -217,13 +206,9 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
     reconnects = [e for e in events if e.get("event") == "reconnect_attempt"]
     reconnect_reasons = Counter(str(e.get("reason") or "unknown") for e in reconnects)
 
-    # fallbacks = successful fallback synths (fallback:true on
-    # synthesis_completed) PLUS final synthesis failures. A successful fallback
-    # emits no synthesis_failed, so counting only failures missed every
-    # recovered message.
+    # A successful fallback emits no synthesis_failed, so it is counted separately.
     fallbacks = len(synth_fb) + sum(1 for e in events if e.get("event") == "synthesis_failed")
 
-    # D1: every drop is its own line; reconcile received = dropped + synthesized.
     drops = [e for e in events if e.get("event") == "message_dropped"]
     dropped_by_reason = Counter(str(e.get("reason") or "unknown") for e in drops)
     synthesized = counts.get("synthesis_completed", 0)
@@ -231,15 +216,8 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         1 for e in events if e.get("event") in {"synthesis_failed", "playback_failed"}
     )
     messages = counts.get("chat_message_received", 0)
-    # Reconcile only the drops that were actually received into the queue:
-    # `filter`/`cooldown` drops happen BEFORE the queue, so they never appear in
-    # `chat_message_received` and must not be subtracted from it.
-    # Queue drops (queue_full backstop + stale-skip policy) are dequeued and
-    # never synthesized; filter/cooldown drops happen BEFORE the queue and are
-    # not part of `received`.
+    # filter and cooldown drops precede the queue and are not part of "received".
     queued_drops = sum(1 for e in drops if e.get("reason") in ("queue_full", "stale"))
-    # Message age (received -> synthesis_completed) joined by message_id:
-    # proves the stale-skip policy bounds end-to-end latency.
     from datetime import datetime
 
     def _ts_ms(e: dict[str, Any]) -> float | None:
@@ -257,8 +235,6 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
             t = _ts_ms(e)
             if t is not None:
                 received_at[str(e["message_id"])] = t
-    # age_at_dequeue = received -> synthesis_started (queue wait);
-    # total_latency   = received -> synthesis_completed (queue wait + synth).
     ages_dequeue = []
     ages_total = []
     started_at: dict[str, float] = {}
@@ -278,8 +254,7 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
                     ages_dequeue.append(ts - t0)
 
     elapsed = _elapsed_minutes(events)
-    # A span of a few milliseconds would extrapolate to an absurd rate
-    # (7 events in 0.0001 min = 60000/min); below a second, don't report one.
+    # Below a second the extrapolated rate is absurd.
     rate = (messages / elapsed) if elapsed and elapsed >= (1.0 / 60.0) else None
 
     return {
@@ -306,11 +281,6 @@ def summarize(events: list[dict[str, Any]], bad_lines: int = 0) -> dict[str, Any
         "failed_final": failed_final,
         "memory": _memory_trend(events),
     }
-
-
-# --------------------------------------------------------------------------
-# rendering
-# --------------------------------------------------------------------------
 
 
 def _fmt(value: Any, unit: str = "") -> str:

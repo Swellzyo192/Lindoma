@@ -34,9 +34,7 @@ class PluginRegistry:
         self.loader = PluginLoader(search_dirs)
         self._plugins: dict[str, Plugin] = {}
         self._metadata: dict[str, PluginMetadata] = {}
-        self._hooks: dict[str, list[HookType]] = {}  # plugin_id -> hook types
-
-    # ---- Discovery & Loading ----
+        self._hooks: dict[str, list[HookType]] = {}
 
     def discover(self) -> dict[str, PluginMetadata]:
         self._metadata = self.loader.discover()
@@ -60,8 +58,6 @@ class PluginRegistry:
             self._hooks.setdefault(pid, [])
         return dict(self._plugins)
 
-    # ---- Enable / Disable ----
-
     def enable(self, plugin_id: str) -> Plugin:
         plugin = self._plugins.get(plugin_id)
         if not plugin:
@@ -70,7 +66,6 @@ class PluginRegistry:
             return plugin
         plugin.on_enable()
         self._update_metadata(plugin_id, enabled=True)
-        # Dispatch hook
         call_hooks(
             HookType.INSTANCE_CREATED,
             HookContext(
@@ -96,8 +91,6 @@ class PluginRegistry:
         if plugin and plugin.state == PluginState.ENABLED:
             return self.disable(plugin_id)
         return self.enable(plugin_id)
-
-    # ---- Hook Registration ----
 
     def register_hook(
         self,
@@ -130,8 +123,6 @@ class PluginRegistry:
     ) -> list[HookResult]:
         return await call_hooks_async(hook_type, context)
 
-    # ---- Query ----
-
     def get_plugin(self, plugin_id: str) -> Plugin | None:
         return self._plugins.get(plugin_id)
 
@@ -151,8 +142,6 @@ class PluginRegistry:
     def active_count(self) -> int:
         return len(self.get_active_plugins())
 
-    # ---- Plugin Management ----
-
     def remove(self, plugin_id: str) -> bool:
         if plugin_id not in self._plugins:
             return False
@@ -171,8 +160,6 @@ class PluginRegistry:
         self._hooks.clear()
         self._metadata.clear()
 
-    # ---- Status ----
-
     def get_status_report(self) -> list[dict]:
         report = []
         for pid, plugin in self._plugins.items():
@@ -188,12 +175,10 @@ class PluginRegistry:
             )
         return report
 
-    # ---- Internal ----
-
     def _update_metadata(self, plugin_id: str, enabled: bool) -> None:
         meta = self._metadata.get(plugin_id)
         if meta:
-            # PluginMetadata is frozen, store flag separately
+            # PluginMetadata is frozen.
             plugin = self._plugins.get(plugin_id)
             if plugin:
                 plugin.config.set("enabled", enabled)

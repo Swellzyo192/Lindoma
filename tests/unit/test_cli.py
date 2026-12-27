@@ -73,7 +73,7 @@ class TestMain:
             from lindoma.cli import main
 
             result = main()
-            assert result == 1  # has missing
+            assert result == 1
             mock_checker.check_all.assert_called_once()
 
     @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
@@ -94,7 +94,7 @@ class TestMain:
             from lindoma.cli import main
 
             result = main()
-            assert result == 0  # all ok
+            assert result == 0
 
     @patch("lindoma.cli.argparse.ArgumentParser.parse_args")
     def test_gui_flag(self, mock_parse):
@@ -110,7 +110,6 @@ class TestMain:
             from lindoma.cli import main
 
             main()
-            # paths should be passed
             assert mock_gui.call_args is not None
 
 
@@ -146,7 +145,7 @@ class TestLaunchFunctions:
 
         APIServer.__init__ has no cache_dir parameter; VoiceRegistry already
         receives the cache dir. Passing cache_dir=... raised TypeError and broke
-        the portable server launch (found during the v0.2.0 launch check).
+        the portable server launch.
         """
         from lindoma.portable import LindomaPaths, PortableAPIServer
 
@@ -177,21 +176,17 @@ class TestPortabilityDetection:
             port=8080,
             version=False,
         )
-        # Create fake vendor dir next to the module
         vendor_dir = tmp_path / "vendor"
         vendor_dir.mkdir()
         app_root = tmp_path
 
         with patch("lindoma.cli.Path") as mock_Path_cls:
-            # Fake __file__ path
             fake_cli_py = MagicMock(spec=Path)
             fake_cli_py.resolve.return_value = fake_cli_py
-            # parent.parent.parent = tmp_path
             parent_chain = tmp_path
             fake_cli_py.parent = MagicMock()
             fake_cli_py.parent.parent = MagicMock()
             fake_cli_py.parent.parent.parent = parent_chain
-            # (parent_chain / "vendor").is_dir() = True
             vendor_path = MagicMock()
             vendor_path.is_dir.return_value = True
             fake_cli_py.__truediv__ = lambda self, other: (
@@ -212,8 +207,8 @@ class TestLaunchGuiImportError:
     """Test graceful PyQt6 import error in launch_gui."""
 
     def test_pyqt6_missing_prints_error(self):
-        # A child process: dropping lindoma.ui modules here would leave later
-        # tests patching different module objects than the ones they imported.
+        # A child process: dropping lindoma.ui modules here would give later tests other module
+        # objects.
         import subprocess
         import sys
 

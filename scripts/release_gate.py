@@ -55,7 +55,7 @@ def _smoke(python: str, src: str, port: int) -> bool:
         "_sz = _s.unpack_from('<I', wav, _i + 4)[0];"
         "[_s.pack_into('<h', _d, _o, int(_s.unpack_from('<h', wav, _o)[0] * 0.01))"
         " for _o in range(_i + 8, min(_i + 8 + _sz, len(wav)) - 1, 2)];"
-        "wav = bytes(_d);\n"  # громкость 0.01; буфер временный, восстанавливать нечего
+        "wav = bytes(_d);\n"
         "p = pathlib.Path(tempfile.gettempdir()) / 'gate_smoke.wav';"
         f"p.write_bytes(wav); print('smoke_bytes', len(wav)); p.unlink()"
     )
@@ -72,7 +72,6 @@ def scenario_a(version: str) -> bool:
     ok = True
     py = BUNDLE / "python" / "python.exe"
     src = str(BUNDLE / "src")
-    # Isolated PATH: bundled python + system directories only.
     env = dict(os.environ)
     env["PATH"] = f"{BUNDLE / 'python'};C:\\Windows\\System32"
     env["PYTHONPATH"] = f"{src};{BUNDLE / 'vendor' / 'site-packages'}"
@@ -153,7 +152,6 @@ def scenario_b(version: str) -> bool:
     srv.terminate()
     srv.wait(timeout=15)
 
-    # B2: portable root + isolated HOME — catalog and reader see ONE model.
     import tempfile
 
     tmp = Path(tempfile.mkdtemp())
@@ -210,8 +208,7 @@ def _verify_archive(zip_path: Path, expected_sha256: str) -> str:
 
 
 def _run_launcher(bundle: Path, launcher: str, *args: str, env: dict[str, str]):
-    # Use a relative filename in cwd instead of putting the user-supplied path
-    # on cmd.exe's command line. The BAT still sees the full non-ASCII path.
+    # A relative name keeps the user-supplied path off the cmd.exe command line.
     system32 = Path(env["SYSTEMROOT"]) / "System32"
     return subprocess.run(
         [str(system32 / "cmd.exe"), "/d", "/c", ".\\" + launcher, *args],

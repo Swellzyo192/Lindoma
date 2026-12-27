@@ -1,4 +1,4 @@
-"""VoiceCatalogWindow - LM Studio-style voice catalog (step 8).
+"""VoiceCatalogWindow - LM Studio-style voice catalog.
 
 A separate window opened from the main window's "Voice catalog" button. It
 lists every voice from ``voice_index.json`` (Piper, Kokoro, and Edge) as a grid of cards,
@@ -67,7 +67,6 @@ if TYPE_CHECKING:
     from lindoma.tts._base_types import BaseEngine
     from lindoma.ui.voice_packs import Install
 
-# (ru, en) by the code of the index.
 GENDERS = {
     "female": ("Женский", "Female"),
     "male": ("Мужской", "Male"),
@@ -86,24 +85,14 @@ PAGE_SIZE = 18
 PROGRESS_INTERVAL = 0.2
 
 
-# ============================================
-# Cross-window signal
-# ============================================
-
-
 class _CatalogSignals(QObject):
     """Module-level signal bus so an open simple-mode window can react."""
 
-    voice_installed = pyqtSignal(str)  # voice_id
-    voice_selected = pyqtSignal(str)  # voice_id — picked via a card's Selected button
+    voice_installed = pyqtSignal(str)
+    voice_selected = pyqtSignal(str)
 
 
 catalog_signals = _CatalogSignals()
-
-
-# ============================================
-# Catalog entry model
-# ============================================
 
 
 @dataclass
@@ -112,7 +101,7 @@ class CatalogVoice:
 
     id: str
     name: str
-    engine: str  # a key of ENGINES
+    engine: str
     language: str
     gender: str  # "male" | "female" | "neutral" | ""
     quality: str
@@ -158,7 +147,7 @@ def display_name(voice_id: str, engine: str) -> str:
         return voice_id.rpartition("_")[2].title()
     if engine == "kokoro":
         return voice_id.split("_", 1)[-1].replace("_", " ").title() or voice_id
-    # Edge ids look like ru-RU-SvetlanaNeural / en-US-JennyMultilingualNeural.
+    # Edge ids look like ru-RU-SvetlanaNeural or en-US-JennyMultilingualNeural.
     core = voice_id.rsplit("-", maxsplit=1)[-1] if "-" in voice_id else voice_id
     for suffix in ("MultilingualNeural", "ExpressiveNeural", "Neural", "HDEnable"):
         core = core.replace(suffix, "")
@@ -268,11 +257,6 @@ def build_catalog_entries(*, check_installed=True) -> list[CatalogVoice]:
     return entries
 
 
-# ============================================
-# Download worker thread
-# ============================================
-
-
 def _pack_key(pack: VoicePack) -> tuple[Path, str]:
     return pack.directory().resolve(), pack.key
 
@@ -285,7 +269,7 @@ class _DownloadThread(QThread):
     def __init__(self, key, download_url: str | None, parent: QObject) -> None:
         super().__init__(parent)
         self.key: tuple[Path, str] = key
-        self.install: Install | None = None  # instead of the one of the package
+        self.install: Install | None = None
         self.download_url = download_url
         self.error: str | None = None
         self._next_report = 0.0
@@ -385,7 +369,6 @@ class _CatalogDownloads(QObject):
         if not self._closing:
             self.completed.emit(key, thread.error)
             if thread.error is None:
-                # One installed event refreshes all voices in Simple Mode.
                 pack = PACKS.get(key[1])
                 catalog_signals.voice_installed.emit(pack.sample_voice if pack else key[1])
         thread.deleteLater()
@@ -423,7 +406,6 @@ def _catalog_downloads() -> _CatalogDownloads:
     return downloads
 
 
-# Bound both encoded bytes and decoded duration before reusing a cache file.
 _MAX_PREVIEW_BYTES = 4 * 1024 * 1024
 
 
@@ -581,8 +563,7 @@ class _CatalogPreviews(QObject):
                     # Qt application was destroyed while closing.
                     pass
 
-        # SDK synthesis or audio playback may be non-cancellable; don't hold
-        # application shutdown open. The worker captures no widget reference.
+        # Synthesis or playback may not be cancellable, so it must not hold up shutdown.
         Thread(target=run, daemon=True, name="lindoma-catalog-preview").start()
         return True
 
@@ -606,16 +587,11 @@ def _build_preview_engine(engine: str, piper_dir: Path | None) -> BaseEngine:
     return ENGINES[engine].create(piper_dir if engine == "piper" else None)
 
 
-# ============================================
-# Card
-# ============================================
-
-
 class VoiceCatalogCard(QFrame):
     """A single voice card: name, flags, preview, download/cloud, installed."""
 
-    voice_installed = pyqtSignal(str)  # voice_id — a Piper model finished downloading
-    voice_selected = pyqtSignal(str)  # voice_id — the Selected button was clicked
+    voice_installed = pyqtSignal(str)
+    voice_selected = pyqtSignal(str)
 
     def __init__(
         self,
@@ -661,8 +637,6 @@ class VoiceCatalogCard(QFrame):
             self._downloads.completed.connect(self._on_job_completed)
             self._restore_download()
 
-    # -- construction ------------------------------------------------------
-
     def _build(self) -> None:
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 10)
@@ -691,7 +665,6 @@ class VoiceCatalogCard(QFrame):
         self._name_label = plain(QLabel(title))
         self._name_label.setObjectName("voice_card_name")
         self._name_label.setProperty("role", "heading")
-        # A long name from a foreign repository is cut instead of widening the page.
         self._name_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         header.addWidget(self._name_label, 1)
         self._installed_label = QLabel("")
@@ -730,7 +703,6 @@ class VoiceCatalogCard(QFrame):
         return flags
 
     def _build_state(self, layout: QVBoxLayout) -> None:
-        # Size (Piper only).
         self._size_label = QLabel("")
         self._size_label.setObjectName("voice_card_size")
         self._size_label.setProperty("role", "muted")
@@ -742,7 +714,6 @@ class VoiceCatalogCard(QFrame):
             self._size_label.hide()
         layout.addWidget(self._size_label)
 
-        # Progress bar (hidden until a download starts).
         self._progress = QProgressBar()
         self._progress.setObjectName("voice_card_progress")
         self._progress.setRange(0, 100)
@@ -751,7 +722,6 @@ class VoiceCatalogCard(QFrame):
         self._progress.hide()
         layout.addWidget(self._progress)
 
-        # Status line.
         self._status_label = plain(QLabel(""))
         self._status_label.setObjectName("voice_card_status")
         self._status_label.setProperty("role", "muted")
@@ -835,8 +805,6 @@ class VoiceCatalogCard(QFrame):
             label.setStyleSheet(f"border-left: 3px solid {color};")
         return label
 
-    # -- installed state ---------------------------------------------------
-
     @property
     def voice(self) -> CatalogVoice:
         return self._voice
@@ -848,8 +816,6 @@ class VoiceCatalogCard(QFrame):
     def _on_voice_changed(self, index: int) -> None:
         self._voice = self._package[index]
         self._show_listening()
-
-    # -- preview -----------------------------------------------------------
 
     def _engine_factory(self) -> Callable[[], object]:
         injected = {
@@ -923,8 +889,6 @@ class VoiceCatalogCard(QFrame):
             else tr(f"превью: {error}", f"preview: {error}")
         )
         self._sync_cancel()
-
-    # -- download ----------------------------------------------------------
 
     def _download_key(self) -> tuple[Path, str]:
         if self._pack is not None:
@@ -1001,17 +965,12 @@ class VoiceCatalogCard(QFrame):
         self.voice_selected.emit(self._voice.id)
 
 
-# ============================================
-# Window
-# ============================================
-
-
 class VoiceCatalogWindow(QMainWindow):
     """Filterable grid of every voice in the index."""
 
-    voice_installed = pyqtSignal(str)  # voice_id — a Piper model finished downloading
-    voice_selected = pyqtSignal(str)  # voice_id — the Selected button was clicked
-    voices_changed = pyqtSignal()  # the user added or removed own voices
+    voice_installed = pyqtSignal(str)
+    voice_selected = pyqtSignal(str)
+    voices_changed = pyqtSignal()
 
     def __init__(
         self,
@@ -1087,7 +1046,6 @@ class VoiceCatalogWindow(QMainWindow):
             pool.start(verify)
 
     def _receive_install_scan(self, installed, error):
-        # A concurrent explicit install may already have marked entries ready.
         for entry in self._entries:
             if entry.id in installed:
                 entry.is_local = True
@@ -1096,8 +1054,6 @@ class VoiceCatalogWindow(QMainWindow):
         if error:
             self._count_label.setText(error)
             self._retry_scan.show()
-
-    # -- construction ------------------------------------------------------
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -1284,8 +1240,6 @@ class VoiceCatalogWindow(QMainWindow):
         for label, data in options:
             combo.addItem(label, data)
 
-    # -- filtering ---------------------------------------------------------
-
     def _matches(
         self,
         entry: CatalogVoice,
@@ -1364,7 +1318,7 @@ class VoiceCatalogWindow(QMainWindow):
             self._cards.append(card)
 
     def closeEvent(self, event):
-        # Transfers outlive their windows; auditioning should not.
+        # Transfers outlive their windows; previews must not.
         previews = _catalog_previews()
         if getattr(previews, "surface", None) is self:
             previews.cancel(previews.active)
@@ -1385,12 +1339,9 @@ class VoiceCatalogWindow(QMainWindow):
             row, col = divmod(index, cols)
             self._grid.addWidget(card, row, col)
 
-    # -- installed callback ------------------------------------------------
-
     def _on_catalog_download_completed(self, key: tuple[Path, str], error: str | None) -> None:
         pack = PACKS.get(key[1])
         if pack is not None and error is None and key == _pack_key(pack):
-            # Update even the entries hidden by the current filter.
             for entry in self._entries:
                 if entry.engine == pack.engine:
                     entry.is_local = True
@@ -1416,8 +1367,6 @@ class VoiceCatalogWindow(QMainWindow):
         """A card's Selected button was clicked — re-emit for the main window."""
         catalog_signals.voice_selected.emit(voice_id)
         self.voice_selected.emit(voice_id)
-
-    # -- test helpers ------------------------------------------------------
 
     def card_count(self) -> int:
         return len(self._cards)

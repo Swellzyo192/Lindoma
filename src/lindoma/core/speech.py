@@ -31,7 +31,6 @@ T = TypeVar("T")
 
 FALLBACK_VOICE = DEFAULT_VOICE
 DEFAULT_SYNTHESIS_TIMEOUT_S = 10.0
-# A cold ONNX model can need a real download, unlike steady-state synthesis.
 DEFAULT_MODEL_PREP_TIMEOUT_S = 120.0
 
 
@@ -50,7 +49,6 @@ class Speaker:
     spec: EngineSpec
     engine: Any
     voice_id: str
-    # Speaks when a cloud engine fails; a chosen local voice is never replaced.
     fallback_engine: Any = None
     fallback_voice: str = FALLBACK_VOICE
     synthesis_timeout_s: float = DEFAULT_SYNTHESIS_TIMEOUT_S
@@ -95,7 +93,7 @@ class Speaker:
         else:
             try:
                 wav = self._speak(text, options)
-            except OSError:  # no network, or a time limit
+            except OSError:
                 if not self.spec.cloud or self.fallback_engine in (None, self.engine):
                     raise
                 wav = self._speak_on_fallback(text, options)
@@ -114,7 +112,7 @@ class Speaker:
         )
 
     def _speak_in_process(self, text: str, options: dict[str, float]) -> bytes:
-        if not self.engine.has_warm_worker:  # it crashed or was stopped after a time limit
+        if not self.engine.has_warm_worker:
             self.load()
         return self._run_in_process(
             lambda: self.engine.speak(text, self.voice_id, cancel_event=self.cancel, **options),
@@ -127,7 +125,7 @@ class Speaker:
             return run_bounded(call, stage, timeout_s, self.engine, self.cancel)
         except (TimeoutError, StageStoppedError):
             self.engine.cancel()
-            # The stopped call needs a moment to return; the next one would find it busy.
+            # The stopped call needs a moment to return, or the next one finds the engine busy.
             self.wait_until_idle()
             raise
 

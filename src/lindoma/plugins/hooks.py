@@ -12,28 +12,22 @@ from typing import Any
 class HookType(Enum):
     """Types of hooks Lindoma supports."""
 
-    # TTS lifecycle
     PRE_SPEAK = auto()
     POST_SPEAK = auto()
     INSTANCE_CREATED = auto()
     INSTANCE_DELETED = auto()
 
-    # Chat
     ON_CHAT_MESSAGE = auto()
     ON_SUBSCRIPTION = auto()
 
-    # Queue
     QUEUE_MODIFIED = auto()
     QUEUE_CLEARED = auto()
 
-    # Settings
     SETTINGS_CHANGED = auto()
 
-    # Custom
     CUSTOM = auto()
 
 
-# Type alias for hook callbacks
 HookCallback = Callable[..., Any]
 
 
@@ -77,7 +71,7 @@ class Hook:
     hook_type: HookType
     callback: HookCallback
     plugin_id: str
-    priority: int = 0  # Lower = earlier execution
+    priority: int = 0  # Lower runs earlier.
 
     def __call__(self, context: HookContext) -> HookResult:
         try:
@@ -97,7 +91,6 @@ class Hook:
             )
 
 
-# Global hook registry: HookType -> list[Hook]
 _hook_registry: dict[HookType, list[Hook]] = {}
 
 

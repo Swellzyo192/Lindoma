@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 MIB = 1024 * 1024
 MAX_MODEL_BYTES = 500 * 1024 * 1024
 READ_TIMEOUT = 15
-# A transfer may take FILE_DEADLINE seconds plus its size at the lowest accepted speed.
 FILE_DEADLINE = 180
 MIN_BYTES_PER_SECOND = 128 * 1024
 RETRY_DELAYS = (1.0, 3.0)
@@ -100,7 +99,7 @@ def checked_cache_path(cache_dir: Path, filename: str) -> Path:
     return path
 
 
-# SHA-256 by file version, so that an unchanged file is read once per process.
+# Unchanged files are hashed once per process.
 _digests: dict[tuple[Path, tuple[int, ...]], str] = {}
 
 
@@ -141,7 +140,7 @@ def ensure_https_origin(url: str, origins: frozenset[str]) -> None:
     except ValueError:
         valid = False
     if not valid:
-        # Do not log full redirect URLs; signed CDNs may embed credentials.
+        # Signed CDN redirect URLs may embed credentials: do not log them.
         reason = (
             "сервер отправил на неизвестный адрес.",
             "the server redirected to an unknown address.",
@@ -234,8 +233,8 @@ def _total_size(response: HTTPResponse, artifact: _Artifact) -> int | None:
 def _chunks(
     response: HTTPResponse, host: str, deadline: float, check_cancelled: Callable[[], None]
 ) -> Iterator[bytes]:
-    # HTTPResponse.read1 returns after an underlying read instead of
-    # waiting indefinitely for a whole chunk from a slow trickle.
+    # read1 returns after one underlying read instead of waiting for a full chunk from a slow
+    # server.
     read = getattr(response, "read1", None) or response.read
     while True:
         check_cancelled()

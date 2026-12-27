@@ -15,7 +15,6 @@ PHRASE = "phrase"
 BUSY = "busy"
 CANCELLED = "cancelled"
 
-# Code: text in Russian and in English.
 FAILURES: dict[str, tuple[str, str]] = {
     NOT_INSTALLED: (
         "Silero не установлен. Установите пакет Silero в каталоге голосов.",

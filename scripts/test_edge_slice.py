@@ -1,6 +1,6 @@
-"""Step 4 - edge-tts slice: real voice catalog -> MP3 -> WAV -> sound.
+"""edge-tts check: real voice catalog -> MP3 -> WAV -> sound.
 
-Reworked in step 6: shares play_wav / synthesize_with_fallback
+Shares play_wav / synthesize_with_fallback
 with lindoma.core.runtime, so the fallback logic lives in ONE place.
 
 Run from the repo root:

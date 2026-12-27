@@ -10,13 +10,13 @@ from lindoma.tts.ru_numbers import ExpandedLengthError, expand_ru_numbers
 
 _RUSSIAN_VOICES = ("silero_ru_", "silero_cis_ru_")
 _URL = re.compile(r"(?i)(?:\b(?:https?|ftp)://|\bwww\.)[^\s<>]+")
-# Markup of the Russian model, which fails on an unpaired "**" and on any "^".
+# The Russian model fails on an unpaired "**" and on any "^".
 _MARKUP = re.compile(r"[*^]+")
 _MARKUP_BETWEEN_DIGITS = re.compile(r"(?<=\d)[*^]+(?=\d)")
 _VARIATION_SELECTORS = "\ufe0e\ufe0f"
 
-# The models read other letters only next to one of these: "а-я" itself or, by the voice,
-# a letter that the CIS model turns into "а-я". "ё" is not among them.
+# The models read other letters only next to "а-я" or a letter the CIS model turns into it;
+# "ё" does not count.
 _CYRILLIC = "а-я"
 _NATIVE_LETTERS = {
     "silero_cis_aze_": "abdefijklmnopqrstuvxzçış",
@@ -42,7 +42,7 @@ class SileroInputError(ValueError):
 def _readable(char: str) -> str:
     category = unicodedata.category(char)
     if category == "Cf":
-        return ""  # invisible: a space here would split the word the viewer sees
+        return ""  # A space would split the word the viewer sees.
     symbol = category in {"So", "Sk", "Me"} and char not in "№°"
     if category.startswith("C") or symbol or char in _VARIATION_SELECTORS:
         return " "

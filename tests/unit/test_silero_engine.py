@@ -226,8 +226,6 @@ class EngineTests(unittest.TestCase):
                 assert "&lt;break" in spoken["ssml_text"]
 
     def test_real_worker_with_test_double_for_torch(self):
-        # Exercise the actual worker entry point, digest check and WAV framing.
-        # Deliberately not an acoustic/model compatibility test.
         model = self.root / "модель.pt"
         model.write_bytes(b"fixture")
         loader = self.root / "harness.py"

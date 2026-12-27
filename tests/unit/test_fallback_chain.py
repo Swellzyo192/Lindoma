@@ -1,6 +1,6 @@
 """Fallback-chain regression: a fallback synthesis must be traceable end to end.
 
-Covers stability ch.4 point 3 — ``synthesis_completed`` and ``playback_*`` carry
+``synthesis_completed`` and ``playback_*`` carry
 ``fallback=true`` and the *actual* engine (``piper``), plus the graceful-degrade
 path when the fallback engine's own dependency is missing.
 """
@@ -86,8 +86,6 @@ def test_missing_piper_dep_raises_actionable_error():
 
 def test_chain_events_carry_fallback_and_engine(paths: UserDataPaths):
     log = evt.get_logger("test", paths=paths)
-    # The runtime logs synthesis_completed/playback_* with the ACTUAL engine and
-    # fallback=True for a fallback message; assert the emitted JSON carries both.
     log.synthesis_failed(error_type="OSError", fallback_to="piper", detail="OSError: network down")
     log.synthesis_completed(
         engine="piper", voice_id="v", duration_ms=10.0, audio_bytes=8, fallback=True
@@ -105,7 +103,7 @@ def test_chain_events_carry_fallback_and_engine(paths: UserDataPaths):
 
 
 def test_timeout_raises_timeout_error():
-    """D4: expired synthesis raises Timeout (error_type in the worker)."""
+    """Expired synthesis raises Timeout (error_type in the worker)."""
     import time
 
     import pytest

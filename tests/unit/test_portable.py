@@ -18,8 +18,6 @@ from lindoma.portable import (
     register_core_models,
 )
 
-# ─── LindomaPaths ─────────────────────────────────────────────
-
 
 class TestLindomaPaths:
     def test_creates_runtime_dirs_not_bundle_payload(self, tmp_path):
@@ -49,9 +47,6 @@ class TestLindomaPaths:
         assert paths.cache_dir == tmp_path / ".cache" / "lindoma"
         assert paths.config_dir == tmp_path / ".config" / "lindoma"
         assert not list(tmp_path.iterdir())
-
-
-# ─── LindomaSettings ──────────────────────────────────────────
 
 
 class TestLindomaSettings:
@@ -108,9 +103,6 @@ class TestLindomaSettings:
         deep_path = tmp_path / "a" / "b" / "c" / "settings.json"
         s.save(deep_path)
         assert deep_path.exists()
-
-
-# ─── ModelManager ──────────────────────────────────────────────
 
 
 class TestModelManager:
@@ -178,7 +170,6 @@ class TestModelManager:
             filename="persist",
         )
         self.manager.register_model(m)
-        # New manager reads same manifest
         m2 = ModelManager(self.paths)
         assert m2.get_model("persist") is not None
 
@@ -188,9 +179,6 @@ class TestModelManager:
         ids = [m.id for m in models]
         for core_id in ("kokoro-main", "kokoro-voices", "piper-ru-irina", "piper-en-lessac"):
             assert core_id in ids
-
-
-# ─── DependencyChecker ─────────────────────────────────────────
 
 
 class TestDependencyChecker:
@@ -231,27 +219,21 @@ class TestDependencyChecker:
 
     def test_portable_paths_check(self, tmp_path):
         paths = LindomaPaths(app_root=tmp_path)
-        # All dirs created by LindomaPaths
         checker = DependencyChecker(paths)
         results = checker.check_portable_paths()
         for r in results:
             assert r.status == DependencyStatus.OK
 
     def test_portable_paths_missing(self, tmp_path):
-        # Create paths without some dirs
         root = tmp_path / "Vf"
         root.mkdir()
         (root / "vendor").mkdir()
         (root / "bin").mkdir()
-        # cache/config/logs not created yet
         paths = LindomaPaths(app_root=root)
         paths.cache_dir.rmdir()
         checker = DependencyChecker(paths)
         results = checker.check_portable_paths()
         assert {r.name for r in results if r.status == DependencyStatus.MISSING} == {"cache"}
-
-
-# ─── ModelInfo / ModelType ─────────────────────────────────────
 
 
 class TestModelInfo:
@@ -274,9 +256,6 @@ class TestModelInfo:
             assert m.filename
 
 
-# ─── Integration ───────────────────────────────────────────────
-
-
 class TestPortableIntegration:
     """Test that portable components work together."""
 
@@ -285,15 +264,12 @@ class TestPortableIntegration:
         paths = LindomaPaths(app_root=tmp_path / "Vf")
         manager = ModelManager(paths)
 
-        # Register core models
         register_core_models(manager)
         models = manager.list_models()
         assert len(models) == len(CORE_MODELS)
 
-        # Save settings
         settings = LindomaSettings(obs_enabled=True)
         settings.save(paths.config_file)
 
-        # Load settings
         loaded = LindomaSettings.load(paths.config_file)
         assert loaded.obs_enabled is True

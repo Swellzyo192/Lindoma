@@ -82,7 +82,6 @@ async def test_multiple_batch_requests_for_same_explicit_instance_are_serial(mon
     instance = manager.create_instance("local", "voice", VoiceSource.PIPER)
 
     async def speak(text, **_kwargs):
-        # Behave like a real instance that can handle only one call at a time.
         from lindoma.tts import InstanceState
 
         assert instance.can_speak

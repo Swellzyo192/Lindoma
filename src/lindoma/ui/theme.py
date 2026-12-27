@@ -69,7 +69,6 @@ class WinUIPalette:
             )
         return palette
 
-    # Tokens shared by the default stylesheet and runtime palette variants.
     BUTTON_BORDER = "#515a67"
     BUTTON_HOVER = "#3a404b"
     BUTTON_PRESSED = "#282d35"
@@ -179,7 +178,6 @@ class Appearance:
     accent: str = "mint"
 
 
-# Names in Russian and English.
 MODES = {"dark": ("Ночная", "Dark"), "light": ("Дневная", "Light")}
 ACCENTS = {
     "mint": ("Мята", "Mint"),
@@ -188,7 +186,7 @@ ACCENTS = {
     "amber": ("Янтарь", "Amber"),
     "rose": ("Роза", "Rose"),
 }
-# First color is the saturated daytime tone; second is its brighter nighttime counterpart.
+# Each pair is (day, night).
 _ACCENT_VALUES = {
     "mint": ("#00694a", "#82e3bd"),
     "blue": ("#005da5", "#83caff"),

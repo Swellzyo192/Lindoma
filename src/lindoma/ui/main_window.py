@@ -33,8 +33,7 @@ from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.theme import current_palette, theme_manager
 from lindoma.ui.window_geometry import fit_initial
 
-# The pages are imported when they are built: they bring in the speech runtime, the voice
-# index and the catalog, which would double the time to the first window.
+# Pages are imported when built: their imports would double the time to the first window.
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -50,7 +49,6 @@ if TYPE_CHECKING:
     from lindoma.voices.registry import VoiceRegistry
 
 _LOGO_SIZE = 44
-# Below this width the session and the queue stand one above the other.
 _SIDE_BY_SIDE_WIDTH = 800
 _SCROLL_BAR_ROOM = 52
 
@@ -79,8 +77,6 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(480, 360)
         fit_initial(self, 960, 720)
         theme_manager().changed.connect(self._retint_status)
-
-    # -- layout --------------------------------------------------------------
 
     def _setup_ui(self) -> None:
         central = QWidget()
@@ -150,8 +146,8 @@ class MainWindow(QMainWindow):
         self.splitter.addWidget(self._session_panel)
         self.splitter.addWidget(queue)
         self._share_space()
-        # The viewport keeps the minimum widths of both panels from limiting the window,
-        # which could then never become narrow enough to stack them.
+        # The viewport keeps the panels' minimum widths from stopping the window from narrowing
+        # enough to stack them.
         self.workspace = QScrollArea()
         name_widget(self.workspace, "workspace-scroll")
         self.workspace.setFrameShape(QFrame.Shape.NoFrame)
@@ -202,8 +198,6 @@ class MainWindow(QMainWindow):
     def _show_session(self) -> None:
         if self.isVisible():
             self._session()
-
-    # -- pages ---------------------------------------------------------------
 
     def _session(self) -> SimpleModeWindow:
         if self._simple_window is None:
@@ -282,8 +276,6 @@ class MainWindow(QMainWindow):
         self._settings_window.raise_()
         self._settings_window.activateWindow()
 
-    # -- voices --------------------------------------------------------------
-
     def _on_catalog_voice_installed(self, _voice_id: str) -> None:
         self._refresh_voices()
 
@@ -311,14 +303,12 @@ class MainWindow(QMainWindow):
             6500,
         )
 
-    # -- status --------------------------------------------------------------
-
     def add_chat_message(self, message: PendingMessage) -> None:
         self.queue_panel.add_message(message)
         self.set_status(tr("Новое сообщение от {0}", "New message from {0}").format(message.user))
 
     def _session_status(self, _text: str, kind: str) -> None:
-        # The text may hold a chat message, which has no place in a permanent status.
+        # The text may hold a chat message, which must not stay in a permanent status.
         labels = {
             "connecting": tr("Подключение к чату", "Connecting to the chat"),
             "connected": tr("Чат подключён", "The chat is connected"),
@@ -353,8 +343,6 @@ class MainWindow(QMainWindow):
             tone = current_palette().SUCCESS
         self._status_dot.setStyleSheet(f"color: {tone};")
 
-    # -- closing -------------------------------------------------------------
-
     def _unfinished_work(self) -> str:
         """Ask the running work to stop and name the first one that has not yet."""
         if self._simple_window is not None and self._simple_window.twitch.asking:
@@ -377,7 +365,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, a0: QCloseEvent | None) -> None:
         status = self._unfinished_work()
         if status:
-            # The event loop has to keep running: the workers report their end through it.
+            # The event loop must keep running: workers report their end through it.
             self.status_bar.showMessage(status)
             self._close_timer.start()
             if a0 is not None:
