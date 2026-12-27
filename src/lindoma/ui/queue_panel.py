@@ -30,7 +30,7 @@ from lindoma.ui.style_state import set_style_state
 def _card_key(message: object) -> tuple[str, ...]:
     """Match only identical displayed data and identity, never just row index."""
     return tuple(str(getattr(message, name, "")) for name in
-                 ("message_id", "platform", "user", "message", "is_subscriber", "is_vip", "is_mod"))
+                 ("message_id", "platform", "user", "message", "is_subscriber", "is_vip", "is_mod", "group_count"))
 
 
 class QueueCard(QtWidget):
@@ -69,7 +69,9 @@ class QueueCard(QtWidget):
         self._body.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._body.setToolTip(tooltip(str(self._msg.message)))
         layout.addWidget(self._body)
-        self.setAccessibleName(f"{self._msg.platform}, {self._msg.user}: {self._msg.message}")
+        count = getattr(self._msg, "group_count", 1)
+        grouped = f" ×{count}" if count > 1 else ""
+        self.setAccessibleName(f"{self._msg.platform}, {self._msg.user}: {self._msg.message}{grouped}")
 
     def row_height(self, available: int) -> int:
         # Up to three lines on narrow panels; full literal message via tooltip.
@@ -80,7 +82,11 @@ class QueueCard(QtWidget):
     def _apply_style(self) -> None:
         role = (tr('Подписчик', 'Subscriber') if self._msg.is_subscriber else "VIP" if self._msg.is_vip
                 else tr('Модератор', 'Moderator') if self._msg.is_mod else "")
-        self._status_icon.setText(tr('Озвучивается', 'Playing') if self._is_current else role)
+        status = tr("Озвучивается", "Playing") if self._is_current else role
+        count = getattr(self._msg, "group_count", 1)
+        if count > 1:
+            status = f"{status} · ×{count}" if status else f"×{count}"
+        self._status_icon.setText(status)
         set_style_state(self._status_icon, "role", "success" if self._is_current else "muted")
         set_style_state(self, "active", self._is_current)
 
@@ -445,22 +451,29 @@ class QueuePanel(QWidget):
             "cleared": ("очищена очередь", "queue cleared"),
             "stopped": ("остановлена сессия", "session stopped"),
         }
+        grouped = 0
         groups = {}
         for code, count in counts.items() if isinstance(counts, dict) else ():
             if type(count) is int and count > 0:
+                if code == "duplicate_grouped":
+                    grouped = count
+                    continue
                 label = tr(*labels.get(code, ("прочие", "other")))
                 groups[label] = groups.get(label, 0) + count
-        if not groups:
+        if not groups and not grouped:
             self.drops.clear()
             self.drops.hide()
             return
         summary = tr("Пропущено или прервано после получения: {0}", "Skipped or interrupted after receipt: {0}").format(sum(groups.values()))
         reasons = [f"{name}: {n}" for name, n in sorted(groups.items(), key=lambda pair: -pair[1])]
-        visible = " · ".join([summary, *reasons[:2]])
+        headline = [summary] if groups else []
+        if grouped:
+            headline.append(tr("Объединено повторов: {0}", "Grouped repeats: {0}").format(grouped))
+        visible = " · ".join([*headline, *reasons[:2]])
         if len(reasons) > 2:
             visible += tr(" · ещё: {0}", " · more: {0}").format(len(reasons) - 2)
         self.drops.setText(visible)
-        self.drops.setToolTip("\n".join([summary, *reasons]))
+        self.drops.setToolTip("\n".join([*headline, *reasons]))
         self.drops.setAccessibleDescription(self.drops.toolTip())
         self.drops.show()
 

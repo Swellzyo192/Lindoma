@@ -24,6 +24,8 @@ class _StreamOptionValues(TypedDict, total=False):
     retain: bool
     recover: bool
     size: int
+    group_duplicates: bool
+    group_window_s: int
 
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import current
@@ -38,6 +40,8 @@ class StreamOptions:
     recover: bool = True
 
     size: int = 100
+    group_duplicates: bool = False
+    group_window_s: int = 3
 
     @classmethod
     def load(cls) -> StreamOptions:
@@ -64,6 +68,9 @@ class StreamOptions:
                 continue
             if key == "size":
                 if isinstance(val, int) and 1 <= val <= 500:
+                    values[key] = val
+            elif key == "group_window_s":
+                if isinstance(val, int) and 2 <= val <= 5:
                     values[key] = val
             elif isinstance(val, bool):
                 values[key] = val

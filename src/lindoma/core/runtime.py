@@ -23,7 +23,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypeVar, TypedDict, Unpack, cast
 
@@ -32,7 +32,7 @@ from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.chat.twitch_session import TwitchSessionError, normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, MAX_RAW_CHAT, text_limit
-from lindoma.core import audio_devices
+from lindoma.core import audio_devices, chorus
 from lindoma.core.logger import get_logger, monotonic_ms
 from lindoma.hardware.performance import PerformanceUnavailable
 from lindoma.core.message_filters import (
@@ -548,6 +548,7 @@ class PendingMessage:
     is_mod: bool = False
     message_id: str = ""
     mention_spans: tuple[mention_speech.Span, ...] = ()
+    group_count: int = 1
 
 
 @dataclass(frozen=True)
@@ -652,6 +653,7 @@ class SimpleModeController:
         self._mentions = mention_speech.load()
         self._focus_snapshot = focus_mode.load()
         self._focus_lock = threading.Lock()
+        self._focus_revision = 0
         self._mention_languages: dict[str, str] = {}
 
         self._thread: threading.Thread | None = None
@@ -690,6 +692,9 @@ class SimpleModeController:
         self._clip_cancel: threading.Event | None = None
         self._pending: dict[str, PendingMessage] = {}
         self._pending_lock = threading.Lock()
+        self._chorus = chorus.Chorus()
+        self._chorus_switching = False
+        self._chorus_revision = 0
         self._played_history: deque[PlayedMessage] = deque(maxlen=100)
         self._active_message_id: str | None = None
         self._inflight_message: PendingMessage | None = None
@@ -1116,6 +1121,8 @@ class SimpleModeController:
         self._idle_emitted = False
         with self._pending_lock:
             self._pending.clear()
+            self._chorus.clear()
+            self._chorus_revision += 1
             self._received.clear()
             self._age_received.clear()
         with self._change_lock:
@@ -1426,6 +1433,8 @@ class SimpleModeController:
                 else:
                     ids.discard(mid)
             self._pending.clear()
+            self._chorus.clear()
+            self._chorus_revision += 1
             for mid in ids:
                 self._received.pop(mid, None)
                 self._age_received.pop(mid, None)
@@ -1685,6 +1694,36 @@ class SimpleModeController:
         snapshot = focus_mode.normalized(settings)
         with self._focus_lock:
             self._focus_snapshot = snapshot
+            self._focus_revision += 1
+        self.invalidate_chorus()
+
+    def invalidate_chorus(self) -> None:
+        with self._pending_lock:
+            self._chorus.clear()
+            self._chorus_revision += 1
+
+    def _group_waiting(self, key: chorus.GroupKey, viewer: bytes, arrived: float, seconds: int) -> bool:
+        with self._pending_lock:
+            if (self._thread_stop.is_set() or self._chorus_switching or self._pending_change is not None
+                    or key.generation != self._chorus_revision or key.focus_revision != self._focus_revision
+                    or not self.options.group_duplicates
+                    or seconds != self.options.group_window_s or key.voice != self._voice_id
+                    or key.model_revision != self._model_revision or key.speed_revision != self._speed_revision):
+                return False
+            candidate = self._chorus.lookup(key, arrived, seconds)
+            if candidate is None or not candidate.accepts(viewer, arrived, seconds):
+                return False
+            mid = candidate.message_id
+            pending = self._pending.get(mid)
+            if pending is None or (self._inflight_message and self._inflight_message.message_id == mid):
+                return False
+            age = self._age_received.get(mid)
+            limit = self._filter.settings.max_message_age_s
+            if age is None or (limit > 0 and self._age_clock.now() - age > limit):
+                return False
+            candidate.viewers.add(viewer)
+            self._pending[mid] = replace(pending, group_count=pending.group_count + 1)
+            return True
 
     def _make_handler(self, queue: _MessageQueue) -> Callable[[ChatMessage], None]:
         session_queue = self._queue is queue
@@ -1692,7 +1731,9 @@ class SimpleModeController:
         limit = self._max_text or text_limit(self._filter.settings.stream_text_limit)
 
         def process_received(user: str, text: str, received_at: float, age_received: float, raw_length: int,
-                             trusted: tuple[mention_speech.Span, ...], focus: focus_mode.FocusSettings) -> None:
+                             trusted: tuple[mention_speech.Span, ...], focus: focus_mode.FocusSettings,
+                             focus_revision: int, group_role: chorus.RoleKey | None,
+                             group_generation: int) -> None:
             if session_queue and (self._queue is not queue or self._thread_stop.is_set()
                                   or self._source_eof or (self._asyncio_stop is not None and self._asyncio_stop.is_set())):
                 return
@@ -1712,6 +1753,7 @@ class SimpleModeController:
             if not text:
                 self._note_drop("empty", "", "", queue.qsize(), message_id=msg_id)
                 return
+            original = text if group_role is not None and "@" not in text else None
             decision = self._filter.check(user, text, platform=self._platform)
             if decision.action == "skip":
                 self._note_drop(decision.reason_code, "", "", queue.qsize(), message_id=msg_id)
@@ -1729,6 +1771,8 @@ class SimpleModeController:
                 return
             trusted = trusted if decision.text == text and len(text) <= limit else ()
             text = decision.text
+            if text != original or len(text) > limit:
+                original = None
             if len(text) > limit:
                 # A cut can create a whole-word match that was not present in the
                 # complete message. Recheck the exact prefix, never speak unchecked
@@ -1742,7 +1786,12 @@ class SimpleModeController:
             if self._engine_name == "silero" and "@" not in text:
                 from lindoma.tts.silero_engine import SileroTextError
                 try:
-                    text = self._silero_checked_text(text)
+                    if original is None:
+                        text = self._silero_checked_text(text)
+                    else:
+                        text, replaced = self._filter.checked_silero_text(text, self._voice_id, platform=self._platform)
+                        if replaced:
+                            original = None
                 except _FilteredSynthesis as exc:
                     self._note_drop(exc.args[0], "", "", queue.qsize(), message_id=msg_id)
                     self._emit(self.translate_status("Фраза скрыта фильтром озвучки.", "Phrase blocked by the speech filter."), "info")
@@ -1752,6 +1801,18 @@ class SimpleModeController:
                     self._note_drop("unsupported_text", "", "", queue.qsize(), message_id=msg_id)
                     return
             self._filter.mark_seen(user)
+            options = self.options
+            group_key: chorus.GroupKey | None = None
+            viewer = chorus.viewer_key(user) if original is not None else None
+            seconds = options.group_window_s
+            if (options.group_duplicates and 2 <= seconds <= 5 and original is not None
+                    and viewer is not None and group_role is not None
+                    and self._pending_change is None and not self._chorus_switching):
+                group_key = chorus.GroupKey(original, text, group_role, self._voice_id, self._model_revision,
+                                            self._speed_revision, seconds, group_generation, focus_revision)
+                if self._group_waiting(group_key, viewer, received_at, seconds):
+                    self._note_drop("duplicate_grouped", "", "", queue.qsize(), message_id=msg_id)
+                    return
             dropped_id = None
             with self._pending_lock:
                 # The consumer may already hold a not-yet-claimed item during
@@ -1783,6 +1844,9 @@ class SimpleModeController:
                 self._pending[msg_id] = PendingMessage(
                     user=user, message=text, platform=self._platform, message_id=msg_id, mention_spans=trusted
                 )
+                if (group_key is not None and viewer is not None and group_key.generation == self._chorus_revision
+                        and group_key.focus_revision == self._focus_revision):
+                    self._chorus.add(group_key, msg_id, viewer, received_at)
             if dropped_id is not None:
                 self._note_drop("queue_full", "", "", queue.qsize(), message_id=dropped_id)
 
@@ -1791,23 +1855,28 @@ class SimpleModeController:
                 return
             with self._focus_lock:
                 focus = self._focus_snapshot
+                focus_revision = self._focus_revision
             received_at = time.perf_counter()
             age_received = self._age_clock.now()
             raw = msg.message
             raw_length = len(raw)
             text = clamp_text(raw, MAX_RAW_CHAT) if raw_length <= MAX_RAW_CHAT else ""
             trusted = getattr(msg, "mention_spans", ()) if text == raw else ()
+            group_role = chorus.role_key(msg) if self.options.group_duplicates and text == raw else None
+            group_generation = self._chorus_revision if group_role is not None else -1
             # Sequence, per-viewer cooldown, eviction and FIFO must all observe
             # the same order, including callbacks arriving from other threads.
             loop = self._loop
             if loop is not None and loop.is_running():
                 try:
-                    loop.call_soon_threadsafe(process_received, msg.user, text, received_at, age_received, raw_length, trusted, focus)
+                    loop.call_soon_threadsafe(process_received, msg.user, text, received_at, age_received, raw_length,
+                                              trusted, focus, focus_revision, group_role, group_generation)
                     return
                 except RuntimeError:
                     pass
             if not session_queue:  # standalone handler (no owning event loop)
-                process_received(msg.user, text, received_at, age_received, raw_length, trusted, focus)
+                process_received(msg.user, text, received_at, age_received, raw_length,
+                                 trusted, focus, focus_revision, group_role, group_generation)
 
         return handler
 
@@ -1817,11 +1886,13 @@ class SimpleModeController:
             if not self.running or self._thread_stop.is_set():
                 return False
             self._pending_change = (voice_id, allow_cloud)
-            return True
+        self.invalidate_chorus()
+        return True
 
     def _apply_voice_change(self) -> None:
         with self._change_lock:
             change, self._pending_change = self._pending_change, None
+            self._chorus_switching = change is not None
         if not change:
             return
         target, allow_cloud = change
@@ -1852,6 +1923,9 @@ class SimpleModeController:
             return
         except Exception:
             self._emit(target, "voice_rejected")
+        finally:
+            self.invalidate_chorus()
+            self._chorus_switching = False
 
     async def _worker(
         self, queue: _MessageQueue, voice_id: str, stop: asyncio.Event

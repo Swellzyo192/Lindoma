@@ -128,8 +128,14 @@ class PerformanceSettingsPanel(QScrollArea):
         self.queue_size.setValue(getattr(options, "size", 100))
         self.queue_size.setObjectName("queue-size")
         add_number_row(advanced, tr("Размер очереди (со следующего запуска)", "Queue capacity (next session)"), self.queue_size)
+        self.group_window = QSpinBox()
+        self.group_window.setRange(2, 5)
+        self.group_window.setValue(options.group_window_s)
+        self.group_window.setObjectName("chorus-window")
+        add_number_row(advanced, tr("Окно объединения повторов, с", "Duplicate grouping window, s"), self.group_window)
         self.flags = {}
         for key, title in (
+            ("group_duplicates", tr("Объединять одинаковые сообщения разных зрителей", "Group identical messages from different viewers")),
             ("prewarm", tr("Прогревать Silero при выборе", "Warm Silero on selection")),
             ("retain", tr("Оставлять Silero в памяти после остановки", "Keep Silero loaded after stop")),
             ("recover", tr("Повторять запрос один раз при сбое Silero", "Retry once on Silero failure"))):
@@ -137,6 +143,10 @@ class PerformanceSettingsPanel(QScrollArea):
             box.setChecked(getattr(options, key))
             layout.addWidget(box)
             self.flags[key] = box
+            if key == "group_duplicates":
+                box.setObjectName("chorus-enabled")
+                self.group_window.setEnabled(box.isChecked())
+                box.toggled.connect(self.group_window.setEnabled)
         self.save_stream = QPushButton(tr("Сохранить настройки озвучки", "Save speech settings"))
         self.save_stream.clicked.connect(self._save_stream)
         layout.addWidget(self.save_stream)
@@ -404,7 +414,7 @@ class PerformanceSettingsPanel(QScrollArea):
         from lindoma.ui.preview_controller import preview_controller
         options = StreamOptions(self.depth.value(), self.gap.value(),
                                 **{k: box.isChecked() for k, box in self.flags.items()},
-                                size=self.queue_size.value())
+                                size=self.queue_size.value(), group_window_s=self.group_window.value())
         try:
             options.save()
         except OSError:
@@ -414,6 +424,9 @@ class PerformanceSettingsPanel(QScrollArea):
         if window:
             window.controller.options = options
             window.controller._model_revision += 1
+            invalidate = getattr(window.controller, "invalidate_chorus", None)
+            if callable(invalidate):
+                invalidate()
         self.stream_status.setText(tr("Настройки озвучки сохранены.", "Speech settings saved."))
 
     def _maintain(self, unload: bool) -> None:

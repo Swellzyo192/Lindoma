@@ -6,6 +6,7 @@
     "src/lindoma/core/session_settings.py",
     "src/lindoma/core/text_limits.py",
     "src/lindoma/core/focus_mode.py",
+    "src/lindoma/core/chorus.py",
     "src/lindoma/core/install_failure.py",
     "src/lindoma/chat/twitch_session.py",
     "src/lindoma/chat/youtube_target.py",

@@ -19,7 +19,7 @@ MANUAL = ("prepare", "engine_ready", "synthesis", "plugin", "request_to_play", "
 ENGINES = ("silero", "kokoro", "piper", "edge")
 EVENTS = ("chat_message_received", "message_dropped", "synthesis_failed", "playback_failed",
           "stream_timing", "playback_completed")
-DROP_REASONS = ("queue_full", "stale", "skipped", "cleared", "stopped", "blocked_word", "blocked_preset",
+DROP_REASONS = ("queue_full", "stale", "skipped", "cleared", "stopped", "duplicate_grouped", "blocked_word", "blocked_preset",
                 "link", "cooldown", "empty", "no_alphanumeric", "unsupported_text", "input_too_long",
                 "replacement_invalid", "synthesis_failed", "playback_failed", "processing_failed")
 PHASES = ("unspecified", "cold", "warm")
