@@ -47,6 +47,11 @@ HISTORY_LINES = 40
 _HISTORY_HEIGHT = 110
 
 
+def _check_stopped(cancel: Event) -> None:
+    if cancel.is_set():
+        raise StageStoppedError
+
+
 class _Phrase(NamedTuple):
     text: str
     platform: str
@@ -203,10 +208,12 @@ class PhrasePage(QWidget):
             self._finished.emit(text_shown, role)
 
     def _load(self, voice_id: str, cancel: Event) -> Speaker:
+        _check_stopped(cancel)
         speaker = self._speaker = self._session.controller.test_speaker(voice_id, cancel)
         speaker.wait_until_idle()
         if speaker.needs_loading:
             speaker.load()
+        _check_stopped(cancel)
         return speaker
 
     def _speak(self, phrase: _Phrase, cancel: Event) -> None:
@@ -217,13 +224,19 @@ class PhrasePage(QWidget):
             phrase.voice_id,
             MessageFilter(settings, platform=phrase.platform),
         )
-        speech = self._load(phrase.voice_id, cancel).synthesize(spoken, phrase.speed)
+        _check_stopped(cancel)
+        speaker = self._load(phrase.voice_id, cancel)
+        speech = speaker.synthesize(spoken, phrase.speed)
+        _check_stopped(cancel)
         wav, failure = speech.wav, None
         try:
             wav = apply_effect(wav, cancel.is_set)
         except EffectError as exc:
             failure = exc
+        _check_stopped(cancel)
         self._output.play(wav, cancel, phrase.volume, phrase.output)
+        # The preview can return without writing a sample if cancellation wins the handoff.
+        _check_stopped(cancel)
         self._spoken.emit(f"{phrase.voice_name}: {spoken}")
         if failure is not None:
             raise failure
