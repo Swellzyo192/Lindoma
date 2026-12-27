@@ -17,7 +17,6 @@ def test_portable_entrypoint_uses_one_window(qapp, tmp_path, monkeypatch):
     from lindoma.ui.app import LindomaApp
     from lindoma.user_paths import UserDataPaths
 
-    monkeypatch.setenv("LINDOMA_EDGE_CATALOG_REFRESH", "0")
     monkeypatch.setattr(DependencyChecker, "check_python_packages", lambda *a, **k: [])
     up = UserDataPaths(tmp_path, portable=True)
     win = LindomaApp(user_paths=up)

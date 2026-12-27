@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from threading import Event, Thread
 from typing import TYPE_CHECKING
 
@@ -240,6 +239,7 @@ class VoicePicker(QWidget):
     selectionChanged = pyqtSignal(str)
     # The user asked to read the chat with this voice.
     voice_chosen = pyqtSignal(str)
+    edge_voices_updated = pyqtSignal()
 
     def __init__(self, registry: VoiceRegistry) -> None:
         super().__init__()
@@ -260,13 +260,9 @@ class VoicePicker(QWidget):
         # an exception in a slot aborts the process.
         self.destroyed.connect(self._job.cancel)
         QApplication.instance().aboutToQuit.connect(self._cancel_silero_preview)
-        if os.environ.get("LINDOMA_EDGE_CATALOG_REFRESH", "1") != "0":
-            # Use a normal Python daemon thread for I/O; no widget owns
-            # a running QThread. Only this GUI timer updates widgets.
-            self._edge_refresh_done = registry.start_edge_refresh()
-            self._catalog_timer = QTimer(self)
-            self._catalog_timer.timeout.connect(self._apply_edge_refresh)
-            self._catalog_timer.start(150)
+        self._catalog_timer = QTimer(self)
+        self._catalog_timer.setInterval(150)
+        self._catalog_timer.timeout.connect(self._apply_edge_refresh)
 
     @staticmethod
     def _fill_combo(combo: QComboBox, options: list[tuple[str, str]]) -> None:
@@ -283,18 +279,59 @@ class VoicePicker(QWidget):
     def _source_options(self) -> list[tuple[str, str]]:
         return [(source.value, source.value) for source in self._registry.available_sources]
 
-    def _apply_edge_refresh(self):
+    def _pager_row(self) -> QHBoxLayout:
+        pager = QHBoxLayout()
+        self._page_caption = QLabel()
+        self._page_caption.setProperty("role", "muted")
+        pager.addWidget(self._page_caption, 1)
+        self._previous, self._next = (
+            QPushButton(tr("Назад", "Back")),
+            QPushButton(tr("Далее", "Next")),
+        )
+        for button, delta in ((self._previous, -1), (self._next, 1)):
+            button.setProperty("role", "subtle")
+            button.clicked.connect(lambda _checked=False, d=delta: self._turn_page(d))
+            pager.addWidget(button)
+        return pager
+
+    def _make_edge_button(self) -> QPushButton:
+        button = QPushButton(tr("Обновить голоса Edge", "Update the Edge voices"))
+        button.clicked.connect(self._start_edge_refresh)
+        button.hide()
+        return button
+
+    def _on_source_changed(self, source: str) -> None:
+        self._edge_button.setVisible(source == "edge")
+        self._filter_voices()
+
+    def _start_edge_refresh(self) -> None:
+        self._edge_button.setEnabled(False)
+        self._preview_status.setText(tr("Обновляю голоса Edge…", "Updating the Edge voices…"))
+        # The registry owns the thread: closing the picker does not have to wait for it.
+        self._edge_refresh_done = self._registry.start_edge_refresh()
+        self._catalog_timer.start()
+
+    def _apply_edge_refresh(self) -> None:
         if not self._edge_refresh_done.is_set():
             return
         self._catalog_timer.stop()
+        self._edge_button.setEnabled(True)
         if not self._registry.edge_catalog_refreshed:
+            self._preview_status.setText(
+                tr(
+                    "Не удалось обновить голоса Edge. Проверьте интернет.",
+                    "The Edge voices were not updated. Check the internet connection.",
+                )
+            )
             return
+        self._preview_status.setText(tr("Голоса Edge обновлены.", "The Edge voices are updated."))
         self._fill_languages()
         with QSignalBlocker(self.source_combo):
             previous = self.source_combo.currentText()
             self._fill_combo(self.source_combo, self._source_options())
             self.source_combo.setCurrentText(previous)
         self._filter_voices()
+        self.edge_voices_updated.emit()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -326,7 +363,7 @@ class VoicePicker(QWidget):
         self.source_combo = QComboBox()
         self.source_combo.setObjectName("filter-combo")
         self._fill_combo(self.source_combo, self._source_options())
-        self.source_combo.currentTextChanged.connect(self._filter_voices)
+        self.source_combo.currentTextChanged.connect(self._on_source_changed)
 
         sort_label = QLabel(tr("Сортировка:", "Sort by:"))
         sort_label.setProperty("role", "muted")
@@ -353,21 +390,11 @@ class VoicePicker(QWidget):
         self._favorites_only.toggled.connect(self._filter_voices)
         filter_layout.addWidget(self._favorites_only, 3, 1)
         layout.addLayout(filter_layout)
+        self._edge_button = self._make_edge_button()
+        layout.addWidget(self._edge_button)
         layout.addSpacing(4)
 
-        pager = QHBoxLayout()
-        self._page_caption = QLabel()
-        self._page_caption.setProperty("role", "muted")
-        pager.addWidget(self._page_caption, 1)
-        self._previous, self._next = (
-            QPushButton(tr("Назад", "Back")),
-            QPushButton(tr("Далее", "Next")),
-        )
-        for button, delta in ((self._previous, -1), (self._next, 1)):
-            button.setProperty("role", "subtle")
-            button.clicked.connect(lambda _checked=False, d=delta: self._turn_page(d))
-            pager.addWidget(button)
-        layout.addLayout(pager)
+        layout.addLayout(self._pager_row())
 
         # Voice list with card widgets
         self._list_widget = QListWidget(self)
@@ -517,7 +544,7 @@ class VoicePicker(QWidget):
             if accepts(languages, voice.language, voice.id) and search in _search_text(voice)
         ]
 
-    def _filter_voices(self, *_changed, reset_page=True):
+    def _filter_voices(self, *_changed: object, reset_page: bool = True) -> None:
         """Apply current filters and update card list."""
         from lindoma.voices.model import VoiceFilter
 
@@ -565,18 +592,20 @@ class VoicePicker(QWidget):
                 self._list_widget.setCurrentItem(item)
                 card.set_selected(True)
 
-        # Update empty state
         if not voices:
-            empty_label = QLabel(tr("Голоса не найдены", "No voices found"))
-            empty_label.setProperty("role", "muted")
-            empty_label.setContentsMargins(8, 4, 8, 4)
-            empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            item = QListWidgetItem(self._list_widget)
-            item.setSizeHint(QSize(0, 40))
-            self._list_widget.setItemWidget(item, empty_label)
+            self._show_no_voices()
 
         self._list_widget.blockSignals(False)
         self._update_actions()
+
+    def _show_no_voices(self) -> None:
+        empty_label = QLabel(tr("Голоса не найдены", "No voices found"))
+        empty_label.setProperty("role", "muted")
+        empty_label.setContentsMargins(8, 4, 8, 4)
+        empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        item = QListWidgetItem(self._list_widget)
+        item.setSizeHint(QSize(0, 40))
+        self._list_widget.setItemWidget(item, empty_label)
 
     def _update_actions(self):
         voice_id = self._current_voice_id

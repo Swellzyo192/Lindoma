@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -79,11 +78,6 @@ class MainWindow(QMainWindow):
         self._setup_ui()
         fit_initial(self, 960, 720)
         theme_manager().changed.connect(self._retint_status)
-        if os.environ.get("LINDOMA_EDGE_CATALOG_REFRESH", "1") != "0":
-            self._edge_refresh_done = registry.start_edge_refresh()
-            self._edge_timer = QTimer(self)
-            self._edge_timer.timeout.connect(self._apply_edge_refresh)
-            self._edge_timer.start(150)
 
     # -- layout --------------------------------------------------------------
 
@@ -256,6 +250,7 @@ class MainWindow(QMainWindow):
         from lindoma.ui.voice_picker import VoicePicker
 
         self.voice_picker = VoicePicker(self._registry)
+        self.voice_picker.edge_voices_updated.connect(self._on_edge_voices_updated)
         self.voice_picker.voice_chosen.connect(self._on_catalog_voice_selected)
         return self.voice_picker
 
@@ -288,11 +283,9 @@ class MainWindow(QMainWindow):
 
     # -- voices --------------------------------------------------------------
 
-    def _apply_edge_refresh(self) -> None:
-        if self._edge_refresh_done.is_set():
-            self._edge_timer.stop()
-            if self._registry.edge_catalog_refreshed and self._simple_window is not None:
-                self._simple_window.refresh_voices()
+    def _on_edge_voices_updated(self) -> None:
+        if self._simple_window is not None:
+            self._simple_window.refresh_voices()
 
     def _on_catalog_voice_installed(self, _voice_id: str) -> None:
         if self._simple_window is not None:
