@@ -119,6 +119,39 @@ def test_filters_and_the_length_limit_apply(page: PhrasePage, engine: Engine) ->
     assert engine.spoken == ["хорошо"]
 
 
+def test_test_chat_paste_is_filtered_before_the_spoken_limit(
+    page: PhrasePage, engine: Engine
+) -> None:
+    save_filter_settings(FilterSettings(swear_words=["маяк"], test_text_limit=8))
+    page.hide()
+    page.show()
+    message = "привет мир маяк"
+    clipboard = QApplication.clipboard()
+    assert clipboard is not None
+    clipboard.setText(message)
+    page.text.paste()
+    page.speak_button.click()
+    assert _settled(page)
+    assert not engine.spoken
+    assert page.text.text() == message
+    assert "Фильтр не пропустит" in page.status.text()
+
+
+@pytest.mark.parametrize("message", ["а" * 4097, "😀" * 4096 + "а"])
+def test_test_chat_rejects_oversized_raw_paste(
+    page: PhrasePage, engine: Engine, message: str
+) -> None:
+    clipboard = QApplication.clipboard()
+    assert clipboard is not None
+    clipboard.setText(message)
+    page.text.paste()
+    page.speak_button.click()
+    assert _settled(page)
+    assert not engine.spoken
+    assert page.text.text() == message
+    assert "Фильтр не пропустит" in page.status.text()
+
+
 def test_message_with_a_blocked_word_is_spoken_with_the_phrase(
     page: PhrasePage, engine: Engine
 ) -> None:
