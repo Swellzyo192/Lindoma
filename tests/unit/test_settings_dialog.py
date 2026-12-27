@@ -9,10 +9,11 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 from rvc_server import MODEL_ID, RvcServer
 from stream_session import wait_for
 
+from lindoma import __version__
 from lindoma.core import stress
 from lindoma.core.logger import LOG_FILENAME
 from lindoma.core.message_filters import (
@@ -22,6 +23,7 @@ from lindoma.core.message_filters import (
 )
 from lindoma.core.queue_settings import QueueSettings, load_queue_settings
 from lindoma.core.voice_effect import EffectSettings, load_effect_settings
+from lindoma.ui import settings_dialog
 from lindoma.ui.connections_section import ConnectionsSection
 from lindoma.ui.diagnostics_section import DiagnosticsSection
 from lindoma.ui.effect_section import EffectSection
@@ -65,6 +67,18 @@ def test_sections_are_built_when_opened(dialog: SettingsDialog) -> None:
     for row in range(len(SECTIONS)):
         dialog.section_list.setCurrentRow(row)
         assert _page(dialog, row) is not None
+
+
+def test_about_shows_the_version_and_the_commit(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings_dialog, "build_commit", lambda: "0123456789ab")
+    dialog.show()
+    dialog.section_list.setCurrentRow(len(SECTIONS) - 1)
+    page = _page(dialog, len(SECTIONS) - 1)
+    assert page is not None
+    texts = {text.text() for text in page.findChildren(QLabel)}
+    assert {f"Lindoma {__version__}", "Сборка 0123456789ab"} <= texts
 
 
 def test_connections_lead_to_the_stream_field(dialog: SettingsDialog) -> None:

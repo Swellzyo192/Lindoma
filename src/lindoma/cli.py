@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 
+from lindoma.build_info import build_commit
 from lindoma.portable import DependencyChecker, LindomaPaths
 from lindoma.user_paths import apply_user_paths
 
@@ -35,10 +36,7 @@ def main(argv: list[str] | None = None, *, default_gui: bool = True):
     args = parser.parse_args() if argv is None else parser.parse_args(argv)
 
     if args.version:
-        from lindoma import __version__
-
-        print(f"Lindoma {__version__}")
-        return 0
+        return show_version()
 
     # Detect portable mode
     app_root = None
@@ -78,6 +76,17 @@ def main(argv: list[str] | None = None, *, default_gui: bool = True):
     if getattr(args, "headless", False) is True:
         return launch_server(paths, args.host, args.port, user_paths)
     return launch_gui(paths, user_paths)
+
+
+def show_version() -> int:
+    from lindoma import __version__
+
+    commit = build_commit()
+    build = f"Build {commit}\n" if commit else ""
+    # Lindoma.exe runs pythonw.exe, which has no output stream.
+    if sys.stdout is not None:
+        sys.stdout.write(f"Lindoma {__version__}\n{build}")
+    return 0
 
 
 def launch_gui(paths, user_paths=None):

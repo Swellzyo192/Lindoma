@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -16,6 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from lindoma import __version__
+from lindoma.build_info import build_commit
 from lindoma.ui.appearance import AppearanceSection
 from lindoma.ui.cards import label
 from lindoma.ui.connections_section import ConnectionsSection
@@ -62,6 +64,10 @@ def _about(_dialog: SettingsDialog) -> QWidget:
     text = tr("Озвучка чата Twitch и YouTube", "Reads Twitch and YouTube chat aloud")
     layout.addWidget(label(f"Lindoma {__version__}", "heading"))
     layout.addWidget(label(text, "muted"))
+    if commit := build_commit():
+        build = label(tr("Сборка {0}", "Build {0}").format(commit), "muted")
+        build.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(build)
     layout.addStretch()
     return page
 

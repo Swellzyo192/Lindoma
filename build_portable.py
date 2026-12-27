@@ -19,6 +19,10 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from typing import IO, TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from importlib.metadata import PackageMetadata
 
 # ─── Configuration ─────────────────────────────────────────────
 
@@ -43,8 +47,34 @@ EMBEDDED_PYTHON_URL = (
     f"{EMBEDDED_PYTHON_VERSION}/python-{EMBEDDED_PYTHON_VERSION}-embed-amd64.zip"
 )
 
+# Compiler of Lindoma.exe. The publisher lists only an MD5; the same SHA-256 is in
+# https://github.com/conda-forge/nsis-feedstock/blob/main/recipe/meta.yaml
+NSIS_SHA256 = "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8"
+NSIS_URL = "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
+
+NOTICES_HEADER = f"""Third-party components of the Lindoma portable build
+
+The code of Lindoma has the MIT licence, see LICENSE. The components below keep their own
+licences. PyQt6, piper-tts, phonemizer-fork, obsws-python and eSpeak NG are under the GPL,
+so the archive as a whole is not MIT-only.
+
+CPython {EMBEDDED_PYTHON_VERSION}: PSF-2.0
+  https://www.python.org/downloads/source/
+  python/LICENSE.txt
+
+NSIS (start code of Lindoma.exe): zlib/libpng
+  https://nsis.sourceforge.io/License
+
+eSpeak NG (inside espeakng-loader and piper-tts): GPL-3.0-or-later
+  https://github.com/espeak-ng/espeak-ng
+"""
+
 
 # ─── Utility ───────────────────────────────────────────────────
+
+
+class OpenUrl(Protocol):
+    def __call__(self, url: str, /, *, timeout: int) -> IO[bytes]: ...
 
 
 def run(cmd, cwd=None, check=True):
@@ -63,8 +93,23 @@ def sha256_file(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def download_verified_python(dest: Path, *, open_response=None) -> None:
-    """Download only the pinned publisher's artifact; verify before use."""
+def download_verified(url: str, sha256: str, dest: Path, open_response: OpenUrl) -> None:
+    """Download to a temporary name; the file appears at dest only after the check."""
+    partial = dest.with_name(dest.name + ".part")
+    try:
+        with open_response(url, timeout=120) as response, partial.open("wb") as target:
+            shutil.copyfileobj(response, target, 65536)
+        actual = sha256_file(partial)
+        if actual != sha256:
+            message = f"SHA-256 mismatch of {dest.name} (got {actual})"
+            raise RuntimeError(message)
+        partial.replace(dest)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def download_verified_python(dest: Path, *, open_response: OpenUrl | None = None) -> None:
+    """Python.org serves the pinned release at its exact URL: do not follow redirects."""
     from urllib.request import HTTPRedirectHandler, build_opener
 
     class NoRedirects(HTTPRedirectHandler):
@@ -72,19 +117,7 @@ def download_verified_python(dest: Path, *, open_response=None) -> None:
             return None
 
     open_response = open_response or build_opener(NoRedirects()).open
-    partial = dest.with_name(dest.name + ".part")
-    try:
-        # Python.org serves this exact release URL; do not follow redirects
-        # and do not accept caller-controlled artifact origins.
-        with open_response(EMBEDDED_PYTHON_URL, timeout=120) as response:
-            with partial.open("wb") as target:
-                shutil.copyfileobj(response, target, 65536)
-        actual = sha256_file(partial)
-        if actual != EMBEDDED_PYTHON_SHA256:
-            raise RuntimeError(f"Embedded Python SHA-256 mismatch (got {actual})")
-        partial.replace(dest)
-    finally:
-        partial.unlink(missing_ok=True)
+    download_verified(EMBEDDED_PYTHON_URL, EMBEDDED_PYTHON_SHA256, dest, open_response)
 
 
 def size_mb(path):
@@ -96,6 +129,13 @@ def size_mb(path):
         if f.is_file():
             total += f.stat().st_size
     return total / (1024**2)
+
+
+def project_version() -> str:
+    """Read the version without importing the application."""
+    source = (ROOT / "src" / "lindoma" / "__init__.py").read_text(encoding="utf-8")
+    (version,) = re.findall(r'^__version__ = "(.+)"$', source, re.MULTILINE)
+    return version
 
 
 def cleanup():
@@ -188,6 +228,37 @@ def bundle_python_packages(lock: Path) -> None:
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )
     shutil.rmtree(wheelhouse)
+
+
+def licence_name(package: PackageMetadata) -> str:
+    """Pick the licence from the three places where package metadata may name it."""
+    expression = package.get_all("License-Expression") or []
+    classifiers = package.get_all("Classifier") or []
+    names = [name.rpartition(" :: ")[2] for name in classifiers if name.startswith("License ::")]
+    first_line = "".join(package.get_all("License") or []).splitlines()[:1]
+    found = ", ".join(expression or names or first_line)
+    return found or "see the licence files or the project page"
+
+
+def write_notices(site_packages: Path) -> None:
+    """List the licence, the licence files and the source page of every bundled component."""
+    from importlib.metadata import distributions
+
+    lines = [NOTICES_HEADER]
+    packages = distributions(path=[str(site_packages)])
+    for dist in sorted(packages, key=lambda dist: dist.name.lower()):
+        files = [
+            f"  vendor/site-packages/{path.as_posix()}"
+            for path in dist.files or []
+            if path.name.upper().startswith(("LICEN", "COPYING", "NOTICE"))
+        ]
+        lines += [
+            f"{dist.name} {dist.version}: {licence_name(dist.metadata)}",
+            f"  https://pypi.org/project/{dist.name}/{dist.version}/",
+            *files,
+            "",
+        ]
+    (BUILD_DIR / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(lines), encoding="utf-8")
 
 
 def bundle_source_code():
@@ -292,6 +363,33 @@ def create_launcher():
     ]
     launcher.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
     print(f"Launcher created: {launcher}")
+
+
+def create_exe() -> None:
+    """Compile Lindoma.exe with the pinned NSIS."""
+    from urllib.request import build_opener
+
+    version = project_version()
+    numbers = [*re.findall(r"\d+", version), "0", "0"][:4]
+    defines = {
+        "OUTPUT": BUILD_DIR / "Lindoma.exe",
+        "ICON": ROOT / "src" / "lindoma" / "assets" / "lindoma.ico",
+        "VERSION": version,
+        "FILE_VERSION": ".".join(numbers),
+    }
+    with tempfile.TemporaryDirectory() as name:
+        archive = Path(name) / "nsis.zip"
+        download_verified(NSIS_URL, NSIS_SHA256, archive, build_opener().open)
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(name)
+        (makensis,) = Path(name).glob("nsis-*/makensis.exe")
+        run(
+            [
+                *(str(makensis), "/NOCONFIG", "/V2", "/WX", "/INPUTCHARSET", "UTF8"),
+                *(f"/D{key}={value}" for key, value in defines.items()),
+                str(ROOT / "scripts" / "launcher.nsi"),
+            ]
+        )
 
 
 def bundle_setup_twitch():
@@ -440,13 +538,7 @@ def clean_build_junk():
 def create_zip():
     """Zip the portable folder into dist/Lindoma-Portable-v<version>.zip."""
     print("\nCreating zip archive...")
-    init_py = ROOT / "src" / "lindoma" / "__init__.py"
-    version = "0.0.0"
-    for line in init_py.read_text(encoding="utf-8").splitlines():
-        if line.startswith("__version__"):
-            version = line.split("=", 1)[1].strip().strip('"').strip("'")
-            break
-    zip_path = ROOT / "dist" / f"Lindoma-Portable-v{version}.zip"
+    zip_path = ROOT / "dist" / f"Lindoma-Portable-v{project_version()}.zip"
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     # Детерминированная упаковка (фикс. mtime, сортировка, чистка RECORD/bin):
     # shutil.make_archive плывёт по mtime — воспроизводимость терялась.
@@ -479,8 +571,6 @@ def print_summary():
         sub = BUILD_DIR / d
         if sub.exists():
             print(f"    {d}/  ({size_mb(sub):.1f} MB)")
-    print(f"\n  To run: double-click {BUILD_DIR / 'lindoma.bat'}")
-    print(f"  Or: explorer {BUILD_DIR}")
     print("=" * 60)
 
 
@@ -539,6 +629,7 @@ def main():
 
     bundle_python_packages(PORTABLE_LOCK)
     prune_packages(VENDOR_DIR / "site-packages")
+    write_notices(VENDOR_DIR / "site-packages")
     bundle_source_code()
 
     # Settings + manifest
@@ -547,6 +638,7 @@ def main():
 
     # Launcher (chat-reader GUI) + Twitch setup (script + batch)
     create_launcher()
+    create_exe()
     bundle_setup_twitch()
     create_setup_twitch_launcher()
 
