@@ -619,11 +619,12 @@ class YouTubeListener(BaseChatListener):
                     self._dispatch(item)
                 self._answered = True
                 self._poll_failures = 0
-            except (NoContents, ChatDataFinished):
-                self._note_end()
-                break
             except Exception as exc:
                 if self._stop.is_set():
+                    break
+                # FailedExtractContinuation inherits ChatDataFinished but is a parser error.
+                if isinstance(exc, NoContents) or type(exc) is ChatDataFinished:
+                    self._note_end()
                     break
                 self._poll_failures += 1
                 status = (
