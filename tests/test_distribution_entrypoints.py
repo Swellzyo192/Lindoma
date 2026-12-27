@@ -29,7 +29,7 @@ import runpy, sys
 build = runpy.run_path(sys.argv[1])
 assert 'lindoma' not in sys.modules
 for step in ('create_directory_structure', 'bundle_source_code',
-             'create_settings', 'create_manifest', 'create_zip'):
+             'create_manifest', 'create_zip'):
     build[step]()
 """
     result = subprocess.run(
@@ -39,7 +39,7 @@ for step in ('create_directory_structure', 'bundle_source_code',
     assert result.returncode == 0, result.stderr
     dist = source / "dist"
     bundle = dist / "Lindoma-Portable"
-    assert (bundle / "config/settings.json").is_file()
+    assert not (bundle / "config/settings.json").exists()
     assert (bundle / "models/manifest.json").is_file()
     assert (bundle / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
     assert (bundle / "THIRD-PARTY-NOTICES.md").read_bytes() == (ROOT / "THIRD-PARTY-NOTICES.md").read_bytes()
@@ -49,6 +49,12 @@ for step in ('create_directory_structure', 'bundle_source_code',
     (archive,) = dist.glob("Lindoma-Portable-v*.zip")
     with zipfile.ZipFile(archive) as zip_file:
         names = set(zip_file.namelist())
+        existing = tmp_path / "previous install" / "Lindoma-Portable" / "config/settings.json"
+        existing.parent.mkdir(parents=True)
+        previous = b'{"privacy":{"offline":true},"custom_field":"preserve me"}'
+        existing.write_bytes(previous)
+        zip_file.extractall(tmp_path / "previous install")
+        assert existing.read_bytes() == previous
     assert {
         "Lindoma-Portable/LICENSE",
         "Lindoma-Portable/THIRD-PARTY-NOTICES.md",

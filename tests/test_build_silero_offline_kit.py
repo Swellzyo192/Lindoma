@@ -51,6 +51,7 @@ class BuildKitTests(unittest.TestCase):
         builder.make_zip(self.root,self.kit,out,self.rows)
         with zipfile.ZipFile(out) as z:
             prefix=builder.PREFIX+"/"
+            self.assertNotIn(prefix+"config/settings.json",z.namelist())
             self.assertEqual(z.read(prefix+"SILERO-V56-OFFLINE"),b"")
             self.assertEqual(z.read(prefix+"THIRD-PARTY-NOTICES.md"),b"NOTICE")
             self.assertEqual(z.read(prefix+"models/"+builder.KIT+"/wheels/fake.whl"),b"wheel")
