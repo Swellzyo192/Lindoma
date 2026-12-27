@@ -55,7 +55,7 @@ from lindoma.core.voice_downloader import (
 from lindoma.core.voice_samples import has_sample, sample_wav
 from lindoma.ui.community_dialog import CommunityDialog
 from lindoma.ui.i18n import tr
-from lindoma.ui.languages import language_label, language_options
+from lindoma.ui.languages import language_code, language_label, language_options
 from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.voice_packs import PACKS, VoicePack, pack_for
 from lindoma.voices.engines import ENGINES
@@ -153,7 +153,7 @@ def display_name(voice_id: str, engine: str) -> str:
         return custom_name(voice_id) or voice_id
     prefix = ENGINES[engine].id_prefix
     if prefix:
-        return voice_id.removeprefix(prefix).title()
+        return voice_id.rpartition("_")[2].title()
     if engine == "kokoro":
         return voice_id.split("_", 1)[-1].replace("_", " ").title() or voice_id
     # Edge ids look like ru-RU-SvetlanaNeural / en-US-JennyMultilingualNeural.
@@ -164,12 +164,34 @@ def display_name(voice_id: str, engine: str) -> str:
     return core.title() or voice_id
 
 
+# A Silero CIS voice reads only the letters of its language.
+_PREVIEW_TEXTS = {
+    "ru": "Привет, это тест голоса",
+    "az": "Salam, bu səs yoxlamasıdır",
+    "ba": "Сәләм, был тауышты тикшереү",
+    "be": "Прывітанне, гэта праверка голасу",
+    "cv": "Салам, ку сасӑ тӗрӗслевӗ",
+    "hy": "Բարև, սա ձայնի փորձարկում է",
+    "ka": "გამარჯობა, ეს ხმის ტესტია",
+    "kbd": "Сэлам",
+    "kjh": "Изен",
+    "kk": "Сәлем, бұл дауысты тексеру",
+    "ky": "Салам, бул үндү текшерүү",
+    "mdf": "Шумбрат",
+    "myv": "Шумбрат",
+    "sah": "Дорообо",
+    "tg": "Салом, ин санҷиши овоз аст",
+    "tt": "Сәлам, бу тавышны тикшерү",
+    "udm": "Ӟеч буресь",
+    "uk": "Привіт, це перевірка голосу",
+    "uz": "Salom, bu ovoz sinovi",
+    "xal": "Мендвт",
+}
+
+
 def preview_text(language: str) -> str:
     """The standard 3-5s demo phrase, localized by language."""
-    lang = (language or "").lower()
-    if lang.startswith("ru"):
-        return "Привет, это тест голоса"
-    return "Hello, this is a voice test"
+    return _PREVIEW_TEXTS.get(language_code(language), "Hello, this is a voice test")
 
 
 def catalog_voice_from_metadata(meta) -> CatalogVoice:

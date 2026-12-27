@@ -28,6 +28,7 @@ def test_empty_cache_has_edge_seed_and_local_engines_without_network(tmp_path, m
         VoiceSource.KOKORO_RU,
         VoiceSource.EDGE,
         VoiceSource.SILERO,
+        VoiceSource.SILERO_CIS,
     }
     assert voices.get_voices_by_source(VoiceSource.EDGE)
     assert voices.get_voices_by_source(VoiceSource.PIPER)

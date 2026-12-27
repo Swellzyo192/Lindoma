@@ -7,12 +7,11 @@ import struct
 import sys
 import threading
 import time
-import types
 import unittest
 import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from lindoma.tts import silero_worker
 from lindoma.tts.silero_engine import (
@@ -207,27 +206,24 @@ class EngineTests(unittest.TestCase):
         self.assertIsNone(self.e._session.process)
 
     def test_documented_ssml_rate_and_untrusted_markup(self):
-        class Model:
-            def apply_tts(self, **kw):
-                self.kw = kw
-                raise RuntimeError("intercept")
-
         from contextlib import nullcontext
 
-        model = Model()
-        torch = types.SimpleNamespace(inference_mode=nullcontext)
+        model = Mock(speakers=("baya",))
+        model.apply_tts.side_effect = RuntimeError("intercept")
+        torch = Mock(inference_mode=nullcontext)
         literal = '<break time="10s"/> & привет'
         for speed in (0.5, 1, 2):
             with self.assertRaisesRegex(RuntimeError, "intercept"):
                 silero_worker._synthesize(
                     model, torch, {"text": literal, "speaker": "baya", "speed": speed}
                 )
+            spoken = model.apply_tts.call_args.kwargs
             if speed == 1:
-                self.assertEqual(model.kw["text"], literal)
+                assert spoken["text"] == literal
             else:
-                self.assertIn("x-slow" if speed < 1 else "x-fast", model.kw["ssml_text"])
-                self.assertNotIn("<break", model.kw["ssml_text"])
-                self.assertIn("&lt;break", model.kw["ssml_text"])
+                assert ("x-slow" if speed < 1 else "x-fast") in spoken["ssml_text"]
+                assert "<break" not in spoken["ssml_text"]
+                assert "&lt;break" in spoken["ssml_text"]
 
     def test_real_worker_with_test_double_for_torch(self):
         # Exercise the actual worker entry point, digest check and WAV framing.
@@ -246,6 +242,7 @@ class Tensor:
     def data_ptr(self): return ctypes.addressof(self.data)
     def __getattr__(self, k): return lambda *a, **kw: self
 class Model:
+    speakers = ('aidar', 'baya')
     def to(self, device): assert device=='cpu'
     def apply_tts(self, speaker, sample_rate, **kw):
         assert speaker in ('baya','aidar') and sample_rate==24000
@@ -275,7 +272,6 @@ runpy.run_path(sys.argv[0],run_name='__main__')
             str(model),
             hashlib.sha256(b"fixture").hexdigest(),
             "7",
-            "4096",
         ]
         for vid, speed in (("silero_ru_baya", 1.0), ("silero_ru_aidar", 1.4)):
             with wave.open(io.BytesIO(self.e.speak("Привет!", vid, speed))) as w:
@@ -289,7 +285,7 @@ runpy.run_path(sys.argv[0],run_name='__main__')
         wrong.write_bytes(b"modified")
         torch = MagicMock()
         with patch.dict(sys.modules, torch=torch), self.assertRaises(ValueError):
-            silero_worker._load(wrong, "a" * 64, 8)
+            silero_worker._load(str(wrong), "a" * 64, "8")
         torch.package.PackageImporter.assert_not_called()
 
 

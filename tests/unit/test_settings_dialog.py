@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from rvc_server import MODEL_ID, RvcServer
 from stream_session import wait_for
 
+from lindoma.core import stress
 from lindoma.core.logger import LOG_FILENAME
 from lindoma.core.message_filters import (
     FilterSettings,
@@ -27,6 +28,7 @@ from lindoma.ui.effect_section import EffectSection
 from lindoma.ui.filters_section import FiltersSection
 from lindoma.ui.lazy_page import LazyPage
 from lindoma.ui.performance_section import PerformanceSection
+from lindoma.ui.pronunciation_section import PronunciationSection
 from lindoma.ui.settings_dialog import SECTIONS, SettingsDialog
 from lindoma.ui.simple_mode import SimpleModeWindow
 from lindoma.user_paths import current
@@ -227,3 +229,27 @@ def test_effect_is_set_up_with_a_model_of_the_server() -> None:
     section.enabled.setChecked(False)
     section.save_button.click()
     assert not load_effect_settings().enabled
+
+
+def test_stress_dictionary_is_saved() -> None:
+    stress.save_dictionary({"замок": "з+амок"})
+    section = PronunciationSection()
+    assert section.words.toPlainText() == "замок = з+амок"
+    section.words.setPlainText("замок = зам+ок\nкот = кот")
+    section.save_button.click()
+    assert section.status.property("role") == "error"
+    assert "Строка 2" in section.status.text()
+    assert stress.load_dictionary() == {"замок": "з+амок"}
+    section.words.setPlainText("замок = зам+ок")
+    section.save_button.click()
+    assert section.status.property("role") == "success"
+    assert stress.load_dictionary() == {"замок": "зам+ок"}
+
+
+def test_unreadable_stress_dictionary_is_not_replaced() -> None:
+    path = current().settings_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{broken", encoding="utf-8")
+    section = PronunciationSection()
+    assert not section.save_button.isEnabled()
+    assert section.status.property("role") == "error"

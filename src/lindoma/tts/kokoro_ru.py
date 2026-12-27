@@ -6,6 +6,7 @@ and version 0.4.7 sends an integer speed to models with an ``input_ids`` input.
 
 from __future__ import annotations
 
+import re
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -14,6 +15,7 @@ import numpy as np
 from typing_extensions import override
 
 from lindoma.core.model_transport import PIPER_ORIGINS, looks_installed, matches_digest
+from lindoma.core.stress import ACUTE
 from lindoma.core.voice_files import all_match, file_path, install_files
 from lindoma.core.voice_pins import KOKORO_RU_DIMA_MODEL, KOKORO_RU_MODEL, KOKORO_RU_STYLES
 from lindoma.tts._base_types import BaseEngine
@@ -68,6 +70,10 @@ _NORMALIZED = (
 _PUNCTUATION = str.maketrans("«»[]{}", "“”()()")
 _VOWELS = frozenset("aɑoeiuyʌəɪɐɛɨ")
 _REDUCED = frozenset("aɑoʌə")
+_STRESSED = dict(zip("аеёиоуыэюя", "ɑeoiouyɛuɑ", strict=True))
+_AFTER_HARD = {"i": "y", "e": "ɛ"}
+_MARKED_WORD = re.compile(rf"(.*?(?<!\w)(\w+{ACUTE}\w*)|.+$)", re.DOTALL)
+_SPACE_BEFORE_PUNCTUATION = re.compile(r" +(?=[,.;:!?…)”])")
 
 
 def _reduce_word(word: str) -> str:
@@ -78,6 +84,8 @@ def _reduce_word(word: str) -> str:
     """
     primary = word.find("ˈ")
     vowels = [place for place, sound in enumerate(word) if sound in _VOWELS]
+    if not vowels:  # a preposition: "в", "к", "с"
+        return word
     # A secondary stress after the primary one is an eSpeak error in reflexive verbs.
     false_marks = {
         place for place, sound in enumerate(word) if sound == "ˌ" and 0 <= primary < place
@@ -100,10 +108,47 @@ def _reduce_word(word: str) -> str:
     return "".join(sound for place, sound in enumerate(sounds) if place not in false_marks)
 
 
-def to_model_phonemes(ipa: str) -> str:
-    """Turn eSpeak phonemes with "^" ties into the ones the model was trained on."""
+def _normalize(ipa: str) -> str:
     for espeak, model in _NORMALIZED:
         ipa = ipa.replace(espeak, model)
+    return ipa
+
+
+def _move_stress(word: str, ipa: str) -> str:
+    """Stress the vowel before the acute, which eSpeak ignores."""
+    before = [letter for letter in word[: word.index(ACUTE)].lower() if letter in _STRESSED]
+    sounds = list(_normalize(ipa))
+    vowels = [sound for sound in sounds if sound in _VOWELS]
+    if not before or len(vowels) != sum(letter in _STRESSED for letter in word.lower()):
+        return ipa
+    if sum(sound in _VOWELS for sound in ipa.partition("ˈ")[0]) == len(before) - 1:
+        return ipa  # eSpeak agrees
+    # An unstressed "е" sounds like "и".
+    sounds = ["i" if sound == "e" else sound for sound in sounds if sound not in "ˈˌ"]
+    place = [place for place, sound in enumerate(sounds) if sound in _VOWELS][len(before) - 1]
+    vowel = _STRESSED[before[-1]]
+    if place and sounds[place - 1] in "ʃʒʦ":
+        vowel = _AFTER_HARD.get(vowel, vowel)
+    sounds[place] = "ˈ" + vowel
+    return "".join(sounds)
+
+
+def phonemize(backend: EspeakBackend, text: str) -> str:
+    """Return eSpeak phonemes that follow the stress marks of the text."""
+    # A part ends with its marked word: eSpeak spells a preposition that stands last.
+    # It gets no acutes, because it does not find such words in its dictionary.
+    parts = _MARKED_WORD.findall(text)
+    phonemes = backend.phonemize([part.replace(ACUTE, "") for part, _ in parts], strip=True)
+    for place, (_, word) in enumerate(parts):
+        if word:
+            start, space, ipa = phonemes[place].rpartition(" ")
+            phonemes[place] = start + space + _move_stress(word, ipa)
+    return _SPACE_BEFORE_PUNCTUATION.sub("", " ".join(phonemes))
+
+
+def to_model_phonemes(ipa: str) -> str:
+    """Turn eSpeak phonemes with "^" ties into the ones the model was trained on."""
+    ipa = _normalize(ipa)
     reduced = " ".join(_reduce_word(word) for word in ipa.split())
     return reduced.replace("ɕ", "ɕː")
 
@@ -234,7 +279,7 @@ class KokoroRuEngine(BaseEngine):
 
         if self._backend is None:
             self._backend = _espeak()
-        (ipa,) = self._backend.phonemize([text.translate(_PUNCTUATION)], strip=True)
+        ipa = phonemize(self._backend, text.translate(_PUNCTUATION))
         known = "".join(sound for sound in to_model_phonemes(ipa) if sound in DEFAULT_VOCAB)
         return [[DEFAULT_VOCAB[sound] for sound in part] for part in split_phonemes(known)]
 

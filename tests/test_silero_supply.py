@@ -12,7 +12,15 @@ import venv
 from pathlib import Path
 from unittest import mock
 
+from lindoma.core.voice_pins import PinnedFile
 from lindoma.tts import silero_assets as assets
+
+
+def _package(content: bytes) -> assets.SileroPackage:
+    digest = hashlib.sha256(content).hexdigest()
+    return assets.SileroPackage(
+        "Test", "MIT", PinnedFile("https://models.silero.ai/test.pt", len(content), digest)
+    )
 
 
 class TestSileroSupply(unittest.TestCase):
@@ -79,15 +87,14 @@ class TestSileroSupply(unittest.TestCase):
         assert not cache.exists()
 
     def test_model_path_digest_and_same_size_corruption(self):
-        tmp_path = self.tmp
-        file = assets.model_path(tmp_path)
+        model = _package(b"good").model
+        file = assets.file_path(self.tmp, model)
         file.write_bytes(b"good")
-        self.replace(assets, "MODEL_SHA256", hashlib.sha256(b"good").hexdigest())
-        assert assets.verify_model(file)
+        assert assets.verify_file(self.tmp, model)
         file.write_bytes(b"gone")
-        assert not assets.verify_model(file)
+        assert not assets.verify_file(self.tmp, model)
         file.unlink()
-        assert not assets.verify_model(file)
+        assert not assets.verify_file(self.tmp, model)
 
     def test_partial_runtime_is_not_ready(self):
         tmp_path = self.tmp
@@ -142,7 +149,7 @@ class TestSileroSupply(unittest.TestCase):
         old = tmp_path / ("runtime-" + "1" * 32)
         old.mkdir()
         (tmp_path / "active.txt").write_text(old.name)
-        model = assets.model_path(tmp_path)
+        model = assets.file_path(tmp_path, assets.RU.model)
         model.write_bytes(b"old")
         with (
             mock.patch.object(
@@ -179,30 +186,32 @@ class TestSileroSupply(unittest.TestCase):
         self.replace(venv.EnvBuilder, "create", create_stub)
         calls = []
 
-        def fetch(url, dest, **kw):
-            assert len(kw["expected_sha256"]) == 64
+        def fetch(url: str, dest: Path, *, expected_sha256: str, **_kw: object) -> None:
+            assert len(expected_sha256) == 64
             calls.append(url)
-            dest.write_bytes(b"model" if url == assets.MODEL_URL else b"wheel")
+            dest.write_bytes(content if url == package.model.url else b"wheel")
 
-        self.replace(assets, "MODEL_SHA256", hashlib.sha256(b"model").hexdigest())
+        content = b"model"
+        package = _package(content)
         self.replace(assets, "stream_artifact", fetch)
         self.replace(
             assets, "_run", lambda *args: (_ for _ in ()).throw(RuntimeError("failed smoke"))
         )
         with self.assertRaisesRegex(RuntimeError, "failed smoke"):
-            assets.install(tmp_path, accept_license=True)
+            assets.install(tmp_path, package, accept_license=True)
         assert not (tmp_path / "active.txt").exists()
         assert not list(tmp_path.glob("runtime-*"))
         self.replace(assets, "_run", lambda *args: None)
-        assert assets.install(tmp_path, accept_license=True).read_bytes() == b"model"
+        assert assets.install(tmp_path, package, accept_license=True).read_bytes() == b"model"
         assert assets.python_path(tmp_path).is_file()
         first = (tmp_path / "active.txt").read_bytes()
         calls.clear()
-        assets.install(tmp_path, accept_license=True)
+        assets.install(tmp_path, package, accept_license=True)
         assert calls == [] and (tmp_path / "active.txt").read_bytes() == first
-        assets.model_path(tmp_path).write_bytes(b"other")
-        assets.install(tmp_path, accept_license=True)
-        assert calls == [assets.MODEL_URL] and (tmp_path / "active.txt").read_bytes() == first
+        assets.file_path(tmp_path, package.model).write_bytes(b"other")
+        assets.install(tmp_path, package, accept_license=True)
+        assert calls == [package.model.url]
+        assert (tmp_path / "active.txt").read_bytes() == first
 
     def test_install_lock_released_after_exception(self):
         tmp_path = self.tmp

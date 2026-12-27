@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 from lindoma.tts.silero_errors import DAMAGED, SileroError
@@ -76,17 +77,27 @@ def _silero_installed(directory: Path) -> bool:
     return SileroEngine(directory).is_ready()
 
 
-def _install_silero(
-    directory: Path, on_progress: ProgressCallback, check_cancelled: Callable[[], None]
+def _silero_cis_installed(directory: Path) -> bool:
+    from lindoma.tts.silero_cis import SileroCisEngine
+
+    return SileroCisEngine(directory).is_ready()
+
+
+def _install_silero_package(
+    name: str,
+    is_installed: Callable[[Path], bool],
+    directory: Path,
+    on_progress: ProgressCallback,
+    check_cancelled: Callable[[], None],
 ) -> None:
-    from lindoma.tts.silero_assets import install_with_consent
+    from lindoma.tts.silero_assets import PACKAGES, install_with_consent
 
     try:
-        install_with_consent(directory, on_progress, check_cancelled)
+        install_with_consent(directory, PACKAGES[name], on_progress, check_cancelled)
     except SileroError as exc:
         # The card shows the text of the error.
         raise RuntimeError(error_text(exc)) from exc
-    if not _silero_installed(directory):
+    if not is_installed(directory):
         raise RuntimeError(error_text(SileroError(DAMAGED)))
 
 
@@ -143,7 +154,7 @@ SILERO_PACK = VoicePack(
     key="@silero-v5.6-ru",
     engine="silero",
     sample_voice="silero_ru_aidar",
-    install=_install_silero,
+    install=partial(_install_silero_package, "ru", _silero_installed),
     is_installed=_silero_installed,
     button=("Установить Silero RU", "Install Silero RU"),
     tooltip=(
@@ -169,7 +180,38 @@ SILERO_PACK = VoicePack(
     notice="Silero v5.6 RU · CC BY-NC-SA 4.0",
     repair_button=("Восстановить", "Repair"),
 )
-PACKS = {pack.key: pack for pack in (KOKORO_PACK, KOKORO_RU_PACK, SILERO_PACK)}
+SILERO_CIS_PACK = VoicePack(
+    key="@silero-v5-cis",
+    engine="silero_cis",
+    sample_voice="silero_cis_kaz_zhadyra",
+    install=partial(_install_silero_package, "cis", _silero_cis_installed),
+    is_installed=_silero_cis_installed,
+    button=("Установить Silero CIS", "Install Silero CIS"),
+    tooltip=(
+        "60 голосов для 20 языков: 124,3 МиБ и среда CPU, общая с Silero RU",
+        "60 voices for 20 languages: 124.3 MiB and the CPU runtime shared with Silero RU",
+    ),
+    question_title=("Установка Silero CIS", "Silero CIS installation"),
+    question=(
+        (
+            "Скачать голоса для 20 языков, включая русский, украинский, белорусский, казахский, "
+            "татарский, узбекский, армянский и грузинский (124,3 МиБ)? Если Silero RU не "
+            "установлен, будет скачана и отдельная среда PyTorch CPU. После установки голоса "
+            "работают офлайн. Лицензия модели MIT разрешает и коммерческое использование. "
+            "Цифры голоса читают только по-русски, на других языках пропускают."
+        ),
+        (
+            "Download voices for 20 languages, including Russian, Ukrainian, Belarusian, Kazakh, "
+            "Tatar, Uzbek, Armenian and Georgian (124.3 MiB)? Without Silero RU a separate "
+            "PyTorch CPU runtime is downloaded as well. After the installation the voices work "
+            "offline. The MIT licence of the model allows commercial use too. "
+            "The voices read digits in Russian only and skip them in other languages."
+        ),
+    ),
+    notice="Silero v5 CIS Base · MIT",
+    repair_button=("Восстановить", "Repair"),
+)
+PACKS = {pack.key: pack for pack in (KOKORO_PACK, KOKORO_RU_PACK, SILERO_PACK, SILERO_CIS_PACK)}
 
 
 def pack_for(engine: str) -> VoicePack | None:

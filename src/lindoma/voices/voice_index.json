@@ -8516,5 +8516,1205 @@
       "shared-model"
     ],
     "created_at": "2026-12-22T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_aze_gamat",
+    "engine": "silero_cis",
+    "language": "az",
+    "gender": "neutral",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "az",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_bak_aigul",
+    "engine": "silero_cis",
+    "language": "ba",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ba",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_bak_alfia",
+    "engine": "silero_cis",
+    "language": "ba",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ba",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_bak_alfia2",
+    "engine": "silero_cis",
+    "language": "ba",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ba",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_bak_miyau",
+    "engine": "silero_cis",
+    "language": "ba",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ba",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_bak_ramilia",
+    "engine": "silero_cis",
+    "language": "ba",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ba",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_bel_anatoliy",
+    "engine": "silero_cis",
+    "language": "be",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "be",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_bel_dmitriy",
+    "engine": "silero_cis",
+    "language": "be",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "be",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_bel_larisa",
+    "engine": "silero_cis",
+    "language": "be",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "be",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_chv_ekaterina",
+    "engine": "silero_cis",
+    "language": "cv",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "cv",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_erz_alexandr",
+    "engine": "silero_cis",
+    "language": "myv",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "myv",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_hye_zara",
+    "engine": "silero_cis",
+    "language": "hy",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "hy",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_kat_vika",
+    "engine": "silero_cis",
+    "language": "ka",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ka",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_kaz_zhadyra",
+    "engine": "silero_cis",
+    "language": "kk",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "kk",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_kaz_zhazira",
+    "engine": "silero_cis",
+    "language": "kk",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "kk",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_kbd_eduard",
+    "engine": "silero_cis",
+    "language": "kbd",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "kbd",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_kir_nurgul",
+    "engine": "silero_cis",
+    "language": "ky",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ky",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_kjh_karina",
+    "engine": "silero_cis",
+    "language": "kjh",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "kjh",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_kjh_sibday",
+    "engine": "silero_cis",
+    "language": "kjh",
+    "gender": "neutral",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "kjh",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_mdf_oksana",
+    "engine": "silero_cis",
+    "language": "mdf",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "mdf",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_sah_zinaida",
+    "engine": "silero_cis",
+    "language": "sah",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "sah",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_tat_albina",
+    "engine": "silero_cis",
+    "language": "tt",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "tt",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_tat_marat",
+    "engine": "silero_cis",
+    "language": "tt",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "tt",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_tgk_onaoy",
+    "engine": "silero_cis",
+    "language": "tg",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "tg",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_tgk_safarhuja",
+    "engine": "silero_cis",
+    "language": "tg",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "tg",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_udm_bogdan",
+    "engine": "silero_cis",
+    "language": "udm",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "udm",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ukr_igor",
+    "engine": "silero_cis",
+    "language": "uk",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "uk",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ukr_roman",
+    "engine": "silero_cis",
+    "language": "uk",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "uk",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_uzb_saida",
+    "engine": "silero_cis",
+    "language": "uz",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "uz",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_xal_kejilgan",
+    "engine": "silero_cis",
+    "language": "xal",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "xal",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_xal_kermen",
+    "engine": "silero_cis",
+    "language": "xal",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "xal",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_aigul",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_albina",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_alexandr",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_alfia",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_alfia2",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_bogdan",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_dmitriy",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_eduard",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_ekaterina",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_gamat",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "neutral",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_igor",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_karina",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_kejilgan",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_kermen",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_marat",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_miyau",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_nurgul",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_oksana",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_onaoy",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_ramilia",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_roman",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_safarhuja",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "male",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_saida",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_sibday",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "neutral",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_vika",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_zara",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_zhadyra",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_zhazira",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
+  },
+  {
+    "voice_id": "silero_cis_ru_zinaida",
+    "engine": "silero_cis",
+    "language": "ru",
+    "gender": "female",
+    "quality": "high",
+    "sample_rate": 24000,
+    "license": "MIT",
+    "preview_url": null,
+    "download_url": null,
+    "download_size_mb": 0.0,
+    "tags": [
+      "silero",
+      "local",
+      "ru",
+      "optional",
+      "shared-model"
+    ],
+    "created_at": "2026-12-26T00:00:00Z"
   }
 ]

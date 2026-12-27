@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from lindoma.core.stress import apply_stress
 from lindoma.tts.silero_text import (
     SileroInputError,
     normalize_silero_text,
     prepare_silero_speech,
 )
+from lindoma.voices.engines import ENGINES
 
 if TYPE_CHECKING:
     from lindoma.core.message_filters import MessageFilter
@@ -23,8 +25,14 @@ def _allowed(text: str, message_filter: MessageFilter) -> str:
 
 def phrase_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:
     """Return what the stream would say for this message; SileroInputError when nothing."""
-    text = _allowed(text, message_filter)
-    return checked_silero_text(text, voice_id, message_filter) if engine == "silero" else text
+    return spoken_text(_allowed(text, message_filter), engine, voice_id, message_filter)
+
+
+def spoken_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:
+    """Return the text for the engine of an accepted message; SileroInputError when nothing."""
+    if ENGINES[engine].silero_text:
+        text = checked_silero_text(text, voice_id, message_filter)
+    return apply_stress(text, voice_id)
 
 
 def checked_silero_text(text: str, voice_id: str, message_filter: MessageFilter) -> str:

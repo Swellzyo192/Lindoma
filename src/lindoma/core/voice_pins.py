@@ -1,4 +1,4 @@
-"""Pinned files of the Kokoro voices and of the voice samples: address, size and SHA-256."""
+"""Pinned files of the voices and of their samples: address, size and SHA-256."""
 
 from __future__ import annotations
 
@@ -79,6 +79,21 @@ KOKORO_RU_STYLES = {
         "e774e8859604164aa27c393fa4393c3a4ff2162d37911a39574551edbc801dcb",
     ),
 }
+
+# The publisher gives no digests: these are of the files downloaded from its server.
+SILERO_CIS_MODEL = PinnedFile(
+    "https://models.silero.ai/models/tts/ru/v5_cis_base_nostress.pt",
+    91_685_438,
+    "0405777e332906f0644e08a680f7cfdc2137ea864090079c1fdd30a43c1b8761",
+)
+# SHA-256 from PyPI.
+SILERO_STRESS = PinnedFile(
+    "https://files.pythonhosted.org/packages/d4/ca/"
+    "e5af7cf4f85a1422824463ab885880f00ab39e0fe9589342eadfc98862de/"
+    "silero_stress-1.5-py3-none-any.whl",
+    38_701_152,
+    "408e333e67ebb407be656f32e8d5c46ad811c2598ebdbaed0e627ee980579e4a",
+)
 
 # Samples of the publishers by voice id.
 VOICE_SAMPLES = {

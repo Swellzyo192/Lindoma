@@ -132,6 +132,7 @@ async def main() -> None:
     edge = await edge_entries()
     from lindoma.core.voice_pins import KOKORO_RU_STYLES, KOKORO_STYLES
     from lindoma.tts.kokoro_engine import KOKORO_VOICES
+    from lindoma.tts.silero_cis import SILERO_CIS_VOICES
     from lindoma.tts.silero_worker import SPEAKERS
 
     local = [
@@ -184,6 +185,23 @@ async def main() -> None:
             created_at=CREATED_AT,
         )
         for s in SPEAKERS
+    )
+    local.extend(
+        {
+            "voice_id": voice.id,
+            "engine": "silero_cis",
+            "language": voice.language,
+            "gender": voice.gender,
+            "quality": "high",
+            "sample_rate": 24000,
+            "license": "MIT",
+            "preview_url": None,
+            "download_url": None,
+            "download_size_mb": 0.0,
+            "tags": ["silero", "local", voice.language, "optional", "shared-model"],
+            "created_at": CREATED_AT,
+        }
+        for voice in SILERO_CIS_VOICES
     )
     all_voices = piper + edge + local
     print(f"PIPER={len(piper)} EDGE={len(edge)} OTHER_LOCAL={len(local)} TOTAL={len(all_voices)}")
