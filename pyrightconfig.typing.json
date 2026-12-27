@@ -1,6 +1,7 @@
 {
   "include": [
     "src/lindoma/core/filter_presets.py",
+    "src/lindoma/core/disguise_matching.py",
     "src/lindoma/core/piper_assets.py",
     "src/lindoma/core/session_settings.py",
     "src/lindoma/core/text_limits.py",

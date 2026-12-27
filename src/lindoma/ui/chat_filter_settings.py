@@ -113,6 +113,20 @@ class ChatFilterSettingsPanel(QWidget):
         layout.addWidget(self.disguised_words)
         note(tr("Для выбранных целых слов от четырёх букв: точки между буквами и похожие буквы кириллицы и латиницы. Не все способы маскировки распознаются.",
                 "For selected whole words of four or more letters: dots between letters and mixed Cyrillic/Latin lookalikes. Not all disguises are recognized."))
+        self.extended_disguises = QCheckBox(tr("Разделители, цифры и повтор букв", "Separators, digits and repeated letters"))
+        self.extended_disguises.setObjectName("filterExtendedDisguises")
+        self.extended_disguises.setChecked(current.match_extended_disguises)
+        layout.addWidget(self.extended_disguises)
+        note(tr("Дополнительно: раздельные буквы, простые знаки между частями слова и некоторые подмены цифрами. Например, личное тестовое слово «маяк» можно проверить как «м а я к».",
+                "Also check spaced letters, simple inserted separators and selected digit substitutions. For example, test a personal marker ‘marker’ as ‘m a r k e r’."))
+        self.whole_script_disguises = QCheckBox(tr("Строго: слово целиком другим алфавитом", "Strict: entire word in the other script"))
+        self.whole_script_disguises.setObjectName("filterWholeScriptDisguises")
+        self.whole_script_disguises.setChecked(current.match_whole_script_disguises)
+        layout.addWidget(self.whole_script_disguises)
+        note(tr("Может затронуть обычные русские или английские слова, совпавшие с выбранным правилом. Включайте только при необходимости; проверяйте в тестовом чате.",
+                "May also match ordinary Russian or English words against selected rules. Enable only if needed; verify in Test Chat."))
+        self.disguised_words.toggled.connect(self._sync_disguises)
+        self._sync_disguises()
         intro = QLabel(tr("По умолчанию после принятого сообщения следующие сообщения того же зрителя пропускаются 5 секунд. Поставьте 0, чтобы озвучивать их без паузы. Фильтры ссылок и слов работают отдельно.",
                           "By default, messages from the same viewer are skipped for 5 seconds after an accepted message. Set 0 for no cooldown. Link and word filters still apply."))
         intro.setWordWrap(True)
@@ -218,6 +232,13 @@ class ChatFilterSettingsPanel(QWidget):
             button.setText(label.format(title))
             button.setToolTip(tr("Выбрано категорий: {0}/{1}", "Categories selected: {0}/{1}").format(selected, len(keys)))
 
+    def _sync_disguises(self, *_: object) -> None:
+        enabled = self.disguised_words.isChecked()
+        for box in (self.extended_disguises, self.whole_script_disguises):
+            box.setEnabled(enabled)
+            if not enabled:
+                box.setChecked(False)
+
     def _manual_count(self) -> None:
         count = sum(bool(line.strip()) for line in self.words.toPlainText().splitlines())
         self.personal_count.setText(tr("Личных записей: {0}/{1}", "Personal entries: {0}/{1}").format(count, MAX_FILTER_WORDS))
@@ -237,7 +258,9 @@ class ChatFilterSettingsPanel(QWidget):
             save_filter_settings(FilterSettings(stream_text_limit=self.stream_limit.value(), test_text_limit=self.test_limit.value(), cooldown_seconds=self.cooldown.value(), max_message_age_s=self.age.value(),
                                                 link_mode=self.links.currentData(), swear_mode=self.swears.currentData(),
                                                 swear_words=terms, swear_replacement=replacement, preset_ids=[key for key, box in self.preset_checks.items() if box.isChecked()],
-                                                match_disguised_words=self.disguised_words.isChecked()), self._path)
+                                                match_disguised_words=self.disguised_words.isChecked(),
+                                                match_extended_disguises=self.extended_disguises.isChecked(),
+                                                match_whole_script_disguises=self.whole_script_disguises.isChecked()), self._path)
         except FilterPolicyError:
             self.status.setText(tr("Не сохранено. Проверьте личный список и наборы в settings.json.",
                                    "Not saved. Check the personal rules and presets in settings.json."))

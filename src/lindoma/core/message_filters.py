@@ -101,6 +101,8 @@ class FilterSettings:
     stream_text_limit: int = DEFAULT_TEXT_LIMIT
     test_text_limit: int = DEFAULT_TEXT_LIMIT
     match_disguised_words: bool = False
+    match_extended_disguises: bool = False
+    match_whole_script_disguises: bool = False
 
 
 @dataclass
@@ -133,13 +135,14 @@ _MappedText = tuple[str, list[_Span]]
 _WordHits = tuple[Iterator[_Span], Iterator[_Span]]
 
 
-def _matching_copy(text: str) -> _MappedText:
+def _matching_copy(text: str, *, preserve_latin_acute: bool = False) -> _MappedText:
     """Match disguised spellings while keeping the original speech untouched.
 
     Canonical clusters keep original character spans. Invisible format
     characters and explicit acute stress marks are ignored by matching only;
     a replacement covers the entire matched source span, not an offset in the
     shorter normalized string. Keep composed letters (e.g. ё and й) intact.
+    Extended modes retain Latin acute diacritics rather than treating them as Russian stress.
     """
     parts: list[str] = []
     spans: list[_Span] = []
@@ -153,7 +156,11 @@ def _matching_copy(text: str) -> _MappedText:
             spans.extend([(left, right)] * len(folded))
 
     for pos, char in enumerate(text):
-        if char == "\u0301" or unicodedata.category(char) == "Cf":
+        if unicodedata.category(char) == "Cf":
+            continue
+        if char == "\u0301" and not (
+            preserve_latin_acute and pending and unicodedata.name(pending[0], "").startswith("LATIN ")
+        ):
             continue
         if pending and not unicodedata.category(char).startswith("M"):
             # NFC also joins Hangul jamo across non-mark boundaries.
@@ -174,18 +181,18 @@ def _source_spans(matches: Iterable[_Span], spans: Sequence[_Span]) -> Iterator[
 
 
 @lru_cache(maxsize=4)
-def _literal_pattern(words: tuple[str, ...]) -> re.Pattern[str] | None:
+def _literal_pattern(words: tuple[str, ...], preserve_latin_acute: bool = False) -> re.Pattern[str] | None:
     # Longest first: shorter hits at the same offset cannot extend the union
     # of covered spans. A lookahead retains intersections at DIFFERENT offsets.
     # This yields at most one hit per input character, even with 1000 rules.
-    terms = {_matching_copy(word)[0] for word in words}
+    terms = {_matching_copy(word, preserve_latin_acute=preserve_latin_acute)[0] for word in words}
     terms.discard("")
     alternatives = "|".join(re.escape(term) for term in sorted(terms, key=lambda x: (-len(x), x)))
     return re.compile(r"(?=(" + alternatives + r"))", re.IGNORECASE) if alternatives else None
 
 
-def _manual_spans(text: str, words: Iterable[str]) -> Iterator[_Span]:
-    pattern = _literal_pattern(tuple(words))
+def _manual_spans(text: str, words: Iterable[str], *, preserve_latin_acute: bool = False) -> Iterator[_Span]:
+    pattern = _literal_pattern(tuple(words), preserve_latin_acute)
     if pattern is not None:
         yield from (match.span(1) for match in pattern.finditer(text))
 
@@ -243,10 +250,10 @@ def _stressless_copy(text: str, spans: Sequence[_Span]) -> _MappedText | None:
     return "".join(parts), offsets
 
 
-def _normalized_terms(words: tuple[str, ...]) -> tuple[str, ...]:
+def _normalized_terms(words: tuple[str, ...], *, preserve_latin_acute: bool = False) -> tuple[str, ...]:
     terms: list[str] = []
     for word in words:
-        copy, spans = _matching_copy(word)
+        copy, spans = _matching_copy(word, preserve_latin_acute=preserve_latin_acute)
         terms.append(copy)
         alias = _stressless_copy(copy, spans)
         if alias is not None:
@@ -255,20 +262,23 @@ def _normalized_terms(words: tuple[str, ...]) -> tuple[str, ...]:
 
 
 @lru_cache(maxsize=8)
-def _disguise_keys(manual: tuple[str, ...], presets: tuple[str, ...]) -> TermKeys:
-    return term_keys(_normalized_terms(manual), _normalized_terms(presets))
+def _disguise_keys(manual: tuple[str, ...], presets: tuple[str, ...], expanded: bool = False) -> TermKeys:
+    return term_keys(_normalized_terms(manual, preserve_latin_acute=expanded),
+                     _normalized_terms(presets, preserve_latin_acute=expanded), expanded=expanded)
 
 
 def _word_hits(text: str, settings: FilterSettings, platform: str | None) -> _WordHits:
-    plain, spans = _matching_copy(text)
-    keys = (_disguise_keys(tuple(settings.swear_words), filter_presets.enabled_terms(settings.preset_ids, platform))
+    expanded = settings.match_extended_disguises or settings.match_whole_script_disguises
+    plain, spans = _matching_copy(text, preserve_latin_acute=expanded)
+    keys = (_disguise_keys(tuple(settings.swear_words), filter_presets.enabled_terms(settings.preset_ids, platform), expanded)
             if settings.match_disguised_words else None)
 
     def hits(copy: str, offsets: Sequence[_Span]) -> _WordHits:
         preset = _source_spans(match_spans(copy, settings.preset_ids, platform), offsets)
-        manual = _source_spans(_manual_spans(copy, settings.swear_words), offsets)
+        manual = _source_spans(_manual_spans(copy, settings.swear_words, preserve_latin_acute=expanded), offsets)
         if keys is not None:
-            masked = masked_matches(copy, keys)
+            masked = masked_matches(copy, keys, extended=settings.match_extended_disguises,
+                                    strict=settings.match_whole_script_disguises)
             preset = chain(preset, _source_spans(((m.start, m.end) for m in masked if m.code == "blocked_preset"), offsets))
             manual = chain(manual, _source_spans(((m.start, m.end) for m in masked if m.code == "blocked_word"), offsets))
         return preset, manual
@@ -355,8 +365,11 @@ def _validate_policy(raw: object) -> None:
     if not isinstance(raw, dict):
         raise FilterPolicyError("Invalid filter settings")
     _validate_rule_lists(raw.get("swear_words", []), raw.get("preset_ids", []))
-    if type(raw.get("match_disguised_words", False)) is not bool:
-        raise FilterPolicyError("Invalid disguised-word filter option")
+    for key in ("match_disguised_words", "match_extended_disguises", "match_whole_script_disguises"):
+        if type(raw.get(key, False)) is not bool:
+            raise FilterPolicyError("Invalid disguised-word filter option")
+    if (raw.get("match_extended_disguises") or raw.get("match_whole_script_disguises")) and not raw.get("match_disguised_words"):
+        raise FilterPolicyError("Disguise extensions require the basic filter")
     for key in ("link_mode", "swear_mode"):
         mode = raw.get(key, "skip")
         if not isinstance(mode, str) or mode.strip().lower() not in ("skip", "replace"):
@@ -404,6 +417,8 @@ def _parse_filter_settings(raw: object, *, strict: bool) -> FilterSettings:
     settings.stream_text_limit = text_limit(values.get("stream_text_limit"))
     settings.test_text_limit = text_limit(values.get("test_text_limit"))
     settings.match_disguised_words = values.get("match_disguised_words") is True
+    settings.match_extended_disguises = values.get("match_extended_disguises") is True
+    settings.match_whole_script_disguises = values.get("match_whole_script_disguises") is True
 
     lm = str(values.get("link_mode", LINK_MODE_SKIP)).strip().lower()
     if lm in (LINK_MODE_SKIP, LINK_MODE_REPLACE):
@@ -442,6 +457,8 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
         "stream_text_limit": settings.stream_text_limit,
         "test_text_limit": settings.test_text_limit,
         "match_disguised_words": settings.match_disguised_words,
+        "match_extended_disguises": settings.match_extended_disguises,
+        "match_whole_script_disguises": settings.match_whole_script_disguises,
         "cooldown_seconds": settings.cooldown_seconds,
         "max_message_age_s": settings.max_message_age_s,
         "link_mode": settings.link_mode,
