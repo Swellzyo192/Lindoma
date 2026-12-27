@@ -6,35 +6,71 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-- The next message is synthesized while the current one plays, so the
-  pause between queued messages is shorter.
-- The portable ZIP is about half the size: unused parts of Qt and Piper are
-  gone. Custom Arabic and Hebrew Piper voices do not work in it.
-- Optional Russian Silero v5.6 engine: five local voices, CPU only. Piper stays
-  the default.
+### Added
+
+- Three Russian Kokoro voices: Sveta, Masha and Dima, offline (265 MiB, OpenRAIL licence).
+- Silero v5.6 RU: five offline Russian voices, installed separately. The model is for
+  non-commercial use only.
+- Silero CIS: 60 offline voices for 20 languages, including Russian, Ukrainian, Kazakh and
+  Tatar (MIT licence).
+- Silero can be installed without internet from a folder prepared on another computer.
+- Own voices: Piper and Kokoro from files, Piper from Hugging Face or a direct link.
+- 27 voices can be played before the installation.
+- Twitch sign-in through the browser, without a Client ID. The sign-in with a code and an own
+  Client ID remain. The window can check the sign-in and sign out.
+- The channel field accepts links to Twitch and YouTube channels and streams.
+- Test chat with its own voice, speed, volume, output device and history.
+- History of the last 100 messages.
+- The queue shows how many messages were skipped and why, and the delay from message to sound.
+- Stress dictionary in Settings > Pronunciation, and stress marks in messages ("прив+ет").
+- Silero reads numbers, dates, prices and phone numbers in Russian words.
+- Word sets against profanity and insults, and an own replacement phrase.
+- Experimental: finished speech can pass through an RVC model on a separate local server.
+- The interface is available in English.
+- The mobile panel filters voices by several languages at once.
+- `Lindoma.exe` starts the portable build without a console window. It is not signed, so
+  Windows may warn on the first start.
+- The build commit is shown in Settings > About and by `--version`.
+- `THIRD-PARTY-NOTICES.txt` lists the licences of all bundled components.
 - Application icon.
-- One preview volume and one audio player for the whole application.
+
+### Changed
+
+- The window has the pages Stream, Test chat, History, Library and Catalog, and one
+  settings window.
+- Skip stops the message that is being spoken.
+- The next message is synthesized while the current one plays, so the pause between messages
+  is shorter.
+- Silero speaks about twice as fast.
+- The stream and the test chat have separate length limits, 500 characters by default
+  instead of 200.
+- A maximum message age of 0 means no limit, and paused time no longer counts.
+- Channel, platform, voice and volume are restored on the next launch.
+- The Edge voice list is updated only on request.
+- Library and catalog show Russian and English voices first; "Recommended" replaces the
+  sorting by popularity, which had no data behind it.
+- The portable ZIP is about half the size. Own Arabic and Hebrew Piper voices do not work in it.
+- A new portable ZIP can be unpacked over the old folder: it no longer contains
+  `config/settings.json`.
+
+### Fixed
+
+- Speech no longer crackles while synthesis keeps the CPU busy.
+- A slow phrase or a message such as "①" no longer stops the speech of the stream.
+- Messages are not lost while Twitch connects or a voice loads.
+- No endless reconnects after Twitch rejects or revokes the sign-in.
+- YouTube chat no longer stops on some avatars, and the queue is read to the end after the
+  broadcast.
+- The link filter catches links without `http://`, such as `discord.gg/abc`, but not `node.js`.
+- Blocked words with a stress mark are filtered.
+- Chat is not read without filters when the settings file is damaged.
+- Closing the library during a preview no longer crashes the application.
 - Start is blocked when there is no audio device.
-- Pause no longer discards the messages it holds: paused time does not count
-  towards `max_message_age_s`.
-- Channel, platform, voice and master volume are restored on the next launch
-  (`session` in `settings.json`). A saved voice that is not available yet is
-  kept and selected as soon as it appears.
-- The link filter also catches links without `http://` or `www.`
-  (`discord.gg/abc`, `example.com`), but not `node.js/React` or `main.py/main.js`.
-- Speech no longer crackles when synthesis keeps the CPU busy: the playback
-  buffer grew from about 35 to 200 ms.
-- The queue panel updates only the messages that changed, so a long queue no
-  longer freezes the window for a moment on every change.
-- Language filters and voice cards show Russian names, Russian and English come
-  first, and the list no longer covers the whole screen.
-- The voice library sorts by "Recommended" (Russian, English, then the rest)
-  instead of "Popularity", which had no data behind it.
-- The voice library shrinks back in a narrow window instead of scrolling
-  sideways.
-- Tests: fixed outdated expectations and a module leak that broke later tests.
-- `/api/voices` reports favourite voices correctly (`is_favorite` was always
-  false) and no longer rebuilds the voice catalog for every voice.
+- A saved voice that is unavailable for the moment is no longer replaced.
+- A long queue no longer freezes the window.
+- Voice files are checked by SHA-256, broken downloads are retried, and the reason of a
+  failure is shown.
+- `/api/voices` reports favourite voices correctly.
 
 ## [0.5.0] - 2026-12-21
 
