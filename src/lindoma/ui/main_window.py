@@ -249,7 +249,7 @@ class MainWindow(QMainWindow):
         from lindoma.ui.voice_picker import VoicePicker
 
         self.voice_picker = VoicePicker(self._registry)
-        self.voice_picker.edge_voices_updated.connect(self._on_edge_voices_updated)
+        self.voice_picker.edge_voices_updated.connect(self._refresh_voices)
         self.voice_picker.voice_chosen.connect(self._on_catalog_voice_selected)
         return self.voice_picker
 
@@ -259,6 +259,7 @@ class MainWindow(QMainWindow):
         catalog = VoiceCatalogWindow(parent=self)
         catalog.setWindowFlags(Qt.WindowType.Widget)
         catalog.voice_installed.connect(self._on_catalog_voice_installed)
+        catalog.voices_changed.connect(self._refresh_voices)
         catalog.voice_selected.connect(self._on_catalog_voice_selected)
         self._catalog_window = catalog
         return catalog
@@ -282,11 +283,10 @@ class MainWindow(QMainWindow):
 
     # -- voices --------------------------------------------------------------
 
-    def _on_edge_voices_updated(self) -> None:
-        if self._simple_window is not None:
-            self._simple_window.refresh_voices()
-
     def _on_catalog_voice_installed(self, _voice_id: str) -> None:
+        self._refresh_voices()
+
+    def _refresh_voices(self) -> None:
         if self._simple_window is not None:
             self._simple_window.refresh_voices()
         if self.voice_picker is not None:

@@ -515,6 +515,7 @@ class VoicePicker(QWidget):
         self._filter_voices(reset_page=False)
 
     def refresh_voices(self):
+        self._fill_languages()
         self._filter_voices()
 
     def _toggle_favorite(self):
