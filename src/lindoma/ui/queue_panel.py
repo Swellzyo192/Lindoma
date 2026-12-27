@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtCore import QEvent, QSize, Qt, QTimer
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 from PyQt6.QtWidgets import QWidget as QtWidget
+from typing_extensions import override
 
 from lindoma.core.message_filters import skip_reason
 from lindoma.ui.cards import caption, label
@@ -26,6 +27,10 @@ from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.style_state import set_style_state
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from PyQt6.QtGui import QMouseEvent
+
     from lindoma.core.runtime import PendingMessage, SimpleModeController
 
 _SHOWN_REASONS = 2
@@ -135,6 +140,54 @@ def _drops_text(drops: dict[str, int], shown: int) -> str:
     return text.format(sum(drops.values()), ", ".join(reasons))
 
 
+class _SkipButton(QPushButton):
+    def __init__(self, text: str, target: Callable[[], str | None]) -> None:
+        super().__init__(text)
+        self._resolve = target
+        self._target: str | None = None
+        self._mouse_held = False
+        self.pressed.connect(self._capture)
+
+    def _capture(self) -> None:
+        if not self._mouse_held:
+            self._target = self._resolve()
+
+    def take_target(self) -> str | None:
+        target, self._target = self._target, None
+        return target
+
+    @override
+    def mousePressEvent(self, event: QMouseEvent | None) -> None:
+        if event is not None and event.button() == Qt.MouseButton.LeftButton:
+            # Qt emits pressed again when a held mouse re-enters the button.
+            self._target = self._resolve()
+            self._mouse_held = True
+        super().mousePressEvent(event)
+
+    @override
+    def mouseReleaseEvent(self, event: QMouseEvent | None) -> None:
+        try:
+            super().mouseReleaseEvent(event)
+        finally:
+            if event is not None and event.button() == Qt.MouseButton.LeftButton:
+                self._mouse_held = False
+                self.take_target()
+
+    @override
+    def event(self, event: QEvent | None) -> bool:
+        if event is not None:
+            kind = event.type()
+            if kind in (
+                QEvent.Type.FocusOut,
+                QEvent.Type.Hide,
+                QEvent.Type.WindowDeactivate,
+                QEvent.Type.UngrabMouse,
+            ) or (kind == QEvent.Type.EnabledChange and not self.isEnabled()):
+                self._mouse_held = False
+                self.take_target()
+        return super().event(event)
+
+
 class QueuePanel(QWidget):
     """Message queue display with playback controls."""
 
@@ -147,7 +200,8 @@ class QueuePanel(QWidget):
         self._volume = 1.0
         self._controller: SimpleModeController | None = controller
         self._controls_allowed = True
-        self._inflight_id = None
+        self._inflight_id: str | None = None
+        self._skip_requested_id: str | None = None
         self._controller_timer = None
         self._controller_sig = None
         self._setup_ui()
@@ -186,7 +240,7 @@ class QueuePanel(QWidget):
         self.pause_btn.setObjectName("control-btn")
         self.pause_btn.clicked.connect(self._toggle_pause)
 
-        self.skip_btn = QPushButton(tr("Пропустить", "Skip"))
+        self.skip_btn = _SkipButton(tr("Пропустить", "Skip"), lambda: self._inflight_id)
         self.skip_btn.setObjectName("control-btn")
         self.skip_btn.clicked.connect(self._skip_message)
 
@@ -342,7 +396,9 @@ class QueuePanel(QWidget):
         self.volume_slider.setEnabled(True)
         self.pause_btn.setEnabled(enabled and running)
         active = enabled and running
-        self.skip_btn.setEnabled(active and bool(self._inflight_id))
+        self.skip_btn.setEnabled(
+            active and bool(self._inflight_id) and self._inflight_id != self._skip_requested_id
+        )
         self.clear_btn.setEnabled(active and bool(self._waiting()))
 
     def reflect_master_volume(self, value: int) -> None:
@@ -359,6 +415,8 @@ class QueuePanel(QWidget):
         the list shows its queue of pending messages.
         """
         self._controller = controller
+        self.skip_btn.take_target()
+        self._skip_requested_id = None
         self._controller_sig = None
         self._start_controller_sync()
         self._sync_from_controller()
@@ -381,6 +439,8 @@ class QueuePanel(QWidget):
         active_id = getattr(self._controller, "active_message_id", None)
         inflight = getattr(self._controller, "inflight_message", None)
         self._inflight_id = getattr(inflight, "message_id", None) or active_id
+        if self._skip_requested_id != self._inflight_id:
+            self._skip_requested_id = None
         if (
             inflight is not None
             and self._inflight_id
@@ -433,11 +493,19 @@ class QueuePanel(QWidget):
         self._is_playing = not self._is_playing
         self._update_status()
 
-    def _skip_message(self):
+    def _skip_message(self) -> None:
+        target = self.skip_btn.take_target()
         if self._controller is not None:
-            if self._inflight_id:
-                self._controller.skip(self._inflight_id)
+            if (
+                target
+                and target != self._skip_requested_id
+                and self._controls_allowed
+                and self._controller.running
+            ):
+                if self._controller.skip(target):
+                    self._skip_requested_id = target
                 self._sync_from_controller()
+                self._update_controls()
             return
         if self._messages:
             self._messages.pop(0)
