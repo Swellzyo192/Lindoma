@@ -1,5 +1,6 @@
 """Per-engine Russian stress settings. Loading the page never installs components."""
 import threading
+from pathlib import Path
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (QComboBox, QFormLayout, QLabel, QMessageBox, QPlainTextEdit,
                              QPushButton, QScrollArea, QWidget, QVBoxLayout)
@@ -60,7 +61,7 @@ class AccentSettings(QScrollArea):
     checked = pyqtSignal(int, bool)
     installed = pyqtSignal(bool)
 
-    def __init__(self, parent: QWidget | None=None) -> None:
+    def __init__(self, parent: QWidget | None=None, *, settings_path: Path | None=None) -> None:
         super().__init__(parent)
         body = QWidget()
         self.setWidget(body)
@@ -121,6 +122,9 @@ class AccentSettings(QScrollArea):
             self.status.setText(tr("Не удалось открыть словарь. Существующие записи не будут заменены.",
                                    "Could not open the dictionary. Existing entries will not be overwritten."))
         box.addWidget(self.status)
+        from lindoma.ui.mention_settings import MentionSpeechSettings
+        self.mentions = MentionSpeechSettings(settings_path=settings_path)
+        box.addWidget(self.mentions)
         self.profile.currentIndexChanged.connect(self._profile)
         self.mode.currentIndexChanged.connect(self._mode)
         self._profile()

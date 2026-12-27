@@ -38,6 +38,7 @@ class ChatMessage:
     is_founder: bool = False
     badges: list[str] = field(default_factory=list)
     channel: str = ""
+    mention_spans: tuple[tuple[int, int], ...] = ()
 
 
 def clamp_text(text: str, limit: int = DEFAULT_TEXT_LIMIT) -> str:
@@ -442,7 +443,8 @@ class TwitchListener(BaseChatListener):
             if (self._client is not client or disconnected.is_set()
                     or (not self._connected and not confirming)):
                 return
-            text = (getattr(event, "text", "") or "").strip()
+            raw_text = getattr(event, "text", "") or ""
+            text = raw_text.strip()
             if not text:
                 return
             badges: Sequence[ChatMessageBadge] = getattr(event, "badges", None) or []
@@ -453,6 +455,8 @@ class TwitchListener(BaseChatListener):
                 or "?"
             )
             colour = getattr(event, "colour", None)
+            from lindoma.core.mention_speech import trusted_twitch_spans
+            trusted = trusted_twitch_spans(text, getattr(event, "fragments", ()) or ()) if text == raw_text else ()
             msg = ChatMessage(
                 user=user,
                 message=text,
@@ -462,6 +466,7 @@ class TwitchListener(BaseChatListener):
                 is_mod=any(getattr(b, "set_id", "") == "moderator" for b in badges),
                 badges=[b.set_id for b in badges if getattr(b, "set_id", "")],
                 channel=self._channel,
+                mention_spans=trusted,
             )
             if confirming:
                 if len(early) < self._EARLY_LIMIT:

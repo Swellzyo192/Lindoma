@@ -283,7 +283,7 @@ class AppearanceDialog(QDialog):
 
     def _build_accents(self) -> AccentSettings:
         from lindoma.ui.accent_settings import AccentSettings
-        pane = AccentSettings()
+        pane = AccentSettings(settings_path=self._settings_path)
         pane.catalog_requested.connect(self.catalog_requested)
         return pane
 

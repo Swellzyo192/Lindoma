@@ -34,6 +34,7 @@ from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.safe_text import plain
 from lindoma.ui.speed_control import SpeedControl
 
+from lindoma.core import mention_speech
 from lindoma.core.filter_presets import TEST_CHAT_SCOPE
 from lindoma.core.message_filters import FilteredSynthesis, MessageFilter, load_filter_settings
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, MAX_RAW_CHAT, text_limit
@@ -669,6 +670,10 @@ class ManualChat(QWidget):
         try:
             if decision.action == "skip":
                 raise FilteredSynthesis(decision.reason_code)
+            spoken, masked = mention_speech.checked_speech(
+                spoken, mention_speech.load(self._settings_path), checker,
+                russian=mention_speech.is_russian_voice(voice.id, voice.language), platform=TEST_CHAT_SCOPE)
+            replaced = replaced or masked
             if str(voice.source) == "silero":
                 spoken, additional = checker.checked_silero_text(spoken, voice.id, platform=TEST_CHAT_SCOPE)
                 replaced = replaced or additional

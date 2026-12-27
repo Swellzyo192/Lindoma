@@ -163,7 +163,8 @@ class SpeechBuffer:
         c.rendering = True
         result: SynthesisResult | Exception
         try:
-            result = await asyncio.to_thread(c._render_stream, text, voice)
+            spoken, _ = c._mention_text(text, voice, mid)
+            result = await asyncio.to_thread(c._render_stream, spoken, voice)
         except Exception as exc:
             result = exc
         finally:

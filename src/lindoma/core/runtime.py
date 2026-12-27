@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypeVar, TypedDict, Unpack, cast
 
+from lindoma.core import mention_speech
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.chat.twitch_session import TwitchSessionError, normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
@@ -546,6 +547,7 @@ class PendingMessage:
     is_vip: bool = False
     is_mod: bool = False
     message_id: str = ""
+    mention_spans: tuple[mention_speech.Span, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -647,6 +649,8 @@ class SimpleModeController:
         self._current_channel: str = ""
         # Per-run message-hygiene filter (recreated in _run to reset cooldown).
         self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
+        self._mentions = mention_speech.load()
+        self._mention_languages: dict[str, str] = {}
 
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -830,8 +834,10 @@ class SimpleModeController:
                         options.append(VoiceOption(
                             voice.id, f"{voice.name} (Kokoro, {voice.language}, локально)", "kokoro", language=voice.language))
             if not kokoro.is_ready():
+                self._mention_languages = {option.id: option.language for option in options if option.language}
                 return options  # The separate catalog offers official installation.
         except (ImportError, OSError):
+            self._mention_languages = {option.id: option.language for option in options if option.language}
             return options
         for voice_id, meta in sorted(meta_by_id.items()):
             if voice_id in seen or voice_id in RU_NAMES or getattr(meta, "engine", "") != "kokoro":
@@ -845,6 +851,7 @@ class SimpleModeController:
                 else f"{name} (Kokoro, локально)"
             )
             options.append(VoiceOption(id=voice_id, label=label, engine="kokoro", language=language))
+        self._mention_languages = {option.id: option.language for option in options if option.language}
         return options
 
     def set_voice_registry(self, registry: VoiceRegistry) -> None:
@@ -899,6 +906,18 @@ class SimpleModeController:
         self._warm_cancel.set()
         if self._shared:
             cast(_SileroVoiceEngine, self._engines["silero"]).close()
+
+    def _mention_text(self, text: str, voice: str, mid: str) -> tuple[str, bool]:
+        if "@" not in text:
+            return text, False
+        meta = _index_meta_by_id().get(voice)
+        language = getattr(meta, "language", "") or self._mention_languages.get(voice, "")
+        with self._pending_lock:
+            pending = self._pending.get(mid)
+        trusted = pending.mention_spans if isinstance(pending, PendingMessage) and pending.message == text else ()
+        return mention_speech.checked_speech(
+            text, self._mentions, self._filter, russian=mention_speech.is_russian_voice(voice, language),
+            platform=self._platform, trusted=trusted)
 
     def _render_stream(self, text: str, voice: str) -> SynthesisResult:
         from lindoma.tts.silero_engine import SileroWorkerError
@@ -1066,6 +1085,7 @@ class SimpleModeController:
         # Read one strict policy snapshot before opening a listener, audio or
         # an engine. The run keeps this snapshot until the next connection.
         self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
+        self._mentions = mention_speech.load()
         self._filter.require_valid_policy()
         self._platform = selected_platform
         self._stop_requested = False
@@ -1664,7 +1684,8 @@ class SimpleModeController:
 
         limit = self._max_text or text_limit(self._filter.settings.stream_text_limit)
 
-        def process_received(user: str, text: str, received_at: float, age_received: float, raw_length: int) -> None:
+        def process_received(user: str, text: str, received_at: float, age_received: float, raw_length: int,
+                             trusted: tuple[mention_speech.Span, ...]) -> None:
             if session_queue and (self._queue is not queue or self._thread_stop.is_set()
                                   or self._source_eof or (self._asyncio_stop is not None and self._asyncio_stop.is_set())):
                 return
@@ -1693,18 +1714,19 @@ class SimpleModeController:
                     "словарь платформы": "platform word list",
                 }.get(decision.reason, decision.reason))), "info")
                 return
+            trusted = trusted if decision.text == text and len(text) <= limit else ()
             text = decision.text
             if len(text) > limit:
                 # A cut can create a whole-word match that was not present in the
                 # complete message. Recheck the exact prefix, never speak unchecked
                 # replacements or mutate the live viewer cooldown twice.
-                text = text[:limit]
+                text = mention_speech.safe_prefix(text, limit)
                 checked = self._filter.check(user, text, platform=self._platform)
                 if checked.action == "skip" or checked.text != text:
                     reason = checked.reason_code if checked.action == "skip" else "replacement_invalid"
                     self._note_drop(reason, "", "", queue.qsize(), message_id=msg_id)
                     return
-            if self._engine_name == "silero":
+            if self._engine_name == "silero" and "@" not in text:
                 from lindoma.tts.silero_engine import SileroTextError
                 try:
                     text = self._silero_checked_text(text)
@@ -1746,7 +1768,7 @@ class SimpleModeController:
                 self._received[msg_id] = received_at
                 self._age_received[msg_id] = age_received
                 self._pending[msg_id] = PendingMessage(
-                    user=user, message=text, platform=self._platform, message_id=msg_id
+                    user=user, message=text, platform=self._platform, message_id=msg_id, mention_spans=trusted
                 )
             if dropped_id is not None:
                 self._note_drop("queue_full", "", "", queue.qsize(), message_id=dropped_id)
@@ -1759,17 +1781,18 @@ class SimpleModeController:
             raw = msg.message
             raw_length = len(raw)
             text = clamp_text(raw, MAX_RAW_CHAT) if raw_length <= MAX_RAW_CHAT else ""
+            trusted = getattr(msg, "mention_spans", ()) if text == raw else ()
             # Sequence, per-viewer cooldown, eviction and FIFO must all observe
             # the same order, including callbacks arriving from other threads.
             loop = self._loop
             if loop is not None and loop.is_running():
                 try:
-                    loop.call_soon_threadsafe(process_received, msg.user, text, received_at, age_received, raw_length)
+                    loop.call_soon_threadsafe(process_received, msg.user, text, received_at, age_received, raw_length, trusted)
                     return
                 except RuntimeError:
                     pass
             if not session_queue:  # standalone handler (no owning event loop)
-                process_received(msg.user, text, received_at, age_received, raw_length)
+                process_received(msg.user, text, received_at, age_received, raw_length, trusted)
 
         return handler
 
@@ -1927,17 +1950,25 @@ class SimpleModeController:
                 # A queued message may have been accepted on a different voice.
                 # If switching to Silero, show/store only the version authorized
                 # for this delivery, not a pre-normalization or blocked spelling.
+                render_input = text
+                spoken, redacted = self._mention_text(text, voice_id, msg_id)
                 if self._engine_name == "silero":
-                    text = self._silero_checked_text(text)
+                    if "@" in text:
+                        spoken, replaced = self._filter.checked_silero_text(spoken, voice_id, platform=self._platform)
+                        redacted = redacted or replaced
+                    else:
+                        spoken = self._silero_checked_text(spoken)
+                if "@" not in text or redacted:
+                    text = spoken
                 self._emit(f"{user}: {text}", "info")
                 # Lazy Silero startup (also after a worker crash/unload) is
                 # model preparation rather than viewer backlog. Warm calls
                 # retain the usual end-to-end freshness policy.
                 if self._engine_name == "silero" and not getattr(engine, "has_warm_worker", True):
                     with self._age_clock.hold():
-                        result, synth_ms, wait_ms = await buffer.take(msg_id, text, voice_id, received_at)
+                        result, synth_ms, wait_ms = await buffer.take(msg_id, render_input, voice_id, received_at)
                 else:
-                    result, synth_ms, wait_ms = await buffer.take(msg_id, text, voice_id, received_at)
+                    result, synth_ms, wait_ms = await buffer.take(msg_id, render_input, voice_id, received_at)
                 if isinstance(result, Exception):
                     raise result
                 wav, fell_back = result
