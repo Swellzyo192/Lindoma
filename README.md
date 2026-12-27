@@ -32,6 +32,11 @@ live word filter. Use a build containing [the Test chat fix](https://github.com/
 to test moderation. [Profile validation and legacy rule limits](https://github.com/Swellzyo192/Lindoma/pull/30)
 landed later as well. See the [changes since the pre-release](https://github.com/Swellzyo192/Lindoma/compare/v0.5.3rc1...main).
 
+**Portable updates:** New builds from this source omit `config/settings.json`.
+Older ZIPs can overwrite that file. Back it up before updating. For a clean upgrade,
+extract the ZIP to a new folder, then copy your settings into its `config` folder.
+A different portable path can require signing in to Twitch again.
+
 ## Using the desktop
 
 - **Stream speech:** choose Twitch or YouTube, enter the channel or live video, select a ready voice and press **Start**. Live chat needs internet even when synthesis runs locally. For Twitch, sign in once for the active profile (see below).

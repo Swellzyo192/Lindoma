@@ -149,14 +149,12 @@ def release_name(rel):
         return False
     if any(p in (".", "..", "") for p in rel.split("/")):
         return False
-    # The base and data-only release use the same release allowlist. Settings
-    # are regenerated below, never taken from a running user profile.
     sys.path.insert(0, str(ROOT / "scripts"))
     try:
         from pack_portable import MANIFEST, _staging_allowed
     finally:
         sys.path.pop(0)
-    return rel not in {MANIFEST, "config/settings.json"} and _staging_allowed(rel)
+    return rel != MANIFEST and _staging_allowed(rel)
 
 
 def make_zip(root, kit, destination, rows=None, base_zip=None):
@@ -184,11 +182,8 @@ def make_zip(root, kit, destination, rows=None, base_zip=None):
     components = {f"models/{KIT}/{r.rel}":r.digest for r in rows}
     components[f"models/{KIT}/NOTICE.txt"] = hashlib.sha256(NOTICE.encode()).hexdigest()
     marker="SILERO-V56-OFFLINE"
-    from dataclasses import asdict
-    from lindoma.portable import LindomaSettings
     generated = {
         marker:b"",
-        "config/settings.json":(json.dumps(asdict(LindomaSettings()),indent=2)+"\n").encode("utf-8"),
         "TEST-BUILD.txt":("Full Windows portable test candidate. This ZIP physically includes the verified Silero v5.6 "
                           "Russian model, isolated Python archive and Windows CPU wheels. No live credentials or settings. "
                           "Local setup and successful runtime probe are still required before first synthesis.\n").encode("ascii"),

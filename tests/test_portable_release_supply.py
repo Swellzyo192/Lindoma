@@ -43,12 +43,11 @@ def test_allowlisted_release_excludes_profiles_and_runtime(tmp_path):
     pp.verify_release_layout(tmp_path/"out")
 
 
-def test_factory_settings_require_fresh_profile(tmp_path):
-    root = tmp_path/"bundle"
-    p = _write(root, "config/settings.json", json.dumps(pp.FACTORY_SETTINGS).encode())
-    pp.prepare_bundle_manifest(root)
-    p.write_text(json.dumps({**pp.FACTORY_SETTINGS, "session":{"channel":"private"}}))
-    with pytest.raises(ValueError, match="non-factory"):
+@pytest.mark.parametrize("contents", [b"{}", b'{"session":{"channel":"private"}}'])
+def test_release_staging_refuses_any_settings_file(tmp_path, contents):
+    root = tmp_path / "bundle"
+    _write(root, "config/settings.json", contents)
+    with pytest.raises(ValueError, match="must not contain settings.json"):
         pp.prepare_bundle_manifest(root)
 
 

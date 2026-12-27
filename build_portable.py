@@ -204,23 +204,15 @@ def _portable_build_helpers():
     """Load stdlib-only helpers from this checkout, not a preinstalled Lindoma."""
     sys.path.insert(0, str(ROOT / "src"))
     try:
-        from lindoma.portable import LindomaPaths, LindomaSettings, ModelManager, register_core_models
+        from lindoma.portable import LindomaPaths, ModelManager, register_core_models
     finally:
         sys.path.pop(0)
-    return LindomaPaths, LindomaSettings, ModelManager, register_core_models
-
-
-def create_settings():
-    """Create default settings.json."""
-    _, LindomaSettings, _, _ = _portable_build_helpers()
-    settings = LindomaSettings()
-    settings.save(CONFIG_DIR / "settings.json")
-    print("Settings saved to config/settings.json")
+    return LindomaPaths, ModelManager, register_core_models
 
 
 def create_manifest():
     """Create models manifest.json."""
-    LindomaPaths, _, ModelManager, register_core_models = _portable_build_helpers()
+    LindomaPaths, ModelManager, register_core_models = _portable_build_helpers()
     manager = ModelManager(LindomaPaths(app_root=BUILD_DIR))
     register_core_models(manager)
     print(f"Manifest saved to {MODELS_DIR / 'manifest.json'} ({len(manager.list_models())} models)")
@@ -615,7 +607,6 @@ def main():
     bundle_python_packages(PORTABLE_LOCK)
     bundle_source_code()
 
-    create_settings()
     create_manifest()
 
     create_launcher()

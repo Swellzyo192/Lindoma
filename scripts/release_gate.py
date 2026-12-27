@@ -300,9 +300,8 @@ def scenario_c(zip_path: Path, version: str) -> bool:
             # Isolated temporary profile only. Do not make any live network
             # requests during GUI smoke; the pristine manifest was checked above.
             config = bundle / "config/settings.json"
-            settings = json.loads(config.read_text(encoding="utf-8"))
-            settings["privacy"] = {"offline": True, "refresh_edge_on_start": False}
-            config.write_text(json.dumps(settings), encoding="utf-8")
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text(json.dumps({"privacy": {"offline": True, "refresh_edge_on_start": False}}), encoding="utf-8")
             version_run = _run_launcher(bundle, "lindoma.bat", "--version", env=env)
             build_run = _run_launcher(bundle, "lindoma.bat", "--build-id", env=env)
             deps_run = _run_launcher(bundle, "lindoma.bat", "--check-deps", env=env)

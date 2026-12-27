@@ -62,7 +62,6 @@ def stage(base, root, work, variant, compiler_cache=None):
     shutil.copy2(original/"DEPENDENCIES.json", bp.BUILD_DIR/"DEPENDENCIES.json")
     # Old launcher and all app/profile/model files are intentionally never copied.
     bp.bundle_source_code()
-    bp.create_settings()
     bp.create_manifest()
     bp.create_launcher()
     bp.bundle_setup_twitch()

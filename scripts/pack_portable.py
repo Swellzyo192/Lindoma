@@ -30,15 +30,6 @@ SCRIPT_FILES = frozenset({
     "setup_twitch.py", "benchmark_silero.py", "build_silero_offline_kit.py",
     "pack_portable.py", "portable_launcher.nsi", "build_launcher.py",
 })
-FACTORY_SETTINGS = {
-    "edge_tts_enabled": True, "piper_enabled": True, "kokoro_enabled": True,
-    "elevenlabs_enabled": False, "azure_enabled": False, "models_dir": "models",
-    "cache_dir": "cache", "output_device": "", "default_volume": 1.0,
-    "default_speed": 1.0, "obs_enabled": False, "obs_host": "127.0.0.1",
-    "obs_port": 4455, "obs_password": "", "obs_browser_source": "Lindoma Queue",
-    "obs_scene": "Default", "max_queue_size": 50, "auto_play": True,
-    "pause_on_speak": False,
-}
 FACTORY_MODELS = {
     "kokoro-main": ("Kokoro-82M (main model)", "kokoro_main", 380, "https://huggingface.co/hexgrad/Kokoro-82M/resolve/main/kokoro-v1.0.onnx", "kokoro-v1.0"),
     "kokoro-voices": ("Kokoro voices.bin", "kokoro_voices", 15, "https://huggingface.co/hexgrad/Kokoro-82M/resolve/main/voices-v1.0.bin", "voices-v1.0"),
@@ -78,7 +69,7 @@ def _staging_allowed(rel: str) -> bool:
         return False
     if len(parts) == 1:
         return rel in ROOT_FILES
-    if rel in {"config/settings.json", "models/manifest.json"}:
+    if rel == "models/manifest.json":
         return True
     if parts[0] == "docs":
         return len(parts) == 2 and p.suffix == ".md"
@@ -153,9 +144,8 @@ def _fingerprints(root, *, staging):
 
 def _factory(root):
     # A manually repacked, used profile must not publish credentials or URLs.
-    settings = root / "config/settings.json"
-    if settings.exists() and json.loads(settings.read_bytes()) != FACTORY_SETTINGS:
-        raise ValueError("Refusing to pack a non-factory settings.json")
+    if (root / "config/settings.json").exists():
+        raise ValueError("Portable staging must not contain settings.json")
     models = root / "models/manifest.json"
     expected = {"models": {key: dict(zip(
         ("name", "type", "size_mb", "url", "filename"), v
