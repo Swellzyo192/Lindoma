@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from lindoma.core.filter_presets import PRESET_IDS, allow_stress, preset_pattern
+from lindoma.core.language import tr
 from lindoma.core.settings_store import (
     SettingsFormatError,
     load_settings,
@@ -109,17 +110,24 @@ class FilterSettingsError(ValueError):
 
 
 SKIP_REASONS = {
-    "no_alphanumeric": "нет букв/цифр",
-    "link": "ссылка",
-    "cooldown": "кулдаун",
-    "blocked_word": "мат",
-    "blocked_preset": "словарь платформы",
-    "replacement_invalid": "недопустимая замена",
-    "no_speech": "нечего произнести",
-    "unreadable": "нет букв, которые читает этот голос",
-    "input_length": "слишком длинное сообщение",
-    "expanded_length": "слишком длинное после чтения чисел",
+    "no_alphanumeric": ("нет букв/цифр", "no letters or digits"),
+    "link": ("ссылка", "a link"),
+    "cooldown": ("кулдаун", "the viewer writes too often"),
+    "blocked_word": ("мат", "a blocked word"),
+    "blocked_preset": ("словарь платформы", "a word from a preset"),
+    "replacement_invalid": ("недопустимая замена", "the replacement phrase cannot be used"),
+    "no_speech": ("нечего произнести", "nothing to say"),
+    "unreadable": ("нет букв, которые читает этот голос", "no letters that this voice reads"),
+    "input_length": ("слишком длинное сообщение", "the message is too long"),
+    "expanded_length": (
+        "слишком длинное после чтения чисел",
+        "too long after the numbers are spelled out",
+    ),
 }
+
+
+def skip_reason(code: str) -> str:
+    return tr(*SKIP_REASONS[code])
 
 
 @dataclass
@@ -133,7 +141,7 @@ class FilterDecision:
 
     @classmethod
     def skip(cls, code: str) -> FilterDecision:
-        return cls("skip", "", SKIP_REASONS[code], code)
+        return cls("skip", "", skip_reason(code), code)
 
 
 def _without_disguise(text: str) -> str:

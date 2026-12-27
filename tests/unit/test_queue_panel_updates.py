@@ -13,9 +13,9 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QLabel
 from stream_session import wait_for
 
+from lindoma.core.language import use_language
 from lindoma.core.message_filters import SKIP_REASONS
 from lindoma.core.runtime import PendingMessage
-from lindoma.ui import i18n
 from lindoma.ui.queue_panel import QueueCard, QueuePanel
 
 if TYPE_CHECKING:
@@ -92,9 +92,9 @@ def test_head_removal_keeps_the_other_cards(panel: QueuePanel, controller: FakeC
 
 @pytest.mark.parametrize("language", ["ru", "en"])
 def test_statistics_name_every_reason(
-    panel: QueuePanel, controller: FakeController, monkeypatch: pytest.MonkeyPatch, language: str
+    panel: QueuePanel, controller: FakeController, language: str
 ) -> None:
-    monkeypatch.setattr(i18n, "language", lambda: language)
+    use_language(language)
     english = language == "en"
     assert panel.stats.isHidden()
     controller.sound_delay_s = 0.44

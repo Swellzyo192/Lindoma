@@ -72,6 +72,9 @@ def _no_browser(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _russian_interface(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the interface in Russian whatever the language of the machine is."""
+    from lindoma.core import language
+
+    monkeypatch.setattr(language, "_STATE", language._State())
     try:
         from lindoma.ui import i18n
     except ImportError:

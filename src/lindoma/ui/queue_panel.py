@@ -19,8 +19,8 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtWidgets import QWidget as QtWidget
 
+from lindoma.core.message_filters import skip_reason
 from lindoma.ui.cards import caption, label
-from lindoma.ui.error_text import skip_reason_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.style_state import set_style_state
@@ -113,7 +113,7 @@ def _drop_text(reason: str) -> str:
         "skipped": tr("пропущены вручную", "skipped by hand"),
         "failed": tr("ошибка озвучки", "speech error"),
     }
-    return texts.get(reason) or skip_reason_text(reason)
+    return texts.get(reason) or skip_reason(reason)
 
 
 def _delay_text(delay_s: float | None) -> str:

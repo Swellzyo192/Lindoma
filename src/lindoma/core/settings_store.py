@@ -14,6 +14,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from lindoma.core.language import tr
+
 _LOCK = threading.RLock()
 
 
@@ -51,7 +53,12 @@ def _read_for_update(path: Path) -> dict[str, Any]:
     try:
         with path.open("rb") as stream:
             if not os.fstat(stream.fileno()).st_mode & 0o222:
-                raise PermissionError("Файл настроек доступен только для чтения.")
+                raise PermissionError(
+                    tr(
+                        "Файл настроек доступен только для чтения.",
+                        "The settings file is read-only.",
+                    )
+                )
             raw = stream.read()
     except FileNotFoundError:
         return {}
@@ -94,7 +101,12 @@ def _writer_lock(target: Path):
                 if err.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
                     raise
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("Файл настроек занят. Повторите сохранение.") from None
+                    raise TimeoutError(
+                        tr(
+                            "Файл настроек занят. Повторите сохранение.",
+                            "The settings file is busy. Save again.",
+                        )
+                    ) from None
                 time.sleep(0.01)
         yield
     finally:

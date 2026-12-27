@@ -12,8 +12,8 @@ pytest.importorskip("PyQt6.QtWidgets")
 from PyQt6.QtCore import QThreadPool
 from PyQt6.QtWidgets import QApplication, QPushButton
 
+from lindoma.core.language import use_language
 from lindoma.core.model_transport import DownloadError
-from lindoma.ui import i18n
 from lindoma.ui import voice_catalog as vc
 from lindoma.ui.error_text import error_text
 
@@ -56,8 +56,6 @@ def test_failed_scan_keeps_the_list_and_can_be_repeated(
 
 
 @pytest.mark.parametrize(("system", "text"), [("ru", "нет сети"), ("en", "no network")])
-def test_download_reason_follows_the_interface_language(
-    monkeypatch: pytest.MonkeyPatch, system: str, text: str
-) -> None:
-    monkeypatch.setattr(i18n, "system_language", lambda: system)
+def test_download_reason_follows_the_interface_language(system: str, text: str) -> None:
+    use_language(system)
     assert error_text(DownloadError("нет сети", "no network")) == text

@@ -776,12 +776,11 @@ def test_voices_of_one_package_share_a_card(tmp_path: Path) -> None:
 
 @pytest.mark.usefixtures("fake_index_copy")
 @pytest.mark.parametrize("language", ["ru", "en"])
-def test_catalog_fits_a_narrow_window(
-    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, language: str
-) -> None:
+def test_catalog_fits_a_narrow_window(qapp: QApplication, tmp_path: Path, language: str) -> None:
+    from lindoma.core.language import use_language
     from lindoma.ui.theme import WINUI_STYLESHEET
 
-    monkeypatch.setattr("lindoma.ui.i18n.language", lambda: language)
+    use_language(language)
     entries = [
         _cv("ru_RU-irina-medium"),
         _cv("ru-RU-SvetlanaNeural", "edge"),
