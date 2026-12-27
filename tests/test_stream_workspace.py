@@ -17,15 +17,15 @@ class VoiceChanges(unittest.IsolatedAsyncioTestCase):
         ctrl._engine_name="silero"
         ctrl._voice_id="silero_ru_aidar"
         q=asyncio.Queue()
-        for mid in ("one","two","three"):
+        for mid in ("один","два","три"):
             ctrl._pending[mid]=SimpleNamespace(message_id=mid)
             q.put_nowait(("user",mid,mid,time.perf_counter()))
         q.put_nowait(None)
         def synth(text,vid):
             calls.append((text,vid))
-            if text=="one":
+            if text=="один":
                 ctrl.request_voice("silero_ru_baya")
-            if text=="two":
+            if text=="два":
                 ctrl.request_voice("ru_RU-irina-medium")
             return b"wav", False
         ctrl._synthesize=synth
@@ -33,7 +33,7 @@ class VoiceChanges(unittest.IsolatedAsyncioTestCase):
         with patch("lindoma.core.runtime.is_voice_installed",return_value=True):
             count=await ctrl._worker(q,ctrl._voice_id,asyncio.Event())
         self.assertEqual(count,3)
-        self.assertEqual(calls,[("one","silero_ru_aidar"),("two","silero_ru_baya"),("three","ru_RU-irina-medium")])
+        self.assertEqual(calls,[("один","silero_ru_aidar"),("два","silero_ru_baya"),("три","ru_RU-irina-medium")])
         self.assertEqual(events.count("voice_applied"),2)
         self.assertEqual(ctrl.pending_messages,[])
 

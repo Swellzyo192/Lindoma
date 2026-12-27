@@ -28,23 +28,23 @@ class SileroFailureRuntime(unittest.TestCase):
     def test_isolated_failures_are_distinct_and_next_message_plays(self):
         sensitive = "not-for-diagnostic-export"
         def render(text, voice):
-            if text == "model":
+            if text == "тест модели":
                 raise SileroWorkerError(sensitive, stage_code="model_system")
-            if text == "audio":
+            if text == "тест звука":
                 raise SileroWorkerError(sensitive, stage_code="audio")
-            if text == "unreadable":
+            if text == "нечитаемая":
                 raise SileroTextError(sensitive, stage_code="model_input")
             return b"sample", False
         render = Mock(side_effect=render)
         c, listener, heard, engine = self.controller(render)
-        for text in ("unreadable", "model", "audio", "good"):
+        for text in ("нечитаемая", "тест модели", "тест звука", "нормально"):
             listener.push(text)
         self.assertTrue(wait_for(lambda: c.played == 1))
         self.assertTrue(c.running)
         self.assertEqual(render.call_count, 4)
         engine.cancel.assert_not_called()
         self.assertEqual(heard, [b"sample"])
-        self.assertEqual([m.message for m in c.played_history], ["good"])
+        self.assertEqual([m.message for m in c.played_history], ["нормально"])
         self.assertEqual(c.drop_counts, {"unsupported_text": 1, "synthesis_failed": 2})
         errors = [x.kwargs for x in c._log.log.call_args_list if x.args == ("silero_failure",)]
         self.assertEqual([x["stage"] for x in errors], ["model_input", "model_system", "audio"])
@@ -55,8 +55,8 @@ class SileroFailureRuntime(unittest.TestCase):
         exc = SileroWorkerError("IPC interrupted", stage_code="protocol", retryable=True)
         render = Mock(side_effect=[exc, exc, (b"next", False)])
         c, listener, heard, engine = self.controller(render)
-        listener.push("one")
-        listener.push("two")
+        listener.push("один")
+        listener.push("два")
         self.assertTrue(wait_for(lambda: c.played == 1))
         self.assertEqual(render.call_count, 3)
         engine.cancel.assert_called_once()
@@ -100,3 +100,17 @@ class SileroFailureRuntime(unittest.TestCase):
         self.assertEqual([call.kwargs.get("allow_typographic_retry", False) for call in calls],
                          [False, False, True])
         self.assertEqual([m.message for m in c.played_history], ["замена", "что‑то", "что‑либо"])
+
+    def test_latin_messages_do_not_consume_the_session_error_budget(self) -> None:
+        c, listener, heard, engine = self.controller(None)
+        del c._synthesize
+        engine.has_warm_worker = True
+        engine.speak.return_value = b"valid"
+        for message in ("PogChamp", "LUL", "xD", "GG, привет"):
+            listener.push(message)
+        self.assertTrue(wait_for(lambda: c.played == 1))
+        self.assertEqual(c.drop_counts, {"unsupported_text": 3})
+        self.assertEqual(heard, [b"valid"])
+        self.assertEqual(engine.speak.call_count, 1)
+        self.assertEqual(engine.speak.call_args.args[:2], ("GG, привет", "silero_ru_baya"))
+        self.assertTrue(c.running)

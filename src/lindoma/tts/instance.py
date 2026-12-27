@@ -20,7 +20,7 @@ from lindoma.hardware.performance import PerformanceUnavailable
 from lindoma.tts.edge_engine import EdgeTTSEngine
 from lindoma.tts.piper_engine import PiperEngine, PiperModelNotReady
 from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
-from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
+from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError, SileroTextError
 from lindoma.tts.audio_utils import apply_audio_volume, mix_audio_streams
 from lindoma.tts.audio_utils import apply_volume as _apply_volume, mix_pcm_streams as _mix_pcm_streams
 from lindoma.tts.audio_pipeline import AudioPipeline
@@ -150,7 +150,8 @@ class TTSInstance:
             raise
         except Exception as e:
             stopped = self._silero_cancel is not None and self._silero_cancel.is_set()
-            self.state = InstanceState.IDLE if stopped else InstanceState.ERROR
+            bad_phrase = isinstance(e, SileroTextError) and e.stage_code in ("normalization", "model_input")
+            self.state = InstanceState.IDLE if stopped or bad_phrase else InstanceState.ERROR
             if self._on_error:
                 await self._on_error(text, e)
             raise

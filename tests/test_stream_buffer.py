@@ -167,7 +167,7 @@ sys.path.append(sys.argv.pop(1))
 import silero_worker as w
 w._load=lambda *a:(1,2,3)
 def render(model,torch,request,*a):
- if request['text']=='bad': raise ValueError()
+ if request['text']=='плохая': raise ValueError()
  b=io.BytesIO()
  with wave.open(b,'wb') as wav:
   wav.setparams((1,2,24000,0,'NONE','not compressed'))
@@ -189,8 +189,8 @@ sys.exit(w.main())
         c._engine_name,c._voice_id="silero",VOICE
         c.options=StreamOptions()
         with self.assertRaises(SileroTextError):
-            c._render_stream("bad",VOICE)
-        self.assertTrue(c._render_stream("ok",VOICE)[0].startswith(b"RIFF"))
+            c._render_stream("плохая",VOICE)
+        self.assertTrue(c._render_stream("годная",VOICE)[0].startswith(b"RIFF"))
         self.assertIs(process,engine._session.process)
         cmd.assert_called_once()
         c.shutdown_voice()

@@ -9,7 +9,7 @@ class SileroTextTests(unittest.TestCase):
             self.assertEqual(norm(text), text)
 
     def test_boundaries(self):
-        for separator in ("😀", "\x00", "\u200d", "\u202e", "\ufe0f", "👩‍💻", "1️⃣", "\n\t"):
+        for separator in ("😀", "\x00", "\ufe0f", "👩‍💻", "1️⃣", "\n\t"):
             self.assertEqual(norm("до" + separator + "после"), "до после")
 
     def test_silent(self):

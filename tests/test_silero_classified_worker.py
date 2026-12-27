@@ -28,6 +28,7 @@ class Tensor:
     def data_ptr(self): return ctypes.addressof(self.raw)
     def __getattr__(self, _): return lambda *a, **k:self
 class Torch:
+    set_num_threads=staticmethod(lambda value: None)
     inference_mode=staticmethod(contextlib.nullcontext)
     float32=int16=None
 class Model:
@@ -38,21 +39,21 @@ class Model:
             child=e.find("prosody")
             if len(child): raise RuntimeError("interpreted markup")
             text=child.text
-            if text=="mediumplain": raise ValueError()
+            if text=="тест mediumplain": raise ValueError()
             if "типографика" in text:
                 if child.get("rate")!="fast": raise RuntimeError()
                 if "«" in text: raise ValueError()
-            if "fastproof" in text and child.get("rate")!="fast": raise RuntimeError()
-        elif text and ("escapedonly" in text or "fastproof" in text): raise ValueError()
-        if text=="systemfailure": raise RuntimeError("do not send me through the pipe")
-        if text=="oomfailure": raise MemoryError("private allocation context")
-        if text=="torchmemory": raise RuntimeError("DefaultCPUAllocator: can't allocate memory: private data")
-        if text=="oomtext": raise ValueError("out of memory is viewer text, not an allocator")
-        if text=="reject": raise ValueError("private text")
-        if text=="badpcm": return []
-        if text=="silent":
+            if "тест fastproof" in text and child.get("rate")!="fast": raise RuntimeError()
+        elif text and ("escapedonly" in text or "тест fastproof" in text): raise ValueError()
+        if text=="тест systemfailure": raise RuntimeError("do not send me through the pipe")
+        if text=="тест oomfailure": raise MemoryError("private allocation context")
+        if text=="тест torchmemory": raise RuntimeError("DefaultCPUAllocator: can't allocate memory: private data")
+        if text=="тест oomtext": raise ValueError("out of memory is viewer text, not an allocator")
+        if text=="тест reject": raise ValueError("private text")
+        if text=="тест badpcm": return []
+        if text=="тест silent":
             a=Tensor(); a.raw=(ctypes.c_int16 * 3)(); return a
-        if text=="nonfinite":
+        if text=="тест nonfinite":
             a=Tensor(); a.item=lambda:False; return a
         return Tensor()
 w._load=lambda *a:(Model(),Torch(),None)
@@ -73,10 +74,10 @@ class FramedSynthesis(unittest.TestCase):
         self.assertTrue(self.engine.prepare(self.voice))
         initial=self.engine._session.process
         for _ in range(66):
-            for text,speed in [("mediumplain",.94),("escapedonly <break/> & текст",1),("fastproof",1.35)]:
+            for text,speed in [("тест mediumplain",.94),("escapedonly <break/> & текст",1),("тест fastproof",1.35)]:
                 self.assertEqual(self.engine.speak(text,self.voice,speed)[44:46], bytes([123,0]))
             with self.assertRaises(SileroTextError) as err:
-                self.engine.speak("reject",self.voice)
+                self.engine.speak("тест reject",self.voice)
             self.assertEqual(err.exception.stage_code,"model_input")
             self.assertFalse(err.exception.retryable)
         recovered=[args for args in self.events.call_args_list if args.args[0]=="silero_frontend_recovered"]
@@ -91,8 +92,8 @@ class FramedSynthesis(unittest.TestCase):
                                          allow_typographic_retry=True).startswith(b"RIFF"))
 
     def test_system_and_invalid_pcm_do_not_turn_into_bad_text(self):
-        for text,stage in [("systemfailure","model_system"),("badpcm","audio"),("silent","audio"),
-                           ("nonfinite","audio"),("oomfailure","no_memory"),("torchmemory","no_memory")]:
+        for text,stage in [("тест systemfailure","model_system"),("тест badpcm","audio"),("тест silent","audio"),
+                           ("тест nonfinite","audio"),("тест oomfailure","no_memory"),("тест torchmemory","no_memory")]:
             with self.assertRaises(SileroWorkerError) as exc:
                 self.engine.speak(text,self.voice)
             self.assertEqual(exc.exception.stage_code,stage)
@@ -105,7 +106,7 @@ class FramedSynthesis(unittest.TestCase):
         self.assertTrue(self.engine.prepare(self.voice))
         initial = self.engine._session.process
         with self.assertRaises(SileroTextError) as err:
-            self.engine.speak("oomtext", self.voice)
+            self.engine.speak("тест oomtext", self.voice)
         self.assertEqual(err.exception.stage_code, "model_input")
         self.assertIs(self.engine._session.process, initial)
         self.assertTrue(self.engine.speak("снова", self.voice).startswith(b"RIFF"))
@@ -113,7 +114,7 @@ class FramedSynthesis(unittest.TestCase):
     def test_worker_oom_frame_only_contains_fixed_code(self):
         cmd = [sys.executable, "-I", "-u", "-c", CHILD, str(Path(worker.__file__).parent),
                "unused", "fake", "1", "2"]
-        request = b'{"speaker":"aidar","text":"oomfailure","speed":1}'
+        request = '{"speaker":"aidar","text":"тест oomfailure","speed":1}'.encode("utf-8")
         proc = subprocess.run(cmd, input=struct.pack(">I", len(request)) + request,
                               capture_output=True, timeout=5)
         # One optional model-load timing frame followed by a fixed error.
