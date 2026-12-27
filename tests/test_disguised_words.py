@@ -85,13 +85,17 @@ def test_option_persists_and_invalid_values_cannot_disable_it(tmp_path: Path) ->
 def test_only_enabled_platform_terms_and_test_scope_are_matched() -> None:
     key = "twitch_insults"
     fake = replace(filter_presets._BY_ID[key], terms=("мёдок",))
-    with patch.dict(filter_presets._BY_ID, {key: fake}):
-        settings = FilterSettings(preset_ids=[key], match_disguised_words=True)
-        checker = MessageFilter(settings)
-        assert checker.check_content("м.е.д.о.к", platform="twitch").reason_code == "blocked_preset"
-        assert checker.check_content("м.е.д.о.к", platform="youtube").action == "keep"
-        assert checker.check_content("м.е.д.о.к", platform=filter_presets.TEST_CHAT_SCOPE).reason_code == "blocked_preset"
-        assert MessageFilter(replace(settings, preset_ids=[])).check_content("м.е.д.о.к", platform="twitch").action == "keep"
+    filter_presets._terms.cache_clear()
+    try:
+        with patch.dict(filter_presets._BY_ID, {key: fake}):
+            settings = FilterSettings(preset_ids=[key], match_disguised_words=True)
+            checker = MessageFilter(settings)
+            assert checker.check_content("м.е.д.о.к", platform="twitch").reason_code == "blocked_preset"
+            assert checker.check_content("м.е.д.о.к", platform="youtube").action == "keep"
+            assert checker.check_content("м.е.д.о.к", platform=filter_presets.TEST_CHAT_SCOPE).reason_code == "blocked_preset"
+            assert MessageFilter(replace(settings, preset_ids=[])).check_content("м.е.д.о.к", platform="twitch").action == "keep"
+    finally:
+        filter_presets._terms.cache_clear()
 
 
 def test_link_and_exact_hits_still_apply() -> None:

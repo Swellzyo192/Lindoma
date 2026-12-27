@@ -159,7 +159,7 @@ class ChatFilterSettingsPanel(QWidget):
             combo.setCurrentIndex(max(0, combo.findData(selected)))
             return field(name, label, combo)
 
-        self.links = mode("filterLinks", tr("Ссылки", "Links"), tr("Заменить на «ссылка»", "Replace with ‘ссылка’"), current.link_mode)
+        self.links = mode("filterLinks", tr("Ссылки и email", "Links and email"), tr("Заменить на «ссылка»", "Replace with ‘ссылка’"), current.link_mode)
         self.swears = mode("filterSwears", tr("При совпадении в наборах или личном списке", "On a preset or personal list match"), tr("Заменить своей фразой", "Replace with a phrase"), current.swear_mode)
         self.replacement = field("filterSwearReplacement", tr("Фраза вместо совпадения", "Replacement phrase"), QLineEdit())
         self._saved_replacement = current.swear_replacement

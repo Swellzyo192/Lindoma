@@ -8,7 +8,7 @@ Filters, applied in order:
 
 1. **no-alphanumeric** - skip messages with no letters/digits (``(``, emoji-only,
    punctuation-only).
-2. **links** - skip (default) or replace each URL with the word ``link``.
+2. **links and email** - skip (default) or replace each whole URL/address with a neutral word.
 3. **per-user cooldown** - skip repeat messages from the same user that arrive
    within the cooldown window (default 5 s). The window is measured from the
    last *accepted* message, so ignored repeats do not push it forward.
@@ -35,6 +35,7 @@ from typing import SupportsFloat, SupportsIndex, TypeGuard, cast
 
 from lindoma.core import filter_presets
 from lindoma.core.disguise_matching import TermKeys, masked_matches, term_keys
+from lindoma.core.email_spans import email_spans
 from lindoma.core.filter_presets import TEST_CHAT_SCOPE, match_spans
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, text_limit
 from lindoma.core.settings_store import SettingsData, read_settings, update_settings
@@ -282,9 +283,18 @@ def _word_hits(text: str, settings: FilterSettings, platform: str | None) -> _Wo
     return chain(original[0], normalized[0]), chain(original[1], normalized[1])
 
 
+def _email_hits(text: str) -> Iterator[_Span]:
+    if "@" not in text and "＠" not in text and ":" not in text:
+        return iter(())
+    plain, spans = _matching_copy(text)
+    return _source_spans(email_spans(plain), spans)
+
+
 def _link_hits(text: str) -> Iterator[_Span]:
     plain, spans = _matching_copy(text)
-    return _source_spans((match.span() for match in _URL_RE.finditer(plain)), spans)
+    # Union whole addresses with URLs before using their original source spans.
+    matches = chain(email_spans(plain), (match.span() for match in _URL_RE.finditer(plain)))
+    return _source_spans(matches, spans)
 
 
 def _merged_spans(hits: Iterable[_Span]) -> list[_Span]:
@@ -516,7 +526,7 @@ class MessageFilter:
             if s.link_mode != LINK_MODE_REPLACE:
                 return FilterDecision("skip", "", "ссылка")
             linked = _replace_spans(text, links, LINK_REPLACEMENT)
-            if linked is None:
+            if linked is None or next(_link_hits(linked), None) is not None:
                 return FilterDecision("skip", "", "ссылка", "replacement_invalid")
             text = linked
 
@@ -555,6 +565,12 @@ class MessageFilter:
         from lindoma.tts.silero_text import normalize_silero_text, prepare_silero_speech, SileroInputError
         from lindoma.tts.silero_engine import SileroTextError
         try:
+            raw = text
+            if next(_email_hits(text), None) is not None:
+                approved = self.check_content(text, platform=platform)
+                if approved.action == "skip":
+                    raise FilteredSynthesis(approved.reason_code)
+                text = approved.text
             normalized = normalize_silero_text(text)
             decision = self.check_content(normalized, platform=platform)
             if decision.action == "skip":
@@ -565,7 +581,7 @@ class MessageFilter:
             expanded = self.check_content(spoken, platform=platform)
             if expanded.action == "skip":
                 raise FilteredSynthesis(expanded.reason_code)
-            replaced = decision.text != normalized or expanded.text != spoken
+            replaced = raw != text or decision.text != normalized or expanded.text != spoken
             normalized = prepare_silero_speech(expanded.text, voice)
             final = self.check_content(normalized, platform=platform)
             if final.action == "skip" or final.text != normalized:
@@ -581,7 +597,7 @@ class MessageFilter:
         from lindoma.tts.silero_text import silero_fallback_text
         # CIS may apply another accent transform after leaving this controller;
         # only authorize an alternative when we know the exact final spelling.
-        if not voice.startswith("silero_ru_"):
+        if not voice.startswith("silero_ru_") or next(_email_hits(text), None) is not None:
             return False
         candidate = silero_fallback_text(text)
         if candidate is None:

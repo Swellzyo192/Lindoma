@@ -255,3 +255,21 @@ def test_saved_disguise_option_reaches_manual_chat(form, voice):
     finish(chat)
     assert registry._get_engine.return_value.speak.call_args.args[0] == "до скрыто после"
     assert "м.а.я.к" not in chat.history.toPlainText()
+
+
+@pytest.mark.parametrize("voice", ["local", "kokoro", "cloud", SILERO])
+@pytest.mark.parametrize("address", ["viewer@example.com", "viewer+tag@example.test"])
+def test_email_not_sent_to_engine_or_in_history(form, voice, address):
+    chat, registry, path = form
+    text = f"до ({address}), после"
+    save_filter_settings(FilterSettings(link_mode="skip"), path)
+    enter(chat, text, voice)
+    finish(chat)
+    registry._get_engine.assert_not_called()
+    assert chat.input.text() == text and not chat.history.toPlainText()
+    save_filter_settings(FilterSettings(link_mode="replace"), path)
+    enter(chat, text, voice)
+    finish(chat)
+    sent = registry._get_engine.return_value.speak.call_args
+    assert sent.args[0] == "до (ссылка), после"
+    assert address not in chat.history.toPlainText() and "viewer" not in chat.history.toPlainText()
