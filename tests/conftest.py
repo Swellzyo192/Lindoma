@@ -84,7 +84,9 @@ def _russian_interface(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _hermetic_env(tmp_path_factory, monkeypatch, request):
+def _hermetic_env(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Isolate every test from the real .env and shell credentials.
 
     ``load_env_file()`` searches the cwd and the repository root, so both
@@ -118,10 +120,6 @@ def _hermetic_env(tmp_path_factory, monkeypatch, request):
     monkeypatch.chdir(empty_root)
     for key in [k for k in os.environ if k.startswith("LINDOMA_")]:
         monkeypatch.delenv(key, raising=False)
-    if not (
-        request.node.get_closest_marker("network") and request.config.getoption("--run-network")
-    ):
-        monkeypatch.setenv("LINDOMA_EDGE_CATALOG_REFRESH", "0")
 
 
 @pytest.fixture

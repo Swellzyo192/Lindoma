@@ -41,8 +41,7 @@ class VoiceRegistry:
         self._engines: dict[str, BaseEngine] = {}
         self._edge_seed: list[Voice] | None = None
         self._refresh_lock = threading.Lock()
-        self._refresh_started = False
-        self._refresh_done = threading.Event()
+        self._refresh_done: threading.Event | None = None
         self._refresh_changed = False
 
         # User preferences (persisted)
@@ -148,11 +147,12 @@ class VoiceRegistry:
         return [voice for _, voices in self._catalog_by_source() for voice in voices]
 
     def start_edge_refresh(self) -> threading.Event:
-        """Start one best-effort refresh; the event reports terminal completion."""
+        """Start a refresh or join the running one; the event reports its end."""
         with self._refresh_lock:
-            if self._refresh_started:
+            if self._refresh_done is not None and not self._refresh_done.is_set():
                 return self._refresh_done
-            self._refresh_started = True
+            done = self._refresh_done = threading.Event()
+            self._refresh_changed = False
 
             def refresh() -> None:
                 try:
@@ -162,15 +162,16 @@ class VoiceRegistry:
                     # Keep the previous snapshot, including the bundled seed.
                     self._refresh_changed = False
                 finally:
-                    self._refresh_done.set()
+                    done.set()
 
             threading.Thread(target=refresh, name="edge-catalog-refresh", daemon=True).start()
-            return self._refresh_done
+            return done
 
     @property
     def edge_catalog_refreshed(self) -> bool:
-        """True only after a background refresh produced a nonempty snapshot."""
-        return self._refresh_done.is_set() and self._refresh_changed
+        """True when the last refresh ended with a nonempty snapshot."""
+        done = self._refresh_done
+        return done is not None and done.is_set() and self._refresh_changed
 
     def filter_voices(self, filter_: VoiceFilter | None = None) -> list[Voice]:
         """Filter and sort the voice library."""
