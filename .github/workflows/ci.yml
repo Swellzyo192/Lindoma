@@ -177,8 +177,8 @@ jobs:
             exit 1
           fi
           case "$version" in
-            *-rc*) section=Unreleased; options=(--prerelease --title "Lindoma $version (prerelease)") ;;
-            *) section="$version"; options=(--draft --title "Lindoma $version") ;;
+            *-rc*) section=Unreleased; options=(--prerelease --title "$version") ;;
+            *) section="$version"; options=(--draft --title "$version") ;;
           esac
           awk -v title="[$section]" '/^## /{if (found) exit; found = index($0, title); next} found' CHANGELOG.md > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then
