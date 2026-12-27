@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtGui import QColor, QIcon, QPixmap
-from PyQt6.QtWidgets import QComboBox, QFormLayout, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QPushButton, QVBoxLayout, QWidget
 
+from lindoma.core.privacy import policy_options, save_offline
 from lindoma.core.settings_store import SettingsFormatError
 from lindoma.ui import i18n
 from lindoma.ui.cards import label, name_widget
@@ -60,6 +61,9 @@ class AppearanceSection(QWidget):
         self.language.addItem("English", "en")
         self.reset = QPushButton(tr("Вернуть по умолчанию", "Reset to default"))
         self.reset.setToolTip(tr("Ночная тема и мятный акцент", "Dark theme with a mint accent"))
+        self.offline = QCheckBox(tr("Автономный режим", "Offline mode"))
+        name_widget(self.offline, "offline")
+        self.offline_note = label("", "muted")
         self.error = label("", "error")
         self.error.hide()
         self._setup_layout()
@@ -69,6 +73,7 @@ class AppearanceSection(QWidget):
         self.mode.currentIndexChanged.connect(self._save_theme)
         self.accent.currentIndexChanged.connect(self._save_theme)
         self.language.currentIndexChanged.connect(self._save_language)
+        self.offline.toggled.connect(self._save_offline)
 
     def _setup_layout(self) -> None:
         form = QFormLayout()
@@ -84,6 +89,8 @@ class AppearanceSection(QWidget):
         layout = QVBoxLayout(self)
         layout.addWidget(label(note, "muted"))
         layout.addLayout(form)
+        layout.addWidget(self.offline)
+        layout.addWidget(self.offline_note)
         layout.addWidget(self.error)
         layout.addStretch()
 
@@ -102,6 +109,31 @@ class AppearanceSection(QWidget):
             swatch.fill(QColor(palette_for(Appearance(choice.mode, key)).ACCENT))
             self.accent.setItemIcon(row, QIcon(swatch))
         self.reset.setEnabled(choice != Appearance())
+        self._sync_privacy()
+
+    def _sync_privacy(self) -> None:
+        options, valid = policy_options()
+        with QSignalBlocker(self.offline):
+            self.offline.setChecked(options.get("offline") is True)
+            self.offline.setEnabled(valid)
+        note = (
+            tr(
+                "Локальные голоса работают без сети. Перезапустите Lindoma, "
+                "чтобы закрыть уже открытые сетевые соединения.",
+                "Local voices work without the network. Restart Lindoma "
+                "to close existing network connections.",
+            )
+            if valid
+            else tr(
+                "Сеть отключена. Восстановите корректный settings.json.",
+                "Network disabled. Repair or restore settings.json.",
+            )
+        )
+        self.offline_note.setText(note)
+
+    def _save_offline(self) -> None:
+        self._try(lambda: save_offline(enabled=self.offline.isChecked()))
+        self._sync_privacy()
 
     def _reset_theme(self) -> None:
         self._try(lambda: self.manager.save(Appearance()))

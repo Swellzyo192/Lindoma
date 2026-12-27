@@ -68,3 +68,19 @@ downloads the shared model. On a cold profile, install it before synthesis.
 Addresses are relative or full, in Latin letters and without parameters. The config has the
 name of the model plus `.json`; `language` is optional. Sites in a local network are refused,
 and the system proxy is not used. Add only voices whose author you trust.
+
+## Offline mode
+
+Under **Settings → Appearance → Offline mode**, Lindoma preserves the
+`privacy.offline` option of an existing profile. Offline mode prevents new
+stream connections, Twitch sign-in and verification, Edge synthesis or catalog
+refresh, and online model/catalog transfers. Installed local voice packs and
+Test chat remain available. An invalid settings file blocks new network
+operations until it is repaired rather than silently disabling this preference.
+
+The separately running RVC and Stream Deck bridges are not trusted to stay
+offline. Their operations are disabled in offline mode. Local playback and
+Lindoma's numeric-loopback API/OBS control are not cloud operations. Restart
+Lindoma after enabling offline mode to close existing connections. Offline mode
+is an application policy, not an operating-system firewall or a restriction on
+other programs.

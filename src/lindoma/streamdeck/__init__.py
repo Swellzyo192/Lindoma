@@ -31,6 +31,8 @@ from typing import Optional
 
 import aiohttp
 
+from lindoma.core.privacy import offline_enabled
+
 logger = logging.getLogger(__name__)
 
 STREAM_DECK_TCP_PORT = 5250
@@ -269,6 +271,8 @@ class StreamDeckManager:
 
         Returns True on success, False on failure.
         """
+        if offline_enabled():
+            return False
         if self._connected:
             logger.debug("Stream Deck already connected")
             return True

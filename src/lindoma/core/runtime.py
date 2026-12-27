@@ -44,6 +44,7 @@ from lindoma.core.message_queue import (
     drain,
 )
 from lindoma.core.playback import Output, play
+from lindoma.core.privacy import require_network
 from lindoma.core.queue_settings import QueueSettings, load_queue_settings
 from lindoma.core.speech import (
     DEFAULT_MODEL_PREP_TIMEOUT_S,
@@ -379,6 +380,7 @@ class SimpleModeController:
         it is resolved against the enumerated outputs and forwarded to every
         :func:`sounddevice.play` call.
         """
+        require_network()
         channel = (channel or "").lstrip("#").strip()
         if not channel:
             raise ValueError("Channel is empty")

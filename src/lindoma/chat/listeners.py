@@ -23,6 +23,7 @@ from lindoma.chat.youtube_target import youtube_video_id
 from lindoma.chat.youtube_text import YouTubeTextProcessor
 from lindoma.core.language import tr
 from lindoma.core.logger import get_logger
+from lindoma.core.privacy import require_network
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT
 
 if TYPE_CHECKING:
@@ -256,6 +257,7 @@ class TwitchListener(BaseChatListener):
         drops on its own; a permanent close fires ``event_websocket_closed``
         -> ``on_disconnect`` callback and sets ``wait_disconnected()``.
         """
+        require_network()
         channel = normalize_twitch_channel(channel)
         client_id, access_token = await asyncio.to_thread(self._resolve_credentials)
         for attempt in range(2):
@@ -301,6 +303,7 @@ class TwitchListener(BaseChatListener):
     @staticmethod
     async def _validate_access(client_id: str, access_token: str):
         # TwitchIO may try its own refresh on a 401; Lindoma alone rotates the refresh token.
+        require_network()
         from twitchio.authentication.oauth import OAuth
 
         oauth = OAuth(client_id=client_id)
@@ -428,6 +431,8 @@ class TwitchListener(BaseChatListener):
 
     async def _connect_once(self, channel: str, client_id: str, access_token: str):
         import twitchio
+
+        require_network()
         from twitchio.eventsub import ChatMessageSubscription
 
         await self._close_client()
@@ -557,6 +562,7 @@ class YouTubeListener(BaseChatListener):
 
     async def connect(self, channel: str, video_id: str | None = None):
         """Start polling the live chat of ``video_id`` (or ``channel`` URL)."""
+        require_network()
         import pytchat
 
         try:
@@ -738,6 +744,7 @@ class KickListener(BaseChatListener):
         """Connect to Kick chat via WebSocket."""
         import json
 
+        require_network()
         import websockets
 
         self._channel = channel

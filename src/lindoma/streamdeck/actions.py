@@ -6,6 +6,8 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Optional
 
+from lindoma.core.privacy import require_network
+
 if TYPE_CHECKING:
     from lindoma.streamdeck import DeckAction, DeckKeyState, StreamDeckManager
 
@@ -231,6 +233,7 @@ class StreamDeckActionHandler:
 
         url = f"{self.api_base}{path}"
         try:
+            require_network()
             async with aiohttp.ClientSession() as session:
                 await session.post(url, json=body or {}, timeout=aiohttp.ClientTimeout(total=3))
         except Exception as e:
@@ -242,6 +245,7 @@ class StreamDeckActionHandler:
 
         url = f"{self.api_base}{path}"
         try:
+            require_network()
             async with (
                 aiohttp.ClientSession() as session,
                 session.post(url, json=body or {}, timeout=aiohttp.ClientTimeout(total=3)) as resp,

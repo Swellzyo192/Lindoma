@@ -158,6 +158,17 @@ def test_leaving_the_page_stops_the_playback(page: PhrasePage, speakers: Speaker
     assert not speakers.finished
 
 
+def test_offline_profile_still_speaks_local_test_chat(
+    page: PhrasePage, engine: Engine, speakers: Speakers
+) -> None:
+    path = current().settings_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"privacy":{"offline":true}}', encoding="utf-8")
+    _say(page, "привет")
+    assert _settled(page)
+    assert engine.spoken == speakers.finished == ["привет"]
+
+
 def test_running_stream_blocks_the_test(page: PhrasePage, engine: Engine) -> None:
     preview_controller().set_streaming(active=True)
     _say(page, "привет")

@@ -20,6 +20,7 @@ from typing import Any, cast
 import httpx
 
 from lindoma.core.language import tr
+from lindoma.core.privacy import require_network
 from lindoma.user_paths import current
 
 from . import twitch_credentials as credential_store
@@ -53,6 +54,7 @@ class SignInFailure(StrEnum):
 
     CLIENT_INVALID = "client_invalid"
     NETWORK = "network"
+    OFFLINE = "offline"
     DENIED = "denied"
     EXPIRED = "expired"
     REJECTED = "rejected"
@@ -116,6 +118,7 @@ def profile_write_lock(path: Path):
 
 def request_token(body: dict[str, str]) -> dict[str, Any]:
     """Call the token endpoint; blocks up to ten seconds."""
+    require_network()
     response = httpx.post(TOKEN_URL, data=body, timeout=10.0, follow_redirects=False)
     if response.status_code in (400, 401, 403):
         raise RefreshRejected
@@ -330,6 +333,7 @@ def get_valid_token(
 
 
 def _is_accepted(token: str) -> bool:
+    require_network()
     headers = {"Authorization": f"OAuth {_raw_token(token)}"}
     response = httpx.get(_VALIDATE_URL, headers=headers, timeout=10.0)
     if response.status_code == HTTPStatus.UNAUTHORIZED:

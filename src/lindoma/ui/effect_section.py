@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from lindoma.core.privacy import offline_enabled
 from lindoma.core.voice_effect import (
     ADDRESS,
     MAX_PORT,
@@ -131,7 +132,10 @@ class EffectSection(QWidget):
             card.body.addWidget(label(text, "muted"))
         page = QPushButton(tr("Страница Simple RVC API", "Simple RVC API page"))
         page.setToolTip(_SERVER_PAGE)
-        page.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(_SERVER_PAGE)))
+        page.setEnabled(not offline_enabled())
+        page.clicked.connect(
+            lambda: None if offline_enabled() else QDesktopServices.openUrl(QUrl(_SERVER_PAGE))
+        )
         card.body.addWidget(page)
         return card
 

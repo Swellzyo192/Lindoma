@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 )
 
 from lindoma.core import env, twitch_credentials
+from lindoma.core.privacy import offline_enabled, require_network
 from lindoma.ui.cards import caption, label, name_widget
 from lindoma.ui.i18n import tr
 from lindoma.ui.safe_text import plain, tooltip
@@ -43,6 +44,10 @@ _FAILURES = {
     "client_invalid": (
         "Twitch не принял приложение Lindoma. Проверьте Client ID, если задавали свой.",
         "Twitch rejected the application. Check the Client ID if you use your own.",
+    ),
+    "offline": (
+        "Сеть отключена в настройках. Проверьте settings.json.",
+        "Network disabled in settings. Check settings.json.",
     ),
     "network": (
         "Нет связи с Twitch. Попробуйте позже.",
@@ -163,7 +168,10 @@ class _OwnAppForm(QWidget):
         self.copy_button = QPushButton(tr("Скопировать", "Copy"))
         self.copy_button.clicked.connect(lambda: _copy(REDIRECT_URI, self.copy_button))
         self.console_button = QPushButton(tr("Открыть консоль Twitch", "Open the Twitch console"))
-        self.console_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(_CONSOLE_URL)))
+        self.console_button.setEnabled(not offline_enabled())
+        self.console_button.clicked.connect(
+            lambda: None if offline_enabled() else QDesktopServices.openUrl(QUrl(_CONSOLE_URL))
+        )
         self.field = QLineEdit("" if client_id == PROJECT_CLIENT_ID else client_id)
         self.field.setMaxLength(_CLIENT_ID_LENGTH)
         self.field.textChanged.connect(self._sync)
@@ -302,6 +310,11 @@ class TwitchSetupDialog(QDialog):
         self.adjustSize()
 
     def _open_browser(self) -> None:
+        try:
+            require_network()
+        except PermissionError as error:
+            self._show(str(error), "error")
+            return
         if not self._url or QDesktopServices.openUrl(QUrl(self._url)):
             return
         clipboard = QGuiApplication.clipboard()
@@ -461,7 +474,16 @@ class TwitchAccount(QWidget):
         return not self.busy and not self.locked
 
     def check(self) -> None:
-        self._ask(_check_sign_in)
+        if self._network_available():
+            self._ask(_check_sign_in)
+
+    def _network_available(self) -> bool:
+        try:
+            require_network()
+        except PermissionError as error:
+            self.notice.emit(str(error), "error")
+            return False
+        return True
 
     def sign_out(self) -> None:
         self._ask(_sign_out)
@@ -493,7 +515,7 @@ class TwitchAccount(QWidget):
 
     def configure(self) -> None:
         """Sign in through the browser without blocking the interface."""
-        if not self._available() or self._set_by_environment():
+        if not self._available() or self._set_by_environment() or not self._network_available():
             return
         self._own_client_id = ""
         self.dialog = TwitchSetupDialog(self, self._saved_client_id)
@@ -541,6 +563,9 @@ class TwitchAccount(QWidget):
             self._launch(flow)
 
     def _launch(self, flow: str) -> None:
+        if not self._network_available():
+            self._set_busy(busy=False)
+            return
         self._set_busy(busy=True)
         self._flow, self._next_flow = flow, ""
         self._buffer = b""

@@ -28,6 +28,8 @@ from urllib.request import (
 
 from typing_extensions import override
 
+from lindoma.core.privacy import require_network
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
@@ -259,6 +261,7 @@ def open_public(url: str) -> HTTPResponse:
 
 def open_trusted(url: str, origins: frozenset[str], *handlers: BaseHandler) -> HTTPResponse:
     """Open HTTPS with timeout, trusted redirects, and default cert verification."""
+    require_network()
     host = urlsplit(url).hostname or ""
     try:
         return build_opener(TrustedModelRedirect(origins), *handlers).open(
@@ -347,10 +350,6 @@ def _receive(
     return written
 
 
-def _never_cancelled() -> None:
-    pass
-
-
 def _pause(seconds: float, check_cancelled: Callable[[], None]) -> None:
     until = time.monotonic() + seconds
     while time.monotonic() < until:
@@ -371,9 +370,15 @@ def stream_artifact(
     check_cancelled: Callable[[], None] | None = None,
 ) -> int:
     """Check length/deadline/digest before a private staged file may be published."""
+    require_network()
     ensure_https_origin(url, origins)
     artifact = _Artifact(urlsplit(url).hostname or "", max_bytes, expected_size, expected_sha256)
-    check = check_cancelled or _never_cancelled
+
+    def check() -> None:
+        require_network()
+        if check_cancelled is not None:
+            check_cancelled()
+
     connect = url_opener or partial(open_trusted, origins=origins)
 
     def attempt() -> int:

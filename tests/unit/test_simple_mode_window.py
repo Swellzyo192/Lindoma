@@ -15,6 +15,7 @@ cannot shift the order the core-widget assertions rely on.
 from __future__ import annotations
 
 import time
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -531,3 +532,14 @@ def test_warning_stays_until_it_is_removed(window: SimpleModeWindow) -> None:
     assert window._status_label.text() == "▶ user: привет"
     window._on_status("", "warning")
     assert window.warning.isHidden()
+
+
+def test_offline_start_does_not_call_controller(window: SimpleModeWindow) -> None:
+    from lindoma.user_paths import current
+
+    path = current().settings_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"privacy":{"offline":true}}', encoding="utf-8")
+    window._channel_edit.setText("synthetic")
+    window._start_button.click()
+    cast("MagicMock", window._controller).start.assert_not_called()

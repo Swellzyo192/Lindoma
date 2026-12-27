@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 )
 from typing_extensions import override
 
+from lindoma.core.privacy import require_network
 from lindoma.core.runtime import SimpleModeController
 from lindoma.core.session_settings import load_session, save_session
 from lindoma.ui.audio_section import AudioSection
@@ -380,6 +381,7 @@ class SimpleModeWindow(QMainWindow):
     def _start(self) -> bool:
         self._show_warning("")
         try:
+            require_network()
             self._controller.start(
                 self._target(),
                 self._selected_voice_id(),

@@ -31,6 +31,8 @@ from typing import TYPE_CHECKING, TypeGuard
 import aiohttp
 import httpx
 
+from lindoma.core.privacy import require_network
+
 from . import twitch_credentials as credential_store
 from . import twitch_pkce
 from .env import _parse_env, _read_env_dict, read_private_env_text, resolve_twitch_env
@@ -143,6 +145,7 @@ _FAILURES = {
     SignInFailure.CLIENT_INVALID: "Twitch не принял Client ID. Проверь приложение: "
     "https://dev.twitch.tv/console/apps",
     SignInFailure.NETWORK: "Нет связи с Twitch. Попробуй позже.",
+    SignInFailure.OFFLINE: "Сеть отключена в настройках. Проверьте settings.json.",
     SignInFailure.DENIED: "Вход отклонён на странице Twitch.",
     SignInFailure.EXPIRED: "Timeout — время на вход истекло. Начни вход заново.",
     SignInFailure.REJECTED: "Twitch не подтвердил вход. Старые настройки сохранены.",
@@ -227,6 +230,7 @@ def _show_device_code(flow: DeviceCodeFlowResponse, *, gui: bool) -> None:
 
 async def _device_sign_in(client_id: str, *, gui: bool) -> dict[str, object]:
     """Run the Device Code Flow and return the token response."""
+    require_network()
     from twitchio import DeviceCodeFlowException, DeviceCodeRejection, HTTPException, Scopes
     from twitchio.authentication.oauth import OAuth
 
@@ -266,6 +270,7 @@ def _is_token(value: object) -> TypeGuard[str]:
 
 async def _confirm(client_id: str, response: dict[str, object]) -> dict[str, str]:
     """Return the values to save once Twitch confirms the application, user and scope."""
+    require_network()
     from twitchio import HTTPException
     from twitchio.authentication.oauth import OAuth
 
@@ -351,11 +356,21 @@ async def _finish(
     return 0
 
 
+def _setup_network(env_path: Path) -> None:
+    try:
+        require_network()
+        require_network(env_path.parent / "config" / "settings.json")
+        require_network(env_path.parent / "settings.json")
+    except PermissionError:
+        raise SignInError(SignInFailure.OFFLINE) from None
+
+
 async def run_setup(
     client_id: str, *, env_path: Path, assume_yes: bool = False, gui: bool = False
 ) -> int:
     """Sign in with a code typed on twitch.tv/activate."""
     try:
+        _setup_network(env_path)
         _check_storage(env_path)
         response = await _device_sign_in(client_id, gui=gui)
     except SignInError as exc:
@@ -366,6 +381,7 @@ async def run_setup(
 def run_browser_setup(client_id: str, *, env_path: Path, assume_yes: bool, gui: bool) -> int:
     """Sign in on the Twitch page that returns to Lindoma by itself."""
     try:
+        _setup_network(env_path)
         _check_storage(env_path)
         response = _browser_sign_in(client_id, gui=gui)
     except SignInError as exc:

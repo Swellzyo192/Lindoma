@@ -17,6 +17,8 @@ import wave
 from pathlib import Path
 from typing import Optional
 
+from lindoma.core.privacy import require_network
+
 
 def _edge():
     """Lazy import: edge_tts lives in the vendor bundle and must not be
@@ -108,6 +110,7 @@ class EdgeTTSEngine(BaseEngine):
 
     def refresh_voices(self) -> list[Voice]:
         """Refresh from Edge; keep the last good cache on failure or empty output."""
+        require_network()
         voices = [v for v in (self._map_voice(item) for item in self._fetch_raw_voices()) if v]
         if voices:
             with self._voice_cache_lock:
@@ -214,6 +217,7 @@ class EdgeTTSEngine(BaseEngine):
         (libsndfile) so downstream volume/play code sees plain PCM WAV.
         A failure of the service is a ConnectionError.
         """
+        require_network()
         from aiohttp import ClientError
         from edge_tts.exceptions import EdgeTTSException
 
@@ -235,6 +239,7 @@ class EdgeTTSEngine(BaseEngine):
     @staticmethod
     async def _stream_mp3(text: str, voice_id: str, rate: str) -> bytes:
         """Stream the MP3 body for one utterance from the Edge endpoint."""
+        require_network()
         communicate = _edge().Communicate(text, voice_id, rate=rate)
         chunks: list[bytes] = []
         async for chunk in communicate.stream():

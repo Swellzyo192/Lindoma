@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.logger import get_logger, monotonic_ms
+from lindoma.core.privacy import offline_enabled
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.user_paths import current
 
@@ -49,7 +50,13 @@ NO_MODEL = "effect_no_model"
 SERVER = "effect_server"
 REPLY = "effect_reply"
 
+OFFLINE = "effect_offline"
+
 EFFECT_FAILURES: dict[str, tuple[str, str]] = {
+    OFFLINE: (
+        "Эффект RVC отключён в автономном режиме.",
+        "RVC is disabled in offline mode.",
+    ),
     UNAVAILABLE: (
         "Нет эффекта голоса: сервер RVC не отвечает. Запустите его и проверьте порт.",
         "No voice effect: the RVC server does not answer. Start it and check the port.",
@@ -164,6 +171,8 @@ def _fetch(
     request: httpx.Request, limit: int, timeout_s: float, cancelled: Callable[[], bool]
 ) -> tuple[int, bytes]:
     """Return the status and the body; the connection closes on a cancel or a time limit."""
+    if offline_enabled():
+        raise EffectError(OFFLINE)
     import httpx
 
     try:

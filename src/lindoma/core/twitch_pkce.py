@@ -20,6 +20,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from typing_extensions import override
 
+from lindoma.core.privacy import require_network
+
 from .twitch_auth import SignInError, SignInFailure, request_token
 
 if TYPE_CHECKING:
@@ -116,6 +118,7 @@ def _wait_for_answer(server: _CallbackServer) -> dict[str, list[str]]:
 
 def sign_in(client_id: str, open_url: Callable[[str], None]) -> dict[str, object]:
     """Send the user to Twitch through ``open_url`` and return the token response."""
+    require_network()
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     try:
