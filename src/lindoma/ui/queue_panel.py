@@ -430,6 +430,7 @@ class QueuePanel(QWidget):
             "cooldown": ("повтор от зрителя", "viewer cooldown"),
             "blocked_preset": ("словарь платформы", "platform word list"),
             "blocked_word": ("фильтр слов", "word filter"),
+            "focus_filtered": ("фокус: без обращения", "focus: not addressed"),
             "replacement_invalid": ("недопустимая замена", "invalid replacement"),
             "link": ("ссылки", "links"),
             "no_alphanumeric": ("без букв и цифр", "no letters or digits"),

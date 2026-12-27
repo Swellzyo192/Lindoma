@@ -641,3 +641,8 @@ def load_synthesis_timeout_s(path: Path | None = None) -> float:
     except (TypeError, ValueError):
         return default
     return val if val > 0 else default
+
+
+def protected_link_spans(text: str) -> tuple[_Span, ...]:
+    """Source ranges subject to the existing address and link policy."""
+    return tuple(_merged_spans(_link_hits(text)))

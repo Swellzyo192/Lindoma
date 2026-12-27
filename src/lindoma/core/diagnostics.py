@@ -39,7 +39,7 @@ _ENUMS = {
     "reason": {"start", "stop", "user", "completed", "error", "filter", "cooldown",
                "queue_full", "stale", "disconnected", "cleared", "skipped",
                "empty", "no_alphanumeric", "link", "blocked_word", "blocked_preset",
-               "replacement_invalid", "synthesis_failed", "playback_failed",
+               "focus_filtered", "replacement_invalid", "synthesis_failed", "playback_failed",
                "processing_failed", "unsupported_text", "input_too_long", "stopped", "session_error"},
     "error_type": {"Timeout", "TimeoutError", "OSError", "ConnectionError", "RuntimeError",
                    "ModuleNotFoundError", "FileNotFoundError", "ValueError",

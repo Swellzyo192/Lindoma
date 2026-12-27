@@ -1,0 +1,9 @@
+# Live chat focus mode (experimental)
+
+Focus mode is off by default. On the Stream speech tab, open **Configure addresses**, enter up to eight comma-separated nicknames for each platform and up to eight shared short prefixes, and save. Then enable **Only messages addressed to me**. Nicknames may have a leading `@`; configure a prefix if you also want a bare address at the beginning of a message.
+
+For example, an alias `Streamer` accepts `@streamer hello` but not `@streamer2 hello` or an email address. A prefix `Question for streamer` matches the beginning of `Question for streamer: how are you?`, not the same words buried in another sentence. Matching is case-insensitive with Unicode NFC normalization, not approximate or fuzzy. Twitch aliases follow conservative ASCII handle syntax; YouTube supports bounded Unicode handle syntax. URL/email spans and ambiguous address-like tokens are not interpreted as viewer mentions.
+
+Lists are drafts until saved; the switch uses the saved list. Changes affect new arrivals only, including during a running session. Existing queued audio remains in order. If no eligible alias/prefix exists for a platform, its focus switch is inactive and normal admission applies. Removing the last saved target switches focus off. Test Chat is independent of this live-only mode.
+
+Full incoming text is moderated first, including word/link policies and cooldown. Address matching uses the original complete captured text before the speech cutoff and mention pronunciation; a replacement cannot create a new focus match. The accepted speech still obeys every existing safety rule and the selected voice. No viewer lookups or extra runtime libraries are used. Intentionally excluded otherwise eligible messages are counted as `focus_filtered` separately from queue failures in the queue details and redacted session diagnostics.

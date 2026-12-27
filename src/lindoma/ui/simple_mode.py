@@ -572,6 +572,14 @@ class SimpleModeWindow(QMainWindow):
         for edit in (self._channel_edit, self._video_id_edit):
             edit.returnPressed.connect(self._start_button.click)
 
+        from lindoma.ui.focus_settings import FocusSettingsPanel
+        self.focus_settings = FocusSettingsPanel(self._platform_combo.currentData(), settings_path=self._settings_path)
+        source.addWidget(self.focus_settings)
+        set_focus = getattr(self._controller, "set_focus", None)
+        if callable(set_focus):
+            self.focus_settings.changed.connect(set_focus)
+            set_focus(self.focus_settings.settings)
+
         voice = section(tr('Голос', 'Voice'))
         self._voice_list.setAccessibleName(tr('Голос для озвучки чата', 'Chat narration voice'))
         row = QHBoxLayout()
@@ -1708,6 +1716,7 @@ class SimpleModeWindow(QMainWindow):
         self._twitch_button.setVisible(not is_youtube)
         self._target_label.setText(tr('Ссылка или ID YouTube-эфира', 'YouTube stream URL or ID') if is_youtube else tr('Канал Twitch', 'Twitch channel'))
         self._target_label.setBuddy(self._video_id_edit if is_youtube else self._channel_edit)
+        self.focus_settings.set_platform(self._platform_combo.currentData())
         self._sync_controls()
 
     def _on_start_stop(self) -> None:

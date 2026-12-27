@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypeVar, TypedDict, Unpack, cast
 
-from lindoma.core import mention_speech
+from lindoma.core import focus_mode, mention_speech
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.chat.twitch_session import TwitchSessionError, normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
@@ -650,6 +650,8 @@ class SimpleModeController:
         # Per-run message-hygiene filter (recreated in _run to reset cooldown).
         self._filter = MessageFilter(settings=self._filter_settings, clock=self._clock)
         self._mentions = mention_speech.load()
+        self._focus_snapshot = focus_mode.load()
+        self._focus_lock = threading.Lock()
         self._mention_languages: dict[str, str] = {}
 
         self._thread: threading.Thread | None = None
@@ -1679,13 +1681,18 @@ class SimpleModeController:
         except Exception:  # noqa: BLE001
             pass
 
+    def set_focus(self, settings: focus_mode.FocusSettings) -> None:
+        snapshot = focus_mode.normalized(settings)
+        with self._focus_lock:
+            self._focus_snapshot = snapshot
+
     def _make_handler(self, queue: _MessageQueue) -> Callable[[ChatMessage], None]:
         session_queue = self._queue is queue
 
         limit = self._max_text or text_limit(self._filter.settings.stream_text_limit)
 
         def process_received(user: str, text: str, received_at: float, age_received: float, raw_length: int,
-                             trusted: tuple[mention_speech.Span, ...]) -> None:
+                             trusted: tuple[mention_speech.Span, ...], focus: focus_mode.FocusSettings) -> None:
             if session_queue and (self._queue is not queue or self._thread_stop.is_set()
                                   or self._source_eof or (self._asyncio_stop is not None and self._asyncio_stop.is_set())):
                 return
@@ -1713,6 +1720,12 @@ class SimpleModeController:
                     "кулдаун": "cooldown", "мат": "profanity",
                     "словарь платформы": "platform word list",
                 }.get(decision.reason, decision.reason))), "info")
+                return
+            if not focus_mode.matches(text, focus, platform=self._platform, trusted=trusted):
+                # Intentional admission filtering adds only a bounded aggregate, not a
+                # new per-message diagnostic event or a viewer cooldown entry.
+                with self._pending_lock:
+                    self._dropped_by_reason["focus_filtered"] = self._dropped_by_reason.get("focus_filtered", 0) + 1
                 return
             trusted = trusted if decision.text == text and len(text) <= limit else ()
             text = decision.text
@@ -1776,6 +1789,8 @@ class SimpleModeController:
         def handler(msg: ChatMessage) -> None:
             if session_queue and (self._queue is not queue or self._thread_stop.is_set()):
                 return
+            with self._focus_lock:
+                focus = self._focus_snapshot
             received_at = time.perf_counter()
             age_received = self._age_clock.now()
             raw = msg.message
@@ -1787,12 +1802,12 @@ class SimpleModeController:
             loop = self._loop
             if loop is not None and loop.is_running():
                 try:
-                    loop.call_soon_threadsafe(process_received, msg.user, text, received_at, age_received, raw_length, trusted)
+                    loop.call_soon_threadsafe(process_received, msg.user, text, received_at, age_received, raw_length, trusted, focus)
                     return
                 except RuntimeError:
                     pass
             if not session_queue:  # standalone handler (no owning event loop)
-                process_received(msg.user, text, received_at, age_received, raw_length, trusted)
+                process_received(msg.user, text, received_at, age_received, raw_length, trusted, focus)
 
         return handler
 
