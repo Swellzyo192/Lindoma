@@ -3,7 +3,7 @@ import threading
 from pathlib import Path
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (QComboBox, QFormLayout, QLabel, QMessageBox, QPlainTextEdit,
-                             QPushButton, QScrollArea, QWidget, QVBoxLayout)
+                             QPushButton, QScrollArea, QScrollBar, QWidget, QVBoxLayout)
 from lindoma.tts import accent_config as config
 from lindoma.ui.i18n import tr
 from lindoma.ui.settings_prompt import settings_confirmation
@@ -56,17 +56,26 @@ def parse_dictionary(text: str) -> dict[str, str]:
     return pairs
 
 
-class AccentSettings(QScrollArea):
+class AccentSettings(QWidget):
     catalog_requested = pyqtSignal()
     checked = pyqtSignal(int, bool)
     installed = pyqtSignal(bool)
 
-    def __init__(self, parent: QWidget | None=None, *, settings_path: Path | None=None) -> None:
+    def __init__(self, parent: QWidget | None=None, *, settings_path: Path | None=None, embedded: bool=False) -> None:
         super().__init__(parent)
-        body = QWidget()
-        self.setWidget(body)
-        self.setWidgetResizable(True)
-        box = QVBoxLayout(body)
+        self._embedded = embedded
+        self._initializing = embedded
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        if embedded:
+            box = outer
+        else:
+            body = QWidget()
+            self.scroll = QScrollArea()
+            self.scroll.setWidgetResizable(True)
+            self.scroll.setWidget(body)
+            outer.addWidget(self.scroll)
+            box = QVBoxLayout(body)
         self._epoch = 0
         self._busy = False
         self._ruaccent_confirmation: QMessageBox | None = None
@@ -79,8 +88,12 @@ class AccentSettings(QScrollArea):
         self.profile.addItem("Kokoro RU", "kokoro_ru")
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        form.addRow(tr("Движок", "Engine"), self.profile)
-        form.addRow(tr("Расстановка ударений", "Stress frontend"), self.mode)
+        for caption, field in ((tr("Движок", "Engine"), self.profile),
+                               (tr("Расстановка ударений", "Stress frontend"), self.mode)):
+            label = QLabel(caption)
+            label.setWordWrap(True)
+            label.setBuddy(field)
+            form.addRow(label, field)
         box.addLayout(form)
         note = QLabel(tr("Обычный Silero v5.6 использует собственные ударения. Явная разметка имеет приоритет. Если выбранный компонент недоступен, подмена не выполняется.",
                          "Standard Silero v5.6 uses its own stress handling. Explicit marks take priority. Unavailable frontends are not silently replaced."))
@@ -89,6 +102,10 @@ class AccentSettings(QScrollArea):
         self.state = QLabel()
         self.state.setWordWrap(True)
         box.addWidget(self.state)
+        self.check_component = QPushButton(tr("Проверить RUAccent", "Check RUAccent"))
+        self.check_component.clicked.connect(self._mode)
+        self.check_component.hide()
+        box.addWidget(self.check_component)
         self.apply = QPushButton(tr("Сохранить режим", "Save mode"))
         self.apply.clicked.connect(self._save)
         box.addWidget(self.apply)
@@ -112,7 +129,8 @@ class AccentSettings(QScrollArea):
             self.words.setPlainText("\n".join(f"{k}={v}" for k, v in self._saved_words.items()))
         except (ValueError, OSError):
             self.words.setReadOnly(True)
-        save = QPushButton(tr("Сохранить словарь", "Save dictionary"))
+        save = self.save_dictionary = QPushButton(tr("Сохранить словарь", "Save dictionary"))
+        save.setObjectName("stress-dictionary-save")
         save.setEnabled(not self.words.isReadOnly())
         save.clicked.connect(self._save_words)
         box.addWidget(save)
@@ -122,15 +140,23 @@ class AccentSettings(QScrollArea):
             self.status.setText(tr("Не удалось открыть словарь. Существующие записи не будут заменены.",
                                    "Could not open the dictionary. Existing entries will not be overwritten."))
         box.addWidget(self.status)
-        from lindoma.ui.mention_settings import MentionSpeechSettings
-        self.mentions = MentionSpeechSettings(settings_path=settings_path)
-        box.addWidget(self.mentions)
-        from lindoma.ui.author_settings import AuthorSpeechSettings
-        self.authors = AuthorSpeechSettings(settings_path=settings_path)
-        box.addWidget(self.authors)
+        if not embedded:
+            from lindoma.ui.mention_settings import MentionSpeechSettings
+            self.mentions = MentionSpeechSettings(settings_path=settings_path)
+            box.addWidget(self.mentions)
+            from lindoma.ui.author_settings import AuthorSpeechSettings
+            self.authors = AuthorSpeechSettings(settings_path=settings_path)
+            box.addWidget(self.authors)
         self.profile.currentIndexChanged.connect(self._profile)
         self.mode.currentIndexChanged.connect(self._mode)
         self._profile()
+        self._initializing = False
+
+    def horizontalScrollBar(self) -> QScrollBar:
+        return self.scroll.horizontalScrollBar()
+
+    def verticalScrollBar(self) -> QScrollBar:
+        return self.scroll.verticalScrollBar()
 
     def _profile(self) -> None:
         profile = self.profile.currentData()
@@ -153,6 +179,7 @@ class AccentSettings(QScrollArea):
     def _mode(self) -> None:
         self._epoch += 1
         mode = self._effective()
+        self.check_component.setVisible(self._embedded and mode == "ruaccent")
         self.install.setText(tr("Открыть каталог CIS Base", "Open CIS Base catalog") if mode == "silero_stress"
                              else tr("Установить или восстановить RUAccent", "Install or repair RUAccent") if mode == "ruaccent"
                              else tr("Установка не нужна", "No installation needed"))
@@ -163,6 +190,9 @@ class AccentSettings(QScrollArea):
         self.state.setText(tr("Выбранный обработчик: ", "Selected frontend: ") + tr(*LABELS[mode]))
         self.install.setEnabled(not self._busy and mode in ("silero_stress", "ruaccent"))
         if mode == "ruaccent":
+            if self._initializing:
+                self.state.setText(self.state.text() + tr(" · не проверен", " · not checked"))
+                return
             self.state.setText(self.state.text() + tr(" · проверка локальных файлов…", " · checking local files…"))
             epoch = self._epoch
             def check() -> None:

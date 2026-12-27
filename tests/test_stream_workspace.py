@@ -114,6 +114,7 @@ class Workspace(unittest.TestCase):
         with patch.object(s,"_launch_twitch_operation") as launch:
             s._account_link.click()
             d=self.w._appearance_window
-            self.assertIs(d.tabs.currentWidget(),d.connections)
+            self.assertEqual(d.category, "chat")
+            self.assertTrue(d.active_scroll.widget().isAncestorOf(d.connections))
             self.assertTrue(d.connections.isAncestorOf(s.account_tools))
             launch.assert_not_called()

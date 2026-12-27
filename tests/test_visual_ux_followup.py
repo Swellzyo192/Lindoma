@@ -119,8 +119,9 @@ def test_compact_bound_connections_keeps_account_controls_reachable(window):
     for _ in range(4):
         app.processEvents()
     assert settings.height() <= 390 and settings.width() <= 520
-    assert settings.tabs.currentWidget() is pane and pane.network_hint.isVisible()
-    scroll, control = pane.scroller, stream._forget_account
+    assert settings.category == "chat" and pane.network_hint.isVisible()
+    assert settings.active_scroll.widget().isAncestorOf(pane)
+    scroll, control = settings.active_scroll, stream._forget_account
     assert control.isVisible() and scroll.widget().isAncestorOf(control)
     assert scroll.horizontalScrollBar().maximum() == 0
     scroll.ensureWidgetVisible(control, 0, 0)

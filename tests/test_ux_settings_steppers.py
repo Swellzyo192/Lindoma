@@ -134,12 +134,16 @@ def test_settings_navigation_does_not_inflate_initial_small_window():
     dialog.show()
     app.processEvents()
     assert dialog.size() == QtCore.QSize(520, 390)
-    assert dialog.section_picker.isVisible()
-    assert not any(b.isVisible() for b in dialog.nav_buttons)
+    assert dialog.findChild(QtWidgets.QComboBox, "settings-section") is None
+    assert dialog.navigation.isVisible()
+    assert all(b.isVisible() and not b.text() and b.accessibleName() and not b.icon().isNull()
+               for b in dialog.nav_buttons)
     dialog.resize(760, 680)
     app.processEvents()
-    assert not dialog.section_picker.isVisible()
-    assert all(b.isVisible() for b in dialog.nav_buttons)
+    assert dialog.navigation.isVisible()
+    assert all(b.isVisible() and b.text() == b.accessibleName() and not b.icon().isNull()
+               for b in dialog.nav_buttons)
+    dialog.close()
 
 
 def test_dictionary_read_failure_cannot_overwrite_and_component_button_matches_action(monkeypatch):

@@ -186,12 +186,12 @@ def test_closing_settings_rejects_pending_child_prompts(monkeypatch):
     settings = AppearanceDialog()
     settings.show()
     d = settings.diagnostics
-    settings.tabs.setCurrentWidget(d)
+    settings.navigate("diagnostics", "checks")
     QApplication.processEvents()
     click(d.export)
 
     a = settings.accents
-    settings.tabs.setCurrentWidget(a)
+    settings.navigate("voice", "pronunciation")
     a.profile.setCurrentIndex(a.profile.findData("kokoro_ru"))
     a.mode.setCurrentIndex(a.mode.findData("ruaccent"))
     download.reset_mock()
@@ -199,7 +199,7 @@ def test_closing_settings_rejects_pending_child_prompts(monkeypatch):
     click(a.install)
 
     p = settings.performance
-    settings.tabs.setCurrentWidget(p)
+    settings.navigate("performance", "compute")
     p._receive(None, {"onnx": ("cpu",), "silero": ("cpu",), "silero_cis": ("cpu",)})
     p.engine.setCurrentIndex(p.engine.findData("silero"))
     QApplication.processEvents()

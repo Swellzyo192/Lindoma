@@ -30,8 +30,9 @@ def select(panel, key):
 def test_mention_modes_preview_draft_and_save(tmp_path):
     path = tmp_path / "settings.json"
     dialog = AppearanceDialog(settings_path=path)
-    panel = dialog.accents.mentions
-    dialog.tabs.setCurrentWidget(dialog.accents)
+    dialog.navigate("voice", "mentions")
+    panel = dialog._mentions_page.ensure_built()
+    assert dialog.active_scroll.widget().isAncestorOf(panel)
     dialog.show()
     QApplication.processEvents()
     assert panel.mode.currentData() == "for"

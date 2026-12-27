@@ -13,20 +13,26 @@ from lindoma.ui.number_stepper import add_number_row
 class PluginSettingsPanel(QWidget):
     settings_changed = pyqtSignal()
 
-    def __init__(self, parent: QWidget | None=None) -> None:
+    def __init__(self, parent: QWidget | None=None, *, embedded: bool=False) -> None:
         super().__init__(parent)
         outer = QVBoxLayout(self)
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        page_widget = QWidget()
-        scroll.setWidget(page_widget)
-        outer.addWidget(scroll)
+        outer.setContentsMargins(0, 0, 0, 0)
+        if embedded:
+            page_widget = self
+            root = outer
+        else:
+            scroll = QScrollArea(self)
+            scroll.setWidgetResizable(True)
+            page_widget = QWidget()
+            scroll.setWidget(page_widget)
+            outer.addWidget(scroll)
+            root = QVBoxLayout(page_widget)
         page_widget.setObjectName("plugin-manager")
-        root = QVBoxLayout(page_widget)
         page = root
-        title = QLabel(tr("Аудиоплагины", "Audio plugins"))
-        title.setProperty("role", "title")
-        root.addWidget(title)
+        if not embedded:
+            title = QLabel(tr("Аудиоплагины", "Audio plugins"))
+            title.setProperty("role", "title")
+            root.addWidget(title)
         for info in AUDIO_PLUGINS.values():
             label = QLabel(f"{info.plugin_id.upper()} · API v{info.api_version} · {info.input_format}")
             label.setWordWrap(True)
@@ -79,15 +85,22 @@ class PluginSettingsPanel(QWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
         page.addWidget(self.status)
-        page.addStretch()
+        if not embedded:
+            page.addStretch()
+        self._loaded_widgets: tuple[bool, bool, bool, str, int, str] | None = None
         self.reload()
         self.enabled.toggled.connect(self._controls)
         self._controls(self.enabled.isChecked())
         self.apply.clicked.connect(self._save)
         self.disable.clicked.connect(self._disable)
 
+    def _editor_values(self) -> tuple[bool, bool, bool, str, int, str]:
+        return (self.enabled.isChecked(), self.live.isChecked(), self.fallback.isChecked(),
+                self.host.currentText(), self.port.value(), self.model.text())
+
     def reload(self) -> None:
-        self.status.clear()
+        dirty = self._loaded_widgets is not None and self._editor_values() != self._loaded_widgets
+        previous = getattr(self, "_saved", None)
         valid = True
         try:
             cfg = read_plugin_settings()
@@ -96,12 +109,20 @@ class PluginSettingsPanel(QWidget):
             cfg = AudioPluginSettings()
             self.status.setText(tr("Не удалось прочитать настройки RVC.", "Could not read RVC settings."))
         self._summary(cfg, valid)
+        if dirty:
+            if valid and cfg != previous:
+                self.status.setText(tr("Сохранённые настройки RVC изменились. Черновик оставлен; проверьте его перед сохранением.",
+                                       "Saved RVC settings changed. Your draft was retained; review it before saving."))
+            return
+        if valid:
+            self.status.clear()
         self.enabled.setChecked(cfg.enabled)
         self.live.setChecked(cfg.live_enabled)
         self.fallback.setChecked(cfg.fallback_original)
         self.port.setValue(cfg.port)
         self.host.setCurrentText(cfg.host)
         self.model.setText(cfg.model_id)
+        self._loaded_widgets = self._editor_values()
 
     def _summary(self, cfg: AudioPluginSettings, valid: bool=True) -> None:
         self._saved = cfg
@@ -129,6 +150,7 @@ class PluginSettingsPanel(QWidget):
         self.port.setValue(cfg.port)
         self.model.setText(cfg.model_id)
         self._summary(cfg)
+        self._loaded_widgets = self._editor_values()
         self.status.setText(tr("RVC выключен.", "RVC disabled."))
         self.settings_changed.emit()
 
@@ -157,5 +179,6 @@ class PluginSettingsPanel(QWidget):
             if not enabled:
                 self.live.setChecked(False)
                 self.fallback.setChecked(False)
+            self._loaded_widgets = self._editor_values()
             self.status.setText(tr("Настройки RVC сохранены.", "RVC settings saved."))
             self.settings_changed.emit()

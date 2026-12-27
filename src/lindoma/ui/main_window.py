@@ -100,7 +100,7 @@ class MainWindow(QMainWindow):
 
     def _open_accounts(self) -> None:
         self._open_settings()
-        self._appearance_window.tabs.setCurrentWidget(self._appearance_window.connections)
+        self._appearance_window.navigate("chat", "connections")
 
     def _open_settings(self) -> None:
         from lindoma.ui.appearance import AppearanceDialog
@@ -110,15 +110,16 @@ class MainWindow(QMainWindow):
             for button in (pane.login, pane.code, pane.twitch):
                 button.hide()
             pane.bound = True
-            pane.rows.addWidget(self._simple_window.account_tools, 5, 0, 1, 2)
+            pane.rows.addWidget(self._simple_window.account_tools, 4, 0)
             self._simple_window.account_tools.show()
-            pane.rows.setRowStretch(6,1)
             self._appearance_window.connections.twitch_requested.connect(self._open_twitch)
             self._appearance_window.connections.login_requested.connect(lambda: self._start_twitch_login("pkce"))
             self._appearance_window.connections.code_requested.connect(lambda: self._start_twitch_login("device"))
             self._appearance_window.connections.youtube_requested.connect(self._open_youtube)
             self._appearance_window.test_limit_saved.connect(self._test_limit_saved)
             self._appearance_window.audio_requested.connect(self._open_audio)
+            self._appearance_window.focus_requested.connect(self._open_focus)
+            self._appearance_window.mixed_requested.connect(self._open_mixed)
             self._appearance_window.connection_policy_changed.connect(self._refresh_connection_policy)
             self._appearance_window.connections.chat.setText(self.connections.chat.text())
             if self._account_summary:
@@ -133,7 +134,7 @@ class MainWindow(QMainWindow):
 
     def _open_plugins(self) -> None:
         self._open_settings()
-        self._appearance_window.tabs.setCurrentWidget(self._appearance_window.plugins)
+        self._appearance_window.navigate("voice", "effects")
 
     def _sync_rvc_tab(self) -> None:
         from lindoma.plugins.audio import read_plugin_settings
@@ -454,6 +455,18 @@ class MainWindow(QMainWindow):
     def _open_audio(self) -> None:
         self._open_simple_mode()
         self._simple_window.open_audio_settings()
+
+    def _open_focus(self) -> None:
+        self._open_simple_mode()
+        focus = self._simple_window.focus_settings
+        focus.configure.setChecked(True)
+        self._simple_window._show_control(focus.configure)
+
+    def _open_mixed(self) -> None:
+        self.tabs.setCurrentWidget(self.manual_chat)
+        self._present(self)
+        chat = self.manual_chat
+        (chat.mixed_ok if chat.mixed_ok.isVisible() else chat.voice).setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _account_changed(self, summary: str) -> None:
         self._account_summary = summary

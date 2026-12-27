@@ -51,7 +51,7 @@ def test_same_workspace_actions_with_and_without_settings(desktop, with_settings
     if with_settings:
         click(w.settings_button)
         d = w._appearance_window
-        d.tabs.setCurrentIndex(2)
+        d.navigate("chat", "filters")
         QTest.keyClicks(d.filters.words, "unsaved draft")
         assert QApplication.activeModalWidget() is None
     w.activateWindow()
@@ -82,7 +82,7 @@ def test_same_workspace_actions_with_and_without_settings(desktop, with_settings
         assert d.isVisible()
         click(w.settings_button)
         assert w._appearance_window is d and d.filters.words.toPlainText() == "unsaved draft"
-        assert d.tabs.currentIndex() == 2
+        assert d.category == "chat"
 
 
 def test_settings_does_not_cancel_test_chat_preparation_or_force_parent_z_order(desktop):
@@ -131,7 +131,7 @@ def test_foreground_settings_does_not_intercept_live_queue_or_stop(desktop, tmp_
         click(w.settings_button)
         d = w._appearance_window
         if export_in_progress:
-            d.tabs.setCurrentIndex(7)
+            d.navigate("diagnostics", "checks")
             report = d.diagnostics
             click(report.export)
             picker = report._file_dialog
@@ -141,7 +141,7 @@ def test_foreground_settings_does_not_intercept_live_queue_or_stop(desktop, tmp_
             click(save)
             assert entered.wait(1) and not report.export.isEnabled()
         else:
-            d.tabs.setCurrentIndex(2)
+            d.navigate("chat", "filters")
         stream.pause.assert_not_called()
         stream.clear.assert_not_called()
         stream.stop.assert_not_called()

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TypeVar
+from typing import TypeVar, cast
+from dataclasses import replace
+from pathlib import Path
 from PyQt6.QtGui import QShowEvent
 
 from threading import Event, Thread
@@ -11,7 +13,7 @@ import sys
 from time import monotonic
 
 from PyQt6.QtCore import QSignalBlocker, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame, QLabel, QMessageBox, QPushButton, QScrollArea,
                              QSpinBox, QVBoxLayout, QWidget)
 
 from lindoma.hardware import performance
@@ -52,24 +54,43 @@ def _local_check() -> tuple[performance.Hardware | None, dict[str, tuple[str, ..
 _W = TypeVar("_W", bound=QWidget)
 
 
-class PerformanceSettingsPanel(QScrollArea):
+class PerformanceSettingsPanel(QWidget):
     checked = pyqtSignal(object, object)
     install_progress = pyqtSignal(int, str)
     install_done = pyqtSignal(str)
 
-    def __init__(self, parent: QWidget | None=None) -> None:
+    def __init__(self, parent: QWidget | None=None, *, embedded: bool=False) -> None:
         super().__init__(parent)
-        self.setWidgetResizable(True)
-        body = QWidget()
-        self.setWidget(body)
-        layout = QVBoxLayout(body)
+        self._embedded = embedded
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        def card(key: str) -> QVBoxLayout:
+            frame = QFrame()
+            frame.setProperty("role", "card")
+            frame.setObjectName("settings-card-" + key)
+            content = QVBoxLayout(frame)
+            content.setContentsMargins(12, 10, 12, 12)
+            content.setSpacing(8)
+            outer.addWidget(frame)
+            return content
+
+        if embedded:
+            layout = card("compute")
+        else:
+            self.scroll = QScrollArea()
+            self.scroll.setWidgetResizable(True)
+            body = QWidget()
+            self.scroll.setWidget(body)
+            outer.addWidget(self.scroll)
+            layout = QVBoxLayout(body)
 
         def label(text: str="") -> QLabel:
             result = plain(QLabel(text))
             result.setWordWrap(True)
             layout.addWidget(result)
             return result
-        label(tr("Устройство и потоки для синтеза", "Speech synthesis device and threads")).setProperty("role", "heading")
+        label(tr("Вычисления", "Compute") if embedded else
+              tr("Устройство и потоки для синтеза", "Speech synthesis device and threads")).setProperty("role", "heading")
         self.hardware = label(tr("Оборудование не проверено.", "Hardware has not been checked."))
         self.probe = QPushButton(tr("Проверить оборудование", "Check hardware"))
         self.probe.setObjectName("performance-probe")
@@ -89,7 +110,10 @@ class PerformanceSettingsPanel(QScrollArea):
         def field(name: str, text: str, widget: _W) -> _W:
             widget.setObjectName(name)
             widget.setAccessibleName(text)
-            form.addRow(text, widget)
+            caption = QLabel(text)
+            caption.setWordWrap(True)
+            caption.setBuddy(widget)
+            form.addRow(caption, widget)
             return widget
 
         self.engine = field("performance-engine", tr("Движок", "Engine"), QComboBox())
@@ -110,7 +134,10 @@ class PerformanceSettingsPanel(QScrollArea):
         self.status = label()
         from lindoma.core.stream_buffer import StreamOptions
         options = StreamOptions.load()
-        label(tr("Озвучка трансляции", "Live speech")).setProperty("role", "heading")
+        if embedded:
+            layout = card("queue")
+        label(tr("Очередь и задержка", "Queue and latency") if embedded else
+              tr("Озвучка трансляции", "Live speech")).setProperty("role", "heading")
         advanced = QFormLayout()
         advanced.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         layout.addLayout(advanced)
@@ -128,17 +155,20 @@ class PerformanceSettingsPanel(QScrollArea):
         self.queue_size.setValue(getattr(options, "size", 100))
         self.queue_size.setObjectName("queue-size")
         add_number_row(advanced, tr("Размер очереди (со следующего запуска)", "Queue capacity (next session)"), self.queue_size)
-        self.group_window = QSpinBox()
-        self.group_window.setRange(2, 5)
-        self.group_window.setValue(options.group_window_s)
-        self.group_window.setObjectName("chorus-window")
-        add_number_row(advanced, tr("Окно объединения повторов, с", "Duplicate grouping window, s"), self.group_window)
         self.flags = {}
-        for key, title in (
-            ("group_duplicates", tr("Объединять одинаковые сообщения разных зрителей", "Group identical messages from different viewers")),
+        group_flag = ("group_duplicates", tr("Объединять одинаковые сообщения разных зрителей", "Group identical messages from different viewers"))
+        if not embedded:
+            self.group_window = QSpinBox()
+            self.group_window.setRange(2, 5)
+            self.group_window.setValue(options.group_window_s)
+            self.group_window.setObjectName("chorus-window")
+            add_number_row(advanced, tr("Окно объединения повторов, с", "Duplicate grouping window, s"), self.group_window)
+        flags = (
             ("prewarm", tr("Прогревать Silero при выборе", "Warm Silero on selection")),
-            ("retain", tr("Оставлять Silero в памяти после остановки", "Keep Silero loaded after stop")),
-            ("recover", tr("Повторять запрос один раз при сбое Silero", "Retry once on Silero failure"))):
+            ("retain", tr("Оставлять Silero в памяти", "Keep Silero loaded") if embedded else tr("Оставлять Silero в памяти после остановки", "Keep Silero loaded after stop")),
+            ("recover", tr("Повторить запрос при сбое Silero", "Retry on Silero failure") if embedded else tr("Повторять запрос один раз при сбое Silero", "Retry once on Silero failure")),
+        )
+        for key, title in flags if embedded else (group_flag, *flags):
             box = QCheckBox(title)
             box.setChecked(getattr(options, key))
             layout.addWidget(box)
@@ -152,15 +182,24 @@ class PerformanceSettingsPanel(QScrollArea):
         self.save_stream = QPushButton(tr("Сохранить настройки озвучки", "Save speech settings"))
         self.save_stream.clicked.connect(self._save_stream)
         layout.addWidget(self.save_stream)
+        if embedded:
+            self.stream_status = label(tr("Буфер работает с локальными голосами.", "Only local voices use the buffer."))
+            layout = card("silero")
+            label(tr("Управление Silero", "Silero management")).setProperty("role", "heading")
         self.restart = QPushButton(tr("Перезапустить Silero", "Restart Silero"))
         self.unload = QPushButton(tr("Выгрузить Silero из памяти", "Unload Silero"))
         self.restart.clicked.connect(lambda: self._maintain(False))
         self.unload.clicked.connect(lambda: self._maintain(True))
         layout.addWidget(self.restart)
         layout.addWidget(self.unload)
-        self.stream_status = label(tr("Буфер работает с локальными голосами. После выгрузки следующий запрос загрузит модель заново.",
-                                      "Only local voices use the buffer. After unload the next request will reload the model."))
-        layout.addStretch()
+        if embedded:
+            self.maintenance_status = label(tr("После выгрузки следующий запрос загрузит модель заново.",
+                                               "After unload the next request will reload the model."))
+        else:
+            self.stream_status = self.maintenance_status = label(tr(
+                "Буфер работает с локальными голосами. После выгрузки следующий запрос загрузит модель заново.",
+                "Only local voices use the buffer. After unload the next request will reload the model."))
+            layout.addStretch()
         self._hardware = None
         self._devices = ()
         self._silero = {}
@@ -181,7 +220,7 @@ class PerformanceSettingsPanel(QScrollArea):
 
     def showEvent(self, event: QShowEvent | None) -> None:
         super().showEvent(event)
-        if not self._busy and not self._complete:
+        if not self._embedded and not self._busy and not self._complete:
             self.check()
 
     def check(self) -> None:
@@ -414,12 +453,18 @@ class PerformanceSettingsPanel(QScrollArea):
     def _save_stream(self) -> None:
         from lindoma.core.stream_buffer import StreamOptions
         from lindoma.ui.preview_controller import preview_controller
-        options = StreamOptions(self.depth.value(), self.gap.value(),
-                                **{k: box.isChecked() for k, box in self.flags.items()},
-                                size=self.queue_size.value(), group_window_s=self.group_window.value())
+        edits = {"depth": self.depth.value(), "gap_ms": self.gap.value(), "size": self.queue_size.value(),
+                 **{k: box.isChecked() for k, box in self.flags.items()}}
         try:
-            options.save()
-        except OSError:
+            if self._embedded:
+                _save_stream_fields(edits)
+                options = StreamOptions.load()
+            else:
+                options = StreamOptions(self.depth.value(), self.gap.value(),
+                                        **{k: box.isChecked() for k, box in self.flags.items()},
+                                        size=self.queue_size.value(), group_window_s=self.group_window.value())
+                options.save()
+        except (OSError, ValueError):
             self.stream_status.setText(tr("Не удалось сохранить настройки.", "Could not save settings."))
             return
         window = preview_controller().workspace()
@@ -436,16 +481,16 @@ class PerformanceSettingsPanel(QScrollArea):
         preview = preview_controller()
         window = preview.workspace()
         if not window:
-            self.stream_status.setText(tr("Сначала откройте озвучку трансляции и выберите голос Silero.",
+            self.maintenance_status.setText(tr("Сначала откройте озвучку трансляции и выберите голос Silero.",
                                           "Open Live speech and select a Silero voice first."))
             return
         if preview.busy:
-            self.stream_status.setText(tr("Дождитесь окончания предпрослушивания.", "Wait for preview to finish."))
+            self.maintenance_status.setText(tr("Дождитесь окончания предпрослушивания.", "Wait for preview to finish."))
             return
         c = window.controller
         voice = c._voice_id if c.running else window._selected_voice_id()
         accepted = c.warm_voice(voice, restart=not unload, unload=unload)
-        self.stream_status.setText(tr("Команда принята. Подключение чата сохранится.", "Command accepted. Chat stays connected.")
+        self.maintenance_status.setText(tr("Команда принята. Подключение чата сохранится.", "Command accepted. Chat stays connected.")
             if accepted else tr("Выберите голос Silero и дождитесь окончания прогрева.", "Select Silero and wait for warm-up to finish."))
 
     def _save(self) -> None:
@@ -459,3 +504,71 @@ class PerformanceSettingsPanel(QScrollArea):
         else:
             self._drafts.pop(engine, None)
             self.status.setText(tr("Настройки сохранены для {0}.", "Settings saved for {0}.").format(self.engine.currentText()))
+
+
+def _save_stream_fields(fields: dict[str, int | bool], path: Path | None=None) -> None:
+    from lindoma.core.settings_store import SettingsData, update_settings
+    from lindoma.user_paths import current
+    def merge(data: SettingsData) -> None:
+        previous = data.get("stream_audio")
+        data["stream_audio"] = {**(cast(dict[str, object], previous) if isinstance(previous, dict) else {}), **fields}
+    update_settings(path or current().settings_file, merge)
+
+
+class ChorusSettingsPanel(QWidget):
+    """Duplicate grouping owns only these two settings, independent of performance."""
+
+    def __init__(self, parent: QWidget | None=None, *, settings_path: Path | None=None) -> None:
+        super().__init__(parent)
+        from lindoma.core.settings_store import read_settings
+        from lindoma.user_paths import current
+        self._settings_path = settings_path
+        raw = read_settings(settings_path or current().settings_file).get("stream_audio")
+        options = cast(dict[str, object], raw if isinstance(raw, dict) else {})
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.enabled = QCheckBox(tr("Объединять повторы", "Group duplicate messages"))
+        self.enabled.setObjectName("chorus-enabled")
+        self.enabled.setChecked(options.get("group_duplicates") is True)
+        outer.addWidget(self.enabled)
+        explanation = QLabel(tr(
+            "Одинаковые сообщения разных зрителей объединяются в пределах окна. При включённой озвучке авторов настройка сохраняется, но не действует.",
+            "Identical messages from different viewers are grouped within the window. With author announcements on, the preference is retained but inactive."))
+        explanation.setWordWrap(True)
+        outer.addWidget(explanation)
+        self.group_window = QSpinBox()
+        self.group_window.setRange(2, 5)
+        self.group_window.setObjectName("chorus-window")
+        duration = options.get("group_window_s")
+        self.group_window.setValue(duration if type(duration) is int and 2 <= duration <= 5 else 3)
+        form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        add_number_row(form, tr("Окно, с", "Window, s"), self.group_window)
+        outer.addLayout(form)
+        self.group_window.setEnabled(self.enabled.isChecked())
+        self.enabled.toggled.connect(self.group_window.setEnabled)
+        self.save = QPushButton(tr("Сохранить объединение", "Save duplicate grouping"))
+        self.save.clicked.connect(self._save)
+        outer.addWidget(self.save)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        outer.addWidget(self.status)
+
+    def _save(self) -> None:
+        from lindoma.ui.preview_controller import preview_controller
+        from lindoma.user_paths import current
+        enabled = self.enabled.isChecked()
+        seconds = self.group_window.value()
+        try:
+            _save_stream_fields({"group_duplicates": enabled, "group_window_s": seconds}, self._settings_path)
+        except (OSError, ValueError):
+            self.status.setText(tr("Не удалось сохранить настройки.", "Could not save settings."))
+            return
+        workspace = preview_controller().workspace()
+        if workspace and (self._settings_path is None or self._settings_path == current().settings_file):
+            controller = workspace.controller
+            controller.options = replace(controller.options, group_duplicates=enabled, group_window_s=seconds)
+            invalidate = getattr(controller, "invalidate_chorus", None)
+            if callable(invalidate):
+                invalidate()
+        self.status.setText(tr("Настройки объединения сохранены.", "Duplicate grouping settings saved."))

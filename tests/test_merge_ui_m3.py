@@ -98,12 +98,15 @@ class DesktopMerge(unittest.TestCase):
                     self.assertFalse(s._start_button.isEnabled())
                     w._open_settings()
                     d = w._appearance_window
-                    self.assertEqual(d.tabs.count(), 9)
+                    self.assertEqual(d.stack.count(), 5)
                     for lazy in (d._filters_page, d._performance_page, d._plugins_page,
-                                 d._accents_page, d._diagnostics_page):
+                                 d._accents_page, d._diagnostics_page, d._mentions_page, d._authors_page):
                         self.assertIsNone(lazy.content)
-                    d.tabs.setCurrentIndex(2)
+                    d.navigate("chat", "filters")
                     self.assertIsNotNone(d._filters_page.content)
+                    self.assertIsNone(d._accents_page.content)
+                    self.assertIsNone(d._performance_page.content)
+                    self.assertIsNone(d._diagnostics_page.content)
                     self.assertIsNone(w._manual_chat)
                     d.filters.test_limit.setValue(3)
                     d.filters.save.click()

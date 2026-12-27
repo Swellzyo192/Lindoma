@@ -36,11 +36,26 @@ class AccentGui(TestCase):
             try:
                 window.settings_button.click()
                 dialog = window._appearance_window
-                index = dialog.section_picker.findText(tr("Ударения", "Stress"))
-                self.assertGreaterEqual(index, 0)
+                from PyQt6.QtCore import Qt
+                from PyQt6.QtTest import QTest
+                from PyQt6.QtWidgets import QComboBox
+                button = next(b for b in dialog.nav_buttons if b.accessibleName() == tr("Голос и звук", "Voice and sound"))
                 self.assertIsNone(dialog._accents_page.content)
-                dialog.section_picker.setCurrentIndex(index)
-                pane = dialog.tabs.currentWidget()
+                dialog.resize(520, 390)
+                app.processEvents()
+                self.assertTrue(dialog.navigation.isVisible())
+                self.assertTrue(button.isVisible())
+                self.assertEqual(button.text(), "")
+                self.assertFalse(button.icon().isNull())
+                self.assertIsNone(dialog.findChild(QComboBox, "settings-section"))
+                QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+                app.processEvents()
+                self.assertTrue(button.isChecked())
+                self.assertEqual(dialog.category, "voice")
+                dialog.navigate("voice", "pronunciation")
+                app.processEvents()
+                pane = dialog.accents
+                self.assertTrue(dialog.active_scroll.widget().isAncestorOf(pane))
                 self.assertIsInstance(pane, AccentSettings)
                 self.assertEqual(pane._effective(), "silero_stress")
                 self.assertTrue(pane.install.isEnabled())

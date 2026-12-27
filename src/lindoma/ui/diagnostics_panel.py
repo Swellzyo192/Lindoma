@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 from pathlib import Path
 from threading import Thread
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QFileDialog, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFileDialog, QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 from lindoma.ui.i18n import tr
 from lindoma.user_paths import current
 
@@ -22,25 +22,45 @@ class DiagnosticsPanel(QWidget):
     _check_done = pyqtSignal(object)
     _check_progress = pyqtSignal(int, int)
 
-    def __init__(self, parent: QWidget | None=None, *, paths: UserDataPaths | None=None) -> None:
+    def __init__(self, parent: QWidget | None=None, *, paths: UserDataPaths | None=None, embedded: bool=False) -> None:
         super().__init__(parent)
         self._paths = paths
         self._busy = False
         self._file_dialog: QFileDialog | None = None
         layout = QVBoxLayout(self)
-        heading = QLabel(tr("Диагностика", "Diagnostics"))
-        heading.setProperty("role", "heading")
-        layout.addWidget(heading)
+        if embedded:
+            layout.setContentsMargins(0, 0, 0, 0)
+            def card(key: str, title: str) -> QVBoxLayout:
+                frame = QFrame()
+                frame.setProperty("role", "card")
+                frame.setObjectName("settings-card-" + key)
+                section = QVBoxLayout(frame)
+                section.setContentsMargins(12, 10, 12, 12)
+                section.setSpacing(8)
+                heading = QLabel(title)
+                heading.setProperty("role", "heading")
+                heading.setWordWrap(True)
+                section.addWidget(heading)
+                layout.addWidget(frame)
+                return section
+
+            checks_layout = card("checks", tr("Проверки", "Checks"))
+            report_layout = card("report", tr("Отчёт", "Report"))
+        else:
+            heading = QLabel(tr("Диагностика", "Diagnostics"))
+            heading.setProperty("role", "heading")
+            layout.addWidget(heading)
+            checks_layout = report_layout = layout
         info = QLabel(tr("Сохраните отчёт после сбоя. Он содержит сведения о сборке, событиях озвучки и этапах установки из последних журналов. Текст чата, имена, токены, адреса и пути не копируются. Файл остаётся на вашем компьютере.",
                          "Save a report after an issue. It contains build information, speech events and installation stages from recent logs. Chat text, names, tokens, addresses and paths are excluded. The file stays on your computer."))
         info.setWordWrap(True)
-        layout.addWidget(info)
+        report_layout.addWidget(info)
         self.export = QPushButton(tr("Сохранить диагностический файл…", "Save diagnostic file…"))
         self.export.clicked.connect(self._choose)
-        layout.addWidget(self.export)
+        report_layout.addWidget(self.export)
         self.status = QLabel("")
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        report_layout.addWidget(self.status)
         from lindoma.ui.preview_controller import preview_controller
         self._channel = preview_controller()
         self._check_owner = object()
@@ -48,20 +68,21 @@ class DiagnosticsPanel(QWidget):
         hint = QLabel(tr("Тихая проверка Silero v5.6 RU: Байя, 4 заданные фразы на скоростях 1×, 0,94× и 1,35×. Без сети, чата и вывода звука.",
                          "Silent Silero v5.6 RU check: Baya, 4 fixed phrases at 1×, 0.94× and 1.35×. No network, chat or audio playback."))
         hint.setWordWrap(True)
-        layout.addWidget(hint)
+        checks_layout.addWidget(hint)
         self.check_button = QPushButton(tr("Проверить Silero", "Check Silero"))
         self.cancel_check = QPushButton(tr("Отменить проверку", "Cancel check"))
         self.check_status = QLabel("")
         self.check_status.setWordWrap(True)
         for widget in (self.check_button, self.cancel_check, self.check_status):
-            layout.addWidget(widget)
+            checks_layout.addWidget(widget)
         self.check_button.clicked.connect(self._start_check)
         self.cancel_check.clicked.connect(self._cancel_check)
         self._channel.changed.connect(self._sync_check)
         self._check_progress.connect(self._show_progress, Qt.ConnectionType.QueuedConnection)
         self._check_done.connect(self._show_result, Qt.ConnectionType.QueuedConnection)
         self._sync_check()
-        layout.addStretch()
+        if not embedded:
+            layout.addStretch()
         self._finished.connect(self._done, Qt.ConnectionType.QueuedConnection)
 
     def _sync_check(self) -> None:

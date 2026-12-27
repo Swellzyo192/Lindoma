@@ -28,12 +28,26 @@ class SettingsEntry(unittest.TestCase):
                 window.settings_button.click()
                 dialog = window._appearance_window
                 self.assertTrue(dialog.isVisible())
-                index = dialog.section_picker.findText(tr("Плагины", "Plugins"))
-                self.assertGreaterEqual(index, 0)
+                from PyQt6.QtCore import Qt
+                from PyQt6.QtTest import QTest
+                from PyQt6.QtWidgets import QComboBox
+                button = next(b for b in dialog.nav_buttons if b.accessibleName() == tr("Голос и звук", "Voice and sound"))
                 self.assertIsNone(dialog._plugins_page.content)
-                dialog.section_picker.setCurrentIndex(index)
+                dialog.resize(520, 390)
                 app.processEvents()
-                panel = dialog.tabs.currentWidget()
+                self.assertTrue(dialog.navigation.isVisible())
+                self.assertTrue(button.isVisible())
+                self.assertEqual(button.text(), "")
+                self.assertFalse(button.icon().isNull())
+                self.assertIsNone(dialog.findChild(QComboBox, "settings-section"))
+                QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+                app.processEvents()
+                self.assertTrue(button.isChecked())
+                self.assertEqual(dialog.category, "voice")
+                dialog.navigate("voice", "effects")
+                app.processEvents()
+                panel = dialog.plugins
+                self.assertTrue(dialog.active_scroll.widget().isAncestorOf(panel))
                 self.assertIsInstance(panel, PluginSettingsPanel)
                 self.assertIs(panel, dialog.plugins)
                 self.assertTrue(panel.isVisible())

@@ -7,7 +7,7 @@ from typing import TypeVar
 
 from PyQt6.QtCore import pyqtSignal
 from lindoma.core.text_limits import MAX_TEXT_LIMIT
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QGroupBox, QScrollArea, QDoubleSpinBox, QFormLayout, QLabel, QLineEdit,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGroupBox, QScrollArea, QDoubleSpinBox, QFormLayout, QLabel, QLineEdit,
                              QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 from lindoma.core.message_filters import (
     SWEAR_REPLACEMENT, FilterPolicyError, FilterSettings, MAX_FILTER_SECONDS, MAX_FILTER_WORD_LENGTH, MAX_FILTER_WORDS,
@@ -23,12 +23,16 @@ _W = TypeVar("_W", bound=QWidget)
 
 class ChatFilterSettingsPanel(QWidget):
     test_limit_saved = pyqtSignal(int)
+    reloaded = pyqtSignal()
 
-    def __init__(self, parent: QWidget | None=None, *, settings_path: Path | None=None) -> None:
+    def __init__(self, parent: QWidget | None=None, *, settings_path: Path | None=None,
+                 embedded: bool=False) -> None:
         super().__init__(parent)
         self._path = settings_path
+        self._embedded = embedded
         self.setProperty("role", "surface")
         self._outer = QVBoxLayout(self)
+        self._outer.setContentsMargins(0, 0, 0, 0)
         self._build()
 
     def _build(self) -> None:
@@ -46,13 +50,33 @@ class ChatFilterSettingsPanel(QWidget):
             retry.clicked.connect(self._retry)
             outer.addWidget(retry)
             return
-        outer.setContentsMargins(0, 0, 0, 0)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        outer.addWidget(self.scroll, 1)
         body = QWidget()
-        self.scroll.setWidget(body)
-        layout = QVBoxLayout(body)
+        if self._embedded:
+            outer.addWidget(body)
+        else:
+            self.scroll = QScrollArea()
+            self.scroll.setWidgetResizable(True)
+            outer.addWidget(self.scroll, 1)
+            self.scroll.setWidget(body)
+        root = QVBoxLayout(body)
+        if self._embedded:
+            root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
+
+        def card(title: str, name: str) -> QVBoxLayout:
+            frame = QFrame()
+            frame.setObjectName(name)
+            frame.setProperty("role", "card")
+            content = QVBoxLayout(frame)
+            content.setContentsMargins(10, 10, 10, 10)
+            heading = QLabel(title)
+            heading.setProperty("role", "heading")
+            heading.setWordWrap(True)
+            content.addWidget(heading)
+            root.addWidget(frame)
+            return content
+
+        layout = card(tr("Ограничения", "Limits"), "chatLimitsCard")
 
         def note(text: str) -> QLabel:
             label = QLabel(text)
@@ -60,7 +84,6 @@ class ChatFilterSettingsPanel(QWidget):
             layout.addWidget(label)
             return label
 
-        note(tr("Длина сообщений", "Message length")).setProperty("role", "heading")
         limits = QFormLayout()
         limits.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         layout.addLayout(limits)
@@ -76,6 +99,33 @@ class ChatFilterSettingsPanel(QWidget):
         self.test_limit = chars("testTextLimit", tr("Тестовый чат, символов", "Test chat, characters"), current.test_text_limit)
         note(tr("В эфире длинное сообщение проходит фильтр целиком, но озвучивается только начало. В тестовом чате черновик можно сократить перед отправкой.",
                 "Live chat checks the full message, then reads up to the limit. In test chat, shorten a long draft before sending."))
+        intro = QLabel(tr("По умолчанию после принятого сообщения следующие сообщения того же зрителя пропускаются 5 секунд. Поставьте 0, чтобы озвучивать их без паузы. Фильтры ссылок и слов работают отдельно.",
+                          "By default, messages from the same viewer are skipped for 5 seconds after an accepted message. Set 0 for no cooldown. Link and word filters still apply."))
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        def seconds(name: str, label: str, minimum: float, value: float) -> QDoubleSpinBox:
+            box = QDoubleSpinBox()
+            box.setDecimals(2)
+            box.setRange(minimum, MAX_FILTER_SECONDS)
+            box.setSingleStep(1)
+            box.setValue(value)
+            box.setObjectName(name)
+            add_number_row(limits, label, box)
+            return box
+
+        self.cooldown = seconds("filterCooldown", tr("Пауза на зрителя (с)", "Per-viewer cooldown (s)"), 0, current.cooldown_seconds)
+        self.cooldown.setSpecialValueText(tr("0 · выключено", "0 · off"))
+        self.age = seconds("filterMaxAge", tr("Пропускать сообщения в очереди старше (с)", "Skip queued messages older than (s)"), 0, current.max_message_age_s)
+        self.age.setSpecialValueText(tr("0 · без ограничения", "0 · no expiry"))
+        self.cooldown.setToolTip(tr("При 5 с повторные сообщения одного зрителя за 5 секунд пропускаются. 0 — выключить.", "At 5 s, repeat messages from the same viewer within 5 seconds are skipped. 0 turns this off."))
+        self.age.setToolTip(tr("0 — не удалять из-за возраста. Очередь остаётся ограниченной по размеру.", "0 disables age-based drops. Queue capacity remains bounded."))
+        note(tr("При плотном чате возраст сообщения и пауза на зрителя могут пропускать реплики. "
+                "Установите 0 в каждом поле, чтобы отключить соответствующее ограничение. "
+                "При переполнении очереди старые сообщения всё равно удаляются.",
+                "In busy chat, age and per-viewer cooldown can skip messages. Set either to 0 to disable that limit. "
+                "When the bounded queue fills up, older messages are still removed."))
+
+        layout = card(tr("Слова и ссылки", "Words and links"), "chatWordsAndLinksCard")
         note(tr("Наборы Lindoma для озвучки чата", "Lindoma speech filters for chat")).setProperty("role", "heading")
         note(tr("Источник: встроенные русские и английские выражения, подобранные для Lindoma. "
                 "Это не официальные списки Twitch или YouTube и не защита от блокировки. "
@@ -87,8 +137,16 @@ class ChatFilterSettingsPanel(QWidget):
         self.platform_buttons = {}
         self._platform_ids = {}
         for platform, title in (("twitch", "Twitch"), ("youtube", "YouTube")):
-            group = QGroupBox(title)
-            col = QVBoxLayout(group)
+            if self._embedded:
+                group = QWidget()
+                col = QVBoxLayout(group)
+                col.setContentsMargins(0, 0, 0, 0)
+                platform_heading = QLabel(title)
+                platform_heading.setProperty("role", "heading")
+                col.addWidget(platform_heading)
+            else:
+                group = QGroupBox(title)
+                col = QVBoxLayout(group)
             self._platform_ids[platform] = []
             toggle = QPushButton()
             toggle.setObjectName("filterAll_" + platform)
@@ -100,6 +158,7 @@ class ChatFilterSettingsPanel(QWidget):
                     continue
                 box = QCheckBox(tr(preset.label_ru, preset.label_en) + f" ({len(preset.terms)})")
                 box.setObjectName("filterPreset_" + preset.id)
+                box.setAccessibleName(title + ": " + box.text())
                 box.setChecked(preset.id in current.preset_ids)
                 self.preset_checks[preset.id] = box
                 self._platform_ids[platform].append(preset.id)
@@ -119,7 +178,7 @@ class ChatFilterSettingsPanel(QWidget):
         layout.addWidget(self.extended_disguises)
         note(tr("Дополнительно: «м а я к», простые разделители и подмены цифрами. Отдельные буквы проверяются группой от четырёх; соседние одиночные буквы входят в ту же группу.",
                 "Also check ‘m a r k e r’, simple separators and digit substitutions. Spaced letters are checked as a complete group of four or more letters, including neighboring single letters."))
-        self.whole_script_disguises = QCheckBox(tr("Строго: слово целиком другим алфавитом", "Strict: entire word in the other script"))
+        self.whole_script_disguises = QCheckBox(tr("Строго: другой алфавит целиком", "Strict: entire word in the other script"))
         self.whole_script_disguises.setObjectName("filterWholeScriptDisguises")
         self.whole_script_disguises.setChecked(current.match_whole_script_disguises)
         layout.addWidget(self.whole_script_disguises)
@@ -127,10 +186,6 @@ class ChatFilterSettingsPanel(QWidget):
                 "May also match ordinary Russian or English words against selected rules. Enable only if needed; verify in Test Chat."))
         self.disguised_words.toggled.connect(self._sync_disguises)
         self._sync_disguises()
-        intro = QLabel(tr("По умолчанию после принятого сообщения следующие сообщения того же зрителя пропускаются 5 секунд. Поставьте 0, чтобы озвучивать их без паузы. Фильтры ссылок и слов работают отдельно.",
-                          "By default, messages from the same viewer are skipped for 5 seconds after an accepted message. Set 0 for no cooldown. Link and word filters still apply."))
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         layout.addLayout(form)
@@ -143,28 +198,6 @@ class ChatFilterSettingsPanel(QWidget):
             caption.setBuddy(widget)
             form.addRow(caption, widget)
             return widget
-
-        def seconds(name: str, label: str, minimum: float, value: float) -> QDoubleSpinBox:
-            box = QDoubleSpinBox()
-            box.setDecimals(2)
-            box.setRange(minimum, MAX_FILTER_SECONDS)
-            box.setSingleStep(1)
-            box.setValue(value)
-            box.setObjectName(name)
-            add_number_row(form, label, box)
-            return box
-
-        self.cooldown = seconds("filterCooldown", tr("Пауза на зрителя (с)", "Per-viewer cooldown (s)"), 0, current.cooldown_seconds)
-        self.cooldown.setSpecialValueText(tr("0 · выключено", "0 · off"))
-        self.age = seconds("filterMaxAge", tr("Пропускать сообщения в очереди старше (с)", "Skip queued messages older than (s)"), 0, current.max_message_age_s)
-        self.age.setSpecialValueText(tr("0 · без ограничения", "0 · no expiry"))
-        self.cooldown.setToolTip(tr("При 5 с повторные сообщения одного зрителя за 5 секунд пропускаются. 0 — выключить.", "At 5 s, repeat messages from the same viewer within 5 seconds are skipped. 0 turns this off."))
-        self.age.setToolTip(tr("0 — не удалять из-за возраста. Очередь остаётся ограниченной по размеру.", "0 disables age-based drops. Queue capacity remains bounded."))
-        note(tr("При плотном чате возраст сообщения и пауза на зрителя могут пропускать реплики. "
-                "Установите 0 в каждом поле, чтобы отключить соответствующее ограничение. "
-                "При переполнении очереди старые сообщения всё равно удаляются.", 
-                "In busy chat, age and per-viewer cooldown can skip messages. Set either to 0 to disable that limit. "
-                "When the bounded queue fills up, older messages are still removed."))
 
         def mode(name: str, label: str, replacement: str, selected: str) -> QComboBox:
             combo = QComboBox()
@@ -215,6 +248,7 @@ class ChatFilterSettingsPanel(QWidget):
                 widget.hide()
                 widget.deleteLater()
         self._build()
+        self.reloaded.emit()
 
     def _toggle_platform(self, platform: str) -> None:
         members = self._platform_ids[platform]
