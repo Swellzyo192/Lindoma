@@ -36,6 +36,11 @@ class TestHardwareProfileEnum:
         assert HardwareProfile.ULTRA in profiles
 
 
+def test_real_cpu_and_ram_probes() -> None:
+    assert HardwareScanner._cpu_cores() >= 1
+    assert HardwareScanner._ram_total() >= 0
+
+
 class TestSystemInfo:
     """SystemInfo dataclass fields and defaults."""
 

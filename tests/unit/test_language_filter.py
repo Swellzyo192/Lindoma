@@ -27,6 +27,12 @@ def test_russian_and_english_come_first_then_names_in_order() -> None:
     assert options[2] == ("xx", "xx")
 
 
+def test_registry_returns_only_the_asked_language(tmp_path: Path) -> None:
+    voices = VoiceRegistry(tmp_path).get_voices_by_language("ru")
+    assert voices
+    assert all(voice.language == "ru" for voice in voices)
+
+
 def test_picker_filters_by_the_code_behind_the_name(tmp_path: Path) -> None:
     app = QApplication.instance() or QApplication([])
     registry = VoiceRegistry(tmp_path)

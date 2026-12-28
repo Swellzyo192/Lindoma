@@ -1,11 +1,14 @@
 """Unit tests for TTS engine adapters."""
 
+from __future__ import annotations
+
 import hashlib
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -19,6 +22,10 @@ from lindoma.voices.model import (
     VoiceQuality,
     VoiceSource,
 )
+
+if TYPE_CHECKING:
+    from lindoma.tts.edge_engine import EdgeTTSEngine
+    from lindoma.tts.piper_engine import PiperEngine
 
 
 class TestTTSEngineProtocol:
@@ -128,8 +135,8 @@ class TestEdgeTTSEngine:
     def test_engine_id(self, engine):
         assert engine.id == "edge"
 
-    def test_engine_name(self, engine):
-        assert "edge" in engine.name.lower()
+    def test_engine_name(self, engine: EdgeTTSEngine) -> None:
+        assert engine.name == "edge-tts"
 
     def test_is_cloud(self, engine):
         assert engine.is_cloud is True
@@ -334,8 +341,8 @@ class TestKokoroEngine:
     def test_engine_id(self, engine):
         assert engine.id == "kokoro"
 
-    def test_engine_name(self, engine):
-        assert "Kokoro" in engine.name
+    def test_engine_name(self, engine: KokoroEngine) -> None:
+        assert engine.name == "Kokoro (local)"
 
     def test_is_local(self, engine):
         assert engine.is_cloud is False
@@ -526,8 +533,8 @@ class TestPiperEngine:
     def test_engine_id(self, engine):
         assert engine.id == "piper"
 
-    def test_engine_name(self, engine):
-        assert "Piper" in engine.name
+    def test_engine_name(self, engine: PiperEngine) -> None:
+        assert engine.name == "Piper (local)"
 
     def test_is_local(self, engine):
         assert engine.is_cloud is False

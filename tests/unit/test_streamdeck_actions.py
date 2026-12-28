@@ -47,7 +47,9 @@ def _make_handler(
 
 def test_handler_init_defaults():
     """Handler initializes with correct defaults."""
-    handler = _make_handler()
+    handler = StreamDeckActionHandler(
+        deck=_make_deck(), obs_connection=MagicMock(), tts_engine=MagicMock()
+    )
     assert handler.deck is not None
     assert handler.obs is not None
     assert handler.tts is not None
@@ -73,16 +75,9 @@ def test_handler_no_obs():
     assert handler.obs is None
 
 
-def test_handler_all_optional_deps():
-    """Handler accepts all optional dependencies."""
-    handler = _make_handler(has_obs=True, has_tts=True)
-    assert handler.tts is not None
-
-
 def test_register_all_obs_layout():
     """OBS_CONTROL layout: all 15 keys get callbacks."""
     handler = _make_handler(DeckLayout.OBS_CONTROL)
-    handler._register_all()
     mapped = sum(1 for k in handler.deck.key_states if k.action and k.on_press is not None)
     assert mapped == 15
 
@@ -90,7 +85,6 @@ def test_register_all_obs_layout():
 def test_register_all_tts_layout():
     """TTS_QUEUE layout: all 15 keys get callbacks."""
     handler = _make_handler(DeckLayout.TTS_QUEUE)
-    handler._register_all()
     mapped = sum(1 for k in handler.deck.key_states if k.action and k.on_press is not None)
     assert mapped == 15
 
@@ -98,7 +92,6 @@ def test_register_all_tts_layout():
 def test_register_all_mixed_layout():
     """MIXED layout: all 15 keys get callbacks."""
     handler = _make_handler(DeckLayout.MIXED)
-    handler._register_all()
     mapped = sum(1 for k in handler.deck.key_states if k.action and k.on_press is not None)
     assert mapped == 15
 
