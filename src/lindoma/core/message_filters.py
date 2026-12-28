@@ -103,6 +103,8 @@ _FILE_EXTENSIONS = frozenset({"py", "md", "rs", "sh"})
 _NOT_LINKS = frozenset({"asp.net", "ado.net", "vb.net"})
 _AROUND_WORD = "()[]{}<>«»\"'.,!?;:…"
 _HOST = re.compile(r"(?<![\w-])([\w-]+(?:\.[\w-]+)+)(?::\d+)?(/(?=\S))?")
+# These work in an address as the usual ones.
+_WIDE_SIGNS = str.maketrans("。．｡＠", "...@")
 _BETWEEN_WORDS = re.compile(r"([\s,]+)")
 
 
@@ -183,11 +185,16 @@ def _is_address(host: str, slash: str) -> bool:
 
 
 def _is_link(word: str) -> bool:
-    word = word.lower()
+    word = _without_disguise(word).translate(_WIDE_SIGNS).lower()
+    # "+" is a stress mark inside a word, but it can also follow an address.
+    return _has_address(word) or _has_address(word.replace("+", ""))
+
+
+def _has_address(word: str) -> bool:
     if any(start in word for start in ("http://", "https://", "www.")):
         return True
     name, _, domain = word.rpartition("@")
-    if name and "." in domain:
+    if name and "." in domain.strip("."):
         return True
     return any(_is_address(host, slash) for host, slash in _HOST.findall(word))
 
@@ -420,8 +427,8 @@ class MessageFilter:
         for pattern in patterns.values():
             plain = pattern.sub(lambda _: phrase, plain)
         plain = plain[:MAX_TEXT_LIMIT]
-        # The phrase, its neighbours or the cut can form a blocked word again.
-        if not phrase or _first_hit(plain, patterns):
+        # The phrase, its neighbours or the cut can form a blocked word or a link again.
+        if not phrase or _first_hit(plain, patterns) or _hide_links(plain) != plain:
             return FilterDecision.skip("replacement_invalid")
         return FilterDecision("keep", plain, "")
 
