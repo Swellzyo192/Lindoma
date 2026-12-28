@@ -18,13 +18,12 @@ import itertools
 import threading
 import time
 import uuid
-from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.chat.twitch_session import normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
-from lindoma.core import audio_devices, waiting_groups
+from lindoma.core import audio_devices, author_speech, waiting_groups
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.language import tr
 from lindoma.core.logger import get_logger, monotonic_ms
@@ -225,7 +224,11 @@ class SimpleModeController:
         self._message_ids = _message_ids()
         self._last_message_at: float | None = None
         self._idle_emitted = False
+        self._init_queue()
+
+    def _init_queue(self) -> None:
         self._messages = PendingMessages()
+        self._authors = author_speech.AuthorAnnouncements(author_speech.AuthorMode.NEVER)
         self._history = SpokenHistory()
         self._pause_clock = PauseClock()
 
@@ -406,6 +409,7 @@ class SimpleModeController:
         self._sound_delay_s = None
         self._pause_clock = PauseClock()
         self._queue_settings = load_queue_settings()
+        self._authors = author_speech.AuthorAnnouncements.from_settings(self._filter)
         self._effect = SessionEffect(self._report_effect)
         self._messages.reset()
         self._voice_id = voice_id
@@ -802,11 +806,9 @@ class SimpleModeController:
 
     def _group_filter(self) -> MessageFilter | None:
         return (
-            MessageFilter(
-                replace(self._filter.settings, swear_mode="skip", link_mode="skip"),
-                platform=self._platform,
-            )
+            self._filter.without_replacements()
             if self._queue_settings.group_duplicates
+            and self._authors.mode == author_speech.AuthorMode.NEVER
             else None
         )
 
@@ -928,7 +930,13 @@ class SimpleModeController:
             return
         message = self._messages.next_waiting()
         if message is not None:
-            self._speech.prepare(message.message_id, message.message)
+            utterance = self._utterance(message.user, message.message, self._authors.projected)
+            self._speech.prepare(message.message_id, utterance.text)
+
+    def _utterance(self, user: str, text: str, previous: str | None) -> author_speech.Utterance:
+        limit = self._max_text or self._filter.settings.stream_text_limit
+        target = author_speech.SpeechTarget(self._engine_name, self._voice_id, limit)
+        return self._authors.utterance(text, user, previous, target)
 
     def _report_synthesis(self, voice_id: str, message_id: str, speech: Speech) -> None:
         if speech.fell_back:
@@ -1062,7 +1070,8 @@ class SimpleModeController:
             engine=self._engine_name, voice_id=voice_id, message_id=item.message_id
         )
         try:
-            speech = await self._speech.take(item.message_id, item.text)
+            utterance = self._utterance(item.user, item.text, self._authors.completed)
+            speech = await self._speech.take(item.message_id, utterance.text)
         except StageStoppedError:
             return False
         except SileroInputError as exc:
@@ -1090,7 +1099,11 @@ class SimpleModeController:
             self._record_failure(exc, tr("синтез", "synthesis"))
             return False
         self._report_synthesis(voice_id, item.message_id, speech)
-        return not cancel.is_set() and await self._play(item, speech, cancel)
+        self._authors.projected = utterance.after
+        if cancel.is_set() or not await self._play(item, speech, cancel):
+            return False
+        self._authors.completed = utterance.after
+        return True
 
     async def _play(self, item: QueueItem, speech: Speech, cancel: threading.Event) -> bool:
         started = time.perf_counter()
@@ -1113,6 +1126,8 @@ class SimpleModeController:
             )
             self._emit(tr(f"Воспроизведение не удалось: {exc}", f"Playback failed: {exc}"), "error")
             self._record_failure(exc, tr("воспроизведение", "playback"))
+            return False
+        if cancel.is_set() or self._thread_stop.is_set():
             return False
         self._log.playback_completed(
             duration_ms=monotonic_ms(started),

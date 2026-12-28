@@ -20,9 +20,9 @@ from unittest.mock import Mock
 import pytest
 
 from lindoma.chat.listeners import ChatMessage
-from lindoma.core import audio_devices
+from lindoma.core import audio_devices, author_speech
 from lindoma.core.bounded import Stage, StageStoppedError, is_busy
-from lindoma.core.message_filters import FilterSettings
+from lindoma.core.message_filters import FilterSettings, MessageFilter
 from lindoma.core.message_queue import SpeechAhead
 from lindoma.core.playback import PLAYBACK_LATENCY_S, Output, write_samples
 from lindoma.core.queue_settings import QueueSettings, save_queue_settings
@@ -1829,3 +1829,81 @@ def test_playing_is_emitted_before_output_and_idle_after():
     finally:
         release.set()
         controller.stop()
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        (author_speech.AuthorMode.NEVER, ("first", "second", "third")),
+        (author_speech.AuthorMode.ALWAYS, ("Alice: first", "ALICE: second", "Bob: third")),
+        (author_speech.AuthorMode.CHANGE, ("Alice: first", "second", "Bob: third")),
+    ],
+)
+def test_author_modes_from_listener_through_completion(
+    mode: author_speech.AuthorMode, expected: tuple[str, ...]
+) -> None:
+    author_speech.save(mode)
+    played: list[bytes] = []
+    controller = make_controller(max_messages=3)[0]
+
+    def record(wav: bytes, _volume: float) -> None:
+        played.append(wav)
+
+    controller._player = record
+    controller.start("test", EDGE_VOICE)
+    listener = wait_listener(controller)
+    for name, body in (("Alice", "first"), ("ALICE", "second"), ("Bob", "third")):
+        listener.push(name, body)
+    assert controller.wait(4) is None
+    assert [wav.decode().removeprefix(f"RIFF{EDGE_VOICE}:") for wav in played] == list(expected)
+    assert [row.message.message for row in controller.spoken_history] == [
+        "first",
+        "second",
+        "third",
+    ]
+
+
+def test_skip_after_prefetch_does_not_consume_author() -> None:
+    author_speech.save(author_speech.AuthorMode.CHANGE)
+    save_queue_settings(QueueSettings(group_duplicates=True))
+    controller = make_controller(max_messages=1)[0]
+    first, release = threading.Event(), threading.Event()
+    calls: list[bytes] = []
+
+    def play(wav: bytes, _volume: float) -> None:
+        calls.append(wav)
+        if len(calls) == 1:
+            first.set()
+            assert release.wait(5)
+
+    controller._player = play
+    controller.start("test", EDGE_VOICE)
+    try:
+        listener = wait_listener(controller)
+        listener.push("Alice", "first")
+        assert first.wait(4)
+        listener.push("Alice", "next")
+        assert wait_for(lambda: len(controller.pending_messages) == 2)
+        assert controller.skip(controller.active_message_id or "")
+        release.set()
+        assert controller.wait(4) is None
+    finally:
+        release.set()
+        controller.stop()
+    assert [row.message.message for row in controller.spoken_history] == ["next"]
+    assert calls[-1].endswith(b"Alice: next")
+    assert controller.drop_counts["skipped"] == 1
+
+
+def test_optional_prefix_never_unblocks_or_truncates_approved_body() -> None:
+    checker = MessageFilter(
+        FilterSettings(swear_words=["marker"], swear_mode="replace")
+    ).without_replacements()
+    announce = author_speech.AuthorAnnouncements(author_speech.AuthorMode.ALWAYS, checker)
+    for name in ("marker", "some@example.org", "<script>", "12", "x" * 49):
+        assert announce.utterance(
+            "hello", name, None, author_speech.SpeechTarget("edge", EDGE_VOICE, 100)
+        ) == ("hello", None)
+    assert announce.utterance(
+        "hello", "Alice", None, author_speech.SpeechTarget("edge", EDGE_VOICE, 7)
+    ) == ("hello", None)

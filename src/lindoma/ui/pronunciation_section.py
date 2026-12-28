@@ -5,6 +5,7 @@ from __future__ import annotations
 from PyQt6.QtWidgets import QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
 from lindoma.core import stress
+from lindoma.ui.author_settings import AuthorSettings
 from lindoma.ui.cards import caption, label
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
@@ -68,6 +69,7 @@ class PronunciationSection(QWidget):
             "A mark in the message itself (“прив+ет”) overrides the dictionary.",
         )
         layout = QVBoxLayout(self)
+        layout.addWidget(AuthorSettings())
         layout.addWidget(label(purpose, "muted"))
         layout.addWidget(caption(tr("Словарь ударений", "Stress dictionary"), self.words))
         layout.addWidget(self.words, 1)

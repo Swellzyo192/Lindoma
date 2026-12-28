@@ -27,7 +27,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -467,6 +467,12 @@ class MessageFilter:
     @property
     def platform(self) -> str | None:
         return self._platform
+
+    def without_replacements(self) -> MessageFilter:
+        return MessageFilter(
+            replace(self.settings, swear_mode="skip", link_mode="skip"),
+            platform=self._platform,
+        )
 
     def check(self, user: str, text: str) -> FilterDecision:
         """Run ``text`` through the filters; return the decision (no state change).

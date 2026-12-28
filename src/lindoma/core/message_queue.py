@@ -255,17 +255,17 @@ class SpeechAhead:
 
     def __init__(self, synthesize: Callable[[str, str], Speech]) -> None:
         self._synthesize = synthesize
-        self._message_id = ""
+        self._key = ("", "")
         self._task: asyncio.Task[Speech] | None = None
 
     def prepare(self, message_id: str, text: str) -> asyncio.Task[Speech]:
         if self._task is None:
-            self._message_id = message_id
+            self._key = (message_id, text)
             self._task = asyncio.create_task(asyncio.to_thread(self._synthesize, message_id, text))
         return self._task
 
     async def take(self, message_id: str, text: str) -> Speech:
-        if self._message_id != message_id:
+        if self._key != (message_id, text):
             await self.discard()
         try:
             return await self.prepare(message_id, text)
