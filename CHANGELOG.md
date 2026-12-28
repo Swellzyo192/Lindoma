@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows
 - A message removed from a full queue no longer costs another one.
 - YouTube chat connects again: "Cannot find channel id" is gone.
 - The application no longer closes after the Twitch sign-in on Windows.
+- An internal error shows a message and is written to the log instead of closing the
+  application.
 
 ## [0.5.3] - 2026-12-27
 

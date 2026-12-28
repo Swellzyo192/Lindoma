@@ -88,6 +88,7 @@ def launch_gui(paths, user_paths=None):
     """Launch the PyQt6 GUI."""
     try:
         from lindoma.ui.app import GuiStartupError, LindomaApp
+        from lindoma.ui.internal_error import ErrorReporter
     except ImportError as exc:
         missing = getattr(exc, "name", None) or "GUI"
         print(f"Error: GUI component unavailable ({missing}). Run --check-deps.", file=sys.stderr)
@@ -106,6 +107,10 @@ def launch_gui(paths, user_paths=None):
             pass
 
     app = QApplication(_sys.argv)
+    smoke = bool(os.environ.get("LINDOMA_GUI_SMOKE"))
+    # A smoke run has to fail on an error, not to wait for an answer to a message.
+    if not smoke:
+        _sys.excepthook = ErrorReporter().report
     try:
         window = LindomaApp(paths=paths, user_paths=user_paths)
     except GuiStartupError as exc:
@@ -114,7 +119,7 @@ def launch_gui(paths, user_paths=None):
         QMessageBox.critical(None, "Lindoma", str(exc))
         return 1
     window.show()
-    if os.environ.get("LINDOMA_GUI_SMOKE"):
+    if smoke:
         # release_gate.py waits for the GUI_READY marker.
         from PyQt6.QtCore import QTimer
 
