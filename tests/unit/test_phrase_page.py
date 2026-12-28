@@ -496,3 +496,124 @@ def test_mixed_preparation_is_off_gui_and_cancel_prevents_dispatch(
     assert get_ident() not in threads
     assert not engine.spoken
     assert not page.history.toPlainText()
+
+
+@pytest.mark.parametrize(
+    ("mode", "prefix", "expected"),
+    [
+        ("for", "", "Для элэкс: хэлоу"),
+        ("addressed", "", "Обращение к элэкс: хэлоу"),
+        ("name", "", "элэкс хэлоу"),
+        ("legacy", "", "Собака элэкс хэлоу"),
+        ("custom", "Welcome", "уэлкэм элэкс: хэлоу"),
+        ("custom", "invalid@", "Для элэкс: хэлоу"),
+    ],
+)
+def test_mixed_english_and_all_mention_modes(
+    page: PhrasePage,
+    engine: Engine,
+    mode: str,
+    prefix: str,
+    expected: str,
+) -> None:
+    from lindoma.core.settings_store import update_settings
+
+    update_settings(
+        current().settings_file,
+        lambda data: data.update(mention_mode=mode, mention_prefix=prefix),
+    )
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "@Alex hello")
+    assert _settled(page)
+    assert engine.spoken == [expected]
+    assert page.history.toPlainText().endswith("@Alex hello")
+
+
+@pytest.mark.parametrize(
+    ("mode", "expect"),
+    [
+        ("replace", ["Для элэкс и мирэ: хэлоу ссылка ссылка"]),
+        ("skip", []),
+    ],
+)
+def test_mixed_multiple_mentions_with_private_addresses(
+    page: PhrasePage, engine: Engine, mode: str, expect: list[str]
+) -> None:
+    save_filter_settings(FilterSettings(link_mode=mode))
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "@Alex @Mira hello viewer+tag@example.test https://example.test/@Hidden")
+    assert _settled(page)
+    assert engine.spoken == expect
+    displayed = page.history.toPlainText()
+    assert "example.test" not in displayed
+    assert "viewer" not in displayed
+    assert "@Hidden" not in displayed
+    assert bool(displayed) == bool(expect)
+
+
+@pytest.mark.parametrize("word", ["Alex", "элэкс", "Welcome", "уэлкэм", "Для"])
+def test_mixed_mentions_follow_moderation(
+    page: PhrasePage,
+    engine: Engine,
+    word: str,
+) -> None:
+    from lindoma.core.settings_store import update_settings
+
+    if word in ("Welcome", "уэлкэм"):
+        update_settings(
+            current().settings_file,
+            lambda data: data.update(mention_mode="custom", mention_prefix="Welcome"),
+        )
+    save_filter_settings(FilterSettings(swear_words=[word]))
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "@Alex hello")
+    assert _settled(page)
+    assert not engine.spoken
+    assert not page.history.toPlainText()
+
+
+def test_default_mention_uses_unadapted_text_for_russian_voice(
+    page: PhrasePage,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lindoma.tts import mixed_ru_en
+
+    monkeypatch.setattr(mixed_ru_en, "load_lexicon", Mock(side_effect=AssertionError))
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    assert not page.settings.mixed.isChecked()
+    _say(page, "@Alex привет")
+    assert _settled(page)
+    assert engine.spoken == ["Для Alex: привет"]
+
+
+def test_clipped_mention_is_not_pronounced_in_parts(page: PhrasePage, engine: Engine) -> None:
+    save_filter_settings(FilterSettings(test_text_limit=10))
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "привет @Alex hello")
+    assert _settled(page)
+    assert engine.spoken == ["привет"]
+
+
+def test_replacement_after_mixed_mention_is_audible_but_not_blocked_name(
+    page: PhrasePage, engine: Engine
+) -> None:
+    save_filter_settings(
+        FilterSettings(swear_words=["элэкс"], swear_mode="replace", swear_replacement="скрыто")
+    )
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "@Alex hello")
+    assert _settled(page)
+    assert engine.spoken == ["Для скрыто: хэлоу"]
+    assert page.history.toPlainText().endswith("Для скрыто: хэлоу")

@@ -56,9 +56,8 @@ def approved_message(text: str, message_filter: MessageFilter) -> str:
     return _allowed(clamp_text(text, MAX_RAW_CHAT), message_filter)
 
 
-def spoken_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:
-    """Return the text for the engine of an accepted message; SileroInputError when nothing."""
-    text = _allowed(text, message_filter)
+def checked_mentions(text: str, voice_id: str, message_filter: MessageFilter) -> str:
+    """Render the approved mention prefix and check the text it introduces."""
     if "@" in text:
         text = mention_speech.render(
             text,
@@ -70,6 +69,12 @@ def spoken_text(text: str, engine: str, voice_id: str, message_filter: MessageFi
     if len(text) > MAX_TEXT_LIMIT:
         code = "expanded_length"
         raise SileroInputError(code)
+    return text
+
+
+def spoken_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:
+    """Return the text for the engine of an accepted message; SileroInputError when nothing."""
+    text = checked_mentions(_allowed(text, message_filter), voice_id, message_filter)
     if ENGINES[engine].silero_text:
         text = checked_silero_text(text, voice_id, message_filter)
     return _allowed(apply_stress(text, voice_id), message_filter)

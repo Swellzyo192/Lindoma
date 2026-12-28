@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
 
-from lindoma.core.speech_text import approved_message, checked_prefix, phrase_text
+from lindoma.core.speech_text import approved_message, checked_mentions, checked_prefix, phrase_text
 from lindoma.core.stress import apply_stress
 from lindoma.tts.mixed_ru_en import reject_residual_address, render
 from lindoma.tts.silero_engine import SILERO_VOICE_IDS
@@ -39,7 +39,7 @@ def prepare_preview(
     allowed = approved_message(text, policy)
     reject_residual_address(allowed)
     prefix = checked_prefix(allowed, limit, policy)
-    spoken, exact = _prepared(prefix, voice_id, policy)
+    spoken, exact = _prepared(checked_mentions(prefix, voice_id, policy), voice_id, policy)
     if exact:
         return PreviewPhrase(spoken, prefix)
     spoken, exact = _prepared(spoken, voice_id, policy)
