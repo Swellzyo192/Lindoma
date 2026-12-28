@@ -36,6 +36,8 @@ def test_release_export_to_profile(tmp_path: Path) -> None:
         {"event": "voice_effect_completed", "duration_ms": 2, "path": CANARY},
         {"event": "playback_completed", "duration_ms": 7, "device": CANARY},
         {"event": "message_dropped", "reason": "stale", "text": CANARY},
+        {"event": "message_dropped", "reason": "focus_filtered"},
+        {"event": "message_dropped", "reason": "duplicate_grouped"},
         {"event": "message_dropped", "reason": CANARY},
         {"event": "system_health", "dropped_by_reason": {"stale": 7}},
     ]
@@ -57,7 +59,12 @@ def test_release_export_to_profile(tmp_path: Path) -> None:
     result = cast("Profile", json.loads(completed.stdout))
     assert CANARY not in completed.stdout + completed.stderr
     assert result["phase"] == "warm"
-    assert result["drop_events_by_reason"] == {"stale": 1, "other": 1}
+    assert result["drop_events_by_reason"] == {
+        "stale": 1,
+        "focus_filtered": 1,
+        "duplicate_grouped": 1,
+        "other": 1,
+    }
     assert result["milliseconds"] == {
         "synthesis.piper": {"n": 1, "p50": 0, "p95": 0},
         "synthesis.unknown": {"n": 1, "p50": 4, "p95": 4},

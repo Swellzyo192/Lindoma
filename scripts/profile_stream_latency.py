@@ -29,6 +29,8 @@ DROP_REASONS = (
     "cleared",
     "skipped",
     "queue_full",
+    "duplicate_grouped",
+    "focus_filtered",
     "filter",
     "cooldown",
     "link",
