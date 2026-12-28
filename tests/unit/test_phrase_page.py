@@ -603,6 +603,19 @@ def test_mixed_mentions_follow_moderation(
     assert not page.history.toPlainText()
 
 
+def test_mixed_youtube_dotted_mention_and_emoji_reach_selected_engine(
+    page: PhrasePage, engine: Engine
+) -> None:
+    page._session.show_youtube()
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "@Mira.Smith hello 👩‍💻")
+    assert _settled(page)
+    assert engine.spoken == ["Для мирэ смис: хэлоу"]
+    assert page.history.toPlainText().endswith("@Mira.Smith hello 👩‍💻")
+
+
 def test_default_mention_uses_unadapted_text_for_russian_voice(
     page: PhrasePage,
     engine: Engine,

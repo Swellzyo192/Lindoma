@@ -61,6 +61,41 @@ def test_leftover_protected_input_is_not_spelled_out(text: str) -> None:
         _preview(text, FilterSettings())
 
 
+@pytest.mark.parametrize("emoji", ["👩‍💻", "👨🏿‍🦱", "🏳️‍🌈"])
+def test_joined_emoji_is_silent_but_does_not_drop_the_phrase(emoji: str) -> None:
+    text = f"привет {emoji} hello"
+    assert _preview(text, FilterSettings()) == PreviewPhrase("привет хэлоу", text)
+
+
+@pytest.mark.parametrize(
+    "unsafe", ["foo\u200dbar", "👩\u200dcode", "a\u200d💻", "@Name.Test?q=42", "main.py"]
+)
+def test_residual_privacy_check_is_not_bypassed_past_limit(unsafe: str) -> None:
+    policy = MessageFilter(FilterSettings(test_text_limit=6), platform="youtube")
+    with pytest.raises(SileroInputError, match="english_protected_input"):
+        prepare_preview(f"привет {unsafe}", "silero", VOICE, policy, mixed=True)
+
+
+def test_dotted_handle_is_not_accepted_by_twitch_or_reinterpreted_as_email() -> None:
+    with pytest.raises(SileroInputError, match="english_protected_input"):
+        prepare_preview(
+            "@Mira.Smith hello", "silero", VOICE, MessageFilter(platform="twitch"), mixed=True
+        )
+    policy = MessageFilter(FilterSettings(), platform="youtube")
+    with pytest.raises(SileroInputError, match="link"):
+        prepare_preview("guest@Mira.Smith hello", "silero", VOICE, policy, mixed=True)
+    with pytest.raises(SileroInputError, match="link"):
+        prepare_preview("@example.com hello", "silero", VOICE, policy, mixed=True)
+
+
+def test_clipped_dotted_handle_is_not_partially_spoken() -> None:
+    policy = MessageFilter(FilterSettings(test_text_limit=12), platform="youtube")
+    assert prepare_preview("привет @Mira.Smith hello", "silero", VOICE, policy, mixed=True) == (
+        "привет",
+        "привет",
+    )
+
+
 def test_unaffected_engines_and_disabled_paths_never_load_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

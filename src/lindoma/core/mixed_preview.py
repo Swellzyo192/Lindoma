@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
 
+from lindoma.core.mention_speech import mention_spans
 from lindoma.core.speech_text import approved_message, checked_mentions, checked_prefix, phrase_text
 from lindoma.core.stress import apply_stress
 from lindoma.tts.mixed_ru_en import reject_residual_address, render
@@ -29,6 +30,27 @@ def _prepared(text: str, voice: str, policy: MessageFilter) -> tuple[str, bool]:
     return final, final == spoken
 
 
+def _ends_token(text: str, end: int) -> bool:
+    while end < len(text) and text[end] in ".,:;!?)]}»":
+        end += 1
+    return end == len(text) or text[end].isspace()
+
+
+def _spoken_handles(text: str, platform: str | None) -> str:
+    """Split name components only inside a validated handle, never host labels."""
+    if "." not in text or "@" not in text or platform == "twitch":
+        return text
+    parts: list[str] = []
+    pos = 0
+    for start, end in mention_spans(text, platform):
+        name = text[start:end]
+        if "." not in name or not _ends_token(text, end):
+            continue
+        parts.extend((text[pos:start], name.replace(".", "_")))
+        pos = end
+    return "".join(parts) + text[pos:]
+
+
 def prepare_preview(
     text: str, engine: str, voice_id: str, policy: MessageFilter, *, mixed: bool
 ) -> PreviewPhrase:
@@ -37,9 +59,12 @@ def prepare_preview(
         spoken = phrase_text(text, engine, voice_id, policy, limit=limit)
         return PreviewPhrase(spoken, spoken)
     allowed = approved_message(text, policy)
-    reject_residual_address(allowed)
+    source = _spoken_handles(allowed, policy.platform)
+    reject_residual_address(source)
     prefix = checked_prefix(allowed, limit, policy)
-    spoken, exact = _prepared(checked_mentions(prefix, voice_id, policy), voice_id, policy)
+    if prefix != allowed:
+        source = _spoken_handles(prefix, policy.platform)
+    spoken, exact = _prepared(checked_mentions(source, voice_id, policy), voice_id, policy)
     if exact:
         return PreviewPhrase(spoken, prefix)
     spoken, exact = _prepared(spoken, voice_id, policy)

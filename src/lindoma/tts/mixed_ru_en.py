@@ -60,10 +60,21 @@ def _domain(labels: list[str]) -> bool:
     )
 
 
+def _unsafe_format(text: str, pos: int) -> bool:
+    if unicodedata.category(text[pos]) != "Cf":
+        return False
+    if text[pos] != "\u200d" or not 0 < pos < len(text) - 1:
+        return True
+    left = pos - 1
+    if left and text[left] in "\ufe0e\ufe0f":
+        left -= 1
+    return any(unicodedata.category(text[i]) not in {"So", "Sk"} for i in (left, pos + 1))
+
+
 def reject_residual_address(text: str) -> None:
     """Refuse leftover address-shaped input before a length limit can split it."""
     view = unicodedata.normalize("NFKC", text).replace("。", ".").replace("｡", ".")
-    if "://" in view or any(unicodedata.category(c) == "Cf" for c in text):
+    if "://" in view or any(_unsafe_format(text, pos) for pos in range(len(text))):
         raise SileroInputError(PROTECTED_INPUT)
     for pos, char in enumerate(view):
         if char == "@" and pos and (view[pos - 1].isalnum() or view[pos - 1] in "_+-.'%"):
