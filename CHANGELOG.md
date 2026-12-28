@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Test Chat can opt in to offline English pronunciation with the selected Silero v5.6 RU voice (#95).
+
 ## [0.5.4] - 2026-12-28
 
 ### Changed

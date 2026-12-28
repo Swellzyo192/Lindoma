@@ -1,0 +1,127 @@
+"""Pronounce approved English locally with the same Russian Silero voice."""
+
+from __future__ import annotations
+
+import unicodedata
+from itertools import groupby
+from typing import TYPE_CHECKING
+
+from lindoma.core.text_limits import MAX_TEXT_LIMIT
+from lindoma.tts.english_lexicon import load_lexicon
+from lindoma.tts.english_sounds import ALIASES, COMMON, LETTER_NAMES, PHONES
+from lindoma.tts.silero_text import EXPANDED_LENGTH, INPUT_LENGTH, SileroInputError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from lindoma.tts.english_lexicon import Lexicon
+
+PROTECTED_INPUT = "english_protected_input"
+_CYRILLIC = frozenset("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
+_MAX_SPELL = 8
+_MIN_TLD = 2
+_MAX_TLD = 63
+_UNKNOWN = "неизвестное слово"
+
+
+def _word_char(char: str) -> bool:
+    return char.isalnum() or char == "_" or unicodedata.category(char).startswith("M")
+
+
+def _word_end(text: str, pos: int) -> int:
+    while pos < len(text):
+        if _word_char(text[pos]) or (
+            text[pos] in "'’-" and pos + 1 < len(text) and _word_char(text[pos + 1])
+        ):
+            pos += 1
+        else:
+            break
+    return pos
+
+
+def _spans(text: str) -> Iterator[tuple[int, int]]:
+    pos = 0
+    while pos < len(text):
+        start = pos
+        if text[pos] in "@#'’" and pos + 1 < len(text) and _word_char(text[pos + 1]):
+            pos += 1
+        if not _word_char(text[pos]):
+            pos += 1
+            continue
+        pos = _word_end(text, pos)
+        yield start, pos
+
+
+def _domain(labels: list[str]) -> bool:
+    suffix = labels[-1]
+    recognized_shape = (suffix.isascii() and suffix.isalpha()) or suffix.casefold() in {"рф", "рус"}
+    return (
+        len(labels) > 1 and _MIN_TLD <= len(suffix) <= _MAX_TLD and recognized_shape and all(labels)
+    )
+
+
+def reject_residual_address(text: str) -> None:
+    """Refuse leftover address-shaped input before a length limit can split it."""
+    view = unicodedata.normalize("NFKC", text).replace("。", ".").replace("｡", ".")
+    if "://" in view or any(unicodedata.category(c) == "Cf" for c in text):
+        raise SileroInputError(PROTECTED_INPUT)
+    for pos, char in enumerate(view):
+        if char == "@" and pos and (view[pos - 1].isalnum() or view[pos - 1] in "_+-.'%"):
+            raise SileroInputError(PROTECTED_INPUT)
+    for word, chars in groupby(view, key=lambda c: c.isalnum() or c in ".-"):
+        if word and _domain("".join(chars).strip(".").split(".")):
+            raise SileroInputError(PROTECTED_INPUT)
+
+
+def _english(word: str, lexicon: Lexicon) -> str:
+    special = ALIASES.get(word) or COMMON.get(word.lower())
+    if special:
+        return special
+    variants = lexicon.variants(word)
+    if variants:
+        return "".join("э" if p == "AH0" else PHONES[p.rstrip("012")] for p in variants[0].split())
+    if len(word) <= _MAX_SPELL and word.isalpha():
+        return " ".join(LETTER_NAMES[c] for c in word.upper())
+    return _UNKNOWN
+
+
+def _piece(word: str, lexicon: Lexicon) -> str:
+    stripped = word.lstrip("'")
+    if stripped and stripped.isascii() and all(piece.isalpha() for piece in stripped.split("'")):
+        return _english(word, lexicon)
+    if all(c.lower() in _CYRILLIC or unicodedata.category(c).startswith("M") for c in word):
+        return word
+    numbers = ("".join(chars) for digits, chars in groupby(word, key=str.isdecimal) if digits)
+    return " ".join((_UNKNOWN, *numbers))
+
+
+def _token(raw: str, lexicon: Lexicon) -> str:
+    prefix = raw[:1] if raw.startswith(("@", "#")) else ""
+    word = raw[len(prefix) :].replace("’", "'")
+    if not any(c.isalpha() and c.lower() not in _CYRILLIC for c in word):
+        return raw
+    special = ALIASES.get(word) or COMMON.get(word.lower())
+    if special:
+        return prefix + special
+    parts: list[str] = []
+    for separator, chars in groupby(word, key=lambda c: c in "-_0123456789"):
+        section = "".join(chars)
+        parts.append(section.replace("_", " ") if separator else _piece(section, lexicon))
+    return prefix + " ".join(parts)
+
+
+def render(text: str) -> str:
+    if len(text) > MAX_TEXT_LIMIT:
+        raise SileroInputError(INPUT_LENGTH)
+    reject_residual_address(text)
+    text = unicodedata.normalize("NFC", text)
+    lexicon = load_lexicon()
+    parts: list[str] = []
+    previous = 0
+    for start, end in _spans(text):
+        parts.extend((text[previous:start], _token(text[start:end], lexicon)))
+        previous = end
+    result = "".join(parts) + text[previous:]
+    if len(result) > MAX_TEXT_LIMIT:
+        raise SileroInputError(EXPANDED_LENGTH)
+    return result

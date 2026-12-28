@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from threading import Event
+from threading import Event, get_ident
 from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock
 
@@ -428,3 +428,59 @@ def test_effect_failure_preserves_completed_dry_audio_but_stop_overrides_it(
     assert page.history.toPlainText() == before
     assert page.text.text() == "не озвучивать"
     assert speakers.finished == ["сухой голос"]
+
+
+def test_mixed_english_uses_selected_voice_offline(page: PhrasePage, engine: Engine) -> None:
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    assert not page.settings.mixed.isHidden()
+    assert not page.settings.mixed.isChecked()
+    page.settings.mixed.click()
+    _say(page, "го next game 120 FPS")
+    assert _settled(page)
+    assert engine.spoken == ["го некст гейм сто двадцать эф пи эс"]
+    assert page.history.toPlainText().endswith("го next game 120 FPS")
+    page._session.select_voice(VOICE)
+    page.settings.refresh()
+    assert page.settings.mixed.isHidden()
+
+
+def test_mixed_english_checks_phonetic_before_dispatch(page: PhrasePage, engine: Engine) -> None:
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    save_filter_settings(FilterSettings(swear_words=["гейм"]))
+    _say(page, "next game")
+    assert _settled(page)
+    assert not engine.spoken
+    assert not page.history.toPlainText()
+
+
+def test_mixed_preparation_is_off_gui_and_cancel_prevents_dispatch(
+    page: PhrasePage, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lindoma.tts import mixed_ru_en
+    from lindoma.tts.english_lexicon import Lexicon, load_lexicon
+
+    entered, finish = Event(), Event()
+    threads: list[int] = []
+
+    def delayed() -> Lexicon:
+        threads.append(get_ident())
+        entered.set()
+        assert finish.wait(3)
+        return load_lexicon()
+
+    monkeypatch.setattr(mixed_ru_en, "load_lexicon", delayed)
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "hello")
+    assert entered.wait(1)
+    page.stop_button.click()
+    finish.set()
+    assert _settled(page)
+    assert threads
+    assert get_ident() not in threads
+    assert not engine.spoken
+    assert not page.history.toPlainText()

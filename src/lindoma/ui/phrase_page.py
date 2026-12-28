@@ -20,7 +20,7 @@ from typing_extensions import override
 
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.message_filters import MessageFilter, load_filter_settings, skip_reason
-from lindoma.core.speech_text import phrase_text
+from lindoma.core.mixed_preview import prepare_preview
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT, MAX_RAW_CHAT
 from lindoma.core.voice_effect import EffectError, apply_effect
 from lindoma.core.voice_options import find_engine_name
@@ -60,6 +60,7 @@ class _Phrase(NamedTuple):
     volume: float
     # A device name, "" for the system default or None for the device of the stream.
     output: str | None
+    mixed: bool
 
 
 class PhrasePage(QWidget):
@@ -116,6 +117,7 @@ class PhrasePage(QWidget):
         self._sync()
 
     def _setup_ui(self) -> None:
+        self.settings.save_failed.connect(self._save_error)
         self.counter.setToolTip(
             tr(
                 "Проверяется всё сообщение, число справа — предел озвучки.",
@@ -155,6 +157,15 @@ class PhrasePage(QWidget):
         set_style_state(self.status, "role", role)
         self.status.setText(text)
 
+    def _save_error(self) -> None:
+        self._show(
+            tr(
+                "Не удалось сохранить настройку произношения.",
+                "Could not save pronunciation setting.",
+            ),
+            "error",
+        )
+
     def speak(self) -> None:
         if not self.text.text().strip():
             return
@@ -168,6 +179,7 @@ class PhrasePage(QWidget):
                 self.settings.speed.value() / 100,
                 self.settings.volume.value() / 100,
                 self.settings.output,
+                self.settings.mixed.isChecked(),
             ),
         )
         self._run(job, tr("Готовлю речь…", "Preparing the speech…"), tr("Готово.", "Done."))
@@ -227,16 +239,16 @@ class PhrasePage(QWidget):
 
     def _speak(self, phrase: _Phrase, cancel: Event) -> None:
         settings = load_filter_settings()
-        spoken = phrase_text(
+        prepared = prepare_preview(
             phrase.text,
             find_engine_name(phrase.voice_id),
             phrase.voice_id,
             MessageFilter(settings, platform=phrase.platform),
-            limit=settings.test_text_limit,
+            mixed=phrase.mixed,
         )
         _check_stopped(cancel)
         speaker = self._load(phrase.voice_id, cancel)
-        speech = speaker.synthesize(spoken, phrase.speed)
+        speech = speaker.synthesize(prepared.spoken, phrase.speed)
         _check_stopped(cancel)
         wav, failure = speech.wav, None
         try:
@@ -246,7 +258,7 @@ class PhrasePage(QWidget):
         _check_stopped(cancel)
         self._output.play(wav, cancel, phrase.volume, phrase.output)
         _check_stopped(cancel)
-        self._spoken.emit(f"{phrase.voice_name}: {spoken}")
+        self._spoken.emit(f"{phrase.voice_name}: {prepared.display}")
         if failure is not None:
             raise failure
 

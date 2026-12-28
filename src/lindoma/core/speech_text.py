@@ -43,12 +43,15 @@ def phrase_text(
     limit: int = MAX_TEXT_LIMIT,
 ) -> str:
     """Moderate the full message, then prepare only the approved prefix."""
+    prefix = checked_prefix(approved_message(text, message_filter), limit, message_filter)
+    return spoken_text(prefix, engine, voice_id, message_filter)
+
+
+def approved_message(text: str, message_filter: MessageFilter) -> str:
     if len(text) > MAX_RAW_CHAT:
         code = "input_length"
         raise SileroInputError(code)
-    allowed = _allowed(clamp_text(text, MAX_RAW_CHAT), message_filter)
-    prefix = checked_prefix(allowed, limit, message_filter)
-    return spoken_text(prefix, engine, voice_id, message_filter)
+    return _allowed(clamp_text(text, MAX_RAW_CHAT), message_filter)
 
 
 def spoken_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:

@@ -141,6 +141,11 @@ SKIP_REASONS = {
     "no_speech": ("нечего произнести", "nothing to say"),
     "unreadable": ("нет букв, которые читает этот голос", "no letters that this voice reads"),
     "input_length": ("слишком длинное сообщение", "the message is too long"),
+    "english_lexicon": (
+        "нет проверенного словаря произношения",
+        "pronunciation dictionary unavailable or damaged",
+    ),
+    "english_protected_input": ("скрытый символ или адрес", "a hidden character or address"),
     "expanded_length": (
         "слишком длинное после чтения чисел",
         "too long after the numbers are spelled out",
