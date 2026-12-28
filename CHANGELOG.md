@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Links on new domains such as `casino.bond/go` are filtered.
 - A message removed from a full queue no longer costs another one.
 - YouTube chat connects again. Lindoma reads it by itself, without the abandoned `pytchat`.
 - A stream without a chat is named as such, not as a wrong ID.

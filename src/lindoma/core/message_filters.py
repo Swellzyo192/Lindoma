@@ -30,7 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from lindoma.core.filter_presets import PRESET_IDS, allow_stress, preset_pattern
 from lindoma.core.language import tr
@@ -47,6 +47,9 @@ from lindoma.core.text_limits import (
     text_limit,
 )
 from lindoma.user_paths import UserDataPaths
+
+if TYPE_CHECKING:
+    from tldextract import TLDExtract
 
 # Portable mode re-points this constant (see lindoma.cli).
 SETTINGS_PATH = UserDataPaths().settings_file
@@ -65,25 +68,43 @@ MAX_SWEAR_WORD_LENGTH = 100
 MAX_REPLACEMENT_LENGTH = 80
 _BAD_FORMAT = "Неверный формат фильтров чата в файле настроек."
 
-_BARE_TLDS = (
-    "com|net|org|info|biz|ru|su|рф|рус|ua|by|kz|uk|de|eu|tv|gg|cc|xyz|top|app|"
-    "site|online|shop|store|casino|bet"
+_BARE_TLDS = frozenset(
+    {
+        "com",
+        "net",
+        "org",
+        "info",
+        "biz",
+        "ru",
+        "su",
+        "рф",
+        "рус",
+        "ua",
+        "by",
+        "kz",
+        "uk",
+        "de",
+        "eu",
+        "tv",
+        "gg",
+        "cc",
+        "xyz",
+        "top",
+        "app",
+        "site",
+        "online",
+        "shop",
+        "store",
+        "casino",
+        "bet",
+    }
 )
-# These endings are also everyday words or project names ("socket.io"): links only with a path.
-_PATH_TLDS = (
-    "io|me|be|gl|ly|to|co|ai|im|gd|la|us|fr|it|es|pl|cz|nl|cn|jp|br|tr|am|ge|kg|uz|"
-    "win|live|link|club|fun|pro|dev|page|space|website|world|today|vip|games|game|media|"
-    "news|blog|cloud|life|team|chat|stream|video|wiki|москва|онлайн|сайт"
-)
-# Never start after "word.": that keeps long dotted text linear.
-_URL_RE = re.compile(
-    r"(?:https?://|www\.)\S+"
-    r"|(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
-    r"|(?<![\w-])(?<!\w\.)(?!(?:asp|ado|vb)\.net(?![\w.-]))(?:[\w-]+\.)+"
-    rf"(?:(?:{_BARE_TLDS})(?![\w-])(?::\d+)?(?:[/?#]\S*)?"
-    rf"|(?:{_PATH_TLDS})(?::\d+)?/\S+)",
-    re.IGNORECASE,
-)
+# Domain endings that are also file extensions: "main.py/main.js".
+_FILE_ENDINGS = frozenset({"py", "md", "rs", "sh"})
+_NOT_LINKS = frozenset({"asp.net", "ado.net", "vb.net"})
+_AROUND_WORD = "()[]{}<>«»\"'.,!?;:…"
+_HOST = re.compile(r"(?<![\w-])([\w-]+(?:\.[\w-]+)+)(?::\d+)?(/(?=\S))?")
+_BETWEEN_WORDS = re.compile(r"([\s,]+)")
 
 
 @dataclass
@@ -143,6 +164,42 @@ class FilterDecision:
     @classmethod
     def skip(cls, code: str) -> FilterDecision:
         return cls("skip", "", skip_reason(code), code)
+
+
+@lru_cache(maxsize=1)
+def _suffix_list() -> TLDExtract:
+    import tldextract
+
+    # The bundled list only: no download and no cache on disk.
+    return tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
+
+
+def _is_address(host: str, slash: str) -> bool:
+    if host in _NOT_LINKS:
+        return False
+    if not _BARE_TLDS.isdisjoint(host.split(".")[1:]):
+        return True
+    ending = _suffix_list()(host).suffix.rpartition(".")[2] if slash else ""
+    return bool(ending) and ending not in _FILE_ENDINGS
+
+
+def _is_link(word: str) -> bool:
+    word = word.lower()
+    if any(start in word for start in ("http://", "https://", "www.")):
+        return True
+    name, _, domain = word.rpartition("@")
+    if name and "." in domain:
+        return True
+    return any(_is_address(host, slash) for host, slash in _HOST.findall(word))
+
+
+def _hide_links(text: str) -> str:
+    words = _BETWEEN_WORDS.split(text)
+    for index, word in enumerate(words):
+        link = word.strip(_AROUND_WORD)
+        if _is_link(link):
+            words[index] = word.replace(link, LINK_REPLACEMENT)
+    return "".join(words)
 
 
 def _without_disguise(text: str) -> str:
@@ -347,11 +404,10 @@ class MessageFilter:
         # Not isalnum(): engines are silent on "①" and "²" or fail on them.
         if not any(ch.isalpha() or ch.isdecimal() for ch in text):
             return FilterDecision.skip("no_alphanumeric")
-        if _URL_RE.search(text):
-            if self._settings.link_mode != LINK_MODE_REPLACE:
-                return FilterDecision.skip("link")
-            text = _URL_RE.sub(LINK_REPLACEMENT, text)
-        return FilterDecision("keep", text, "")
+        hidden = _hide_links(text)
+        if hidden != text and self._settings.link_mode != LINK_MODE_REPLACE:
+            return FilterDecision.skip("link")
+        return FilterDecision("keep", hidden, "")
 
     def _check_words(self, text: str) -> FilterDecision:
         patterns = _word_patterns(self._settings, self._platform)

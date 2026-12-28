@@ -78,6 +78,7 @@ python-dotenv==1.2.4
 PyYAML==6.0.5
 referencing==0.37.0
 requests==2.34.2
+requests-file==3.0.1
 rich==15.0.0
 rpds-py==2026.12.2
 ruff==0.17.8
@@ -88,6 +89,7 @@ soundfile==0.14.0
 starlette==1.11.2
 stevedore==5.10.0
 tabulate==0.10.0
+tldextract==5.4.0
 tomli==2.5.0
 tomli_w==1.2.0
 truststore==0.10.5

@@ -276,6 +276,7 @@ class DependencyChecker:
             "piper-tts": "piper_tts.voice",
             "kokoro-onnx": "kokoro_onnx",
             "twitchio": "twitchio",
+            "tldextract": "tldextract",
             "PyQt6": "PyQt6.QtWidgets",
             "fastapi": "fastapi",
             "uvicorn": "uvicorn",

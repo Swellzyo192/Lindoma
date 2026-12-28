@@ -10,9 +10,12 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import replace
+from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import pytest
 
+from lindoma.core import message_filters
 from lindoma.core.message_filters import (
     DEFAULT_COOLDOWN_SECONDS,
     LINK_MODE_REPLACE,
@@ -24,6 +27,9 @@ from lindoma.core.message_filters import (
     load_filter_settings,
     save_filter_settings,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class FakeClock:
@@ -97,6 +103,28 @@ def test_link_skip_www():
         "evil.io/x",
         "смотри...site.com",
         "a.b.c.site.com",
+        "casino.com.жми",
+        "free-skins.gift/x",
+        "promo.click/a",
+        "x.agency/1",
+        "casino.bond/go",
+        "steam.zip/x",
+        "bonus.lol/1",
+        "go.sbs/a",
+        "иван@почта.рф",
+        "1.5/site.com",
+        "1.5/t.me/x",
+        "youtube.com/@channel",
+        "@t.me/x",
+        "casino.com/?ref=a@b",
+        "тг:t.me/x",
+        "cs.go?t.me/x",
+        "main.py/casino.com",
+        "скачай.тут/https://evil.ru/x",
+        "a.b/me@mail.ru",
+        "node.js/discord.gg/abc",
+        "site.com,привет",
+        "(см.https://a.b)",
     ],
 )
 def test_link_without_scheme_is_a_link(text):
@@ -125,6 +153,15 @@ def test_link_without_scheme_is_a_link(text):
         "etc.and/or",
         "ASP.NET топ",
         "socket.io лагает",
+        "notes.md/todo",
+        "lib.rs/crates",
+        "utils.sh/readme",
+        "info/commands",
+        "socket.io/",
+        "asp.net/core, vb.net",
+        "жаль://",
+        "10:30/11:30",
+        "a.b/" * 1000,
     ],
 )
 def test_ordinary_text_is_not_a_link(text):
@@ -132,18 +169,32 @@ def test_ordinary_text_is_not_a_link(text):
     assert f.check("u", text).action == "keep"
 
 
-def test_link_search_visits_every_label_once() -> None:
-    """Long dotted text must not take quadratic time."""
-    text = "a." * 10_000
+@pytest.mark.parametrize("text", ["a." * 10_000, "a@" * 4000, "a-" * 2000])
+def test_link_search_visits_every_label_once(text: str) -> None:
+    """Long hostile text must not take quadratic time."""
     started = time.process_time()
     f, _ = make_filter()
     assert f.check("u", text).action == "keep"
     assert time.process_time() - started < 1
 
 
+def test_link_filter_stays_offline(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The list of domain endings is neither downloaded nor cached on disk."""
+    send = Mock()
+    monkeypatch.setattr("requests.Session.send", send)
+    monkeypatch.setenv("TLDEXTRACT_CACHE", str(tmp_path))
+    message_filters._suffix_list.cache_clear()
+    f, _ = make_filter()
+    assert f.check("u", "casino.bond/go").reason_code == "link"
+    send.assert_not_called()
+    assert not list(tmp_path.iterdir())
+
+
 def test_link_replace_bare_domain_keeps_surrounding_text():
     f, _ = make_filter(link_mode=LINK_MODE_REPLACE)
     assert f.check("u", "глянь discord.gg/abc и site.com, ок").text == "глянь ссылка и ссылка, ок"
+    assert f.check("u", "cs.go/dota и casino.bond/go").text == "cs.go/dota и ссылка"
+    assert f.check("u", "сайт site.com,там скидки").text == "сайт ссылка,там скидки"
 
 
 def test_link_replace_replaces_url_with_word():
