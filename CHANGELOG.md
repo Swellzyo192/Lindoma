@@ -21,6 +21,11 @@ All notable changes to this project are documented here. The format follows
 - Hide complete email addresses, including international domains and quoted local parts, before speech.
 - Settings, including Twitch sign-in and the diagnostics file picker, leave stream controls available (#112).
 - Protect pronunciation dictionaries from conflicting edits, recover from rejected Silero phrases and verify local offline kit paths and size limits (#79, #83, #84).
+- Replace complete web URLs containing email addresses; preserve the selected mention prefix when announcing authors (#111, #108).
+- Avoid rendering an already prepared waiting message again on every incoming chat event (#108).
+- Preserve manually set Test Chat volume across voice changes; fit the channel field and settings controls at compact window sizes (#112).
+- Use imported voice language metadata for mention prefixes, and support joined emoji and valid dotted handles in mixed Test Chat (#95, #111).
+- Report grouped and focus-filtered messages separately and clear rejected speech from instance state (#96, #83).
 
 ## [0.5.4] - 2026-12-28
 
