@@ -7,6 +7,8 @@ import time
 import pytest
 from stream_session import Session, wait_for
 
+from lindoma.tts.silero_text import SileroInputError
+
 
 def active_id(session: Session) -> str:
     message = session.controller.inflight_message
@@ -48,6 +50,22 @@ def test_skip_during_synthesis_drops_only_that_message(monkeypatch: pytest.Monke
         session.engine.free.set()
         assert wait_for(lambda: session.controller.played == 1)
     assert session.speakers.started == ["two"]
+
+
+@pytest.mark.parametrize("error", [RuntimeError(), SileroInputError("unreadable")])
+def test_skipped_message_that_fails_counts_only_as_skipped(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    with Session(monkeypatch) as session:
+        session.engine.errors["one"] = error
+        session.engine.hold()
+        session.push("one", "two")
+        assert wait_for(lambda: session.engine.spoken == ["one"])
+        assert session.controller.skip(active_id(session))
+        session.engine.free.set()
+        assert wait_for(lambda: session.controller.played == 1)
+        assert session.controller.drop_counts == {"skipped": 1}
+    assert not [text for text, kind in session.statuses if kind == "error"]
 
 
 def test_second_click_on_the_same_message_does_nothing(playing: Session) -> None:

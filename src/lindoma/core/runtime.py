@@ -1018,10 +1018,12 @@ class SimpleModeController:
         except StageStoppedError:
             return False
         except SileroInputError as exc:
-            self._note_drop(exc.code, item.user, item.text, message_id=item.message_id)
-            self._emit(
-                tr("отфильтровано", "skipped") + f" ({skip_reason(exc.code)}): {item.user}", "info"
-            )
+            if not cancel.is_set():
+                self._note_drop(exc.code, item.user, item.text, message_id=item.message_id)
+                self._emit(
+                    tr("отфильтровано", "skipped") + f" ({skip_reason(exc.code)}): {item.user}",
+                    "info",
+                )
             return False
         except Exception as exc:
             self._log.synthesis_failed(
@@ -1032,14 +1034,15 @@ class SimpleModeController:
                 engine=self._engine_name,
                 message_id=item.message_id,
             )
-            self._emit(
-                tr(
-                    f"Синтез не удался: {self.describe_error(exc)}",
-                    f"Synthesis failed: {self.describe_error(exc)}",
-                ),
-                "error",
-            )
-            self._record_failure(exc, tr("синтез", "synthesis"))
+            if not cancel.is_set():
+                self._emit(
+                    tr(
+                        f"Синтез не удался: {self.describe_error(exc)}",
+                        f"Synthesis failed: {self.describe_error(exc)}",
+                    ),
+                    "error",
+                )
+                self._record_failure(exc, tr("синтез", "synthesis"))
             return False
         self._report_synthesis(voice_id, item.message_id, speech)
         return not cancel.is_set() and await self._play(item, speech, cancel)
@@ -1063,8 +1066,11 @@ class SimpleModeController:
                 fallback=speech.fell_back,
                 message_id=item.message_id,
             )
-            self._emit(tr(f"Воспроизведение не удалось: {exc}", f"Playback failed: {exc}"), "error")
-            self._record_failure(exc, tr("воспроизведение", "playback"))
+            if not cancel.is_set():
+                self._emit(
+                    tr(f"Воспроизведение не удалось: {exc}", f"Playback failed: {exc}"), "error"
+                )
+                self._record_failure(exc, tr("воспроизведение", "playback"))
             return False
         self._log.playback_completed(
             duration_ms=monotonic_ms(started),

@@ -49,7 +49,7 @@ test chat has no cooldown, addressing or author name and follows 2-4 and 12.
 
 1. Every non-empty message is counted once: as spoken or with one reason. Messages left at Stop
    are not counted. A message the user skipped counts only as skipped, whatever its synthesis or
-   check returns later. Broken: it is counted twice. No test. All reasons are in one list, which
+   check returns later. `test_stream_skip.py` All reasons are in one list, which
    the queue panel and the diagnostics read. Broken: three lists.
 2. A blocked word never reaches an engine, not even one formed by the cut, a replacement, an
    addition, numbers or stress. `test_stream_text.py`, `test_filter_presets.py`,
