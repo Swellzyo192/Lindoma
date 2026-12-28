@@ -50,7 +50,8 @@ def get_secret(name: str) -> str:
     if not value and name in credential_store.STORED_KEYS:
         value = resolve_twitch_env().env.get(name, "").strip()
     if not value:
-        raise RuntimeError(f"{name} is not configured (see README — 'Twitch credentials').")
+        message = f"{name} is not configured, see README, Twitch sign-in."
+        raise RuntimeError(message)
     return value
 
 

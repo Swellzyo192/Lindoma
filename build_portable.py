@@ -151,7 +151,8 @@ def validated_lock(lock: Path) -> set[str]:
     try:
         contents = lock.read_text(encoding="utf-8")
     except OSError as exc:
-        raise RuntimeError("Missing portable lock; see PORTABLE.md") from exc
+        message = "Missing portable lock, see docs/building.md"
+        raise RuntimeError(message) from exc
     logical_lines = contents.replace("\\\n", " ").splitlines()
     pin = r"[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9._+!-]*"
     sha = r"--hash=sha256:[a-f0-9]{64}"
@@ -265,8 +266,6 @@ def bundle_source_code():
         shutil.copy2(ROOT / "PORTABLE.md", BUILD_DIR / "PORTABLE.md")
         (BUILD_DIR / "docs").mkdir(exist_ok=True)
         shutil.copy2(ROOT / "docs" / "silero.md", BUILD_DIR / "docs" / "silero.md")
-        shutil.copy2(ROOT / "docs" / "silero-supply.md", BUILD_DIR / "docs" / "silero-supply.md")
-        shutil.copy2(ROOT / "docs" / "gui-controls.md", BUILD_DIR / "docs" / "gui-controls.md")
         (BUILD_DIR / "scripts").mkdir(exist_ok=True)
         shutil.copy2(
             ROOT / "scripts" / "benchmark_silero.py", BUILD_DIR / "scripts" / "benchmark_silero.py"

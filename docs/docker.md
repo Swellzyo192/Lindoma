@@ -19,10 +19,3 @@ image and Compose defaults; don't attach a host network or publish this API.
 
 `docker compose down` stops the service and keeps its volume. Adding `-v`
 deletes the volume and its stored data.
-
-Dependencies are cached until `pyproject.toml` changes. To get their newest
-versions, run `docker compose build --no-cache`.
-
-The builder produces normal wheels, and runtime installs those wheels without
-network access. Runtime is non-root and reports a failed health check when the
-HTTP request fails.
