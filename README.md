@@ -211,10 +211,13 @@ quiet; the file always gets everything at or above the configured level.
 voice downloads, `system_health` every 60 s (memory, CPU, queue depth) and
 `session_started`/`session_stopped`.
 
-**Privacy.** Message text never lands in the log at `INFO`: chat events record
-only `text_hash` (first 12 hex chars of SHA-256) and `text_length`. Full text is
-written only at `DEBUG` **and** when `logging.log_full_text` is set to `true` in
-`settings.json` (off by default). Tokens and `.env` values are never logged.
+**Privacy.** Regular chat events keep `text_length` and, when available, the
+local `message_id` for correlation. Viewer names, channel names, raw text and
+stable text fingerprints are omitted from ordinary logs. Full text is written
+only when the level is set to `DEBUG` **and** `logging.log_full_text` is literally
+`true` in `settings.json` (off by default); chat and viewer identifiers remain
+omitted. Credential fields are masked. Do not share raw logs, particularly those
+from explicit full-text mode; use the restricted diagnostic export instead.
 
 **Analysing a run.**
 

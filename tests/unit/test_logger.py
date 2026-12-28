@@ -10,10 +10,14 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from typing import cast
 
 import pytest
+from stream_session import Session, wait_for
 
 from lindoma.core import logger as evt
+from lindoma.core.diagnostics import export_diagnostics
+from lindoma.core.message_filters import FilterSettings
 from lindoma.user_paths import UserDataPaths
 
 
@@ -53,7 +57,7 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
     assert event["event"] == "session_started"
     assert event["ts"].endswith("Z") and "T" in event["ts"]
     assert isinstance(event["session_id"], str) and len(event["session_id"]) == 12
-    assert event["channel"] == "streamer"
+    assert "channel" not in event
     assert event["voice"] == "ru_RU-irina-medium"
     assert event["platform"] == "twitch"
 
@@ -66,7 +70,7 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
                 platform="twitch", channel="c", user="u", text="hi", queue_size=3
             ),
             "chat_message_received",
-            {"platform", "channel", "user", "text_hash", "text_length", "queue_size"},
+            {"platform", "text_length", "queue_size"},
         ),
         (
             lambda log: log.synthesis_started(engine="piper", voice_id="v"),
@@ -138,12 +142,12 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
         (
             lambda log: log.session_started(channel="c", voice="v", platform="twitch"),
             "session_started",
-            {"channel", "voice", "platform", "reason"},
+            {"voice", "platform", "reason"},
         ),
         (
             lambda log: log.session_stopped(channel="c", voice="v", platform="twitch"),
             "session_stopped",
-            {"channel", "voice", "platform", "reason"},
+            {"voice", "platform", "reason"},
         ),
     ],
 )
@@ -171,7 +175,7 @@ def test_chat_text_never_appears_verbatim(paths: UserDataPaths):
     assert marker not in raw
     event = read_lines(paths)[0]
     assert event["text_length"] == len(f"привет {marker}")
-    assert len(event["text_hash"]) == 12
+    assert "text_hash" not in event
     assert "text" not in event
 
 
@@ -216,7 +220,10 @@ def test_debug_logging_requires_literal_json_true(paths, monkeypatch, nested, va
         platform="twitch", channel="c", user="u", text=marker, queue_size=1
     )
     (event,) = read_lines(paths)
-    assert event["text_hash"] == evt.hash_text(marker)["text_hash"]
+    assert "text_hash" not in event
+    assert "user" not in event
+    assert "channel" not in event
+    assert event["text_length"] == len(marker)
     if value is True:
         assert event["text"] == marker and event["text_full"] is True
     else:
@@ -321,22 +328,18 @@ def test_broken_log_dir_degrades_to_console_only(tmp_path: Path):
     evt.reset_logging()
 
 
-def test_secret_looking_fields_are_redacted(paths: UserDataPaths):
-    """A token handed to a log call must never reach disk verbatim."""
+def test_secret_looking_fields_are_redacted(paths: UserDataPaths) -> None:
+    """A synthetic credential handed to a log call must never reach disk verbatim."""
     log = evt.get_logger("test", paths=paths)
-    log.log(
-        "connect",
-        level="info",
-        channel="twitch",
-        oauth_token="oauth:abc123",
-        client_secret="s3cr3t",
-        api_key="key-xyz",
-        cookie="sess=1",
-    )
-    line = read_lines(paths)[0]
-    for field in ("oauth_token", "client_secret", "api_key", "cookie"):
+    fields = ("oauth_token", "client_secret", "api_key", "cookie")
+    marker = "synthetic fixture credential value"
+    log.log("connect", level="info", channel="twitch", **dict.fromkeys(fields, marker))
+    raw = (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
+    (line,) = _decoded_events(raw)
+    for field in fields:
         assert line[field] == evt.REDACTED, field
-    assert line["channel"] == "twitch"
+    assert marker not in raw
+    assert "channel" not in line
 
 
 def test_public_helpers_are_exported():
@@ -378,13 +381,21 @@ def test_playback_failed_logs_type_not_raw_detail(paths: UserDataPaths):
     assert read_lines(paths)[0]["error_type"] == "OSError"
 
 
-def test_message_dropped_hashes_text(paths: UserDataPaths):
+def test_message_dropped_keeps_length_and_local_id(paths: UserDataPaths) -> None:
     log = evt.get_logger("test", paths=paths)
-    log.message_dropped(reason="queue_full", user="bob", text="привет мир", queue_size=100)
+    log.message_dropped(
+        reason="queue_full",
+        user="viewer_fixture",
+        text="привет мир",
+        queue_size=100,
+        message_id="fixture:1",
+    )
     line = read_lines(paths)[0]
     assert line["event"] == "message_dropped"
     assert line["reason"] == "queue_full"
-    assert line["user"] == "bob"
+    assert "user" not in line
+    assert "text_hash" not in line
+    assert line["message_id"] == "fixture:1"
     assert line["text_length"] == len("привет мир")
     assert "text" not in line
 
@@ -409,6 +420,7 @@ def test_chat_idle_event(paths: UserDataPaths):
     assert line["event"] == "chat_idle"
     assert line["silent_s"] == 137.4
     assert line["level"] == "warning"
+    assert "channel" not in line
 
 
 def test_nested_metadata_keeps_only_safe_content(paths: UserDataPaths):
@@ -419,6 +431,9 @@ def test_nested_metadata_keeps_only_safe_content(paths: UserDataPaths):
                 "authorization": "fake-secret",
                 "url": "private-url",
                 "message": "chat message",
+                "channel": "synthetic_channel",
+                "user": "synthetic_viewer",
+                "text_hash": "synthetic_fingerprint",
                 "count": 2,
             }
         ]
@@ -432,3 +447,106 @@ def test_nested_metadata_keeps_only_safe_content(paths: UserDataPaths):
         "count": 2,
     }
     assert extra["items"][0]["authorization"] == "fake-secret"
+    assert extra["items"][0]["user"] == "synthetic_viewer"
+
+
+def _decoded_events(raw: str) -> list[dict[str, object]]:
+    return [cast("dict[str, object]", json.loads(line)) for line in raw.splitlines()]
+
+
+def test_regular_chat_log_and_warning_console_omit_identifiers(
+    paths: UserDataPaths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    channel = "synthetic_private_channel"
+    user = "synthetic_private_viewer"
+    text = "synthetic private message"
+    local_id = "local:1"
+    digest = str(evt.hash_text(text)["text_hash"])
+    log = evt.get_logger("privacy", paths=paths)
+    log.session_started(channel=channel, voice="fixture-voice", platform="twitch")
+    log.chat_message_received("twitch", channel, user, text, 1, local_id)
+    log.message_dropped("stale", user, text, 0, local_id)
+    log.chat_idle(channel, 120.0)
+    log.session_stopped(channel, "fixture-voice", "twitch", played=0)
+    log.log("fixture", channel=channel, user=user, text_hash=digest, text=text, text_full=True)
+    raw = (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
+    warning = capsys.readouterr().err
+    assert "chat_idle" in warning
+    for marker in (channel, user, text, digest, "text_hash", "text_full"):
+        assert marker not in raw
+        assert marker not in warning
+    records = _decoded_events(raw)
+    assert records[1]["message_id"] == local_id
+    assert records[1]["text_length"] == len(text)
+    assert records[1]["queue_size"] == 1
+    assert records[2]["message_id"] == local_id
+    assert records[2]["reason"] == "stale"
+    assert records[3]["silent_s"] == 120.0
+    assert records[4]["messages_processed"] == 0
+
+
+def test_running_mocked_chat_keeps_technical_correlation(
+    paths: UserDataPaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = FilterSettings(cooldown_seconds=0, swear_words=["blocked"])
+    canary = "private_fixture_phrase"
+    rejected = "blocked fixture"
+    with Session(monkeypatch, settings=settings) as session:
+        session.push(rejected, canary)
+        assert wait_for(lambda: session.controller.played == 1)
+    raw = (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
+    for marker in (canary, rejected, "viewer", "channel_one", "text_hash", "text_full"):
+        assert marker not in raw
+    records = {str(event["event"]): event for event in _decoded_events(raw)}
+    received = records["chat_message_received"]
+    drops = records["message_dropped"]
+    assert drops["reason"] == "blocked_word"
+    assert drops["text_length"] == len(rejected)
+    assert received["text_length"] == len(canary)
+    assert received["platform"] == "twitch"
+    message_id = received["message_id"]
+    for event in (
+        "synthesis_started",
+        "synthesis_completed",
+        "playback_started",
+        "playback_completed",
+    ):
+        assert records[event]["message_id"] == message_id
+    assert records["synthesis_completed"]["engine"] == "piper"
+    duration = records["playback_completed"]["duration_ms"]
+    assert isinstance(duration, (int, float))
+    assert duration >= 0
+    assert records["session_stopped"]["messages_processed"] == 1
+
+
+def test_explicit_debug_text_still_excluded_from_shared_export(
+    paths: UserDataPaths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LINDOMA_LOG_LEVEL", "DEBUG")
+    evt.reset_logging()
+    source = evt.configure_logging(paths)
+    paths.settings_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.settings_file.write_text(
+        json.dumps({"logging": {"log_full_text": True}}), encoding="utf-8"
+    )
+    phrase = "synthetic debug phrase"
+    log = evt.get_logger("privacy", paths=paths)
+    log.chat_message_received(
+        "twitch", "private_channel_fixture", "viewer_fixture", phrase, 2, "local:2"
+    )
+    (raw,) = _decoded_events(source.read_text(encoding="utf-8"))
+    assert raw["text"] == phrase
+    assert raw["text_full"] is True
+    assert "channel" not in raw
+    assert "user" not in raw
+    assert "text_hash" not in raw
+    export = tmp_path / "support.jsonl"
+    assert export_diagnostics(source, export) == 1
+    (shared,) = _decoded_events(export.read_text(encoding="utf-8"))
+    assert shared == {
+        "event": "chat_message_received",
+        "level": "info",
+        "platform": "twitch",
+        "text_length": len(phrase),
+        "queue_size": 2,
+    }
