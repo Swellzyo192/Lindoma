@@ -255,6 +255,13 @@ def _launcher_checks(
     )
 
 
+def _reject_user_data(bundle: Path) -> None:
+    for private in (".env", "config", "cache", "logs"):
+        if (bundle / private).exists():
+            message = f"{private} must not be in the release"
+            raise ValueError(message)
+
+
 def scenario_c(zip_path: Path, version: str) -> bool:
     """Run the user launchers from a relocated release ZIP on Windows."""
     import json
@@ -277,6 +284,7 @@ def scenario_c(zip_path: Path, version: str) -> bool:
             if len(launchers) != 1:
                 raise ValueError("archive must contain exactly one lindoma.bat")
             bundle = launchers[0].parent
+            _reject_user_data(bundle)
             for entry in (
                 "python/python.exe",
                 "Lindoma.exe",

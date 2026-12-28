@@ -24,7 +24,7 @@ def _skip(p: pathlib.Path) -> bool:
     if "__pycache__" in parts:
         return True
     # Only at the root: packages have their own logs/cache directories (opentelemetry/logs).
-    if parts and parts[0] in ("cache", "logs"):
+    if parts and parts[0] in ("cache", "logs", "config", ".env"):
         return True
     # Only the top-level bin: Qt6/bin and other bin directories inside packages must stay.
     if "site-packages" in parts:
@@ -49,7 +49,7 @@ def _clean_record(data: bytes) -> bytes:
 def pack(root: pathlib.Path, out: pathlib.Path, *, prefix: str = "") -> None:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(root.rglob("*")):
-            if p.is_file() and not _skip(p):
+            if p.is_file() and not _skip(p.relative_to(root)):
                 rel = p.relative_to(root).as_posix()
                 data = p.read_bytes()
                 if rel.endswith("RECORD"):

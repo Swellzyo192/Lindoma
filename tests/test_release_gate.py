@@ -1,7 +1,11 @@
 import hashlib
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,3 +74,20 @@ def test_launcher_explicit_relative_bat(monkeypatch, tmp_path):
     run(bundle, "lindoma.bat", "--version", env={"SYSTEMROOT": "C:/Windows"})
     assert runner.call_args.args[0][1:] == ["/d", "/c", r".\lindoma.bat", "--version"]
     assert runner.call_args.kwargs["cwd"] == bundle
+
+
+def test_archive_with_user_data_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import runpy
+
+    archive = tmp_path / "release.zip"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("Lindoma/lindoma.bat", "")
+        output.writestr("Lindoma/.env", "")
+    monkeypatch.setattr(sys, "path", [str(ROOT / "scripts"), *sys.path])
+    scenario = runpy.run_path(str(ROOT / "scripts/release_gate.py"))["scenario_c"]
+    monkeypatch.setitem(scenario.__globals__, "os", SimpleNamespace(name="nt"))
+
+    assert not scenario(archive, "0.5.0")
+    assert ".env must not be in the release" in capsys.readouterr().out
