@@ -350,6 +350,36 @@ def test_settings_navigation_resizes_without_losing_names(dialog: SettingsDialog
         assert bar.maximum() == 0
 
 
+@pytest.mark.parametrize("language", ["ru", "en"])
+@pytest.mark.parametrize("width", [460, 520])
+def test_every_settings_group_fits_a_narrow_window(language: str, width: int) -> None:
+    from lindoma.core.language import use_language
+    from lindoma.ui.theme import Appearance, theme_manager
+
+    use_language(language)
+    manager = theme_manager()
+    original = manager.active
+    manager.apply(Appearance("dark", "mint"))
+    owner = QWidget()
+    session = SimpleModeWindow(MagicMock(running=False), parent=owner)
+    window = SettingsDialog(session, session.show, owner)
+    try:
+        window.resize(width, 390)
+        window.show()
+        for row in range(len(GROUPS)):
+            window.section_list.setCurrentRow(row)
+            QApplication.processEvents()
+            page = window.pages.currentWidget()
+            assert isinstance(page, LazyPage)
+            assert window.width() == width
+            bar = page.horizontalScrollBar()
+            assert bar is not None
+            assert bar.maximum() == 0, (language, width, row)
+    finally:
+        window.close()
+        manager.apply(original)
+
+
 def _assert_search(window: SettingsDialog, phrase: str, language: str) -> None:
     field = window.search.field
     results = window.search.results

@@ -158,12 +158,8 @@ class FiltersSection(QWidget):
     def _mask_card(self, saved: FilterSettings) -> Card:
         card = Card(tr("Обход фильтра", "Word disguises"))
         self.disguised = QCheckBox(tr("Замаскированные слова", "Match disguised words"))
-        self.extended = QCheckBox(
-            tr("Разделители, цифры и повтор букв", "Separators, digits and repeated letters")
-        )
-        self.strict = QCheckBox(
-            tr("Строго: другой алфавит целиком", "Strict: entire word in the other script")
-        )
+        self.extended = QCheckBox(tr("Разделители, цифры, повторы", "Separators, digits, repeats"))
+        self.strict = QCheckBox(tr("Слова в другом алфавите", "Words in another script"))
         for box, checked in (
             (self.disguised, saved.match_disguised_words),
             (self.extended, saved.match_extended_disguises),
@@ -174,8 +170,10 @@ class FiltersSection(QWidget):
         card.body.addWidget(
             label(
                 tr(
-                    "Для целых слов от четырёх букв. Строгий режим может давать ложные совпадения.",
-                    "Whole words of 4+ letters. Strict mode may produce false positives.",
+                    "Для целых слов от четырёх букв. Слова целиком в другом алфавите "
+                    "могут давать ложные совпадения.",
+                    "Whole words of 4+ letters. Matching entire words in another script "
+                    "may produce false positives.",
                 ),
                 "muted",
             )

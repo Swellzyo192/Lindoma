@@ -43,12 +43,7 @@ class PerformanceSection(QWidget):
         self.size_limit.setValue(saved.size)
         self.prepare_ahead = QCheckBox(tr("Готовить речь заранее", "Prepare speech ahead"))
         self.prepare_ahead.setChecked(saved.prepare_ahead)
-        self.group_duplicates = QCheckBox(
-            tr(
-                "Объединять одинаковые сообщения разных зрителей",
-                "Group identical messages from different viewers",
-            )
-        )
+        self.group_duplicates = QCheckBox(tr("Объединять повторы", "Group duplicates"))
         self.group_duplicates.setChecked(saved.group_duplicates)
         self.group_window = QSpinBox()
         self.group_window.setRange(MIN_GROUP_WINDOW, MAX_GROUP_WINDOW)
@@ -93,6 +88,15 @@ class PerformanceSection(QWidget):
         card.body.addWidget(self.prepare_ahead)
         card.body.addWidget(label(ahead, "muted"))
         card.body.addWidget(self.group_duplicates)
+        card.body.addWidget(
+            label(
+                tr(
+                    "Одинаковые сообщения разных зрителей в очереди прозвучат один раз.",
+                    "Identical messages waiting in the queue from different viewers play once.",
+                ),
+                "muted",
+            )
+        )
         group_form = QFormLayout()
         group_form.addRow(
             caption(tr("Окно объединения, с", "Grouping window, s"), self.group_window),
