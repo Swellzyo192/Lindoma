@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Optional local pronunciation of known Latin author names with Silero v5.6 RU (#108).
+
 ### Added
 
 - Test Chat can opt in to offline English pronunciation with the selected Silero v5.6 RU voice (#95).
