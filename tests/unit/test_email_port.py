@@ -52,3 +52,17 @@ def test_new_email_from_word_replacement_is_rejected() -> None:
         )
     )
     assert checker.check_content("marker").reason_code == "replacement_invalid"
+
+
+def test_replacement_checked_before_cutoff() -> None:
+    checker = MessageFilter(
+        FilterSettings(
+            swear_words=["marker"], swear_mode="replace", swear_replacement="viewer@example.test"
+        )
+    )
+    assert checker.check_content("x" * 987 + " marker").reason_code == "replacement_invalid"
+
+
+def test_invisible_characters_in_urls_are_hidden() -> None:
+    checker = MessageFilter(FilterSettings(link_mode="replace"))
+    assert checker.check_content("до https\u200b://example.test после").text == "до ссылка после"

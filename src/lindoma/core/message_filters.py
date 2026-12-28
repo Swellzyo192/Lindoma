@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from lindoma.core.disguise_matching import MaskOptions, Match, keys_for, masked_matches
-from lindoma.core.email_spans import Span, email_spans
+from lindoma.core.email_spans import Span, email_spans, without_format_chars
 from lindoma.core.filter_presets import PRESET_IDS, PRESETS, allow_stress, preset_pattern
 from lindoma.core.language import tr
 from lindoma.core.settings_store import (
@@ -223,15 +223,16 @@ def _url_spans(text: str, emails: tuple[Span, ...]) -> list[Span]:
 
 
 def protected_link_spans(text: str) -> tuple[Span, ...]:
-    emails = tuple(email_spans(text))
-    urls = _url_spans(text, emails)
+    visible, offsets = without_format_chars(text)
+    emails = tuple(email_spans(visible))
+    urls = _url_spans(visible, emails)
     merged: list[Span] = []
     for left, right in sorted((*emails, *urls)):
         if merged and left < merged[-1][1]:
             merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
         else:
             merged.append((left, right))
-    return tuple(merged)
+    return tuple((offsets[left], offsets[right - 1] + 1) for left, right in merged)
 
 
 def _hide_links(text: str) -> str:
@@ -382,7 +383,7 @@ def _load_masks(raw: dict[str, Any], settings: FilterSettings) -> None:
 def _phrase_is_filtered(settings: FilterSettings) -> bool:
     phrase = _without_disguise(settings.swear_replacement)
     platforms = ("twitch", "youtube")
-    return any(
+    return bool(protected_link_spans(phrase)) or any(
         _first_hit(phrase, _word_patterns(settings, platform))
         or _masked_words(phrase, settings, platform)
         for platform in platforms
@@ -524,17 +525,24 @@ class MessageFilter:
             for pattern in patterns.values():
                 plain = pattern.sub(lambda _: phrase, plain)
             text = plain
-        text = text[:MAX_TEXT_LIMIT]
-        plain = _without_disguise(text)
-        # The phrase, its neighbours or the cut can form a blocked word again.
         if (
             not phrase
+            or len(text) > MAX_RAW_CHAT * MAX_REPLACEMENT_LENGTH
+            or (self._settings.match_disguised_words and len(text) > MAX_TEXT_LIMIT)
             or protected_link_spans(text)
-            or _first_hit(plain, patterns)
-            or _masked_words(text, self._settings, self._platform)
         ):
             return FilterDecision.skip("replacement_invalid")
-        return FilterDecision("keep", text, "")
+        prefix = text[:MAX_TEXT_LIMIT]
+        if self._unsafe_replacement(prefix, patterns):
+            return FilterDecision.skip("replacement_invalid")
+        return FilterDecision("keep", prefix, "")
+
+    def _unsafe_replacement(self, text: str, patterns: dict[str, re.Pattern[str]]) -> bool:
+        return bool(
+            protected_link_spans(text)
+            or _first_hit(_without_disguise(text), patterns)
+            or _masked_words(text, self._settings, self._platform)
+        )
 
     def mark_seen(self, user: str) -> None:
         """Record that ``user``'s message was accepted now (starts the cooldown)."""

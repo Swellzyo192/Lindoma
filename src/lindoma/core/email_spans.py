@@ -77,7 +77,7 @@ def _address_end(text: str, start: int) -> int:
     return start
 
 
-def _clean(text: str) -> tuple[str, list[int]]:
+def without_format_chars(text: str) -> tuple[str, list[int]]:
     chars: list[str] = []
     offsets: list[int] = []
     for pos, char in enumerate(text):
@@ -118,6 +118,6 @@ def _raw_spans(text: str) -> Iterator[Span]:
 def email_spans(text: str) -> Iterator[Span]:
     if _AT.isdisjoint(text) and _MAILTO not in text.lower():
         return
-    clean, offsets = _clean(text)
+    clean, offsets = without_format_chars(text)
     for left, right in _raw_spans(clean):
         yield offsets[left], offsets[right - 1] + 1
