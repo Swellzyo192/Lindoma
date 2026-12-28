@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+import pytest
+
+from lindoma.core.message_filters import FilterSettings, MessageFilter, protected_link_spans
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "Viewer+tag@example.test",
+        "viewer@пример。тест",
+        "viewer@пример．тест",
+        "viewer@пример｡тест",
+        "viewer＠пример.test",
+        '"viewer,team"@example.test',
+        '"viewer team"@example.test',
+        "a\u200blex@example.test",
+        "O'Neil%tag@Example.test",
+        "mailto:viewer@example.test",
+        "viewer@[127.0.0.1]",
+    ],
+)
+def test_complete_email(address: str) -> None:
+    message = f"до ({address}), после"
+    assert protected_link_spans(message) == ((4, 4 + len(address)),)
+    assert MessageFilter(FilterSettings()).check_content(message).reason_code == "link"
+    assert (
+        MessageFilter(FilterSettings(link_mode="replace")).check_content(message).text
+        == "до (ссылка), после"
+    )
+
+
+def test_email_is_not_whitespace_token() -> None:
+    message = "контакт:viewer@example.test;после"
+    assert (
+        MessageFilter(FilterSettings(link_mode="replace")).check_content(message).text
+        == "контакт:ссылка;после"
+    )
+
+
+def test_not_an_address() -> None:
+    checker = MessageFilter(FilterSettings())
+    for message in ("@viewer.name", "@viewer。name", "5@5", "a @ b.c", "@viewer"):
+        assert checker.check_content(message).text == message
+
+
+def test_new_email_from_word_replacement_is_rejected() -> None:
+    checker = MessageFilter(
+        FilterSettings(
+            swear_words=["marker"], swear_mode="replace", swear_replacement="viewer@example.test"
+        )
+    )
+    assert checker.check_content("marker").reason_code == "replacement_invalid"

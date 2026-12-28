@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from lindoma.core.disguise_matching import MaskOptions, Match, keys_for, masked_matches
+from lindoma.core.email_spans import Span, email_spans
 from lindoma.core.filter_presets import PRESET_IDS, PRESETS, allow_stress, preset_pattern
 from lindoma.core.language import tr
 from lindoma.core.settings_store import (
@@ -197,19 +198,49 @@ def _is_link(word: str) -> bool:
     word = word.lower()
     if any(start in word for start in ("http://", "https://", "www.")):
         return True
-    name, _, domain = word.rpartition("@")
-    if name and "." in domain:
-        return True
     return any(_is_address(host, slash) for host, slash in _HOST.findall(word))
 
 
-def _hide_links(text: str) -> str:
-    words = _BETWEEN_WORDS.split(text)
-    for index, word in enumerate(words):
+def _url_spans(text: str, emails: tuple[Span, ...]) -> list[Span]:
+    found: list[Span] = []
+    offset = 0
+    for word in _BETWEEN_WORDS.split(text):
         link = word.strip(_AROUND_WORD)
+        left = offset + len(word) - len(word.lstrip(_AROUND_WORD))
+        right = left + len(link)
+        offset += len(word)
+        if not link:
+            continue
+        overlap = any(start < right and left < end for start, end in emails)
+        if overlap:
+            parts = [text[left:start] for start, end in emails if left <= start < right]
+            parts.extend(text[end:right] for start, end in emails if left < end <= right)
+            if not any(_is_link(part) for part in parts):
+                continue
         if _is_link(link):
-            words[index] = word.replace(link, LINK_REPLACEMENT)
-    return "".join(words)
+            found.append((left, right))
+    return found
+
+
+def protected_link_spans(text: str) -> tuple[Span, ...]:
+    emails = tuple(email_spans(text))
+    urls = _url_spans(text, emails)
+    merged: list[Span] = []
+    for left, right in sorted((*emails, *urls)):
+        if merged and left < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
+        else:
+            merged.append((left, right))
+    return tuple(merged)
+
+
+def _hide_links(text: str) -> str:
+    pieces: list[str] = []
+    start = 0
+    for left, right in protected_link_spans(text):
+        pieces.extend((text[start:left], LINK_REPLACEMENT))
+        start = right
+    return "".join(pieces) + text[start:]
 
 
 def _without_disguise(text: str) -> str:
@@ -488,6 +519,7 @@ class MessageFilter:
         # The phrase, its neighbours or the cut can form a blocked word again.
         if (
             not phrase
+            or protected_link_spans(text)
             or _first_hit(plain, patterns)
             or _masked_words(text, self._settings, self._platform)
         ):

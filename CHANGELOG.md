@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format follows
 - Test Chat can opt in to offline English pronunciation with the selected Silero v5.6 RU voice (#95).
 - Optional whole-word matching for mixed-script masks, separators, digits and repeated letters, including a separate strict cross-script option (#92, #104, #105).
 
+### Fixed
+
+- Hide complete email addresses, including international domains and quoted local parts, before speech.
+
 ## [0.5.4] - 2026-12-28
 
 ### Changed
