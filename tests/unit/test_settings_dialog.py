@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
 import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
-from PyQt6.QtWidgets import QApplication, QLabel, QWidget
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QFileDialog, QLabel, QPushButton, QWidget
 from rvc_server import MODEL_ID, RvcServer
 from stream_session import wait_for
 
@@ -31,13 +33,17 @@ from lindoma.ui.filters_section import FiltersSection
 from lindoma.ui.lazy_page import LazyPage
 from lindoma.ui.performance_section import PerformanceSection
 from lindoma.ui.pronunciation_section import PronunciationSection
-from lindoma.ui.settings_dialog import SECTIONS, SettingsDialog
+from lindoma.ui.settings_dialog import GROUPS, SECTIONS, SettingsDialog, SettingsGroup
 from lindoma.ui.simple_mode import SimpleModeWindow
 from lindoma.user_paths import current
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
+
+
+_mouse_click = cast("Callable[[QWidget, Qt.MouseButton], None]", QTest.mouseClick)
+_key = cast("Callable[[QWidget, Qt.Key], None]", QTest.keyClick)
 
 
 @pytest.fixture
@@ -60,13 +66,18 @@ def _page(dialog: SettingsDialog, row: int) -> QWidget | None:
 def test_sections_are_built_when_opened(dialog: SettingsDialog) -> None:
     dialog.show()
     QApplication.processEvents()
-    assert [_page(dialog, row) is not None for row in range(len(SECTIONS))] == [
+    assert [_page(dialog, row) is not None for row in range(len(GROUPS))] == [
         True,
-        *[False] * (len(SECTIONS) - 1),
+        *[False] * (len(GROUPS) - 1),
     ]
-    for row in range(len(SECTIONS)):
+    for row in range(len(GROUPS)):
         dialog.section_list.setCurrentRow(row)
-        assert _page(dialog, row) is not None
+        group = _page(dialog, row)
+        assert isinstance(group, SettingsGroup)
+        assert len(group.sections) == len(GROUPS[row][2])
+    assert sorted(index for _ru, _en, rows in GROUPS for index in rows) == list(
+        range(len(SECTIONS))
+    )
 
 
 def test_about_shows_the_version_and_the_commit(
@@ -74,8 +85,8 @@ def test_about_shows_the_version_and_the_commit(
 ) -> None:
     monkeypatch.setattr(settings_dialog, "build_commit", lambda: "0123456789ab")
     dialog.show()
-    dialog.section_list.setCurrentRow(len(SECTIONS) - 1)
-    page = _page(dialog, len(SECTIONS) - 1)
+    dialog.section_list.setCurrentRow(len(GROUPS) - 1)
+    page = _page(dialog, len(GROUPS) - 1)
     assert page is not None
     texts = {text.text() for text in page.findChildren(QLabel)}
     assert {f"Lindoma {__version__}", "Сборка 0123456789ab"} <= texts
@@ -85,8 +96,10 @@ def test_connections_lead_to_the_stream_field(dialog: SettingsDialog) -> None:
     dialog.show()
     dialog.section_list.setCurrentRow(1)
     section = _page(dialog, 1)
-    assert isinstance(section, ConnectionsSection)
-    section.youtube_button.click()
+    assert isinstance(section, SettingsGroup)
+    connections = section.findChild(ConnectionsSection)
+    assert connections is not None
+    connections.youtube_button.click()
     assert not dialog.isVisible()
     assert dialog.session._platform_combo.currentData() == "youtube"
 
@@ -180,6 +193,37 @@ def test_unreadable_filters_are_reported_and_cannot_be_replaced() -> None:
     assert not section.save_button.isEnabled()
 
 
+def test_nested_settings_windows_leave_the_owner_interactive(dialog: SettingsDialog) -> None:
+    from lindoma.ui.twitch_setup import TwitchSetupDialog
+
+    owner = dialog.parentWidget()
+    assert owner is not None
+    button = QPushButton("Test", owner)
+    button.setCheckable(True)
+    owner.show()
+    dialog.show()
+    account = TwitchSetupDialog(dialog.session.twitch)
+    account.show()
+    assert QApplication.activeModalWidget() is None
+    _mouse_click(button, Qt.MouseButton.LeftButton)
+    assert button.isChecked()
+    account.close()
+
+    section = DiagnosticsSection()
+    section.show()
+    section.save_button.click()
+    chooser = section.findChild(QFileDialog)
+    assert chooser is not None
+    assert chooser.isVisible()
+    section.save_button.click()
+    assert section.findChildren(QFileDialog) == [chooser]
+    assert QApplication.activeModalWidget() is None
+    _mouse_click(button, Qt.MouseButton.LeftButton)
+    assert not button.isChecked()
+    section.close()
+    assert not chooser.isVisible()
+
+
 def test_report_never_replaces_a_file(tmp_path: Path) -> None:
     section = DiagnosticsSection()
     target = tmp_path / "report.jsonl"
@@ -267,3 +311,146 @@ def test_unreadable_stress_dictionary_is_not_replaced() -> None:
     section = PronunciationSection()
     assert not section.save_button.isEnabled()
     assert section.status.property("role") == "error"
+
+
+def test_settings_navigation_resizes_without_losing_names(dialog: SettingsDialog) -> None:
+    dialog.resize(980, 600)
+    dialog.show()
+    QApplication.processEvents()
+    nav = dialog.section_list
+    assert not nav.compact
+    dialog.split.toggle.click()
+    assert nav.compact
+    assert dialog.split.sizes()[0] == 56
+    items = [nav.item(i) for i in range(nav.count())]
+    for row, item in enumerate(items):
+        assert item is not None
+        assert item.text() == ""
+        assert item.data(Qt.ItemDataRole.AccessibleTextRole) == nav.names[row]
+        assert not item.icon().isNull()
+    dialog.split.toggle.click()
+    dialog.split.moveSplitter(600, 1)
+    assert dialog.split.sizes()[0] <= 320
+    assert not nav.compact
+    dialog.resize(460, 390)
+    QApplication.processEvents()
+    assert nav.compact
+    dialog.resize(980, 600)
+    QApplication.processEvents()
+    assert not nav.compact
+    viewport = nav.viewport()
+    assert viewport is not None
+    assert nav.fontMetrics().horizontalAdvance(max(nav.names, key=len)) < viewport.width()
+    for i in range(len(GROUPS)):
+        nav.setCurrentRow(i)
+        page = dialog.pages.currentWidget()
+        assert isinstance(page, LazyPage)
+        bar = page.horizontalScrollBar()
+        assert bar is not None
+        assert bar.maximum() == 0
+
+
+def _assert_search(window: SettingsDialog, phrase: str, language: str) -> None:
+    field = window.search.field
+    results = window.search.results
+    field.setFocus()
+    field.setText(phrase)
+    assert results.isVisible()
+    assert results.count() == 1
+    result = results.item(0)
+    assert result is not None
+    assert ("Пауза" if language == "ru" else "Pause") in result.text()
+    _key(field, Qt.Key.Key_Down)
+    assert results.hasFocus()
+    _key(results, Qt.Key.Key_Return)
+    assert not field.text()
+    assert window.isVisible()
+    assert window.split.isVisible()
+    section = window.findChild(PerformanceSection)
+    assert section is not None
+    assert section.pause.hasFocus()
+    assert window.section_list.currentRow() == 3
+    field.setText("unmatched-unique")
+    assert results.count() == 1
+    none = results.item(0)
+    assert none is not None
+    assert none.flags() == Qt.ItemFlag.NoItemFlags
+    _key(field, Qt.Key.Key_Escape)
+    assert window.isVisible()
+    assert window.section_list.currentRow() == 3
+
+
+@pytest.mark.parametrize(
+    ("language", "phrase"), [("ru", "задержка между"), ("en", "delay between")]
+)
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("width", [520, 1024])
+def test_search_reaches_editable_settings(
+    language: str, phrase: str, theme: str, width: int
+) -> None:
+    from lindoma.core.language import use_language
+    from lindoma.ui.theme import Appearance, theme_manager
+
+    use_language(language)
+    manager = theme_manager()
+    original = manager.active
+    manager.apply(Appearance(theme, "mint"))
+    owner = QWidget()
+    session = SimpleModeWindow(MagicMock(running=False), parent=owner)
+    window = SettingsDialog(session, session.show, owner)
+    try:
+        window.resize(width, 510)
+        window.show()
+        QApplication.processEvents()
+        _assert_search(window, phrase, language)
+    finally:
+        window.close()
+        manager.apply(original)
+
+
+def test_the_main_tabs_work_with_settings_open() -> None:
+    from lindoma.ui.main_window import MainWindow
+
+    owner = MainWindow(MagicMock())
+    owner.show()
+    _mouse_click(owner.settings_button, Qt.MouseButton.LeftButton)
+    window = owner.findChild(SettingsDialog)
+    assert window is not None
+    assert window.isVisible()
+    tabs = owner.tabs.tabBar()
+    assert tabs is not None
+    tabs.setFocus()
+    _key(tabs, Qt.Key.Key_Right)
+    assert owner.tabs.currentWidget() is owner.test_page
+    assert window.isVisible()
+    _mouse_click(owner.settings_button, Qt.MouseButton.LeftButton)
+    assert owner.findChildren(SettingsDialog) == [window]
+    owner.close()
+    assert not window.isVisible()
+
+
+def test_search_excludes_saved_and_unsaved_user_text(dialog: SettingsDialog) -> None:
+    dialog.show()
+    dialog.section_list.setCurrentRow(1)
+    filters = dialog.findChild(FiltersSection)
+    assert filters is not None
+    filters.words.setPlainText("fixture-private-value")
+    dialog.search.field.setText("fixture-private-value")
+    assert not dialog.search._matches
+    dialog.search.field.clear()
+    assert filters.words.toPlainText() == "fixture-private-value"
+
+
+def test_unreadable_long_labels_collapse_when_font_changes(dialog: SettingsDialog) -> None:
+    dialog.resize(980, 600)
+    dialog.show()
+    dialog.split.moveSplitter(320, 1)
+    names = dialog.section_list
+    assert not names.compact
+    names.setStyleSheet("QListWidget { font-size: 44px; }")
+    QApplication.processEvents()
+    assert names.compact
+    assert dialog.split.sizes()[0] == 56
+    names.setStyleSheet("")
+    QApplication.processEvents()
+    assert not names.compact

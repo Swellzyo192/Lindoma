@@ -13,10 +13,13 @@ All notable changes to this project are documented here. The format follows
 - Five pronunciation modes for viewer mentions, with an editable prefix (#111).
 - Live chat can announce every author or only a changed author after completed playback (#108).
 - Live chat can group exact repeats from distinct viewers while the original still waits (#107).
+- Settings has five navigable groups, a compact sidebar and search that opens the matching control (#112).
 
 ### Fixed
 
 - Hide complete email addresses, including international domains and quoted local parts, before speech.
+- Settings, including Twitch sign-in and the diagnostics file picker, leave stream controls available (#112).
+- Protect pronunciation dictionaries from conflicting edits, recover from rejected Silero phrases and verify local offline kit paths and size limits (#79, #83, #84).
 
 ## [0.5.4] - 2026-12-28
 

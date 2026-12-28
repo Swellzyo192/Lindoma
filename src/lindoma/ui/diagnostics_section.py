@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PyQt6.QtWidgets import QFileDialog, QPushButton, QVBoxLayout, QWidget
+from typing_extensions import override
 
 from lindoma.core.diagnostics import export_diagnostics
 from lindoma.core.logger import LOG_FILENAME
@@ -13,12 +15,16 @@ from lindoma.ui.i18n import tr
 from lindoma.ui.style_state import set_style_state
 from lindoma.user_paths import current
 
+if TYPE_CHECKING:
+    from PyQt6.QtGui import QHideEvent
+
 
 class DiagnosticsSection(QWidget):
     """Writes the report where the user chooses; nothing is sent."""
 
     def __init__(self) -> None:
         super().__init__()
+        self._chooser: QFileDialog | None = None
         self.save_button = QPushButton(tr("Сохранить отчёт…", "Save a report…"))
         self.save_button.clicked.connect(self._choose)
         self.status = label("", "muted")
@@ -35,15 +41,27 @@ class DiagnosticsSection(QWidget):
         layout.addStretch()
 
     def _choose(self) -> None:
-        chosen, _filter = QFileDialog.getSaveFileName(
-            self,
-            tr("Новый отчёт", "New report"),
-            "lindoma-diagnostics.jsonl",
-            "JSON Lines (*.jsonl)",
-            options=QFileDialog.Option.DontConfirmOverwrite,
-        )
-        if chosen:
-            self.export(Path(chosen))
+        if self._chooser is None:
+            chooser = QFileDialog(self, tr("Новый отчёт", "New report"))
+            chooser.setOption(QFileDialog.Option.DontUseNativeDialog)
+            chooser.setOption(QFileDialog.Option.DontConfirmOverwrite)
+            chooser.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+            chooser.setNameFilter("JSON Lines (*.jsonl)")
+            chooser.selectFile("lindoma-diagnostics.jsonl")
+            chooser.fileSelected.connect(self._export_selected)
+            self._chooser = chooser
+        self._chooser.show()
+        self._chooser.raise_()
+        self._chooser.activateWindow()
+
+    def _export_selected(self, path: str) -> None:
+        self.export(Path(path))
+
+    @override
+    def hideEvent(self, a0: QHideEvent | None) -> None:
+        if self._chooser is not None:
+            self._chooser.close()
+        super().hideEvent(a0)
 
     def export(self, destination: Path) -> None:
         try:

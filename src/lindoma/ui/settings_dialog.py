@@ -9,7 +9,6 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
-    QListWidget,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -28,10 +27,12 @@ from lindoma.ui.i18n import tr
 from lindoma.ui.lazy_page import LazyPage
 from lindoma.ui.performance_section import PerformanceSection
 from lindoma.ui.pronunciation_section import PronunciationSection
+from lindoma.ui.settings_search import SearchTarget, SettingsSearch, section_targets
+from lindoma.ui.settings_sidebar import SettingsSplit
 from lindoma.ui.window_geometry import fit_initial
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from lindoma.ui.simple_mode import SimpleModeWindow
 
@@ -72,6 +73,23 @@ def _about(_dialog: SettingsDialog) -> QWidget:
     return page
 
 
+class SettingsGroup(QWidget):
+    """Keep the original section widgets and their independent save actions."""
+
+    def __init__(self, dialog: SettingsDialog, sections: tuple[int, ...]) -> None:
+        super().__init__()
+        self.sections: list[tuple[str, QWidget]] = []
+        layout = QVBoxLayout(self)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        for index in sections:
+            ru, en, build = SECTIONS[index]
+            title = tr(ru, en)
+            layout.addWidget(label(title, "heading"))
+            widget = build(dialog)
+            self.sections.append((title, widget))
+            layout.addWidget(widget)
+
+
 class SettingsDialog(QDialog):
     """Settings of the application; those of the session stay on the stream page."""
 
@@ -84,26 +102,46 @@ class SettingsDialog(QDialog):
         self.setWindowTitle(tr("Настройки · Lindoma", "Settings · Lindoma"))
         self.setMinimumWidth(460)
         fit_initial(self, 720, 520)
-        self.section_list = QListWidget()
-        self.section_list.setAccessibleName(tr("Раздел настроек", "Settings section"))
-        self.section_list.setFixedWidth(156)
         self.pages = QStackedWidget()
-        for ru, en, build in SECTIONS:
-            self.section_list.addItem(tr(ru, en))
-            self.pages.addWidget(LazyPage(partial(build, self)))
+        self.split = SettingsSplit([tr(ru, en) for ru, en, _rows in GROUPS], self.pages)
+        self.section_list = self.split.list
+        for _ru, _en, sections in GROUPS:
+            self.pages.addWidget(LazyPage(partial(SettingsGroup, self, sections)))
         self.section_list.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.section_list.setCurrentRow(0)
+        self.book = QStackedWidget()
+        self.search = SettingsSearch(self, self._targets, self._visit, self.book.setCurrentIndex)
+        self.book.addWidget(self.split)
+        self.book.addWidget(self.search.results)
+        self._layout_window()
+
+    def _layout_window(self) -> None:
         close = QPushButton(tr("Закрыть", "Close"))
         close.clicked.connect(self.close)
-        content = QHBoxLayout()
-        content.addWidget(self.section_list)
-        content.addWidget(self.pages, 1)
         buttons = QHBoxLayout()
         buttons.addStretch()
         buttons.addWidget(close)
         layout = QVBoxLayout(self)
-        layout.addLayout(content, 1)
+        layout.addWidget(self.search.field)
+        layout.addWidget(self.book, 1)
         layout.addLayout(buttons)
+
+    def _targets(self) -> Iterator[SearchTarget]:
+        for row, name in enumerate(self.section_list.names):
+            page = self.pages.widget(row)
+            if isinstance(page, LazyPage):
+                page.ensure_built()
+                group = page.widget()
+                if isinstance(group, SettingsGroup):
+                    for title, section in group.sections:
+                        yield from section_targets(row, name, title, section)
+
+    def _visit(self, target: SearchTarget) -> None:
+        self.section_list.setCurrentRow(target.group)
+        page = self.pages.currentWidget()
+        if isinstance(page, LazyPage):
+            target.control.setFocus(Qt.FocusReason.ShortcutFocusReason)
+            page.ensureWidgetVisible(target.control)
 
     def leave_for(self, show_control: Callable[[], None]) -> None:
         """Close the settings and show a control of the stream page."""
@@ -122,4 +160,12 @@ SECTIONS: tuple[tuple[str, str, Callable[[SettingsDialog], QWidget]], ...] = (
     ("Производительность", "Performance", lambda _dialog: PerformanceSection()),
     ("Диагностика", "Diagnostics", lambda _dialog: DiagnosticsSection()),
     ("О программе", "About", _about),
+)
+
+GROUPS: tuple[tuple[str, str, tuple[int, ...]], ...] = (
+    ("Общие", "General", (0,)),
+    ("Чат", "Chat", (1, 2)),
+    ("Голос и звук", "Voice and audio", (3, 4, 5)),
+    ("Производительность", "Performance", (6,)),
+    ("Диагностика", "Diagnostics", (7, 8)),
 )
