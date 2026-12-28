@@ -18,12 +18,13 @@ import itertools
 import threading
 import time
 import uuid
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.chat.twitch_session import normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
-from lindoma.core import audio_devices
+from lindoma.core import audio_devices, waiting_groups
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.language import tr
 from lindoma.core.logger import get_logger, monotonic_ms
@@ -75,6 +76,8 @@ from lindoma.voices.model import VoiceSource
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator
+
+    from lindoma.core.waiting_groups import Arrival
 
 __all__ = [
     "CURATED_VOICES",
@@ -364,7 +367,9 @@ class SimpleModeController:
 
     def set_voice_tuning(self, voice_id: str, volume: float, speed: float) -> VoiceTuning:
         """Persist per-voice volume/speed; applied at the next synth/play."""
-        return save_voice_tuning(voice_id, volume, speed)
+        saved = save_voice_tuning(voice_id, volume, speed)
+        self._messages.invalidate_groups()
+        return saved
 
     def start(
         self,
@@ -769,26 +774,53 @@ class SimpleModeController:
         except Exception:  # noqa: BLE001
             pass
 
+    def _handler_closed(self, queue: asyncio.Queue[QueueItem | None], *, owned: bool) -> bool:
+        return owned and (self._queue is not queue or self._thread_stop.is_set())
+
     def _make_handler(self, queue: asyncio.Queue[QueueItem | None]) -> Callable[..., None]:
         session_queue = self._queue is queue
 
-        def closed() -> bool:
-            return session_queue and (self._queue is not queue or self._thread_stop.is_set())
+        strict = self._group_filter()
 
-        def put(user: str, text: str) -> None:
-            if not closed():
-                self._enqueue(queue, user, text)
+        def put(user: str, text: str, group: Arrival | None) -> None:
+            if not self._handler_closed(queue, owned=session_queue):
+                self._enqueue(queue, user, text, group)
 
         def handler(msg: ChatMessage) -> None:
-            if closed():
+            if self._handler_closed(queue, owned=session_queue):
                 return
             text = self._filter_text(msg.user, msg.message)
-            if text is None or self._call_in_loop(put, msg.user, text):
+            if text is None:
+                return
+            group = self._group_for(msg, text, strict)
+            if self._call_in_loop(put, msg.user, text, group):
                 return
             if not session_queue:  # standalone handler (no owning event loop)
-                put(msg.user, text)
+                put(msg.user, text, group)
 
         return handler
+
+    def _group_filter(self) -> MessageFilter | None:
+        return (
+            MessageFilter(
+                replace(self._filter.settings, swear_mode="skip", link_mode="skip"),
+                platform=self._platform,
+            )
+            if self._queue_settings.group_duplicates
+            else None
+        )
+
+    def _group_for(
+        self, msg: ChatMessage, text: str, strict: MessageFilter | None
+    ) -> Arrival | None:
+        if strict is None or text != msg.message or "@" in text:
+            return None
+        wall, revision = time.monotonic(), self._messages.group_revision
+        try:
+            spoken = spoken_text(text, self._engine_name, self._voice_id, strict)
+        except SileroInputError:
+            return None
+        return waiting_groups.arrival(msg, spoken, wall, revision)
 
     def _call_in_loop(self, callback: Callable[..., None], *args: object) -> bool:
         """Schedule the call on the session loop; False when no session runs."""
@@ -830,10 +862,24 @@ class SimpleModeController:
         self._filter.mark_seen(user)
         return prefix
 
-    def _enqueue(self, queue: asyncio.Queue[QueueItem | None], user: str, text: str) -> None:
+    def _enqueue(
+        self,
+        queue: asyncio.Queue[QueueItem | None],
+        user: str,
+        text: str,
+        group: Arrival | None = None,
+    ) -> None:
         """Add the message; a full queue loses its oldest one."""
         msg_id = next(self._message_ids)
         received_at = self._pause_clock.now()
+        if group is not None and self._messages.join_group(
+            group,
+            self._queue_settings.group_window_s,
+            received_at,
+            self._filter.settings.max_message_age_s,
+        ):
+            self._note_drop("duplicate_grouped", "", "", queue.qsize(), msg_id)
+            return
         if queue.full():
             self._drop_removed(queue)
         dropped = queue.get_nowait() if queue.full() else None
@@ -848,6 +894,8 @@ class SimpleModeController:
             self._messages.discard(dropped.message_id)
         queue.put_nowait(QueueItem(user, text, msg_id, received_at))
         self._messages.add(PendingMessage(user, text, platform=self._platform, message_id=msg_id))
+        if group is not None:
+            self._messages.add_group(group, msg_id, received_at)
         self._prepare_next()
         self._log.chat_message_received(
             platform=self._platform,
@@ -1073,7 +1121,8 @@ class SimpleModeController:
             message_id=item.message_id,
         )
         self._history.add(
-            PendingMessage(item.user, item.text, self._platform, message_id=item.message_id)
+            self._messages.inflight
+            or PendingMessage(item.user, item.text, self._platform, message_id=item.message_id)
         )
         self._played += 1
         self._consecutive_failures = 0
