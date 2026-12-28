@@ -1907,3 +1907,37 @@ def test_optional_prefix_never_unblocks_or_truncates_approved_body() -> None:
     assert announce.utterance(
         "hello", "Alice", None, author_speech.SpeechTarget("edge", EDGE_VOICE, 7)
     ) == ("hello", None)
+
+
+def test_burst_does_not_rerender_buffered_author(monkeypatch: pytest.MonkeyPatch) -> None:
+    author_speech.save(author_speech.AuthorMode.ALWAYS)
+    save_queue_settings(QueueSettings(size=200))
+    engine = FakeEngine()
+    controller = make_controller(engines={"piper": engine})[0]
+    active, release = threading.Event(), threading.Event()
+
+    def hold(_wav: bytes, _volume: float) -> None:
+        active.set()
+        release.wait(5)
+
+    controller._player = hold
+    render = Mock(wraps=controller._utterance)
+    monkeypatch.setattr(controller, "_utterance", render)
+    controller.start("test", DEFAULT_VOICE)
+    try:
+        listener = wait_listener(controller)
+        listener.push("Alice", "first")
+        assert active.wait(4)
+        listener.push("Bob", "@Nick " + "word " * 85)
+        assert wait_for(lambda: len(engine.speak_calls) == 2)
+        for i in range(150):
+            listener.push("Carol", f"other {i}")
+        flushed = threading.Event()
+        assert controller._call_in_loop(flushed.set)
+        assert flushed.wait(4)
+        assert len(controller.pending_messages) == 152
+        assert render.call_count == len(engine.speak_calls) == 2
+    finally:
+        controller.clear()
+        release.set()
+        controller.stop()

@@ -258,6 +258,10 @@ class SpeechAhead:
         self._key = ("", "")
         self._task: asyncio.Task[Speech] | None = None
 
+    @property
+    def occupied(self) -> bool:
+        return self._task is not None
+
     def prepare(self, message_id: str, text: str) -> asyncio.Task[Speech]:
         if self._task is None:
             self._key = (message_id, text)

@@ -958,7 +958,7 @@ class SimpleModeController:
             return
         # Without an active playback the worker may be loading the voice on this engine.
         last = self._max_messages and self._played + 1 >= self._max_messages
-        if last or self.paused or self.active_message_id is None:
+        if last or self.paused or self.active_message_id is None or self._speech.occupied:
             return
         message = self._messages.next_waiting()
         if message is not None:
