@@ -257,7 +257,7 @@ def _launcher_checks(
 
 
 _FORBIDDEN_ROOT_ENTRIES = frozenset({"cache", "config", "logs", ".env"})
-_BUNDLE_ROOT = "lindoma-portable"
+_MAX_LAUNCHER_DEPTH = 2
 
 
 def _safe_parts(name: str) -> list[str]:
@@ -272,13 +272,22 @@ def _safe_parts(name: str) -> list[str]:
     return parts
 
 
+def _archive_root(entries: list[tuple[str, list[str]]]) -> str | None:
+    """Return the single top-level folder owning lindoma.bat, or None for a flat archive."""
+    launchers = [parts for _, parts in entries if parts[-1].lower() == "lindoma.bat"]
+    if len(launchers) != 1 or len(launchers[0]) > _MAX_LAUNCHER_DEPTH:
+        message = "Release archive must contain exactly one lindoma.bat at root or top folder"
+        raise ValueError(message)
+    return launchers[0][0].lower() if len(launchers[0]) == _MAX_LAUNCHER_DEPTH else None
+
+
 def _validate_archive_members(archive: zipfile.ZipFile) -> None:
     """Reject unsafe paths, mixed roots and user-data or secret files before extraction."""
     entries = [(info.filename, _safe_parts(info.filename)) for info in archive.infolist()]
-    prefixed = any(parts[0].lower() == _BUNDLE_ROOT for _, parts in entries)
+    root = _archive_root(entries)
     for name, parts in entries:
-        if prefixed:
-            if parts[0].lower() != _BUNDLE_ROOT:
+        if root is not None:
+            if parts[0].lower() != root:
                 message = f"Mixed root entries in release archive: {name!r}"
                 raise ValueError(message)
             rel_parts = parts[1:]

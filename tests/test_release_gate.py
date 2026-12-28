@@ -80,37 +80,42 @@ def test_validate_archive_members_rejects_unsafe_paths_and_user_data(tmp_path: P
 
     validate = runpy.run_path(str(ROOT / "scripts/release_gate.py"))["_validate_archive_members"]
     rejected = (
-        "../escape.txt",
-        "/abs.txt",
-        "C:/abs.txt",
-        "Lindoma-Portable/../escape.txt",
-        "config/settings.json",
-        "Config/settings.json",
-        "Lindoma-Portable/config/settings.json",
-        "Lindoma-Portable/Config/settings.json",
-        "Lindoma-Portable/cache/piper/voice.onnx",
-        "Lindoma-Portable/Cache/piper/voice.onnx",
-        "Lindoma-Portable/logs/runtime.log",
-        "Lindoma-Portable/LOGS/runtime.log",
-        "Lindoma-Portable/.env",
-        "Lindoma-Portable/.ENV",
-        "Lindoma-Portable/debug.log",
-        "debug.LOG",
+        ("lindoma.bat", "../escape.txt", r"Unsafe path"),
+        ("lindoma.bat", "/abs.txt", r"Unsafe path"),
+        ("lindoma.bat", "C:/abs.txt", r"Unsafe path"),
+        ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/../escape.txt", r"Unsafe path"),
+        ("lindoma.bat", "config/settings.json", r"User data or secret"),
+        ("lindoma.bat", "Config/settings.json", r"User data or secret"),
+        ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/config/settings.json", r"User data"),
+        ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/Config/settings.json", r"User data"),
+        ("OtherRoot/lindoma.bat", "OtherRoot/config/settings.json", r"User data or secret"),
+        ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/cache/piper/voice.onnx", r"User data"),
+        ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/Cache/piper/voice.onnx", r"User data"),
+        ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/logs/runtime.log", r"User data"),
+        ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/LOGS/runtime.log", r"User data"),
+        ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/.env", r"User data or secret"),
+        ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/.ENV", r"User data or secret"),
+        ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/debug.log", r"Log file"),
+        ("lindoma.bat", "debug.LOG", r"Log file"),
+        ("Lindoma-Portable/lindoma.bat", "other/file.txt", r"Mixed root"),
+        ("OtherRoot/lindoma.bat", "SecondRoot/file.txt", r"Mixed root"),
+        ("a/b/lindoma.bat", "a/b/file.txt", r"exactly one lindoma\.bat"),
+        ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/sub/lindoma.bat", r"exactly one"),
     )
-    for index, bad_name in enumerate(rejected):
+    for index, (launcher, member, pattern) in enumerate(rejected):
         archive_path = tmp_path / f"bad-{index}.zip"
         with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr(launcher, b"echo ok")
             info = zipfile.ZipInfo("placeholder")
-            info.filename = bad_name
+            info.filename = member
             archive.writestr(info, b"x")
-        with zipfile.ZipFile(archive_path) as archive, pytest.raises(ValueError, match=r".+"):
+        with zipfile.ZipFile(archive_path) as archive, pytest.raises(ValueError, match=pattern):
             validate(archive)
 
-    mixed_path = tmp_path / "mixed-roots.zip"
-    with zipfile.ZipFile(mixed_path, "w") as archive:
-        archive.writestr("Lindoma-Portable/lindoma.bat", b"echo ok")
-        archive.writestr("other/file.txt", b"x")
-    with zipfile.ZipFile(mixed_path) as archive, pytest.raises(ValueError, match=r"Mixed root"):
+    no_launcher = tmp_path / "no-launcher.zip"
+    with zipfile.ZipFile(no_launcher, "w") as archive:
+        archive.writestr("Lindoma-Portable/readme.txt", b"x")
+    with zipfile.ZipFile(no_launcher) as archive, pytest.raises(ValueError, match=r"exactly one"):
         validate(archive)
 
     from types import SimpleNamespace
