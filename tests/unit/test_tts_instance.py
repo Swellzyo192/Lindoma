@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -54,6 +55,7 @@ class TestInstancePriority:
         assert InstancePriority.LOW.value == "low"
         assert InstancePriority.NORMAL.value == "normal"
         assert InstancePriority.HIGH.value == "high"
+        assert len(InstancePriority) == 3
 
     def test_priority_by_name(self):
         from lindoma.tts.instance import InstancePriority
@@ -71,6 +73,9 @@ class TestInstanceState:
         assert InstanceState.SPEAKING.value == "speaking"
         assert InstanceState.PAUSED.value == "paused"
         assert InstanceState.ERROR.value == "error"
+        assert InstanceState.STOPPED.value == "stopped"
+        assert InstanceState.SHUTDOWN.value == "shutdown"
+        assert len(InstanceState) == 6
 
     def test_state_by_name(self):
         from lindoma.tts.instance import InstanceState
@@ -184,6 +189,13 @@ class TestTTSInstanceInit:
         inst = TTSInstance(config)
         assert inst.voice is None
 
+    def test_unknown_source_raises(self) -> None:
+        from lindoma.tts.instance import InstanceConfig, TTSInstance
+
+        config = InstanceConfig(name="n", voice_id="v", source=cast("Any", "bogus"))
+        with pytest.raises(ValueError, match="Unknown source"):
+            TTSInstance(config)
+
 
 class TestTTSInstanceProperties:
     @patch("lindoma.tts.instance.EdgeTTSEngine")
@@ -252,6 +264,7 @@ class TestTTSInstanceProperties:
         MockEdge.return_value = MagicMock()
         inst = TTSInstance(InstanceConfig(name="n", voice_id="v", source=VoiceSource.EDGE))
         assert inst.can_speak is True
+        assert inst.voice is None
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_can_speak_disabled(self, MockEdge):
@@ -496,11 +509,25 @@ class TestTTSInstanceStatus:
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_get_status_values_correct(self, MockEdge):
-        from lindoma.tts.instance import InstanceConfig, InstanceState, TTSInstance
+        from lindoma.tts.instance import (
+            InstanceConfig,
+            InstancePriority,
+            InstanceState,
+            TTSInstance,
+        )
         from lindoma.voices.model import VoiceSource
 
         MockEdge.return_value = MagicMock()
-        inst = TTSInstance(InstanceConfig(name="myname", voice_id="vid", source=VoiceSource.EDGE))
+        config = InstanceConfig(
+            name="myname",
+            voice_id="vid",
+            source=VoiceSource.EDGE,
+            volume=0.9,
+            speed=1.1,
+            priority=InstancePriority.HIGH,
+            language="en",
+        )
+        inst = TTSInstance(config)
         inst.state = InstanceState.SPEAKING
         inst._current_text = "current msg"
         status = inst.get_status()
@@ -508,8 +535,13 @@ class TestTTSInstanceStatus:
         assert status["voice_id"] == "vid"
         assert status["state"] == "speaking"
         assert status["current_text"] == "current msg"
-        assert status["volume"] == 1.0
-        assert status["speed"] == 1.0
+        assert status["id"] == inst.id
+        assert status["source"] == "edge"
+        assert status["volume"] == 0.9
+        assert status["speed"] == 1.1
+        assert status["priority"] == "high"
+        assert status["language"] == "en"
+        assert status["enabled"] is True
 
 
 class TestInstanceManagerInit:
@@ -525,13 +557,19 @@ class TestInstanceManagerInit:
 
 class TestInstanceManagerInstances:
     def test_create_edge_instance(self):
-        from lindoma.tts.instance import InstanceManager
+        from lindoma.tts.instance import InstanceManager, InstancePriority, InstanceState
         from lindoma.voices.model import VoiceSource
 
         mgr = InstanceManager()
-        inst = mgr.create_instance("test", "vid", VoiceSource.EDGE)
-        assert inst is not None
-        assert inst.id in mgr.instance_ids
+        inst = mgr.create_instance(
+            "test", "vid", VoiceSource.EDGE, volume=0.8, speed=1.2, priority=InstancePriority.HIGH
+        )
+        assert mgr.instance_ids == [inst.id]
+        assert mgr.instances == {inst.id: inst}
+        assert inst.state == InstanceState.IDLE
+        assert inst.config.volume == 0.8
+        assert inst.config.speed == 1.2
+        assert inst.config.priority == InstancePriority.HIGH
 
     def test_create_piper_instance(self):
         from lindoma.tts.instance import InstanceManager
@@ -597,10 +635,9 @@ class TestInstanceManagerGetOrCreate:
         from lindoma.voices.model import VoiceSource
 
         mgr = InstanceManager()
-        mgr.create_instance("existing", "vid", VoiceSource.EDGE)
-        inst = mgr.get_or_create_instance("existing", "vid2", VoiceSource.EDGE)
-        assert inst is not None
-        assert inst.config.name == "existing"
+        created = mgr.create_instance("existing", "vid", VoiceSource.EDGE)
+        inst = mgr.get_or_create_instance("existing", "vid", VoiceSource.EDGE)
+        assert inst is created
 
     def test_get_or_create_creates_new(self):
         from lindoma.tts.instance import InstanceManager
@@ -610,6 +647,7 @@ class TestInstanceManagerGetOrCreate:
         inst = mgr.get_or_create_instance("new", "vid", VoiceSource.EDGE)
         assert inst is not None
         assert inst.config.name == "new"
+        assert inst.config.source == VoiceSource.EDGE
 
 
 class TestInstanceManagerAvailability:
@@ -631,6 +669,7 @@ class TestInstanceManagerAvailability:
         mgr.create_instance("b", "vid2", VoiceSource.EDGE)
         for inst in mgr._instances.values():
             inst.state = InstanceState.ERROR
+        next(iter(mgr._instances.values())).state = InstanceState.SPEAKING
         avail = mgr.get_available_instance()
         assert avail is None
 
@@ -674,14 +713,15 @@ class TestInstanceManagerLimits:
 class TestInstanceManagerSpeak:
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_creates_new_instance(self, MockEdge):
-        from lindoma.tts.instance import InstanceManager
+        from lindoma.tts.instance import InstanceManager, InstanceState
         from lindoma.voices.model import VoiceSource
 
         MockEdge.return_value = MagicMock(speak=MagicMock(return_value=FAKE_AUDIO))
         mgr = InstanceManager()
+        mgr.create_instance("busy", "vid", VoiceSource.EDGE).state = InstanceState.SPEAKING
         result = asyncio.run(mgr.speak("test", "vid", VoiceSource.EDGE))
         assert result == FAKE_AUDIO
-        assert len(mgr._instances) == 1
+        assert len(mgr._instances) == 2
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_uses_existing_available(self, MockEdge):
@@ -692,7 +732,7 @@ class TestInstanceManagerSpeak:
         mgr = InstanceManager()
         mgr.create_instance("a", "vid", VoiceSource.EDGE)
         asyncio.run(mgr.speak("test", "vid", VoiceSource.EDGE))
-        assert len(mgr._instances) <= 2
+        assert len(mgr._instances) == 1
 
     @patch("lindoma.tts.instance.EdgeTTSEngine")
     def test_speak_with_specific_id(self, MockEdge):
@@ -720,10 +760,13 @@ class TestInstanceManagerStatus:
 
         mgr = InstanceManager()
         mgr.create_instance("a", "vid", VoiceSource.EDGE)
-        mgr.create_instance("b", "vid2", VoiceSource.EDGE)
+        mgr.create_instance("b", "vid2", VoiceSource.EDGE).config.enabled = False
         statuses = mgr.get_all_statuses()
         assert len(statuses) == 2
         for s in statuses:
             assert "id" in s
             assert "name" in s
             assert "state" in s
+        assert statuses[0]["voice_id"] == "vid"
+        assert statuses[0]["source"] == "edge"
+        assert statuses[1]["enabled"] is False

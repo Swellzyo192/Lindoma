@@ -47,7 +47,9 @@ def _make_handler(
 
 def test_handler_init_defaults():
     """Handler initializes with correct defaults."""
-    handler = _make_handler()
+    handler = StreamDeckActionHandler(
+        deck=_make_deck(), obs_connection=MagicMock(), tts_engine=MagicMock()
+    )
     assert handler.deck is not None
     assert handler.obs is not None
     assert handler.tts is not None
@@ -73,16 +75,9 @@ def test_handler_no_obs():
     assert handler.obs is None
 
 
-def test_handler_all_optional_deps():
-    """Handler accepts all optional dependencies."""
-    handler = _make_handler(has_obs=True, has_tts=True)
-    assert handler.tts is not None
-
-
 def test_register_all_obs_layout():
     """OBS_CONTROL layout: all 15 keys get callbacks."""
     handler = _make_handler(DeckLayout.OBS_CONTROL)
-    handler._register_all()
     mapped = sum(1 for k in handler.deck.key_states if k.action and k.on_press is not None)
     assert mapped == 15
 
@@ -90,7 +85,6 @@ def test_register_all_obs_layout():
 def test_register_all_tts_layout():
     """TTS_QUEUE layout: all 15 keys get callbacks."""
     handler = _make_handler(DeckLayout.TTS_QUEUE)
-    handler._register_all()
     mapped = sum(1 for k in handler.deck.key_states if k.action and k.on_press is not None)
     assert mapped == 15
 
@@ -98,7 +92,6 @@ def test_register_all_tts_layout():
 def test_register_all_mixed_layout():
     """MIXED layout: all 15 keys get callbacks."""
     handler = _make_handler(DeckLayout.MIXED)
-    handler._register_all()
     mapped = sum(1 for k in handler.deck.key_states if k.action and k.on_press is not None)
     assert mapped == 15
 
@@ -127,16 +120,6 @@ async def test_switch_scene_no_obs():
 
 
 @pytest.mark.asyncio
-async def test_switch_scene_no_param():
-    """Switch scene with missing param returns None without calling flash_key."""
-    handler = _make_handler()
-    key = DeckKeyState(key_index=0, label="Test", param=None, action=DeckAction.SWITCH_SCENE)
-    result = await handler._handle_switch_scene(key)
-    assert result is None
-    handler.deck.flash_key.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_switch_scene_obs_error():
     """Switch scene handles OBS error gracefully."""
     handler = _make_handler()
@@ -148,168 +131,94 @@ async def test_switch_scene_obs_error():
 
 
 @pytest.mark.asyncio
-async def test_toggle_stream_start():
-    """Toggle stream starts streaming."""
+@pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize(
+    ("output", "query", "path"),
+    [
+        ("stream", "get_is_streaming", "stream"),
+        ("recording", "get_is_recording", "recording"),
+        ("virtual_cam", "get_is_virtcam_active", "virtcam"),
+    ],
+)
+async def test_toggle_output(output: str, query: str, path: str, *, active: bool) -> None:
+    """The output is switched to the opposite state and the server is told."""
+    called, not_called = f"start_{output}", f"stop_{output}"
+    if active:
+        called, not_called = not_called, called
     handler = _make_handler()
-    handler.obs.get_is_streaming = AsyncMock(return_value=False)
-    handler.obs.start_stream = AsyncMock(return_value=None)
-
-    key = _make_key(handler.deck, 5)
-    await handler._handle_toggle_stream(key)
-
-    handler.obs.get_is_streaming.assert_called_once()
-    handler.obs.start_stream.assert_awaited_once()
-    handler.obs.stop_stream.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_toggle_stream_stop():
-    """Toggle stream stops streaming."""
-    handler = _make_handler()
-    handler.obs.get_is_streaming = AsyncMock(return_value=True)
-    handler.obs.stop_stream = AsyncMock(return_value=None)
-
-    key = _make_key(handler.deck, 5)
-    await handler._handle_toggle_stream(key)
-
-    handler.obs.stop_stream.assert_awaited_once()
-    handler.obs.start_stream.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_toggle_stream_api_fallback():
-    """Toggle stream calls API regardless of OBS status."""
-    handler = _make_handler()
-    handler.obs.get_is_streaming = AsyncMock(return_value=False)
+    obs = MagicMock()
+    setattr(obs, query, AsyncMock(return_value=active))
+    setattr(obs, called, AsyncMock())
+    handler.obs = obs
 
     with patch.object(handler, "_api_post") as mock_post:
-        key = _make_key(handler.deck, 5)
-        await handler._handle_toggle_stream(key)
-        mock_post.assert_called_once_with("/obs/stream-toggle")
+        await getattr(handler, f"_handle_toggle_{output}")(_make_key(handler.deck, 5))
+
+    getattr(obs, query).assert_called_once()
+    getattr(obs, called).assert_awaited_once()
+    getattr(obs, not_called).assert_not_called()
+    mock_post.assert_called_once_with(f"/obs/{path}-toggle")
 
 
 @pytest.mark.asyncio
-async def test_toggle_recording_start():
-    """Toggle recording starts recording."""
+async def test_toggle_output_tells_server_when_obs_fails() -> None:
     handler = _make_handler()
-    handler.obs.get_is_recording = AsyncMock(return_value=False)
-    handler.obs.start_recording = AsyncMock(return_value=None)
+    obs = MagicMock()
+    obs.get_is_streaming = AsyncMock(side_effect=RuntimeError("OBS timeout"))
+    handler.obs = obs
 
-    key = _make_key(handler.deck, 6)
-    await handler._handle_toggle_recording(key)
+    with patch.object(handler, "_api_post") as mock_post:
+        await handler._handle_toggle_stream(_make_key(handler.deck, 5))
 
-    handler.obs.start_recording.assert_awaited_once()
+    mock_post.assert_called_once_with("/obs/stream-toggle")
 
 
 @pytest.mark.asyncio
-async def test_toggle_recording_stop():
-    """Toggle recording stops recording."""
+@pytest.mark.parametrize(
+    ("handler_name", "api", "request_args", "status"),
+    [
+        ("mute_mic", "_api_post", ("/obs/mute-toggle",), None),
+        ("toggle_mute", "_api_post", ("/obs/audio-toggle",), None),
+        ("speak_selected", "_api_post", ("/tts/speak",), None),
+        ("queue_play", "_api_post", ("/queue/play",), True),
+        ("queue_pause", "_api_post", ("/queue/pause",), False),
+        ("queue_stop", "_api_post", ("/queue/stop",), None),
+        ("queue_clear", "_api_post", ("/queue/clear",), None),
+        ("open_queue_panel", "_api_post", ("/ui/queue-panel",), None),
+        ("open_settings", "_api_post", ("/ui/settings",), None),
+        ("reload_config", "_api_post", ("/config/reload",), None),
+        ("volume_up", "_api_json", ("/volume/up",), None),
+        ("volume_down", "_api_json", ("/volume/down",), None),
+        ("speed_up", "_api_json", ("/tts/speed", {"delta": 0.1}), None),
+        ("speed_down", "_api_json", ("/tts/speed", {"delta": -0.1}), None),
+    ],
+)
+async def test_key_sends_request(
+    handler_name: str, api: str, request_args: tuple[object, ...], *, status: bool | None
+) -> None:
     handler = _make_handler()
-    handler.obs.get_is_recording = AsyncMock(return_value=True)
-    handler.obs.stop_recording = AsyncMock(return_value=None)
-
-    key = _make_key(handler.deck, 6)
-    await handler._handle_toggle_recording(key)
-
-    handler.obs.stop_recording.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_toggle_virtual_cam_start():
-    """Toggle virtual cam starts."""
-    handler = _make_handler()
-    handler.obs.get_is_virtcam_active = AsyncMock(return_value=False)
-    handler.obs.start_virtual_cam = AsyncMock(return_value=None)
-
-    key = _make_key(handler.deck, 7)
-    await handler._handle_toggle_virtual_cam(key)
-    handler.obs.start_virtual_cam.assert_awaited_once()
+    with (
+        patch.object(handler, api) as mock_api,
+        patch.object(handler.deck, "flash_key") as flash,
+        patch.object(handler.deck, "update_queue_status") as update,
+    ):
+        await getattr(handler, f"_handle_{handler_name}")(_make_key(handler.deck, 3))
+    mock_api.assert_called_once_with(*request_args)
+    flash.assert_called_once_with(3)
+    if status is not None:
+        update.assert_called_once_with(0, status)
 
 
 @pytest.mark.asyncio
-async def test_toggle_virtual_cam_stop():
-    """Toggle virtual cam stops."""
-    handler = _make_handler()
-    handler.obs.get_is_virtcam_active = AsyncMock(return_value=True)
-    handler.obs.stop_virtual_cam = AsyncMock(return_value=None)
-
-    key = _make_key(handler.deck, 7)
-    await handler._handle_toggle_virtual_cam(key)
-    handler.obs.stop_virtual_cam.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_mute_mic():
-    """Mute mic calls correct API endpoint."""
+@pytest.mark.parametrize(
+    ("command", "method"), [("play", "play"), ("pause", "media_pause"), ("stop", "media_stop")]
+)
+async def test_media(command: str, method: str) -> None:
     handler = _make_handler()
     with patch.object(handler, "_api_post") as mock_post:
-        key = _make_key(handler.deck, 8)
-        await handler._handle_mute_mic(key)
-        mock_post.assert_called_once_with("/obs/mute-toggle")
-
-
-@pytest.mark.asyncio
-async def test_toggle_mute():
-    """Toggle all audio mute calls correct API endpoint."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = _make_key(handler.deck, 9)
-        await handler._handle_toggle_mute(key)
-        mock_post.assert_called_once_with("/obs/audio-toggle")
-
-
-@pytest.mark.asyncio
-async def test_media_play():
-    """Play media calls correct API endpoint."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = DeckKeyState(key_index=10, label="Media", param="music", action=DeckAction.PLAY_MEDIA)
-        await handler._handle_media(key, "play")
-        mock_post.assert_called_once_with("/obs/media/play", {"input": "music"})
-
-
-@pytest.mark.asyncio
-async def test_media_pause():
-    """Pause media calls correct API endpoint."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = DeckKeyState(
-            key_index=11, label="Media", param="music", action=DeckAction.PAUSE_MEDIA
-        )
-        await handler._handle_media(key, "pause")
-        mock_post.assert_called_once_with("/obs/media/media_pause", {"input": "music"})
-
-
-@pytest.mark.asyncio
-async def test_media_stop():
-    """Stop media calls correct API endpoint."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = DeckKeyState(key_index=12, label="Media", param="music", action=DeckAction.STOP_MEDIA)
-        await handler._handle_media(key, "stop")
-        mock_post.assert_called_once_with("/obs/media/media_stop", {"input": "music"})
-
-
-@pytest.mark.asyncio
-async def test_media_no_param():
-    """Media handler returns None when param is missing."""
-    handler = _make_handler()
-    key = DeckKeyState(key_index=10, label="Media", param=None, action=DeckAction.PLAY_MEDIA)
-    result = await handler._handle_media(key, "play")
-    assert result is None
-    handler.deck.flash_key.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_speak_selected():
-    """Speak selected text calls /tts/speak."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = _make_key(handler.deck, 0)
-        key.action = DeckAction.SPEAK_SELECTED
-        await handler._handle_speak_selected(key)
-        mock_post.assert_called_once_with("/tts/speak")
-        handler.deck.flash_key.assert_called_once()
+        key = DeckKeyState(key_index=10, label="Media", param="music")
+        await handler._handle_media(key, command)
+    mock_post.assert_called_once_with(f"/obs/media/{method}", {"input": "music"})
 
 
 @pytest.mark.asyncio
@@ -339,148 +248,25 @@ async def test_speak_prompt_no_text():
 
 
 @pytest.mark.asyncio
-async def test_queue_play():
-    """Queue play resumes and updates deck status."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = _make_key(handler.deck, 2)
-        key.action = DeckAction.QUEUE_PLAY
-        await handler._handle_queue_play(key)
-        mock_post.assert_called_once_with("/queue/play")
-        handler.deck.update_queue_status.assert_called_once_with(0, True)
-
-
-@pytest.mark.asyncio
-async def test_queue_pause():
-    """Queue pause pauses and updates deck status."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = _make_key(handler.deck, 3)
-        key.action = DeckAction.QUEUE_PAUSE
-        await handler._handle_queue_pause(key)
-        mock_post.assert_called_once_with("/queue/pause")
-        handler.deck.update_queue_status.assert_called_once_with(0, False)
-
-
-@pytest.mark.asyncio
-async def test_queue_stop():
-    """Queue stop calls API."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = _make_key(handler.deck, 4)
-        key.action = DeckAction.QUEUE_STOP
-        await handler._handle_queue_stop(key)
-        mock_post.assert_called_once_with("/queue/stop")
-
-
-@pytest.mark.asyncio
-async def test_queue_clear():
-    """Queue clear calls API."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = _make_key(handler.deck, 5)
-        key.action = DeckAction.QUEUE_CLEAR
-        await handler._handle_queue_clear(key)
-        mock_post.assert_called_once_with("/queue/clear")
-
-
-@pytest.mark.asyncio
-async def test_volume_up():
-    """Volume up calls correct API."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_json") as mock_json:
-        key = _make_key(handler.deck, 6)
-        key.action = DeckAction.VOLUME_UP
-        await handler._handle_volume_up(key)
-        mock_json.assert_called_once_with("/volume/up")
-
-
-@pytest.mark.asyncio
-async def test_volume_down():
-    """Volume down calls correct API."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_json") as mock_json:
-        key = _make_key(handler.deck, 7)
-        key.action = DeckAction.VOLUME_DOWN
-        await handler._handle_volume_down(key)
-        mock_json.assert_called_once_with("/volume/down")
-
-
-@pytest.mark.asyncio
-async def test_speed_up():
-    """Speed up calls correct API with positive delta."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_json") as mock_json:
-        key = _make_key(handler.deck, 8)
-        key.action = DeckAction.SPEED_UP
-        await handler._handle_speed_up(key)
-        mock_json.assert_called_once_with("/tts/speed", {"delta": 0.1})
-
-
-@pytest.mark.asyncio
-async def test_speed_down():
-    """Speed down calls correct API with negative delta."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_json") as mock_json:
-        key = _make_key(handler.deck, 9)
-        key.action = DeckAction.SPEED_DOWN
-        await handler._handle_speed_down(key)
-        mock_json.assert_called_once_with("/tts/speed", {"delta": -0.1})
-
-
-@pytest.mark.asyncio
-async def test_select_voice():
+async def test_select_voice() -> None:
     """Select voice calls correct API."""
     handler = _make_handler()
     with patch.object(handler, "_api_json") as mock_json:
-        key = DeckKeyState(
-            key_index=10, label="Voice", param="en-US-AvaNeural", action=DeckAction.SELECT_VOICE
-        )
+        key = DeckKeyState(key_index=10, label="Voice", param="en-US-AvaNeural")
         await handler._handle_select_voice(key)
         mock_json.assert_called_once_with("/voice/select", {"voice_id": "en-US-AvaNeural"})
 
 
 @pytest.mark.asyncio
-async def test_select_voice_no_param():
-    """Select voice returns None when param is missing."""
+@pytest.mark.parametrize(
+    ("handler_name", "extra"),
+    [("switch_scene", ()), ("media", ("play",)), ("select_voice", ())],
+)
+async def test_key_without_param_does_nothing(handler_name: str, extra: tuple[str, ...]) -> None:
     handler = _make_handler()
-    key = DeckKeyState(key_index=10, label="Voice", param=None, action=DeckAction.SELECT_VOICE)
-    result = await handler._handle_select_voice(key)
-    assert result is None
+    key = DeckKeyState(key_index=0, label="Test")
+    assert await getattr(handler, f"_handle_{handler_name}")(key, *extra) is None
     handler.deck.flash_key.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_open_queue_panel():
-    """Open queue panel calls correct API."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = _make_key(handler.deck, 13)
-        key.action = DeckAction.OPEN_QUEUE_PANEL
-        await handler._handle_open_queue_panel(key)
-        mock_post.assert_called_once_with("/ui/queue-panel")
-
-
-@pytest.mark.asyncio
-async def test_open_settings():
-    """Open settings calls correct API."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = _make_key(handler.deck, 14)
-        key.action = DeckAction.OPEN_SETTINGS
-        await handler._handle_open_settings(key)
-        mock_post.assert_called_once_with("/ui/settings")
-
-
-@pytest.mark.asyncio
-async def test_reload_config():
-    """Reload config calls correct API."""
-    handler = _make_handler()
-    with patch.object(handler, "_api_post") as mock_post:
-        key = _make_key(handler.deck, 14)
-        key.action = DeckAction.RELOAD_CONFIG
-        await handler._handle_reload_config(key)
-        mock_post.assert_called_once_with("/config/reload")
 
 
 @pytest.mark.asyncio

@@ -1,5 +1,7 @@
 """Keep the mobile UI's reviewed CSP and inert rendering policy in sync."""
 
+from __future__ import annotations
+
 import base64
 import hashlib
 import re
@@ -7,8 +9,12 @@ import shutil
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
 
 PANEL = Path(__file__).resolve().parents[2] / "src/lindoma/ui/static/mobile-panel.html"
 
@@ -82,8 +88,16 @@ def test_panel_script_parses(tmp_path):
     subprocess.run([node, "--check", str(name)], check=True)
 
 
+def test_server_serves_the_panel(client: TestClient) -> None:
+    response = client.get("/mobile/panel")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.text == PANEL.read_text(encoding="utf-8")
+
+
 def test_accessible_navigation_and_zoom():
     html = PANEL.read_text(encoding="utf-8")
+    assert 'name="viewport"' in html
     assert "user-scalable=no" not in html and "maximum-scale=" not in html
     assert ":focus-visible" in html and "prefers-reduced-motion" in html
     assert all(f'for="{field}"' in html for field in ("speakText", "voiceSelect", "volumeSlider"))

@@ -1,6 +1,9 @@
 """Tests for hardware/scanner.py: SystemInfo, HardwareScanner, recommend."""
 
+from __future__ import annotations
+
 import sys
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -34,6 +37,11 @@ class TestHardwareProfileEnum:
         assert HardwareProfile.MID in profiles
         assert HardwareProfile.HIGH in profiles
         assert HardwareProfile.ULTRA in profiles
+
+
+def test_real_cpu_and_ram_probes() -> None:
+    assert HardwareScanner._cpu_cores() >= 1
+    assert HardwareScanner._ram_total() >= 0
 
 
 class TestSystemInfo:
@@ -101,221 +109,59 @@ class TestSystemInfo:
         assert len(fields) == 13
 
 
-class TestRecommendEntry:
-    """ENTRY: low RAM or no GPU with low RAM."""
-
-    def test_very_low_ram(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=4,
-            cpu_threads=4,
-            cpu_mhz=1000.0,
-            ram_total_gb=2.0,
-            ram_available_gb=1.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.ENTRY
-
-    def test_low_ram_with_gpu(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=4,
-            cpu_threads=4,
-            cpu_mhz=1000.0,
-            ram_total_gb=3.0,
-            ram_available_gb=1.5,
-            gpu_name="NVIDIA GeForce RTX",
-            gpu_vram_gb=4.0,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.ENTRY
+def _info(**changes: object) -> SystemInfo:
+    base = SystemInfo(
+        cpu_name="CPU",
+        cpu_cores=4,
+        cpu_threads=8,
+        cpu_mhz=3000.0,
+        ram_total_gb=8.0,
+        ram_available_gb=4.0,
+        gpu_name="GPU",
+        gpu_vram_gb=0.0,
+        gpu_available=False,
+        os_name="Windows",
+        os_version="",
+        internet_available=True,
+        internet_latency_ms=None,
+    )
+    return replace(base, **changes)
 
 
-class TestRecommendMid:
-    """MID: RAM >= 4GB but < 8GB."""
-
-    def test_mid_exactly_four_gb(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=4,
-            cpu_threads=4,
-            cpu_mhz=1000.0,
-            ram_total_gb=4.0,
-            ram_available_gb=2.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.MID
-
-    def test_mid_six_gb(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=4,
-            cpu_threads=4,
-            cpu_mhz=1000.0,
-            ram_total_gb=6.0,
-            ram_available_gb=3.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.MID
-
-
-class TestRecommendHigh:
-    """HIGH: RAM >= 8GB and cores >= 4, but no GPU or low VRAM."""
-
-    def test_high_eight_gb_four_cores_no_gpu(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=4,
-            cpu_threads=8,
-            cpu_mhz=3000.0,
-            ram_total_gb=8.0,
-            ram_available_gb=4.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.HIGH
-
-    def test_high_sixteen_gb_four_cores_low_vram_gpu(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=4,
-            cpu_threads=8,
-            cpu_mhz=3000.0,
-            ram_total_gb=16.0,
-            ram_available_gb=8.0,
-            gpu_name="NVIDIA GeForce RTX",
-            gpu_vram_gb=1.0,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.HIGH
-
-
-class TestRecommendUltra:
-    """ULTRA: GPU with >= 2GB VRAM + RAM >= 16GB + cores >= 8."""
-
-    def test_ultra_gpu_with_vram(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=8,
-            cpu_threads=16,
-            cpu_mhz=3500.0,
-            ram_total_gb=16.0,
-            ram_available_gb=8.0,
-            gpu_name="NVIDIA GeForce RTX",
-            gpu_vram_gb=2.0,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.ULTRA
-
-    def test_ultra_gpu_with_large_vram(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=16,
-            cpu_threads=32,
-            cpu_mhz=4000.0,
-            ram_total_gb=32.0,
-            ram_available_gb=24.0,
-            gpu_name="NVIDIA GeForce RTX",
-            gpu_vram_gb=24.0,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.ULTRA
-
-    def test_high_not_ultra_few_cores(self):
-        """GPU OK, RAM OK, but only 6 cores → HIGH not ULTRA."""
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=6,
-            cpu_threads=12,
-            cpu_mhz=3500.0,
-            ram_total_gb=16.0,
-            ram_available_gb=8.0,
-            gpu_name="NVIDIA GeForce RTX",
-            gpu_vram_gb=4.0,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.HIGH
-
-    def test_high_not_ultra_less_ram(self):
-        """GPU OK, cores OK, but RAM < 8GB → MID not HIGH."""
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=8,
-            cpu_threads=16,
-            cpu_mhz=3500.0,
-            ram_total_gb=7.9,
-            ram_available_gb=4.0,
-            gpu_name="NVIDIA GeForce RTX",
-            gpu_vram_gb=4.0,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.MID
-
-    def test_mid_not_high_no_gpu_low_ram(self):
-        """GPU with 1.9GB VRAM < 2 → HIGH falls back to MID if RAM < 8."""
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=4,
-            cpu_threads=8,
-            cpu_mhz=3000.0,
-            ram_total_gb=7.0,
-            ram_available_gb=3.0,
-            gpu_name="NVIDIA GeForce RTX",
-            gpu_vram_gb=1.9,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.MID
+@pytest.mark.parametrize(
+    ("ram", "cores", "vram", "expected"),
+    [
+        # vram None: no GPU
+        (0.0, 1, None, HardwareProfile.ENTRY),
+        (2.0, 4, None, HardwareProfile.ENTRY),
+        (3.0, 4, 4.0, HardwareProfile.ENTRY),
+        (3.9, 2, None, HardwareProfile.ENTRY),
+        (4.0, 2, None, HardwareProfile.MID),
+        (4.0, 4, None, HardwareProfile.MID),
+        (6.0, 4, None, HardwareProfile.MID),
+        (7.0, 4, 1.9, HardwareProfile.MID),
+        (7.0, 8, 4.0, HardwareProfile.MID),
+        (7.9, 4, None, HardwareProfile.MID),
+        (7.9, 8, 4.0, HardwareProfile.MID),
+        (8.0, 4, None, HardwareProfile.HIGH),
+        (16.0, 4, 1.0, HardwareProfile.HIGH),
+        (16.0, 6, 4.0, HardwareProfile.HIGH),
+        (16.0, 7, 4.0, HardwareProfile.HIGH),
+        (16.0, 8, None, HardwareProfile.HIGH),
+        (16.0, 8, 1.9, HardwareProfile.HIGH),
+        (32.0, 16, None, HardwareProfile.HIGH),
+        (16.0, 8, 2.0, HardwareProfile.ULTRA),
+        (32.0, 16, 24.0, HardwareProfile.ULTRA),
+    ],
+)
+def test_recommend(ram: float, cores: int, vram: float | None, expected: HardwareProfile) -> None:
+    info = _info(
+        ram_total_gb=ram,
+        cpu_cores=cores,
+        gpu_vram_gb=vram or 0.0,
+        gpu_available=vram is not None,
+    )
+    assert HardwareScanner.recommend(info) == expected
 
 
 class TestGetEngineRecommendations:
@@ -387,346 +233,74 @@ class TestGetEngineRecommendations:
 class TestGetSystemInfoDisplay:
     """Formatted system info display string."""
 
-    def test_display_with_gpu(self):
-        info = SystemInfo(
+    def test_display_with_gpu(self) -> None:
+        info = _info(
             cpu_name="Intel i7-13600KF",
             cpu_cores=14,
             cpu_threads=20,
-            cpu_mhz=3500.0,
             ram_total_gb=32.0,
-            ram_available_gb=16.0,
             gpu_name="NVIDIA GeForce RTX 4090",
             gpu_vram_gb=24.0,
             gpu_available=True,
-            os_name="Windows",
             os_version="11",
-            internet_available=True,
-            internet_latency_ms=12.0,
         )
         display = HardwareScanner.get_system_info_display(info)
-        assert "Intel i7-13600KF" in display
-        assert "14" in display
-        assert "20" in display
-        assert "32.0GB" in display
+        for part in ("Intel i7-13600KF", "14", "20", "32.0GB", "24.0GB", "Windows"):
+            assert part in display
         assert "NVIDIA GeForce RTX 4090" in display
-        assert "24.0GB" in display
-        assert "Windows" in display
 
-    def test_display_without_gpu(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=2,
-            cpu_threads=2,
-            cpu_mhz=1000.0,
-            ram_total_gb=4.0,
-            ram_available_gb=2.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Linux",
-            os_version="",
-            internet_available=False,
-            internet_latency_ms=None,
-        )
+    def test_display_without_gpu(self) -> None:
+        info = _info(gpu_name="No GPU", ram_total_gb=4.0)
         display = HardwareScanner.get_system_info_display(info)
         assert "GPU: Нет" in display
         assert "4.0GB" in display
 
-    def test_display_has_newlines(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=4,
-            cpu_threads=4,
-            cpu_mhz=1000.0,
-            ram_total_gb=8.0,
-            ram_available_gb=4.0,
-            gpu_name="GPU",
-            gpu_vram_gb=1.0,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        display = HardwareScanner.get_system_info_display(info)
-        lines = display.split("\n")
-        assert len(lines) >= 5
+    def test_display_has_newlines(self) -> None:
+        display = HardwareScanner.get_system_info_display(_info(gpu_available=True))
+        assert len(display.split("\n")) >= 5
 
-    def test_display_no_crash_with_zero_latency(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=1,
-            cpu_threads=1,
-            cpu_mhz=0.0,
-            ram_total_gb=0.0,
-            ram_available_gb=0.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Linux",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=0.0,
-        )
+    def test_display_no_crash_with_zero_latency(self) -> None:
+        info = _info(cpu_mhz=0.0, ram_total_gb=0.0, internet_latency_ms=0.0)
         display = HardwareScanner.get_system_info_display(info)
         assert isinstance(display, str)
         assert len(display) > 0
 
 
-class TestScanMethod:
-    """Full scan() with mocked subprocess and platform calls."""
+def _scan(cores: int, ram: float, vram: float, *, gpu: bool) -> SystemInfo:
+    probes = {
+        "_cpu_name": "Test CPU",
+        "_cpu_cores": cores,
+        "_cpu_threads": cores * 2,
+        "_cpu_mhz": 3000.0,
+        "_ram_total": ram,
+        "_ram_available": ram / 2,
+        "_gpu_name": "Test GPU",
+        "_gpu_vram": vram,
+        "_gpu_available": gpu,
+    }
+    mocks = {name: MagicMock(return_value=value) for name, value in probes.items()}
+    with patch.multiple(HardwareScanner, **mocks):
+        return HardwareScanner.scan()
 
-    @patch.object(HardwareScanner, "_cpu_name", return_value="Test CPU")
-    @patch.object(HardwareScanner, "_cpu_cores", return_value=8)
-    @patch.object(HardwareScanner, "_cpu_threads", return_value=16)
-    @patch.object(HardwareScanner, "_cpu_mhz", return_value=3000.0)
-    @patch.object(HardwareScanner, "_ram_total", return_value=16.0)
-    @patch.object(HardwareScanner, "_ram_available", return_value=8.0)
-    @patch.object(HardwareScanner, "_gpu_name", return_value="Test GPU")
-    @patch.object(HardwareScanner, "_gpu_vram", return_value=8.0)
-    @patch.object(HardwareScanner, "_gpu_available", return_value=True)
-    def test_scan_returns_systeminfo(self, *_mocks):
-        info = HardwareScanner.scan()
+
+class TestScanMethod:
+    """Full scan() with mocked probes."""
+
+    def test_scan_returns_systeminfo(self) -> None:
+        info = _scan(8, 16.0, 8.0, gpu=True)
         assert isinstance(info, SystemInfo)
         assert info.cpu_name == "Test CPU"
         assert info.cpu_cores == 8
         assert info.gpu_available is True
 
-    @patch.object(HardwareScanner, "_cpu_name", return_value="Real CPU")
-    @patch.object(HardwareScanner, "_cpu_cores", return_value=4)
-    @patch.object(HardwareScanner, "_cpu_threads", return_value=4)
-    @patch.object(HardwareScanner, "_cpu_mhz", return_value=2000.0)
-    @patch.object(HardwareScanner, "_ram_total", return_value=8.0)
-    @patch.object(HardwareScanner, "_ram_available", return_value=4.0)
-    @patch.object(HardwareScanner, "_gpu_name", return_value="No GPU")
-    @patch.object(HardwareScanner, "_gpu_vram", return_value=0.0)
-    @patch.object(HardwareScanner, "_gpu_available", return_value=False)
-    def test_scan_with_realistic_low_end(self, *_mocks):
-        info = HardwareScanner.scan()
+    def test_scan_with_realistic_low_end(self) -> None:
+        info = _scan(4, 8.0, 0.0, gpu=False)
         assert info.gpu_available is False
         assert info.ram_total_gb == 8.0
         assert info.internet_available is None
         assert info.internet_latency_ms is None
 
-    def test_scan_recommends_correctly(self):
+    def test_scan_recommends_correctly(self) -> None:
         """scan() → recommend() pipeline works end-to-end."""
-        with patch.object(HardwareScanner, "_cpu_name", return_value="X"):
-            with patch.object(HardwareScanner, "_cpu_cores", return_value=8):
-                with patch.object(HardwareScanner, "_cpu_threads", return_value=16):
-                    with patch.object(HardwareScanner, "_cpu_mhz", return_value=3000.0):
-                        with patch.object(HardwareScanner, "_ram_total", return_value=32.0):
-                            with patch.object(HardwareScanner, "_ram_available", return_value=24.0):
-                                with patch.object(HardwareScanner, "_gpu_name", return_value="GPU"):
-                                    with patch.object(
-                                        HardwareScanner, "_gpu_vram", return_value=24.0
-                                    ):
-                                        with patch.object(
-                                            HardwareScanner, "_gpu_available", return_value=True
-                                        ):
-                                            info = HardwareScanner.scan()
-                                            profile = HardwareScanner.recommend(info)
-                                            assert profile == HardwareProfile.ULTRA
-
-
-class TestRecommendEdgeCases:
-    """Boundary conditions for recommend()."""
-
-    def test_exactly_two_gb_vram_with_high_specs(self):
-        """Exactly 2GB VRAM + 16GB RAM + 8 cores = ULTRA."""
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=8,
-            cpu_threads=16,
-            cpu_mhz=3500.0,
-            ram_total_gb=16.0,
-            ram_available_gb=8.0,
-            gpu_name="GPU",
-            gpu_vram_gb=2.0,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
+        info = _scan(8, 32.0, 24.0, gpu=True)
         assert HardwareScanner.recommend(info) == HardwareProfile.ULTRA
-
-    def test_one_point_nine_vram_falls_to_high(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=8,
-            cpu_threads=16,
-            cpu_mhz=3500.0,
-            ram_total_gb=16.0,
-            ram_available_gb=8.0,
-            gpu_name="GPU",
-            gpu_vram_gb=1.9,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.HIGH
-
-    def test_exactly_eight_gb_ram(self):
-        """Exactly 8GB + 4 cores = HIGH."""
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=4,
-            cpu_threads=8,
-            cpu_mhz=3000.0,
-            ram_total_gb=8.0,
-            ram_available_gb=4.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.HIGH
-
-    def test_seven_point_nine_gb_falls_to_mid(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=4,
-            cpu_threads=8,
-            cpu_mhz=3000.0,
-            ram_total_gb=7.9,
-            ram_available_gb=4.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.MID
-
-    def test_exactly_four_gb_ram(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=2,
-            cpu_threads=2,
-            cpu_mhz=1000.0,
-            ram_total_gb=4.0,
-            ram_available_gb=2.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.MID
-
-    def test_three_point_nine_gb_falls_to_entry(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=2,
-            cpu_threads=2,
-            cpu_mhz=1000.0,
-            ram_total_gb=3.9,
-            ram_available_gb=1.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.ENTRY
-
-    def test_zero_ram_is_entry(self):
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=1,
-            cpu_threads=1,
-            cpu_mhz=0.0,
-            ram_total_gb=0.0,
-            ram_available_gb=0.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Linux",
-            os_version="",
-            internet_available=False,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.ENTRY
-
-    def test_high_cores_no_gpu_falls_through(self):
-        """16 cores, 32GB RAM, no GPU = HIGH (GPU is ULTRA gate)."""
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=16,
-            cpu_threads=32,
-            cpu_mhz=4000.0,
-            ram_total_gb=32.0,
-            ram_available_gb=24.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.HIGH
-
-    def test_ultra_requires_all_three(self):
-        """Missing any one of GPU/16GB/8cores → drops one level."""
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=8,
-            cpu_threads=16,
-            cpu_mhz=3500.0,
-            ram_total_gb=16.0,
-            ram_available_gb=8.0,
-            gpu_name="No GPU",
-            gpu_vram_gb=0.0,
-            gpu_available=False,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.HIGH
-
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=8,
-            cpu_threads=16,
-            cpu_mhz=3500.0,
-            ram_total_gb=7.0,
-            ram_available_gb=4.0,
-            gpu_name="GPU",
-            gpu_vram_gb=4.0,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.MID
-
-        info = SystemInfo(
-            cpu_name="CPU",
-            cpu_cores=7,
-            cpu_threads=14,
-            cpu_mhz=3500.0,
-            ram_total_gb=16.0,
-            ram_available_gb=8.0,
-            gpu_name="GPU",
-            gpu_vram_gb=4.0,
-            gpu_available=True,
-            os_name="Windows",
-            os_version="",
-            internet_available=True,
-            internet_latency_ms=None,
-        )
-        assert HardwareScanner.recommend(info) == HardwareProfile.HIGH

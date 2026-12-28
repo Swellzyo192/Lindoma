@@ -834,69 +834,24 @@ class TestExecuteActions:
         assert obs.switch_scene.call_count == 2
 
     @pytest.mark.asyncio
-    async def test_clear_queue_logs_only(self):
-        """CLEAR_QUEUE should just log, not call OBS."""
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            TriggerAction.CLEAR_QUEUE,
+            TriggerAction.PAUSE_QUEUE,
+            TriggerAction.RESUME_QUEUE,
+            TriggerAction.SPEAK_TEXT,
+        ],
+    )
+    async def test_action_without_effect_leaves_obs_alone(self, kind: TriggerAction) -> None:
+        """Queue actions only log; speak_text without a text does nothing."""
         obs = MagicMock()
         engine = OBSTriggerEngine(obs)
-        trigger = OBSTrigger(
-            id="t1",
-            name="T1",
-            event=OBSEvent.STREAM_START,
-            actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
-        )
-        action = OBSAction(TriggerAction.CLEAR_QUEUE, {})
+        trigger = OBSTrigger("t1", "T1", OBSEvent.STREAM_START, [])
 
-        with patch("lindoma.obs.logging.Logger.info"):
-            await engine._execute_action(trigger, action)
-        obs.switch_scene.assert_not_called()
+        await engine._execute_action(trigger, OBSAction(kind, {}))
 
-    @pytest.mark.asyncio
-    async def test_pause_queue_logs_only(self):
-        """PAUSE_QUEUE should just log."""
-        obs = MagicMock()
-        engine = OBSTriggerEngine(obs)
-        trigger = OBSTrigger(
-            id="t1",
-            name="T1",
-            event=OBSEvent.STREAM_START,
-            actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
-        )
-        action = OBSAction(TriggerAction.PAUSE_QUEUE, {})
-
-        with patch("lindoma.obs.logging.Logger.info"):
-            await engine._execute_action(trigger, action)
-
-    @pytest.mark.asyncio
-    async def test_resume_queue_logs_only(self):
-        """RESUME_QUEUE should just log."""
-        obs = MagicMock()
-        engine = OBSTriggerEngine(obs)
-        trigger = OBSTrigger(
-            id="t1",
-            name="T1",
-            event=OBSEvent.STREAM_START,
-            actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
-        )
-        action = OBSAction(TriggerAction.RESUME_QUEUE, {})
-
-        with patch("lindoma.obs.logging.Logger.info"):
-            await engine._execute_action(trigger, action)
-
-    @pytest.mark.asyncio
-    async def test_unknown_action_does_nothing(self):
-        """Unregistered action with no built-in handler should do nothing."""
-        obs = MagicMock()
-        engine = OBSTriggerEngine(obs)
-        trigger = OBSTrigger(
-            id="t1",
-            name="T1",
-            event=OBSEvent.STREAM_START,
-            actions=[OBSAction(TriggerAction.SPEAK, {"text": "x"})],
-        )
-        action = OBSAction(TriggerAction.SPEAK_TEXT, {})
-
-        with patch("lindoma.obs.logging.Logger.info"):
-            await engine._execute_action(trigger, action)
+        assert obs.mock_calls == []
 
 
 class TestDefaultTriggersIntegration:
