@@ -21,7 +21,8 @@ from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
 from lindoma.tts.kokoro_ru import KokoroRuEngine
 from lindoma.tts.piper_engine import PiperEngine
 from lindoma.tts.silero_cis import SileroCisEngine
-from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
+from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError, SileroWorkerError
+from lindoma.tts.silero_errors import PHRASE
 from lindoma.tts.silero_text import SileroInputError
 from lindoma.tts.types import (
     _PRIORITY_ORDER,
@@ -153,7 +154,11 @@ class TTSInstance:
             raise
         except Exception as e:
             stopped = self._silero_cancel is not None and self._silero_cancel.is_set()
-            self.state = InstanceState.IDLE if stopped else InstanceState.ERROR
+            self.state = (
+                InstanceState.IDLE
+                if stopped or (isinstance(e, SileroWorkerError) and e.code == PHRASE)
+                else InstanceState.ERROR
+            )
             if self._on_error:
                 await self._on_error(text, e)
             raise

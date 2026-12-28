@@ -7,15 +7,21 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import cast
 
 from lindoma.core.community_voices import custom_name
-from lindoma.core.settings_store import load_settings, read_settings, update_settings
+from lindoma.core.settings_store import (
+    SettingsFormatError,
+    load_settings,
+    read_settings,
+    update_settings,
+)
 from lindoma.core.text_limits import MAX_TEXT_LIMIT
 from lindoma.user_paths import current
 
 MAX_ENTRIES = 256
 MAX_WORD_LENGTH = 64
+MAX_DICTIONARY_TEXT = 65536
 ACUTE = "\u0301"
 
 FORMAT = "format"
@@ -24,6 +30,7 @@ NO_MARK = "no_mark"
 OTHER_WORD = "other_word"
 DUPLICATE = "duplicate"
 TOO_MANY = "too_many"
+TOO_LONG = "too_long"
 
 _KEY = "accent_dictionary"
 _SILERO = "silero_"
@@ -43,10 +50,14 @@ _ACUTE_MARK = re.compile(rf"({_VOWEL}){ACUTE}", re.IGNORECASE)
 class StressDictionaryError(ValueError):
     """An unusable line of the dictionary; ``code`` is one of the constants above."""
 
-    def __init__(self, line: int, code: str) -> None:
+    def __init__(self, line: int | None, code: str) -> None:
         self.line = line
         self.code = code
         super().__init__(code)
+
+
+class StressDictionaryChangedError(ValueError):
+    """The saved words no longer match the editor snapshot."""
 
 
 def _entry_problem(word: str, marked: str) -> str | None:
@@ -61,6 +72,8 @@ def _entry_problem(word: str, marked: str) -> str | None:
 
 def parse_dictionary(text: str) -> dict[str, str]:
     """Read "word = w+ord" lines; StressDictionaryError at the first unusable one."""
+    if len(text) > MAX_DICTIONARY_TEXT:
+        raise StressDictionaryError(None, TOO_LONG)
     entries: dict[str, str] = {}
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -78,7 +91,7 @@ def parse_dictionary(text: str) -> dict[str, str]:
     return entries
 
 
-def _usable_entries(settings: dict[str, Any]) -> dict[str, str]:
+def _usable_entries(settings: Mapping[str, object]) -> dict[str, str]:
     saved = settings.get(_KEY)
     if not isinstance(saved, Mapping):
         return {}
@@ -89,13 +102,36 @@ def _usable_entries(settings: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def load_dictionary() -> dict[str, str]:
-    """Return the saved words with their marks; OSError when the settings are unreadable."""
-    return _usable_entries(load_settings(current().settings_file))
+def _strict_entries(settings: Mapping[str, object]) -> dict[str, str]:
+    saved = settings.get(_KEY, {})
+    entries = _usable_entries(settings)
+    if not isinstance(saved, Mapping):
+        message = "Invalid stress dictionary"
+        raise SettingsFormatError(message)
+    if len(entries) != len(cast("Mapping[str, object]", saved)) or len(entries) > MAX_ENTRIES:
+        message = "Invalid stress dictionary"
+        raise SettingsFormatError(message)
+    return entries
 
 
-def save_dictionary(entries: dict[str, str]) -> None:
-    update_settings(current().settings_file, lambda data: data.update({_KEY: entries}))
+def load_dictionary(*, strict: bool = False) -> dict[str, str]:
+    """Read the saved words; editing must reject malformed entries instead of dropping them."""
+    settings = load_settings(current().settings_file)
+    return _strict_entries(settings) if strict else _usable_entries(settings)
+
+
+def save_dictionary(entries: dict[str, str], *, previous: Mapping[str, str] | None = None) -> None:
+    def write(data: dict[str, object]) -> None:
+        if previous is not None:
+            try:
+                saved = _strict_entries(data)
+            except SettingsFormatError as exc:
+                raise StressDictionaryChangedError from exc
+            if saved != previous:
+                raise StressDictionaryChangedError
+        data[_KEY] = entries
+
+    update_settings(current().settings_file, write)
 
 
 def _with_dictionary(text: str, entries: dict[str, str]) -> str:

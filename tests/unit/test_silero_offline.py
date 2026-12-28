@@ -99,6 +99,43 @@ def test_incomplete_folder_installs_nothing(
     assert not (cache / "model.pt").exists()
 
 
+def test_wrong_sized_local_file_is_rejected_before_copy(tmp_path: Path, folder: Path) -> None:
+    (folder / "model.pt").write_bytes(b"model.pt" * 2)
+    report = Mock()
+    with pytest.raises(SileroError) as error:
+        silero_assets.install(
+            tmp_path / "cache",
+            PACKAGE,
+            accept_license=True,
+            transfer=Transfer(on_progress=report, source=folder),
+        )
+    assert error.value.code == "folder_incomplete"
+    report.assert_not_called()
+
+
+@pytest.mark.parametrize("redirect", ["model", "folder"])
+def test_local_package_is_not_read_through_redirects(
+    tmp_path: Path, folder: Path, redirect: str
+) -> None:
+    if redirect == "model":
+        link = folder / "model.pt"
+        target = tmp_path / "real.pt"
+        link.rename(target)
+    else:
+        link = tmp_path / "link"
+        target = folder
+    try:
+        link.symlink_to(target, target_is_directory=redirect == "folder")
+    except OSError as exc:
+        pytest.skip(str(exc))
+    source = link if redirect == "folder" else folder
+    cache = tmp_path / "cache"
+    with pytest.raises(SileroError) as error:
+        silero_assets.install(cache, PACKAGE, accept_license=True, transfer=Transfer(source=source))
+    assert error.value.code == "folder_incomplete"
+    assert not (cache / "active.txt").exists()
+
+
 def test_too_long_path_stops_before_the_download(
     tmp_path: Path, network: Mock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
