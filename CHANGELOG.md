@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
 - Five pronunciation modes for viewer mentions, with an editable prefix (#111).
 - Live chat can announce every author or only a changed author after completed playback (#108).
 - Live chat can group exact repeats from distinct viewers while the original still waits (#107).
+- Focus mode can admit only genuinely addressed live messages on Twitch or YouTube (#109).
 - Settings has five navigable groups, a compact sidebar and search that opens the matching control (#112).
 
 ### Fixed

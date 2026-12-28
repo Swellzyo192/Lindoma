@@ -141,11 +141,11 @@ class TestSimpleModeWindow:
         ):
             assert w[name] is not None, f"виджет {name} отсутствует"
         edits, lists, sliders, combos, buttons, labels = _counts(window)
-        assert edits == 3, "поле канала + поле video_id + поиск голоса"
+        assert edits == 6, "канал, video_id, поиск голоса и три поля обращений"
         assert lists == 1, "ровно один список голосов"
         assert sliders == 3, "мастер-громкость + per-voice громкость + per-voice скорость"
         assert combos == 4, "устройство вывода, платформа, фильтры движка и языка"
-        assert buttons == 6, "Старт, калибровка, рекомендация, Twitch, каталог и сброс фильтров"
+        assert buttons == 8, "шесть основных кнопок и две для настройки обращений"
         assert labels >= 8
         assert all(
             w[k].accessibleName()

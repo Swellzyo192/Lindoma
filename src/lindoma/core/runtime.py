@@ -18,12 +18,12 @@ import itertools
 import threading
 import time
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.chat.twitch_session import normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
-from lindoma.core import audio_devices, author_speech, waiting_groups
+from lindoma.core import audio_devices, author_speech, focus_mode, waiting_groups
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.language import tr
 from lindoma.core.logger import get_logger, monotonic_ms
@@ -144,6 +144,12 @@ def _message_ids() -> Iterator[str]:
         yield f"{session_id}:{number}"
 
 
+class _Admission(NamedTuple):
+    focus: focus_mode.FocusSettings
+    group_revision: int
+    arrived: float
+
+
 class SimpleModeController:
     """Drives the simple mode: one chat channel -> one voice -> audio out.
 
@@ -228,6 +234,8 @@ class SimpleModeController:
 
     def _init_queue(self) -> None:
         self._messages = PendingMessages()
+        self._focus_lock = threading.Lock()
+        self._focus = focus_mode.FocusSettings()
         self._authors = author_speech.AuthorAnnouncements(author_speech.AuthorMode.NEVER)
         self._history = SpokenHistory()
         self._pause_clock = PauseClock()
@@ -409,7 +417,7 @@ class SimpleModeController:
         self._sound_delay_s = None
         self._pause_clock = PauseClock()
         self._queue_settings = load_queue_settings()
-        self._authors = author_speech.AuthorAnnouncements.from_settings(self._filter)
+        self._load_admission_settings()
         self._effect = SessionEffect(self._report_effect)
         self._messages.reset()
         self._voice_id = voice_id
@@ -778,6 +786,19 @@ class SimpleModeController:
         except Exception:  # noqa: BLE001
             pass
 
+    def _load_admission_settings(self) -> None:
+        self._authors = author_speech.AuthorAnnouncements.from_settings(self._filter)
+        self.set_focus(focus_mode.load())
+
+    def set_focus(self, policy: focus_mode.FocusSettings) -> None:
+        with self._focus_lock:
+            self._focus = policy
+            self._messages.invalidate_groups()
+
+    def _admission(self) -> _Admission:
+        with self._focus_lock:
+            return _Admission(self._focus, self._messages.group_revision, time.monotonic())
+
     def _handler_closed(self, queue: asyncio.Queue[QueueItem | None], *, owned: bool) -> bool:
         return owned and (self._queue is not queue or self._thread_stop.is_set())
 
@@ -786,21 +807,23 @@ class SimpleModeController:
 
         strict = self._group_filter()
 
-        def put(user: str, text: str, group: Arrival | None) -> None:
-            if not self._handler_closed(queue, owned=session_queue):
-                self._enqueue(queue, user, text, group)
+        def put(msg: ChatMessage, admission: _Admission) -> None:
+            if self._handler_closed(queue, owned=session_queue):
+                return
+            text = self._filter_text(msg.user, msg.message, focus=admission.focus)
+            if text is not None:
+                group = self._group_for(msg, text, strict, admission)
+                self._enqueue(queue, msg.user, text, group)
 
         def handler(msg: ChatMessage) -> None:
             if self._handler_closed(queue, owned=session_queue):
                 return
-            text = self._filter_text(msg.user, msg.message)
-            if text is None:
+            if len(msg.message) > MAX_RAW_CHAT:
+                self._note_drop("input_length", "", "")
                 return
-            group = self._group_for(msg, text, strict)
-            if self._call_in_loop(put, msg.user, text, group):
-                return
-            if not session_queue:  # standalone handler (no owning event loop)
-                put(msg.user, text, group)
+            admission = self._admission()
+            if not self._call_in_loop(put, msg, admission) and not session_queue:
+                put(msg, admission)
 
         return handler
 
@@ -813,16 +836,15 @@ class SimpleModeController:
         )
 
     def _group_for(
-        self, msg: ChatMessage, text: str, strict: MessageFilter | None
+        self, msg: ChatMessage, text: str, strict: MessageFilter | None, admission: _Admission
     ) -> Arrival | None:
         if strict is None or text != msg.message or "@" in text:
             return None
-        wall, revision = time.monotonic(), self._messages.group_revision
         try:
             spoken = spoken_text(text, self._engine_name, self._voice_id, strict)
         except SileroInputError:
             return None
-        return waiting_groups.arrival(msg, spoken, wall, revision)
+        return waiting_groups.arrival(msg, spoken, admission.arrived, admission.group_revision)
 
     def _call_in_loop(self, callback: Callable[..., None], *args: object) -> bool:
         """Schedule the call on the session loop; False when no session runs."""
@@ -835,7 +857,9 @@ class SimpleModeController:
             return False
         return True
 
-    def _filter_text(self, user: str, message: str) -> str | None:
+    def _filter_text(
+        self, user: str, message: str, *, focus: focus_mode.FocusSettings | None = None
+    ) -> str | None:
         """Return the text to speak, or None for junk and spam."""
         limit = self._max_text or self._filter.settings.stream_text_limit
         if len(message) > MAX_RAW_CHAT:
@@ -844,6 +868,11 @@ class SimpleModeController:
         text = clamp_text(message, MAX_RAW_CHAT)
         if not text:
             return None
+        return self._admit_text(user, text, limit, focus)
+
+    def _admit_text(
+        self, user: str, text: str, limit: int, focus: focus_mode.FocusSettings | None
+    ) -> str | None:
         decision = self._filter.check(user, text)
         if decision.action == "skip":
             shown = clamp_text(text, limit)
@@ -855,6 +884,9 @@ class SimpleModeController:
                 ),
                 "info",
             )
+            return None
+        if focus is not None and not focus_mode.matches(text, focus, self._platform):
+            self._note_drop("focus_filtered", "", "")
             return None
         try:
             prefix = checked_prefix(decision.text, limit, self._filter)
