@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, NamedTuple
 
 from lindoma.core.settings_store import read_settings, update_settings
-from lindoma.core.speech_text import spoken_text
+from lindoma.core.speech_text import checked_mentions, spoken_text
 from lindoma.tts.silero_text import SileroInputError
 from lindoma.user_paths import current
 
@@ -78,10 +78,11 @@ def _readable_name(name: str, voice: str) -> bool:
 
 def _with_name(body: str, name: str, target: SpeechTarget, checker: MessageFilter) -> str | None:
     name = name.replace("_", " ")
-    phrase = f"{name}: {body}"
-    if len(phrase) > target.limit or not _unchanged(phrase, checker):
-        return None
     try:
+        body = checked_mentions(body, target.voice, checker)
+        phrase = f"{name}: {body}"
+        if len(phrase) > target.limit or not _unchanged(phrase, checker):
+            return None
         # A readable name must not make an otherwise unreadable body speakable.
         spoken_text(body, target.engine, target.voice, checker)
         rendered_name = spoken_text(name, target.engine, target.voice, checker)

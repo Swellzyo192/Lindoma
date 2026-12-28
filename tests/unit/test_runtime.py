@@ -20,7 +20,7 @@ from unittest.mock import Mock
 import pytest
 
 from lindoma.chat.listeners import ChatMessage
-from lindoma.core import audio_devices, author_speech
+from lindoma.core import audio_devices, author_speech, mention_speech
 from lindoma.core.bounded import Stage, StageStoppedError, is_busy
 from lindoma.core.message_filters import FilterSettings, MessageFilter
 from lindoma.core.message_queue import SpeechAhead
@@ -1866,7 +1866,8 @@ def test_author_modes_from_listener_through_completion(
 def test_skip_after_prefetch_does_not_consume_author() -> None:
     author_speech.save(author_speech.AuthorMode.CHANGE)
     save_queue_settings(QueueSettings(group_duplicates=True))
-    controller = make_controller(max_messages=1)[0]
+    engine = FakeEngine()
+    controller = make_controller(max_messages=2, engines={"edge": engine, "piper": FakeEngine()})[0]
     first, release = threading.Event(), threading.Event()
     calls: list[bytes] = []
 
@@ -1883,15 +1884,20 @@ def test_skip_after_prefetch_does_not_consume_author() -> None:
         listener.push("Alice", "first")
         assert first.wait(4)
         listener.push("Alice", "next")
-        assert wait_for(lambda: len(controller.pending_messages) == 2)
+        assert wait_for(
+            lambda: engine.speak_calls == [("Alice: first", EDGE_VOICE), ("next", EDGE_VOICE)]
+        )
         assert controller.skip(controller.active_message_id or "")
         release.set()
+        listener.push("Alice", "last")
         assert controller.wait(4) is None
     finally:
         release.set()
         controller.stop()
-    assert [row.message.message for row in controller.spoken_history] == ["next"]
-    assert calls[-1].endswith(b"Alice: next")
+    assert [row.message.message for row in controller.spoken_history] == ["next", "last"]
+    assert len(calls) == 3
+    assert calls[1].endswith(b"Alice: next")
+    assert calls[2].endswith(b":last")
     assert controller.drop_counts["skipped"] == 1
 
 
@@ -1941,3 +1947,32 @@ def test_burst_does_not_rerender_buffered_author(monkeypatch: pytest.MonkeyPatch
         controller.clear()
         release.set()
         controller.stop()
+
+
+@pytest.mark.parametrize(
+    ("author_mode", "mention_mode", "first", "next_"),
+    [
+        (author_speech.AuthorMode.ALWAYS, "for", "Алиса: Для", "Алиса: Для"),
+        (author_speech.AuthorMode.CHANGE, "custom", "Алиса: Ответ для", "Ответ для"),
+    ],
+)
+def test_author_keeps_leading_mention_through_playback(
+    author_mode: author_speech.AuthorMode, mention_mode: str, first: str, next_: str
+) -> None:
+    author_speech.save(author_mode)
+    mention_speech.save(mention_speech.MentionSettings(mention_mode, "Ответ для"))
+    engine = FakeEngine()
+    controller = make_controller(max_messages=2, engines={"piper": engine})[0]
+    controller.start("test", DEFAULT_VOICE)
+    listener = wait_listener(controller)
+    listener.push("Алиса", "@Nick, привет")
+    listener.push("Алиса", "@Mira, привет")
+    assert controller.wait(4) is None
+    assert engine.speak_calls == [
+        (f"{first} Nick: привет", DEFAULT_VOICE),
+        (f"{next_} Mira: привет", DEFAULT_VOICE),
+    ]
+    assert [row.message.message for row in controller.spoken_history] == [
+        "@Nick, привет",
+        "@Mira, привет",
+    ]
