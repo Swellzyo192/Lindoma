@@ -24,6 +24,7 @@ All notable changes to this project are documented here. The format follows
 - Replace complete web URLs containing email addresses; preserve the selected mention prefix when announcing authors (#111, #108).
 - Avoid rendering an already prepared waiting message again on every incoming chat event (#108).
 - Preserve manually set Test Chat volume across voice changes; fit the channel field and settings controls at compact window sizes (#112).
+- Keep expanded settings navigation readable when the system font needs a wider sidebar, without overriding manual collapse (#112).
 - Use imported voice language metadata for mention prefixes, and support joined emoji and valid dotted handles in mixed Test Chat (#95, #111).
 - Report grouped and focus-filtered messages separately and clear rejected speech from instance state (#96, #83).
 
