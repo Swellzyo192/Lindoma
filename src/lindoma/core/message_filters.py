@@ -103,6 +103,8 @@ _FILE_EXTENSIONS = frozenset({"py", "md", "rs", "sh"})
 _NOT_LINKS = frozenset({"asp.net", "ado.net", "vb.net"})
 _AROUND_WORD = "()[]{}<>«»\"'.,!?;:…"
 _HOST = re.compile(r"(?<![\w-])([\w-]+(?:\.[\w-]+)+)(?::\d+)?(/(?=\S))?")
+_IDNA_DOTS = "\u3002\uff0e\uff61"
+_MAIL_DOTS = frozenset("." + _IDNA_DOTS)
 _BETWEEN_WORDS = re.compile(r"([\s,]+)")
 
 
@@ -187,7 +189,7 @@ def _is_link(word: str) -> bool:
     if any(start in word for start in ("http://", "https://", "www.")):
         return True
     name, _, domain = word.rpartition("@")
-    if name and "." in domain:
+    if name and not _MAIL_DOTS.isdisjoint(domain.strip(_IDNA_DOTS)):
         return True
     return any(_is_address(host, slash) for host, slash in _HOST.findall(word))
 

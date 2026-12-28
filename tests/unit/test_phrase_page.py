@@ -101,6 +101,16 @@ def test_message_is_spoken_with_the_voice_of_the_session(
     assert page.speak_button.isEnabled()
 
 
+@pytest.mark.parametrize(("mode", "spoken"), [("skip", []), ("replace", ["до (ссылка), после"])])
+def test_email_with_an_idna_separator_is_not_spoken(
+    page: PhrasePage, engine: Engine, mode: str, spoken: list[str]
+) -> None:
+    save_filter_settings(FilterSettings(link_mode=mode))
+    _say(page, "до (Viewer+tag@example。test), после")
+    assert _settled(page)
+    assert engine.spoken == spoken
+
+
 def test_silero_reads_the_checked_text(page: PhrasePage, engine: Engine) -> None:
     page._session.select_voice(SILERO_VOICE)
     _say(page, "мне 5 лет")

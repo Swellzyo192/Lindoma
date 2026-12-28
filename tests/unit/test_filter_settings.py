@@ -147,7 +147,17 @@ def test_out_of_range_value_names_its_field(
     assert not path.exists()
 
 
-@pytest.mark.parametrize("address", ["ivan.petrov+tv@mail.ru", "ivan@example.dev", "иван@почта.рф"])
+@pytest.mark.parametrize(
+    "address",
+    [
+        "ivan.petrov+tv@mail.ru",
+        "ivan@example.dev",
+        "иван@почта.рф",
+        "Viewer+tag@example。test",
+        "вьюер@пример．тест",
+        "mailto:Chat@例子｡test",
+    ],
+)
 def test_mail_address_is_a_link(address: str) -> None:
     text = f"пиши на {address}, ок"
     assert MessageFilter(FilterSettings()).check("u", text).reason_code == "link"
@@ -155,6 +165,18 @@ def test_mail_address_is_a_link(address: str) -> None:
     assert replaced.text == "пиши на ссылка, ок"
 
 
-@pytest.mark.parametrize("text", ["@Alex привет", "5@5", "a @ b.c", "@" * 4000, "a." * 2000])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "@Alex привет",
+        "5@5",
+        "a @ b.c",
+        "@viewer。name",
+        "ник@метка。",
+        "пример。текст",
+        "@" * 4000,
+        "a." * 2000,
+    ],
+)
 def test_mention_is_not_a_mail_address(text: str) -> None:
     assert MessageFilter(FilterSettings()).check("u", text).reason_code != "link"

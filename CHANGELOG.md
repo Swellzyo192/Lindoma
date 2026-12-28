@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Chat filters hide email addresses that use international domain separators, such as `example。test`.
+
 ## [0.5.4] - 2026-12-28
 
 ### Changed
