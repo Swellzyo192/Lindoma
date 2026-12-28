@@ -236,6 +236,8 @@ class SimpleModeWindow(QMainWindow):
         """Turn the window into a part of the stream page, which has its own volume slider."""
         self.setWindowFlags(Qt.WindowType.Widget)
         self._shell.setContentsMargins(0, 0, 8, 0)
+        # Leave room for the source heading, channel label and input in a stacked workspace.
+        self._scroll.setMinimumHeight(4 * self._channel_edit.sizeHint().height())
         self.audio.hide_volume()
 
     def _show_control(self, control: QWidget) -> None:

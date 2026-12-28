@@ -257,6 +257,29 @@ def test_real_panels_reflow_after_window_is_shown(
         w.close()
 
 
+def test_minimum_stream_window_keeps_channel_and_start_in_view(
+    main_window: MainWindow, mock_app: QApplication
+) -> None:
+    from PyQt6.QtCore import QPoint
+
+    main_window.resize(480, 360)
+    main_window.show()
+    session = main_window._session()
+    for _ in range(3):
+        mock_app.processEvents()
+    viewport = session._scroll.viewport()
+    outer = main_window.workspace.viewport()
+    assert viewport is not None
+    assert outer is not None
+    for control, container in ((session._channel_edit, viewport), (session._start_button, outer)):
+        bottom = control.mapTo(container, QPoint(0, control.height() - 1))
+        assert container.rect().contains(bottom)
+    bar = main_window.workspace.horizontalScrollBar()
+    assert bar is not None
+    assert bar.maximum() == 0
+    main_window.close()
+
+
 def test_session_kind_not_chat_content_drives_status(main_window):
     main_window._session_status("private chat", "reconnecting")
     assert main_window.status_label.text() == "Восстанавливаем соединение"
