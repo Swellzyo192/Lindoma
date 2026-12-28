@@ -185,12 +185,11 @@ def test_reason_is_reported_when_it_changes(
     server.status = 200
     assert effect.apply(source, never) == effect.apply(source, never) == server.reply
     assert reasons == ["effect_no_model", ""]
-    monkeypatch.setattr(voice_effect, "CONVERT_TIMEOUT_S", 0.1)
-    server.hold()
-    asked = len(server.requests)
+    fetch = Mock(side_effect=EffectError(voice_effect.TIMEOUT))
+    monkeypatch.setattr(voice_effect, "_fetch", fetch)
     assert [effect.apply(source, never) for _ in range(3)] == [source] * 3
     assert reasons[2:] == ["effect_timeout"]
-    assert len(server.requests) == asked + 1
+    fetch.assert_called_once()
 
 
 class EffectSession(Session):
