@@ -710,3 +710,32 @@ def test_bad_alias_edit_preserves_draft_and_previous_spoken_result(
     _say(page, "hello")
     assert _settled(page)
     assert engine.spoken == ["хэлло"]
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("ru", "Фильтр не пропустит сообщение: словарь английских произношений повреждён."),
+        ("en", "The filter skips this: English pronunciation aliases are invalid."),
+    ],
+)
+def test_invalid_english_alias_dictionary_shows_localized_warning(
+    page: PhrasePage, engine: Engine, language: str, expected: str
+) -> None:
+    from lindoma.core.language import use_language
+    from lindoma.core.settings_store import update_settings
+
+    use_language(language)
+    update_settings(
+        current().settings_file,
+        lambda data: data.update(english_pronunciation_aliases_v1={"hello": "@invalid"}),
+    )
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "hello")
+    assert _settled(page)
+    assert page.status.text() == expected
+    assert page.status.property("role") == "warning"
+    assert not engine.spoken
+    assert not page.history.toPlainText()
