@@ -107,6 +107,9 @@ NAMES = {
     "zu": "Зулу",
 }
 
+# Qt has no name for these.
+ENGLISH_NAMES = {"kbd": "Kabardian", "kjh": "Khakas", "udm": "Udmurt", "xal": "Kalmyk"}
+
 
 def language_code(tag: str) -> str:
     """Reduce "ru-RU" or "ru_RU" to "ru"."""
@@ -117,7 +120,7 @@ def language_label(code: str) -> str:
     """Return the name in the interface language, or the code of an unlisted language."""
     if language() == "ru" or code not in NAMES:
         return NAMES.get(code, code)
-    return QLocale.languageToString(QLocale.codeToLanguage(code))
+    return ENGLISH_NAMES.get(code) or QLocale.languageToString(QLocale.codeToLanguage(code))
 
 
 def language_options(codes: Iterable[str]) -> list[tuple[str, str]]:
