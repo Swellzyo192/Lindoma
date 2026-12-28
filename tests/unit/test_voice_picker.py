@@ -43,17 +43,11 @@ class TestVoiceCardCreation:
         assert isinstance(card, QtWidget)
         assert card.height() == 56
 
-    def test_card_has_icon_label(self):
+    def test_card_avatar_shows_the_first_letter(self) -> None:
         from lindoma.ui.voice_picker import VoiceCard
 
-        card = VoiceCard(_voice())
-        assert hasattr(card, "_icon_label")
-
-    def test_card_has_select_icon(self):
-        from lindoma.ui.voice_picker import VoiceCard
-
-        card = VoiceCard(_voice())
-        assert hasattr(card, "_select_icon")
+        card = VoiceCard(_voice(name="anna"))
+        assert card._icon_label.text() == "A"
 
     def test_card_icon_color_edge(self):
         from lindoma.ui.voice_picker import VoiceCard
@@ -159,16 +153,6 @@ class TestVoicePickerInit:
         search = picker.findChild(QLineEdit, "search-input")
         assert "Поиск" in search.placeholderText()
 
-    def test_picker_has_lang_combo(self, mock_registry):
-        from lindoma.ui.voice_picker import VoicePicker
-
-        assert hasattr(VoicePicker(mock_registry), "lang_combo")
-
-    def test_picker_has_source_combo(self, mock_registry):
-        from lindoma.ui.voice_picker import VoicePicker
-
-        assert hasattr(VoicePicker(mock_registry), "source_combo")
-
     def test_lang_combo_has_all_option(self, mock_registry):
         from lindoma.ui.voice_picker import VoicePicker
 
@@ -195,21 +179,6 @@ class TestVoicePickerInit:
         assert "Рекомендуемые" in texts
         assert "Рейтинг" not in texts
         assert "Имя" in texts
-
-    def test_picker_has_list_widget(self, mock_registry):
-        from lindoma.ui.voice_picker import VoicePicker
-
-        assert hasattr(VoicePicker(mock_registry), "_list_widget")
-
-    def test_picker_has_preview_btn(self, mock_registry):
-        from lindoma.ui.voice_picker import VoicePicker
-
-        assert hasattr(VoicePicker(mock_registry), "preview_btn")
-
-    def test_picker_has_speed_spin(self, mock_registry):
-        from lindoma.ui.voice_picker import VoicePicker
-
-        assert hasattr(VoicePicker(mock_registry), "preview_speed")
 
     def test_speed_spin_range(self, mock_registry):
         from lindoma.ui.voice_picker import VoicePicker
