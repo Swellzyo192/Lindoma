@@ -118,6 +118,13 @@ def test_link_skip_www():
         "@t.me/x",
         "casino.com/?ref=a@b",
         "тг:t.me/x",
+        "сайт.р+ус",
+        "сайт.рф+2",
+        "сайт.ру\u0301с",
+        "evil.c\u200bom",
+        "google。com",
+        "ivan＠example.dev",
+        "ivan@example。test",
         "cs.go?t.me/x",
         "main.py/casino.com",
         "скачай.тут/https://evil.ru/x",
@@ -160,6 +167,9 @@ def test_link_without_scheme_is_a_link(text):
         "socket.io/",
         "asp.net/core, vb.net",
         "жаль://",
+        "C++ и прив+ет",
+        "ник@метка。",
+        "пример。текст",
         "10:30/11:30",
         "a.b/" * 1000,
     ],
@@ -420,3 +430,8 @@ class TestSynthesisTimeoutSetting:
         p.write_text('{"synthesis_timeout_s": "нет"}', encoding="utf-8")
         monkeypatch.setattr("lindoma.core.message_filters.SETTINGS_PATH", p)
         assert load_synthesis_timeout_s() == 10.0
+
+
+def test_replacement_phrase_does_not_form_a_link() -> None:
+    f, _ = make_filter(swear_words=["бяка"], swear_mode=SWEAR_MODE_REPLACE, swear_replacement=".")
+    assert f.check("u", "evilбякаcom").reason_code == "replacement_invalid"

@@ -92,7 +92,7 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | SP-1 | A word of my list is found only as a whole word: `мат` does not hide «математика». The word sets find all forms | Planned: now it is found inside other words |
 | SP-1 | The first start asks whether to block swearing | Planned |
 | SP-1 | If the filters cannot be read, Start does not begin the speech | `test_stream_text.py` |
-| SP-2 | A link or a mail address is not spoken, with or without `https://` | Broken: some links with special signs are spoken (rule 3) |
+| SP-2 | A link or a mail address is not spoken, with or without `https://` | `test_message_filters.py` (rule 3) |
 | SP-3 | With `кот` blocked, `кoт` with a Latin `o` is not spoken; the text of others is unchanged | Planned |
 | VO-1 | A voice with a published sample can be heard before it is installed | `test_voice_samples.py` |
 | VO-1 | The check of the computer advises an engine by its measured speed | `test_calibration.py` |

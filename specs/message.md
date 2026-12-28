@@ -24,7 +24,7 @@ Order of the text steps. A new step takes its place here:
    Planned: addressed to the streamer, grouping.
 2. For the engine: mentions -> author name -> replaced English words -> numbers and symbols ->
    stress. Links and words are checked again after the last step that changed the text.
-   Planned: mentions, author name, English words. Broken: links are not checked after stress.
+   Planned: mentions, author name, English words.
 
 - Planned: lookalike letters belong to the comparison with the blocked words and never change the
   text.
@@ -56,8 +56,8 @@ test chat has no cooldown, addressing or author name and follows 2-4 and 12.
    `test_silero_text.py`, `test_stress.py`
 3. The same holds for a link and a mail address, however it is written: they are searched in the
    same form of the text as words, without stress marks and invisible characters, and a wide sign
-   counts as the usual one. `asp.net` and `main.py` are not links. Broken: this is done only for
-   words. No test.
+   counts as the usual one. `asp.net` and `main.py` are not links. `test_message_filters.py`,
+   `test_filter_settings.py`
 4. With the optional steps off, Piper, Kokoro and Edge get the shown text; only stress marks may
    differ. An effect that is off leaves the sound as it is. `test_stream_text.py`,
    `test_voice_effect.py`
