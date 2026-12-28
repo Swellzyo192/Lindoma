@@ -88,6 +88,8 @@ class _PhraseInstance(Protocol):
     @property
     def state(self) -> InstanceState: ...
 
+    def get_status(self) -> dict[str, object]: ...
+
     async def speak(self, text: str) -> bytes: ...
 
 
@@ -105,6 +107,7 @@ def test_rejected_silero_phrase_keeps_the_api_instance_available(
     with pytest.raises(SileroWorkerError) as error:
         asyncio.run(instance.speak("проверка"))
     assert error.value.code == PHRASE
+    assert instance.get_status()["current_text"] is None
     assert instance.can_speak
     assert instance.state == InstanceState.IDLE
     assert asyncio.run(instance.speak("следующая фраза")) == audio
@@ -113,3 +116,4 @@ def test_rejected_silero_phrase_keeps_the_api_instance_available(
     assert error.value.code == PROCESS_FAILED
     assert instance.state == InstanceState.ERROR
     assert not instance.can_speak
+    assert instance.get_status()["current_text"] is None
