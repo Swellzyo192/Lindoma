@@ -17,4 +17,3 @@ obsws-python>=1
 piper-tts>=1.2
 kokoro-onnx==0.4.7
 twitchio>=3.3.2
-pytchat>=0.5.5

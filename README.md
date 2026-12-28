@@ -156,7 +156,7 @@ Exit code 2 means synthesis worked but no audio output device was available.
 Lindoma/
 ├── src/lindoma/
 │   ├── core/        # app entry, .env loader
-│   ├── chat/        # listeners: Twitch (EventSub) + YouTube (pytchat)
+│   ├── chat/        # listeners: Twitch (EventSub) + YouTube
 │   ├── tts/         # engine adapters: Piper, Edge, Kokoro, Kokoro RU, Silero
 │   ├── voices/      # voice model + registry
 │   ├── ui/          # PyQt6 desktop interface
@@ -328,4 +328,3 @@ MIT License — see [LICENSE](LICENSE) for details.
 - [piper](https://github.com/Rhasspy/piper) — fast local TTS
 - [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) — local Kokoro TTS
 - [twitchio](https://github.com/TwitchIO/TwitchIO) — Twitch bot framework
-- [pytchat](https://github.com/taizan-hokuto/pytchat) — YouTube live-chat reader

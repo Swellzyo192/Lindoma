@@ -9,7 +9,8 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - A message removed from a full queue no longer costs another one.
-- YouTube chat connects again: "Cannot find channel id" is gone.
+- YouTube chat connects again. Lindoma reads it by itself, without the abandoned `pytchat`.
+- A stream without a chat is named as such, not as a wrong ID.
 - The application no longer closes after the Twitch sign-in on Windows.
 - An internal error shows a message and is written to the log instead of closing the
   application.

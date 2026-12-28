@@ -35,6 +35,7 @@ _EVENTS = frozenset(
         "system_health",
         "voice_effect_completed",
         "voice_effect_failed",
+        "internal_error",
     }
 )
 _NUMBERS = {
@@ -89,6 +90,10 @@ _ENUMS = {
         "ModuleNotFoundError",
         "FileNotFoundError",
         "ValueError",
+        "TypeError",
+        "AttributeError",
+        "KeyError",
+        "IndexError",
         "PortAudioError",
         "HTTPStatusError",
         "network",

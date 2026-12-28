@@ -1,21 +1,18 @@
-"""Receive path through the real TwitchIO and pytchat; only the transport is replaced."""
+"""Receive path through the real TwitchIO; only the transport is replaced."""
 
 from __future__ import annotations
 
 import asyncio
-import threading
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from pytchat.core.pytchat import PytchatCore
 from twitchio.eventsub.websockets import Websocket
 from twitchio.exceptions import HTTPException
 from twitchio.http import HTTPClient
 
-from lindoma.chat.listeners import ChatEventListener, ChatMessage, TwitchListener, YouTubeListener
+from lindoma.chat.listeners import ChatEventListener, ChatMessage, TwitchListener
 from lindoma.chat.twitch_session import SessionFailure, TwitchSessionError
-from lindoma.chat.youtube_text import YouTubeTextProcessor
 
 if TYPE_CHECKING:
     from twitchio.http import Route
@@ -223,77 +220,3 @@ async def test_failing_handler_does_not_end_the_twitch_session(twitch: FakeTwitc
     await listener.connect("room_123")
     await listener.disconnect()
     assert seen == ["1"]
-
-
-def chat_action(number: int, **fields: object) -> dict[str, object]:
-    data = {
-        "id": str(number),
-        "message": {"runs": [{"text": str(number)}]},
-        "authorName": {"simpleText": "reader"},
-        **fields,
-    }
-    return {"addChatItemAction": {"item": {"liveChatTextMessageRenderer": data}}}
-
-
-def test_youtube_text_needs_no_pictures_and_skips_service_actions() -> None:
-    paid = {"message": {"runs": [{"text": "hi "}, {"emoji": {"shortcuts": [":wave:"]}}]}}
-    actions: list[object] = [
-        chat_action(1),
-        {"removeChatItemAction": {}},
-        None,
-        chat_action(2, authorPhoto={"thumbnails": [{"url": "one size"}]}),
-        chat_action(3, message={"runs": [{"emoji": {"emojiId": "🙂"}}]}),
-        chat_action(4, message={"runs": [{"emoji": {"emojiId": "x/y", "isCustomEmoji": True}}]}),
-        {"addChatItemAction": {"item": {"unknownRenderer": {"text": "never"}}}},
-        {"addChatItemAction": {"item": {"liveChatPaidMessageRenderer": paid}}},
-        {"addChatItemAction": {"item": {"liveChatMembershipItemRenderer": {"id": "5"}}}},
-    ]
-    batch = YouTubeTextProcessor().process([None, {"chatdata": iter(actions), "timeout": 1.25}])
-    assert [(item.author.name, item.message) for item in batch.items] == [
-        ("reader", "1"),
-        ("reader", "2"),
-        ("reader", "🙂"),
-        ("?", "hi :wave:"),
-        ("?", "Welcome New Member!"),
-    ]
-    assert batch.interval == 1.25
-
-
-@pytest.mark.asyncio
-async def test_youtube_burst_survives_small_avatars_and_a_failing_handler(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    small = {"thumbnails": [{"url": "one size"}]}
-    actions = [chat_action(number, authorPhoto=small) for number in range(1000)]
-    actions.append(chat_action(998))  # the platform repeats an id
-    actions.append(chat_action(1000))
-    component: dict[str, object] = {"chatdata": actions, "timeout": 3600}
-
-    def setup(_core: PytchatCore) -> None:
-        """Skip the request for the first continuation."""
-
-    def poll(_core: PytchatCore) -> dict[str, object]:
-        return component
-
-    monkeypatch.setattr(PytchatCore, "_setup", setup)
-    monkeypatch.setattr(PytchatCore, "_get_chat_component", poll)
-    seen: list[int] = []
-    complete = threading.Event()
-
-    def receive(message: ChatMessage) -> None:
-        number = int(message.message)
-        if number == 557:
-            raise RuntimeError
-        seen.append(number)
-        if number == 1000:
-            complete.set()
-
-    listener = YouTubeListener()
-    listener.set_event_listener(ChatEventListener(on_message=receive))
-    await listener.connect("https://www.youtube.com/live/abcdefghijk")
-    try:
-        assert await asyncio.to_thread(complete.wait, 5)
-        assert listener.fatal_disconnect_reason is None
-    finally:
-        await listener.disconnect()
-    assert seen == [number for number in range(1001) if number != 557]

@@ -25,7 +25,7 @@ class ErrorReporter(QObject):
 
     def __init__(self) -> None:
         super().__init__()
-        self._shown = False
+        self._reported: set[str] = set()
         # The signal brings an error of another thread to the thread of the windows.
         self._failed.connect(self._show)
 
@@ -35,15 +35,17 @@ class ErrorReporter(QObject):
         """Log the type and the place only: the text of an error can quote private data."""
         sys.__excepthook__(kind, error, trace)
         places = [f"{Path(frame.filename).name}:{frame.lineno}" for frame in extract_tb(trace)]
+        summary = f"{kind.__name__}, {places[-1]}" if places else kind.__name__
+        # A failing timer would repeat its message for ever.
+        if summary in self._reported:
+            return
+        self._reported.add(summary)
         get_logger("ui").log(
             "internal_error", level="error", error_type=kind.__name__, places=places
         )
-        self._failed.emit(f"{kind.__name__}, {places[-1]}" if places else kind.__name__)
+        self._failed.emit(summary)
 
     def _show(self, summary: str) -> None:
-        if self._shown:
-            return
-        self._shown = True
         text = tr(
             "Внутренняя ошибка: {0}.\n\n"
             "Если что-то перестало отвечать, перезапустите Lindoma. Подробности в журнале:\n{1}",
@@ -52,4 +54,3 @@ class ErrorReporter(QObject):
         )
         log = current().log_dir / LOG_FILENAME
         QMessageBox.critical(None, "Lindoma", text.format(summary, log))
-        self._shown = False
