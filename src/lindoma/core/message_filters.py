@@ -213,8 +213,8 @@ def _url_spans(text: str, emails: tuple[Span, ...]) -> list[Span]:
             continue
         overlap = any(start < right and left < end for start, end in emails)
         if overlap:
-            parts = [text[left:start] for start, end in emails if left <= start < right]
-            parts.extend(text[end:right] for start, end in emails if left < end <= right)
+            parts = [text[left:start] for start, _ in emails if left <= start < right]
+            parts.extend(text[end:right] for _, end in emails if left < end <= right)
             if not any(_is_link(part) for part in parts):
                 continue
         if _is_link(link):
@@ -463,6 +463,10 @@ class MessageFilter:
     @property
     def settings(self) -> FilterSettings:
         return self._settings
+
+    @property
+    def platform(self) -> str | None:
+        return self._platform
 
     def check(self, user: str, text: str) -> FilterDecision:
         """Run ``text`` through the filters; return the decision (no state change).

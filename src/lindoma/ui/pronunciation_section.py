@@ -8,6 +8,7 @@ from lindoma.core import stress
 from lindoma.ui.cards import caption, label
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
+from lindoma.ui.mention_settings import MentionSection
 from lindoma.ui.style_state import set_style_state
 
 _PROBLEMS = {
@@ -73,6 +74,8 @@ class PronunciationSection(QWidget):
         layout.addWidget(label(voices, "muted"))
         layout.addWidget(self.save_button)
         layout.addWidget(self.status)
+        self.mentions = MentionSection()
+        layout.addWidget(self.mentions)
 
     def _load_words(self) -> None:
         try:

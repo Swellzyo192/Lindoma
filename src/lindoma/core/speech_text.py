@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from lindoma.chat.listeners import clamp_text
+from lindoma.core import mention_speech
 from lindoma.core.stress import apply_stress
 from lindoma.core.text_limits import MAX_RAW_CHAT, MAX_TEXT_LIMIT
 from lindoma.tts.silero_text import (
@@ -27,7 +28,8 @@ def _allowed(text: str, message_filter: MessageFilter) -> str:
 
 def checked_prefix(text: str, limit: int, message_filter: MessageFilter) -> str:
     """Reject a clipped prefix if it would require another replacement."""
-    prefix = clamp_text(text, limit)
+    normalized = clamp_text(text, MAX_RAW_CHAT)
+    prefix = mention_speech.safe_prefix(normalized, limit, message_filter.platform)
     if prefix != text and _allowed(prefix, message_filter) != prefix:
         code = "replacement_invalid"
         raise SileroInputError(code)
@@ -56,9 +58,21 @@ def approved_message(text: str, message_filter: MessageFilter) -> str:
 
 def spoken_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:
     """Return the text for the engine of an accepted message; SileroInputError when nothing."""
+    text = _allowed(text, message_filter)
+    if "@" in text:
+        text = mention_speech.render(
+            text,
+            mention_speech.load(),
+            russian=mention_speech.is_russian_voice(voice_id),
+            platform=message_filter.platform,
+        )
+        text = _allowed(text, message_filter)
+    if len(text) > MAX_TEXT_LIMIT:
+        code = "expanded_length"
+        raise SileroInputError(code)
     if ENGINES[engine].silero_text:
         text = checked_silero_text(text, voice_id, message_filter)
-    return apply_stress(text, voice_id)
+    return _allowed(apply_stress(text, voice_id), message_filter)
 
 
 def checked_silero_text(text: str, voice_id: str, message_filter: MessageFilter) -> str:
