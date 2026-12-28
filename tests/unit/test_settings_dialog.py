@@ -10,6 +10,7 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFontMetrics
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QFileDialog, QLabel, QPushButton, QWidget
 from rvc_server import MODEL_ID, RvcServer
@@ -34,6 +35,7 @@ from lindoma.ui.lazy_page import LazyPage
 from lindoma.ui.performance_section import PerformanceSection
 from lindoma.ui.pronunciation_section import PronunciationSection
 from lindoma.ui.settings_dialog import GROUPS, SECTIONS, SettingsDialog, SettingsGroup
+from lindoma.ui.settings_sidebar import SettingsSplit
 from lindoma.ui.simple_mode import SimpleModeWindow
 from lindoma.user_paths import current
 
@@ -484,3 +486,52 @@ def test_unreadable_long_labels_collapse_when_font_changes(dialog: SettingsDialo
     names.setStyleSheet("")
     QApplication.processEvents()
     assert not names.compact
+
+
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_wide_sidebar_labels_use_available_space(language: str) -> None:
+    labels = [ru if language == "ru" else en for ru, en, _ in GROUPS]
+    split = SettingsSplit(labels, QWidget())
+    font = split.list.font()
+    for pixels in range(12, 60):
+        font.setPixelSize(pixels)
+        metrics = QFontMetrics(font)
+        if max(metrics.horizontalAdvance(label) for label in labels) > 200:
+            break
+    split.list.setFont(font)
+    split.resize(980, 600)
+    split.show()
+    try:
+        QApplication.processEvents()
+        assert not split.list.compact
+        width = split.sizes()[0]
+        text_width = max(split.list.fontMetrics().horizontalAdvance(label) for label in labels)
+        assert 200 < text_width < width - split.list.iconSize().width()
+        assert width <= 320
+        split.resize(460, 390)
+        QApplication.processEvents()
+        assert split.list.compact
+        assert split.sizes()[0] == 56
+        split.resize(980, 600)
+        QApplication.processEvents()
+        assert not split.list.compact
+        assert split.sizes()[0] == width
+    finally:
+        split.close()
+
+
+def test_sidebar_drag_to_compact_keeps_user_choice(dialog: SettingsDialog) -> None:
+    dialog.resize(980, 600)
+    dialog.show()
+    split = dialog.split
+    split.moveSplitter(285, 1)
+    split.moveSplitter(90, 1)
+    assert split.list.compact
+    split.list.setStyleSheet("QListWidget { font-size: 16px; }")
+    dialog.resize(990, 600)
+    QApplication.processEvents()
+    assert split.list.compact
+    assert split.sizes()[0] == 56
+    split.toggle.click()
+    assert not split.list.compact
+    assert split.sizes()[0] == 285
