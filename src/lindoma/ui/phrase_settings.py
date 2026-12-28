@@ -55,6 +55,7 @@ class PhraseSettings(Card):
         self._session = session
         # Until the user moves a slider, the saved values of the voice apply.
         self._own_tuning = False
+        self._own_volume = False
         self.voice = _choice("test-voice")
         self.device = _choice("test-device")
         self.cloud_note = label(
@@ -92,7 +93,7 @@ class PhraseSettings(Card):
         self._setup_ui()
         self.voice.currentIndexChanged.connect(self._change_voice)
         self.speed.valueChanged.connect(self._tune)
-        self.volume.valueChanged.connect(self._tune)
+        self.volume.valueChanged.connect(self._tune_volume)
         self.volume_slider.valueChanged.connect(self._slide_volume)
 
     def _setup_ui(self) -> None:
@@ -160,11 +161,16 @@ class PhraseSettings(Card):
             tuning = get_voice_tuning(self.voice_id)
             with QSignalBlocker(self.speed), QSignalBlocker(self.volume):
                 self.speed.setValue(round(tuning.speed * 100))
-                self.volume.setValue(tuning.volume * 100)
+                if not self._own_volume:
+                    self.volume.setValue(tuning.volume * 100)
         self._show_tuning()
 
     def _slide_volume(self, value: int) -> None:
         self.volume.setValue(value / _VOLUME_STEPS)
+
+    def _tune_volume(self) -> None:
+        self._own_volume = True
+        self._tune()
 
     def _tune(self) -> None:
         self._own_tuning = True

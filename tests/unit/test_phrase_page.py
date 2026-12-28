@@ -286,6 +286,31 @@ def test_own_settings_do_not_reach_the_stream(page: PhrasePage, played: Mock) ->
     assert current().settings_file.read_bytes() == before
 
 
+@pytest.mark.parametrize("use_slider", [True, False])
+def test_voice_change_keeps_explicit_test_volume(
+    page: PhrasePage, played: Mock, *, use_slider: bool
+) -> None:
+    save_voice_tuning(VOICE, 1, 1.5)
+    save_voice_tuning(SILERO_VOICE, 1, 1.2)
+    settings = page.settings
+    settings.refresh()
+    saved = current().settings_file.read_bytes()
+    if use_slider:
+        settings.volume_slider.setValue(1)
+    else:
+        settings.volume.setValue(0.01)
+    for voice_id, expected_rate in ((SILERO_VOICE, 120), (VOICE, 150)):
+        settings.voice.setCurrentIndex(settings.voice.findData(voice_id))
+        assert _settled(page)
+        assert settings.speed.value() == expected_rate
+        assert settings.volume.value() == 0.01
+        assert settings.volume_slider.value() == 1
+        _say(page, "привет")
+        assert _settled(page)
+        assert played.call_args.args[2] == pytest.approx(0.0001)
+    assert current().settings_file.read_bytes() == saved
+
+
 def test_settings_follow_the_stream_until_they_are_changed(page: PhrasePage) -> None:
     save_voice_tuning(VOICE, 0.5, 1.5)
     page.settings.refresh()
