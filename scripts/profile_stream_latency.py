@@ -70,6 +70,7 @@ def percentiles(values: list[float]) -> Quantiles:
 
 class Profile(TypedDict):
     phase: str
+    export_marked_incomplete: bool
     events_seen: dict[str, int]
     drop_events_by_reason: dict[str, int]
     milliseconds: dict[str, Quantiles]
@@ -92,14 +93,21 @@ def summarize(rows: Iterable[object], phase: str = "unspecified") -> Profile:
     samples: dict[str, list[float]] = defaultdict(list)
     events: Counter[str] = Counter()
     drops: Counter[str] = Counter()
+    incomplete = False
     for pos, entry in enumerate(rows):
         if pos >= MAX_RECORDS:
             message = "too many records"
             raise ValueError(message)
         if isinstance(entry, dict):
-            _collect(cast("dict[str, object]", entry), samples, events, drops)
+            row = cast("dict[str, object]", entry)
+            if row.get("event") == "diagnostic_report":
+                incomplete |= (
+                    row.get("records_trimmed") is True or row.get("log_status") != "available"
+                )
+            _collect(row, samples, events, drops)
     return {
         "phase": phase,
+        "export_marked_incomplete": incomplete,
         "events_seen": dict(events),
         "drop_events_by_reason": dict(drops),
         "milliseconds": {stage: percentiles(values) for stage, values in samples.items()},

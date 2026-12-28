@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from PyQt6.QtWidgets import QFileDialog, QPushButton, QVBoxLayout, QWidget
 from typing_extensions import override
 
-from lindoma.core.diagnostics import export_diagnostics
+from lindoma.core.diagnostics import export_support_log
 from lindoma.core.logger import LOG_FILENAME
 from lindoma.ui.cards import label
 from lindoma.ui.i18n import tr
@@ -29,10 +29,10 @@ class DiagnosticsSection(QWidget):
         self.save_button.clicked.connect(self._choose)
         self.status = label("", "muted")
         note = tr(
-            "Отчёт содержит события озвучки из журнала. Текста чата, имён, токенов "
-            "и путей в нём нет. Файл остаётся на этом компьютере.",
-            "The report holds speech events from the log. It has no chat text, names, "
-            "tokens or paths. The file stays on this computer.",
+            "Отчёт содержит последние события из журнала и его резервных частей. "
+            "Текста чата, имён, токенов и путей в нём нет. Файл остаётся на этом компьютере.",
+            "The report holds recent events from the log and its rotated backups. "
+            "It has no chat text, names, tokens or paths. The file stays on this computer.",
         )
         layout = QVBoxLayout(self)
         layout.addWidget(label(note, "muted"))
@@ -65,7 +65,7 @@ class DiagnosticsSection(QWidget):
 
     def export(self, destination: Path) -> None:
         try:
-            count = export_diagnostics(current().log_dir / LOG_FILENAME, destination)
+            report = export_support_log(current().log_dir / LOG_FILENAME, destination)
         except FileExistsError:
             self._report(
                 tr("Файл уже есть. Выберите другое имя.", "The file exists. Choose another name."),
@@ -80,7 +80,13 @@ class DiagnosticsSection(QWidget):
             )
         else:
             text = tr("Отчёт сохранён, событий: {0}.", "The report is saved, events: {0}.")
-            self._report(text.format(count), "success")
+            text = text.format(report["records"])
+            incomplete = report["records_trimmed"] or report["log_status"] == "partial"
+            if incomplete:
+                text += " " + tr(
+                    "Журнал неполный или ограничен объёмом.", "The log is incomplete or trimmed."
+                )
+            self._report(text, "warning" if incomplete else "success")
 
     def _report(self, text: str, role: str) -> None:
         set_style_state(self.status, "role", role)
