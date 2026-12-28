@@ -298,16 +298,6 @@
 "S101:a96e881f4127": 1,
 "S101:e9eada2d7a5b": 1
 },
-"scripts/check_staged.py": {
-"B607:38256a6f6b02": 1,
-"B607:fe00f296970d": 1,
-"PLW1510:fe00f296970d": 1,
-"S607:a0c70fc4570c": 1,
-"S607:fe00f296970d": 1,
-"reportUnknownArgumentType:764bd72d88e9": 1,
-"reportUnknownMemberType:2c57e368efad": 1,
-"reportUnknownMemberType:d8f32d8db61f": 1
-},
 "scripts/e2e_long_run.py": {
 "F401:3c0b907d15a7": 1,
 "SLF001:2f69e31a1028": 1,
