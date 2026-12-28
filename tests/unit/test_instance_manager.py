@@ -70,17 +70,6 @@ class TestMixPCMStreams:
             assert -32768 <= val <= 32767
 
 
-class TestInstancePriority:
-    def test_priority_order(self):
-        assert InstancePriority.HIGH.value == "high"
-        assert InstancePriority.NORMAL.value == "normal"
-        assert InstancePriority.LOW.value == "low"
-
-    def test_priority_values_unique(self):
-        values = set(p.value for p in InstancePriority)
-        assert len(values) == 3
-
-
 class TestAudioRoute:
     def test_defaults(self):
         route = AudioRoute(text="hello", voice_id="en-US", source=VoiceSource.EDGE)
@@ -191,78 +180,6 @@ class TestInstanceManagerQueue:
         self.manager.enqueue(r2)
         assert self.manager.dequeue() == r1
         assert self.manager.dequeue() == r2
-
-
-class TestInstanceManagerBasics:
-    def test_initial_state(self):
-        manager = InstanceManager()
-        assert manager.instance_ids == []
-        assert manager.active_count == 0
-        assert manager.speaking_count == 0
-        assert len(manager.instances) == 0
-
-    def test_create_instance(self):
-        manager = InstanceManager()
-        inst = manager.create_instance(
-            name="Test",
-            voice_id="en-US-JennyNeural",
-            source=VoiceSource.EDGE,
-            volume=0.8,
-            speed=1.2,
-        )
-        assert len(manager.instances) == 1
-        assert inst.id in manager.instance_ids
-        assert inst.config.volume == pytest.approx(0.8)
-        assert inst.config.speed == pytest.approx(1.2)
-
-    def test_max_instances(self):
-        manager = InstanceManager()
-        manager._max_instances = 2
-        m1 = manager.create_instance(
-            name="m1", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
-        )
-        m2 = manager.create_instance(
-            name="m2", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
-        )
-        assert len(manager.instance_ids) == 2
-        with pytest.raises(RuntimeError, match="Max instances"):
-            manager.create_instance(
-                name="m3", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
-            )
-
-    def test_delete_instance(self):
-        manager = InstanceManager()
-        inst = manager.create_instance(
-            name="del", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
-        )
-        assert len(manager.instance_ids) == 1
-        manager.remove_instance(inst.id)
-        assert len(manager.instance_ids) == 0
-
-    def test_delete_unknown_id(self):
-        manager = InstanceManager()
-        assert manager.remove_instance("nonexistent") is False
-        assert len(manager.instance_ids) == 0
-
-    def test_instance_states(self):
-        manager = InstanceManager()
-        inst = manager.create_instance(
-            name="st", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
-        )
-        assert inst.state == InstanceState.IDLE
-
-    def test_available_instance_when_idle(self):
-        manager = InstanceManager()
-        manager.create_instance(name="idle", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE)
-        assert manager.get_available_instance() is not None
-
-    def test_available_instance_when_all_busy(self):
-        manager = InstanceManager()
-        inst = manager.create_instance(
-            name="busy", voice_id="en-US-JennyNeural", source=VoiceSource.EDGE
-        )
-        inst.state = InstanceState.SPEAKING
-        assert manager.get_available_instance() is None
 
 
 class TestPriorityInstanceSelection:

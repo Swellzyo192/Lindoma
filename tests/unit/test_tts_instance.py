@@ -565,6 +565,7 @@ class TestInstanceManagerInstances:
             "test", "vid", VoiceSource.EDGE, volume=0.8, speed=1.2, priority=InstancePriority.HIGH
         )
         assert mgr.instance_ids == [inst.id]
+        assert mgr.instances == {inst.id: inst}
         assert inst.state == InstanceState.IDLE
         assert inst.config.volume == 0.8
         assert inst.config.speed == 1.2
@@ -668,6 +669,7 @@ class TestInstanceManagerAvailability:
         mgr.create_instance("b", "vid2", VoiceSource.EDGE)
         for inst in mgr._instances.values():
             inst.state = InstanceState.ERROR
+        next(iter(mgr._instances.values())).state = InstanceState.SPEAKING
         avail = mgr.get_available_instance()
         assert avail is None
 
