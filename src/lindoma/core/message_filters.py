@@ -32,7 +32,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from lindoma.core.filter_presets import PRESET_IDS, allow_stress, preset_pattern
+from lindoma.core.disguise_matching import MaskOptions, Match, keys_for, masked_matches
+from lindoma.core.filter_presets import PRESET_IDS, PRESETS, allow_stress, preset_pattern
 from lindoma.core.language import tr
 from lindoma.core.settings_store import (
     SettingsFormatError,
@@ -42,6 +43,7 @@ from lindoma.core.settings_store import (
 )
 from lindoma.core.text_limits import (
     DEFAULT_TEXT_LIMIT,
+    MAX_RAW_CHAT,
     MAX_TEXT_LIMIT,
     is_text_limit,
     text_limit,
@@ -121,6 +123,9 @@ class FilterSettings:
     preset_ids: list[str] = field(default_factory=list)
     stream_text_limit: int = DEFAULT_TEXT_LIMIT
     test_text_limit: int = DEFAULT_TEXT_LIMIT
+    match_disguised_words: bool = False
+    match_extended_disguises: bool = False
+    match_whole_script_disguises: bool = False
 
 
 class FilterSettingsError(ValueError):
@@ -237,6 +242,30 @@ def _first_hit(text: str, patterns: dict[str, re.Pattern[str]]) -> str | None:
     return next((code for code, pattern in patterns.items() if pattern.search(text)), None)
 
 
+def _masked_words(text: str, settings: FilterSettings, platform: str | None) -> list[Match]:
+    if not settings.match_disguised_words:
+        return []
+    presets = tuple(
+        term
+        for preset in PRESETS
+        if preset.id in settings.preset_ids and preset.platform == platform
+        for term in preset.terms
+    )
+    keys = keys_for(tuple(settings.swear_words), presets)
+    options = MaskOptions(settings.match_extended_disguises, settings.match_whole_script_disguises)
+    return masked_matches(text, keys, options)
+
+
+def _replace_masks(text: str, masks: list[Match], phrase: str) -> str:
+    pieces: list[str] = []
+    end = 0
+    for hit in masks:
+        if hit.start >= end:
+            pieces.extend((text[end : hit.start], phrase))
+            end = hit.end
+    return "".join(pieces) + text[end:]
+
+
 def _seconds(value: object, default: float) -> float:
     if not isinstance(value, (int, float, str)):
         return default
@@ -302,13 +331,31 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
 
     settings.stream_text_limit = text_limit(raw.get("stream_text_limit"))
     settings.test_text_limit = text_limit(raw.get("test_text_limit"))
+    _load_masks(raw, settings)
     return settings
+
+
+def _load_masks(raw: dict[str, Any], settings: FilterSettings) -> None:
+    for key in (
+        "match_disguised_words",
+        "match_extended_disguises",
+        "match_whole_script_disguises",
+    ):
+        if key in raw and not isinstance(raw[key], bool):
+            raise SettingsFormatError(_BAD_FORMAT)
+    settings.match_disguised_words = raw.get("match_disguised_words") is True
+    settings.match_extended_disguises = raw.get("match_extended_disguises") is True
+    settings.match_whole_script_disguises = raw.get("match_whole_script_disguises") is True
 
 
 def _phrase_is_filtered(settings: FilterSettings) -> bool:
     phrase = _without_disguise(settings.swear_replacement)
     platforms = ("twitch", "youtube")
-    return any(_first_hit(phrase, _word_patterns(settings, platform)) for platform in platforms)
+    return any(
+        _first_hit(phrase, _word_patterns(settings, platform))
+        or _masked_words(phrase, settings, platform)
+        for platform in platforms
+    )
 
 
 def _invalid_field(settings: FilterSettings) -> str | None:
@@ -345,6 +392,9 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
         "preset_ids": list(settings.preset_ids),
         "stream_text_limit": settings.stream_text_limit,
         "test_text_limit": settings.test_text_limit,
+        "match_disguised_words": settings.match_disguised_words,
+        "match_extended_disguises": settings.match_extended_disguises,
+        "match_whole_script_disguises": settings.match_whole_script_disguises,
     }
 
     def merge(data: dict[str, Any]) -> None:
@@ -407,6 +457,8 @@ class MessageFilter:
 
     def _check_shape(self, text: str) -> FilterDecision:
         # Not isalnum(): engines are silent on "①" and "²" or fail on them.
+        if self._settings.match_disguised_words and len(text) > MAX_RAW_CHAT:
+            return FilterDecision.skip("input_length")
         if not any(ch.isalpha() or ch.isdecimal() for ch in text):
             return FilterDecision.skip("no_alphanumeric")
         hidden = _hide_links(text)
@@ -417,19 +469,30 @@ class MessageFilter:
     def _check_words(self, text: str) -> FilterDecision:
         patterns = _word_patterns(self._settings, self._platform)
         plain = _without_disguise(text)
-        code = _first_hit(plain, patterns)
+        masks = _masked_words(text, self._settings, self._platform)
+        code = _first_hit(plain, patterns) or (masks[0].code if masks else None)
         if code is None:
             return FilterDecision("keep", text, "")
         if self._settings.swear_mode != SWEAR_MODE_REPLACE:
             return FilterDecision.skip(code)
         phrase = self._settings.swear_replacement
-        for pattern in patterns.values():
-            plain = pattern.sub(lambda _: phrase, plain)
-        plain = plain[:MAX_TEXT_LIMIT]
+        if masks:
+            text = _replace_masks(text, masks, phrase)
+            plain = _without_disguise(text)
+        if _first_hit(plain, patterns):
+            for pattern in patterns.values():
+                plain = pattern.sub(lambda _: phrase, plain)
+            text = plain
+        text = text[:MAX_TEXT_LIMIT]
+        plain = _without_disguise(text)
         # The phrase, its neighbours or the cut can form a blocked word again.
-        if not phrase or _first_hit(plain, patterns):
+        if (
+            not phrase
+            or _first_hit(plain, patterns)
+            or _masked_words(text, self._settings, self._platform)
+        ):
             return FilterDecision.skip("replacement_invalid")
-        return FilterDecision("keep", plain, "")
+        return FilterDecision("keep", text, "")
 
     def mark_seen(self, user: str) -> None:
         """Record that ``user``'s message was accepted now (starts the cooldown)."""

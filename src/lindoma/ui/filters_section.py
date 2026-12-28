@@ -132,6 +132,7 @@ class FiltersSection(QWidget):
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(self._preset_card(saved.preset_ids))
+        layout.addWidget(self._mask_card(saved))
         layout.addWidget(self.save_button)
         layout.addWidget(self.status)
         layout.addStretch()
@@ -154,6 +155,41 @@ class FiltersSection(QWidget):
             card.body.addWidget(box)
         return card
 
+    def _mask_card(self, saved: FilterSettings) -> Card:
+        card = Card(tr("Обход фильтра", "Word disguises"))
+        self.disguised = QCheckBox(tr("Замаскированные слова", "Match disguised words"))
+        self.extended = QCheckBox(
+            tr("Разделители, цифры и повтор букв", "Separators, digits and repeated letters")
+        )
+        self.strict = QCheckBox(
+            tr("Строго: другой алфавит целиком", "Strict: entire word in the other script")
+        )
+        for box, checked in (
+            (self.disguised, saved.match_disguised_words),
+            (self.extended, saved.match_extended_disguises),
+            (self.strict, saved.match_whole_script_disguises),
+        ):
+            box.setChecked(checked)
+            card.body.addWidget(box)
+        card.body.addWidget(
+            label(
+                tr(
+                    "Для целых слов от четырёх букв. Строгий режим может давать ложные совпадения.",
+                    "Whole words of 4+ letters. Strict mode may produce false positives.",
+                ),
+                "muted",
+            )
+        )
+        self.disguised.toggled.connect(self._sync_masks)
+        self._sync_masks()
+        return card
+
+    def _sync_masks(self) -> None:
+        for box in (self.extended, self.strict):
+            box.setEnabled(self.disguised.isChecked())
+            if not self.disguised.isChecked():
+                box.setChecked(False)
+
     def _sync_phrase(self) -> None:
         self.phrase.setEnabled(self.word_action.currentData() == "replace")
 
@@ -173,6 +209,9 @@ class FiltersSection(QWidget):
             swear_mode=str(self.word_action.currentData()),
             swear_replacement=phrase,
             preset_ids=[preset_id for preset_id, box in self.presets.items() if box.isChecked()],
+            match_disguised_words=self.disguised.isChecked(),
+            match_extended_disguises=self.extended.isChecked(),
+            match_whole_script_disguises=self.strict.isChecked(),
         )
 
     def save(self) -> None:
