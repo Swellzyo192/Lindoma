@@ -119,6 +119,7 @@ class TestLaunchFunctions:
     @patch("lindoma.ui.app.LindomaApp")
     @patch("PyQt6.QtWidgets.QApplication")
     @patch("lindoma.cli.sys.exit")
+    @patch("lindoma.cli.sys.excepthook", new=None)
     def test_launch_gui(self, mock_exit, mock_qapp, mock_app_cls):
         from lindoma.cli import launch_gui
 

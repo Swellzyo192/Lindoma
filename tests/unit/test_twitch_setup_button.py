@@ -79,9 +79,9 @@ class FakeProcess:
     def start(self):
         pass
 
-    def read(self, _limit: int) -> bytes:
+    def read(self, _limit: int) -> bytes | None:
         data, self.stdout = self.stdout, b""
-        return data
+        return data or None
 
     def state(self) -> object:
         return QProcess.ProcessState.Running
