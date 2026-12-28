@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Portable archive packing excludes root `config/`, `cache/`, `logs/` and `.env` even when
+  run on a used folder, and the release gate rejects unsafe archive paths or user data before
+  extraction.
+
 ## [0.5.4] - 2026-12-28
 
 ### Changed

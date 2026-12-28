@@ -85,3 +85,27 @@ def test_pack_ignores_other_dist_artifacts_and_preserves_bundle_root(tmp_path):
 
     with zipfile.ZipFile(output) as archive:
         assert archive.namelist() == ["Lindoma-Portable/lindoma.bat"]
+
+
+def test_pack_excludes_user_data_and_secrets_at_bundle_root(tmp_path: Path) -> None:
+    bundle = tmp_path / "Lindoma-Portable"
+    for rel, content in (
+        ("lindoma.bat", "echo portable"),
+        ("vendor/site-packages/pkg/logs/helper.py", "x = 1"),
+        ("config/settings.json", '{"session": {"channel": "user"}}'),
+        ("cache/piper/voice.onnx", "model"),
+        ("logs/runtime.log", "log"),
+        (".env", "LINDOMA_TWITCH_TOKEN=synthetic"),
+    ):
+        path = bundle / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    output = tmp_path / "release.zip"
+    pp.pack(bundle, output, prefix="Lindoma-Portable")
+
+    with zipfile.ZipFile(output) as archive:
+        assert archive.namelist() == [
+            "Lindoma-Portable/lindoma.bat",
+            "Lindoma-Portable/vendor/site-packages/pkg/logs/helper.py",
+        ]

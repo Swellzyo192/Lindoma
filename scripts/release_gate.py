@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -255,11 +256,49 @@ def _launcher_checks(
     )
 
 
+_FORBIDDEN_ROOT_ENTRIES = frozenset({"cache", "config", "logs", ".env"})
+_BUNDLE_ROOT = "lindoma-portable"
+
+
+def _safe_parts(name: str) -> list[str]:
+    """Split a ZIP member path and reject traversal, drive prefixes or backslashes."""
+    if "\\" in name or name.startswith("/"):
+        message = f"Unsafe path in release archive: {name!r}"
+        raise ValueError(message)
+    parts = [part for part in name.split("/") if part]
+    if not parts or any(part in (".", "..") or ":" in part for part in parts):
+        message = f"Unsafe path in release archive: {name!r}"
+        raise ValueError(message)
+    return parts
+
+
+def _validate_archive_members(archive: zipfile.ZipFile) -> None:
+    """Reject unsafe paths, mixed roots and user-data or secret files before extraction."""
+    entries = [(info.filename, _safe_parts(info.filename)) for info in archive.infolist()]
+    prefixed = any(parts[0].lower() == _BUNDLE_ROOT for _, parts in entries)
+    for name, parts in entries:
+        if prefixed:
+            if parts[0].lower() != _BUNDLE_ROOT:
+                message = f"Mixed root entries in release archive: {name!r}"
+                raise ValueError(message)
+            rel_parts = parts[1:]
+            if not rel_parts:
+                continue
+        else:
+            rel_parts = parts
+        first = rel_parts[0].lower()
+        if first in _FORBIDDEN_ROOT_ENTRIES or rel_parts[-1].lower() == ".env":
+            message = f"User data or secret in release archive: {name!r}"
+            raise ValueError(message)
+        if first.endswith(".log"):
+            message = f"Log file in release archive: {name!r}"
+            raise ValueError(message)
+
+
 def scenario_c(zip_path: Path, version: str) -> bool:
     """Run the user launchers from a relocated release ZIP on Windows."""
     import json
     import tempfile
-    import zipfile
 
     from pack_portable import source_digest
 
@@ -272,6 +311,7 @@ def scenario_c(zip_path: Path, version: str) -> bool:
         tmp = Path(name)
         try:
             with zipfile.ZipFile(zip_path) as archive:
+                _validate_archive_members(archive)
                 archive.extractall(tmp)
             launchers = list(tmp.rglob("lindoma.bat"))
             if len(launchers) != 1:

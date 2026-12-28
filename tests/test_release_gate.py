@@ -70,3 +70,69 @@ def test_launcher_explicit_relative_bat(monkeypatch, tmp_path):
     run(bundle, "lindoma.bat", "--version", env={"SYSTEMROOT": "C:/Windows"})
     assert runner.call_args.args[0][1:] == ["/d", "/c", r".\lindoma.bat", "--version"]
     assert runner.call_args.kwargs["cwd"] == bundle
+
+
+def test_validate_archive_members_rejects_unsafe_paths_and_user_data(tmp_path: Path) -> None:
+    import runpy
+    import zipfile
+
+    import pytest
+
+    validate = runpy.run_path(str(ROOT / "scripts/release_gate.py"))["_validate_archive_members"]
+    rejected = (
+        "../escape.txt",
+        "/abs.txt",
+        "C:/abs.txt",
+        "Lindoma-Portable/../escape.txt",
+        "config/settings.json",
+        "Config/settings.json",
+        "Lindoma-Portable/config/settings.json",
+        "Lindoma-Portable/Config/settings.json",
+        "Lindoma-Portable/cache/piper/voice.onnx",
+        "Lindoma-Portable/Cache/piper/voice.onnx",
+        "Lindoma-Portable/logs/runtime.log",
+        "Lindoma-Portable/LOGS/runtime.log",
+        "Lindoma-Portable/.env",
+        "Lindoma-Portable/.ENV",
+        "Lindoma-Portable/debug.log",
+        "debug.LOG",
+    )
+    for index, bad_name in enumerate(rejected):
+        archive_path = tmp_path / f"bad-{index}.zip"
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            info = zipfile.ZipInfo("placeholder")
+            info.filename = bad_name
+            archive.writestr(info, b"x")
+        with zipfile.ZipFile(archive_path) as archive, pytest.raises(ValueError, match=r".+"):
+            validate(archive)
+
+    mixed_path = tmp_path / "mixed-roots.zip"
+    with zipfile.ZipFile(mixed_path, "w") as archive:
+        archive.writestr("Lindoma-Portable/lindoma.bat", b"echo ok")
+        archive.writestr("other/file.txt", b"x")
+    with zipfile.ZipFile(mixed_path) as archive, pytest.raises(ValueError, match=r"Mixed root"):
+        validate(archive)
+
+    from types import SimpleNamespace
+
+    backslash_info = zipfile.ZipInfo("placeholder")
+    backslash_info.filename = "Lindoma-Portable\\lindoma.bat"
+    with pytest.raises(ValueError, match=r"Unsafe path"):
+        validate(SimpleNamespace(infolist=lambda: [backslash_info]))
+
+    for label, members in (
+        (
+            "prefixed",
+            ("Lindoma-Portable/lindoma.bat", "Lindoma-Portable/vendor/site-packages/pkg/logs/a.py"),
+        ),
+        (
+            "flat",
+            ("lindoma.bat", "vendor/site-packages/pkg/logs/a.py"),
+        ),
+    ):
+        clean_path = tmp_path / f"clean-{label}.zip"
+        with zipfile.ZipFile(clean_path, "w") as archive:
+            for member in members:
+                archive.writestr(member, b"ok")
+        with zipfile.ZipFile(clean_path) as archive:
+            validate(archive)

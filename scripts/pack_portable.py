@@ -23,8 +23,8 @@ def _skip(p: pathlib.Path) -> bool:
     parts = p.parts
     if "__pycache__" in parts:
         return True
-    # Only at the root: packages have their own logs/cache directories (opentelemetry/logs).
-    if parts and parts[0] in ("cache", "logs"):
+    # Only at the root: packages have their own logs/cache/config directories.
+    if parts and parts[0] in ("cache", "config", "logs", ".env"):
         return True
     # Only the top-level bin: Qt6/bin and other bin directories inside packages must stay.
     if "site-packages" in parts:
@@ -49,14 +49,18 @@ def _clean_record(data: bytes) -> bytes:
 def pack(root: pathlib.Path, out: pathlib.Path, *, prefix: str = "") -> None:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(root.rglob("*")):
-            if p.is_file() and not _skip(p):
-                rel = p.relative_to(root).as_posix()
-                data = p.read_bytes()
-                if rel.endswith("RECORD"):
-                    data = _clean_record(data)
-                zi = zipfile.ZipInfo(f"{prefix}/{rel}" if prefix else rel, date_time=FIXED_MTIME)
-                zi.compress_type = zipfile.ZIP_DEFLATED
-                z.writestr(zi, data)
+            if not p.is_file():
+                continue
+            rel_path = p.relative_to(root)
+            if _skip(rel_path):
+                continue
+            rel = rel_path.as_posix()
+            data = p.read_bytes()
+            if rel.endswith("RECORD"):
+                data = _clean_record(data)
+            zi = zipfile.ZipInfo(f"{prefix}/{rel}" if prefix else rel, date_time=FIXED_MTIME)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(zi, data)
 
 
 def source_digest(root: pathlib.Path) -> str:
