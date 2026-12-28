@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Diagnostics shows bounded session timing percentiles and queue health; first audio write is distinct from audible onset (#96).
+
 - Test Chat can opt in to offline English pronunciation with the selected Silero v5.6 RU voice (#95).
 - Optional whole-word matching for mixed-script masks, separators, digits and repeated letters, including a separate strict cross-script option (#92, #104, #105).
 - Five pronunciation modes for viewer mentions, with an editable prefix (#111).

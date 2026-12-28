@@ -18,12 +18,16 @@ from lindoma.user_paths import current
 if TYPE_CHECKING:
     from PyQt6.QtGui import QHideEvent
 
+    from lindoma.core.latency import Stage, StageTiming
+    from lindoma.core.runtime import SimpleModeController
+
 
 class DiagnosticsSection(QWidget):
     """Writes the report where the user chooses; nothing is sent."""
 
-    def __init__(self) -> None:
+    def __init__(self, controller: SimpleModeController | None = None) -> None:
         super().__init__()
+        self._controller = controller
         self._chooser: QFileDialog | None = None
         self.save_button = QPushButton(tr("Сохранить отчёт…", "Save a report…"))
         self.save_button.clicked.connect(self._choose)
@@ -35,10 +39,46 @@ class DiagnosticsSection(QWidget):
             "tokens or paths. The file stays on this computer.",
         )
         layout = QVBoxLayout(self)
+        if controller is not None:
+            self.summary = label("", "muted")
+            refresh = QPushButton(tr("Обновить сводку очереди", "Refresh queue summary"))
+            refresh.clicked.connect(self.refresh_summary)
+            self.summary.setText(
+                tr("Сводка текущей или последней сессии.", "Current or last session summary.")
+            )
+            layout.addWidget(refresh)
+            layout.addWidget(self.summary)
         layout.addWidget(label(note, "muted"))
         layout.addWidget(self.save_button)
         layout.addWidget(self.status)
         layout.addStretch()
+
+    def refresh_summary(self) -> None:
+        controller = self._controller
+        if controller is None:
+            return
+        snapshot = controller.latency_snapshot()
+        counts = controller.drop_counts
+        rows = [
+            tr("Озвучено: {0} · В очереди: {1}", "Spoken: {0} · Pending: {1}").format(
+                controller.played, controller.pending_count
+            ),
+            _drop_summary(counts, snapshot.removed_waiting, snapshot.cancelled_turns),
+            tr(
+                "Последние 256 наблюдений каждого этапа: медиана / p95, мс (n)",
+                "Latest 256 samples per stage: median / p95, ms (n)",
+            ),
+            *(_timing_row(stage, timing) for stage, timing in snapshot.stages.items()),
+        ]
+        if not snapshot.stages:
+            rows.append(tr("Пока нет замеров.", "No measurements yet."))
+        rows.append(
+            tr(
+                "Первый блок: запись в аудиопоток, не слышимый звук.",
+                "First write is audio API submission, not audible onset.",
+            )
+        )
+        self.summary.setText("\n".join(rows))
 
     def _choose(self) -> None:
         if self._chooser is None:
@@ -64,6 +104,8 @@ class DiagnosticsSection(QWidget):
         super().hideEvent(a0)
 
     def export(self, destination: Path) -> None:
+        if self._controller is not None and self._controller.running:
+            self._controller.flush_latency_summary()
         try:
             count = export_diagnostics(current().log_dir / LOG_FILENAME, destination)
         except FileExistsError:
@@ -85,3 +127,48 @@ class DiagnosticsSection(QWidget):
     def _report(self, text: str, role: str) -> None:
         set_style_state(self.status, "role", role)
         self.status.setText(text)
+
+
+def _drop_summary(counts: dict[str, int], removed: int, cancelled: int) -> str:
+    filtered = (
+        "filter",
+        "cooldown",
+        "link",
+        "blocked_word",
+        "blocked_preset",
+        "focus_filtered",
+        "no_alphanumeric",
+        "replacement_invalid",
+        "unreadable",
+        "input_length",
+        "expanded_length",
+        "no_speech",
+    )
+    return tr(
+        "Отфильтровано: {0} · Устарело: {1} · Пропущено: {2} · Переполнение: {3}\n"
+        "Отменено текущих (вкл. Skip): {4} · Объединено: {5}\nОчищено: {6} · Ошибки: {7}",
+        "Filtered: {0} · Expired: {1} · Skipped: {2} · Overflow: {3}\n"
+        "Cancelled turns (incl. Skip): {4} · Grouped: {5}\nCleared: {6} · Failed: {7}",
+    ).format(
+        sum(counts.get(reason, 0) for reason in filtered),
+        counts.get("stale", 0),
+        removed + counts.get("skipped", 0),
+        counts.get("queue_full", 0),
+        cancelled,
+        counts.get("duplicate_grouped", 0),
+        counts.get("cleared", 0),
+        counts.get("failed", 0),
+    )
+
+
+def _timing_row(stage: Stage, timing: StageTiming) -> str:
+    titles = {
+        "intake": tr("Приём сообщения", "Local intake"),
+        "turn_wait": tr("Ожидание своей очереди", "Wait for turn"),
+        "voice_load": tr("Подготовка голоса", "Voice preparation"),
+        "synthesis": tr("Синтез", "Synthesis"),
+        "first_write": tr("Вывод до первого блока", "Playback to first write"),
+        "intake_to_write": tr("Приём до первого блока", "Intake to first write"),
+        "playback": tr("Завершённое воспроизведение", "Completed playback"),
+    }
+    return f"{titles[stage]}: {timing.p50_ms:.1f} / {timing.p95_ms:.1f} ({timing.samples})"

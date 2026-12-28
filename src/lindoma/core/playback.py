@@ -41,6 +41,7 @@ class Output:
     strict: bool = False
     # Opening the device can take longer than synthesis, so it is called after the device is open.
     started: Callable[[], None] = _ignore
+    first_write: Callable[[], None] = _ignore
 
 
 def play(wav: bytes, output: Output, gain: float = 1.0) -> None:
@@ -86,6 +87,8 @@ def _write(
             volume = output.volume()
             part = samples[start : start + block]
             stream.write(part if volume == 1.0 else part * volume)
+            if start == 0:
+                output.first_write()
         else:
             stream.write(silence)
         if output.cancel.is_set():

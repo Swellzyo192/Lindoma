@@ -6,7 +6,7 @@ import asyncio
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, NamedTuple
 
 from lindoma.core.waiting_groups import MAX_GROUPS, Arrival, Candidate, GroupIdentity
@@ -31,6 +31,7 @@ class PendingMessage:
     is_mod: bool = False
     message_id: str = ""
     group_count: int = 1
+    arrived_at: float | None = field(default=None, repr=False, compare=False)
 
 
 class QueueItem(NamedTuple):
@@ -72,6 +73,14 @@ class PendingMessages:
     def snapshot(self) -> list[PendingMessage]:
         with self._lock:
             return list(self._messages.values())
+
+    @property
+    def pending_count(self) -> int:
+        with self._lock:
+            detached = (
+                self._inflight is not None and self._inflight.message_id not in self._messages
+            )
+            return len(self._messages) + int(detached)
 
     @property
     def inflight(self) -> PendingMessage | None:
