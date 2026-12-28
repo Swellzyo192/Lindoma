@@ -30,7 +30,7 @@ translation is claimed.
 - **454 voices** in six engines, see [Engines](#engines), and
   [own Piper and Kokoro voices](docs/own-voices.md).
 - **Queue** with pause, skip and clear. Skip stops the message that is being spoken.
-- **Filters**: links and e-mail addresses, repeated messages of one user, blocked words,
+- **Filters**: links and e-mail addresses, a pause between the messages of one user, blocked words,
   length and age of a message.
 - **Test chat** to try a voice without a stream, and a history of the last 100 messages.
 - **Volume and speed** of each voice, a separate output device for OBS.
@@ -46,7 +46,7 @@ translation is claimed.
 ## Not ready yet
 
 - OBS control and Stream Deck: written, never tried with a live OBS or a real device.
-- Kick chat, plugins and hotkeys: not implemented.
+- Kick chat, plugins and hotkeys: not implemented, see [specs/product.md](specs/product.md).
 
 ## Engines
 
@@ -117,7 +117,7 @@ system default and says so.
 
 ## Development
 
-The setup, the checks and the release steps are in [AGENTS.md](AGENTS.md).
+Setup, checks and release steps: [AGENTS.md](AGENTS.md). What it must do and why: [specs/](specs/README.md).
 
 ```bash
 QT_QPA_PLATFORM=offscreen pytest tests/ -q -rs

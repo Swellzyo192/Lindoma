@@ -10,6 +10,10 @@ On Windows use `.venv\Scripts\` instead of `.venv/bin/`.
 
 How to write code:
 
+- Read [specs/](specs/README.md) before changing `src/`.
+- Planned is not a permission to build. Start only when the issue has "agreed" from the other
+  maintainer. Code in an experimental branch is not agreed either: do not copy it without that word.
+- Build only what was agreed. Another idea goes to the final message, not to the code.
 - The simplest code that solves a problem present now. No options, layers or patterns
   for a future need.
 - Reuse an existing function or component before adding one. The same logic lives in one place.
@@ -19,6 +23,15 @@ How to write code:
 - A comment gives a reason or a constraint that the code does not show, in as few words
   as possible. Otherwise delete it.
 - Port the behaviour and the tests of another branch, not its files over ours.
+
+Where code goes:
+
+- `chat`, `core`, `tts` and `voices` do not import `ui` or PyQt6. Broken: `core/app.py`.
+- `core/runtime.py` connects the steps. Rules about text are in `core/message_filters.py` and
+  `core/speech_text.py`.
+- What an engine can do is described in `voices/engines.py`, not by checks of voice names. Broken:
+  `core/stress.py`, `core/server.py`. An engine turns text into a WAV and does nothing else.
+- `core` reads, checks and applies settings through `core/settings_store.py`, `ui` only edits them.
 
 Commits and pull requests:
 
@@ -32,6 +45,8 @@ Before you say that a task is done:
 
 1. `python scripts/quality.py fix` formats, applies safe fixes, checks and must print `OK`.
 2. The tests of the changed modules must pass.
+3. The rules and criteria of [specs/](specs/README.md) hold, except those marked Broken or
+   Planned. Name the Manual rows that the change needs.
 
 The commit hook checks only the style and secrets of the staged files. The pull request
 runs the full checks and all tests once; do not repeat them locally.
