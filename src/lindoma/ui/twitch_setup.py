@@ -586,7 +586,8 @@ class TwitchAccount(QWidget):
     def read_output(self) -> None:
         if self.process is None:
             return
-        chunk = self.process.read(_MAX_BUFFER + 1)
+        # On Windows a finished process answers None.
+        chunk = self.process.read(_MAX_BUFFER + 1) or b""
         if self._bad_protocol:
             return
         if len(self._buffer) + len(chunk) > _MAX_BUFFER:
