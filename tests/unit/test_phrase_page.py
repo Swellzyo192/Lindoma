@@ -665,3 +665,48 @@ def test_replacement_after_mixed_mention_is_audible_but_not_blocked_name(
     assert _settled(page)
     assert engine.spoken == ["Для скрыто: хэлоу"]
     assert page.history.toPlainText().endswith("Для скрыто: хэлоу")
+
+
+def test_editable_english_aliases_saved_and_applied_by_real_test_chat(
+    page: PhrasePage, engine: Engine
+) -> None:
+    from lindoma.ui.pronunciation_section import PronunciationSection
+
+    section = PronunciationSection()
+    editor = section.english_aliases
+    editor.words.setPlainText("good game = гуд гейм\nAlex = алекс")
+    editor.save_button.click()
+    assert editor.status.property("role") == "success"
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    _say(page, "@Alex привет")
+    assert _settled(page)
+    assert engine.spoken == ["Для Alex: привет"]
+    page.settings.mixed.click()
+    _say(page, "@Alex good game")
+    assert _settled(page)
+    assert engine.spoken[-1] == "Для алекс: гуд гейм"
+    assert page.history.toPlainText().endswith("@Alex good game")
+
+
+def test_bad_alias_edit_preserves_draft_and_previous_spoken_result(
+    page: PhrasePage, engine: Engine
+) -> None:
+    from lindoma.ui.pronunciation_section import PronunciationSection
+
+    section = PronunciationSection()
+    editor = section.english_aliases
+    editor.words.setPlainText("hello = хэлло")
+    editor.save_button.click()
+    editor.words.setPlainText("hello = https://example.test")
+    editor.save_button.click()
+    assert editor.status.property("role") == "error"
+    assert editor.words.toPlainText() == "hello = https://example.test"
+    reopened = PronunciationSection()
+    assert reopened.english_aliases.words.toPlainText() == "hello = хэлло"
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "hello")
+    assert _settled(page)
+    assert engine.spoken == ["хэлло"]

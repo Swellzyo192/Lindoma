@@ -14,6 +14,7 @@ from lindoma.tts.silero_text import EXPANDED_LENGTH, INPUT_LENGTH, SileroInputEr
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from lindoma.core.english_aliases import AliasBook
     from lindoma.tts.english_lexicon import Lexicon
 
 PROTECTED_INPUT = "english_protected_input"
@@ -84,16 +85,41 @@ def reject_residual_address(text: str) -> None:
             raise SileroInputError(PROTECTED_INPUT)
 
 
-def _english(word: str, lexicon: Lexicon) -> str:
+def _known(word: str, lexicon: Lexicon) -> str | None:
     special = ALIASES.get(word) or COMMON.get(word.lower())
     if special:
         return special
     variants = lexicon.variants(word)
     if variants:
         return "".join("э" if p == "AH0" else PHONES[p.rstrip("012")] for p in variants[0].split())
-    if len(word) <= _MAX_SPELL and word.isalpha():
+    return None
+
+
+def _unknown(word: str) -> str:
+    if len(word) <= _MAX_SPELL and word.isascii() and word.isalpha():
         return " ".join(LETTER_NAMES[c] for c in word.upper())
     return _UNKNOWN
+
+
+def _camel_parts(word: str) -> Iterator[str]:
+    start = 0
+    for i in range(1, len(word)):
+        if word[i].isupper() and (
+            word[i - 1].islower() or (i + 1 < len(word) and word[i + 1].islower())
+        ):
+            yield word[start:i]
+            start = i
+    yield word[start:]
+
+
+def _english(word: str, lexicon: Lexicon) -> str:
+    known = _known(word, lexicon)
+    if known is not None:
+        return known
+    components = tuple(_camel_parts(word)) if word.isalpha() else ()
+    if len(components) > 1:
+        return " ".join(_known(part, lexicon) or _unknown(part) for part in components)
+    return _unknown(word)
 
 
 def _piece(word: str, lexicon: Lexicon) -> str:
@@ -121,7 +147,7 @@ def _token(raw: str, lexicon: Lexicon) -> str:
     return prefix + " ".join(parts)
 
 
-def render(text: str) -> str:
+def render(text: str, aliases: AliasBook | None = None) -> str:
     if len(text) > MAX_TEXT_LIMIT:
         raise SileroInputError(INPUT_LENGTH)
     reject_residual_address(text)
@@ -129,8 +155,18 @@ def render(text: str) -> str:
     lexicon = load_lexicon()
     parts: list[str] = []
     previous = 0
-    for start, end in _spans(text):
-        parts.extend((text[previous:start], _token(text[start:end], lexicon)))
+    spans = tuple(_spans(text))
+    index = 0
+    while index < len(spans):
+        start, end = spans[index]
+        match = aliases.match(text, spans, index) if aliases else None
+        if match is not None:
+            spoken, index = match
+            end = spans[index - 1][1]
+        else:
+            spoken = _token(text[start:end], lexicon)
+            index += 1
+        parts.extend((text[previous:start], spoken))
         previous = end
     result = "".join(parts) + text[previous:]
     if len(result) > MAX_TEXT_LIMIT:
