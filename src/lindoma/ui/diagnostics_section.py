@@ -12,6 +12,7 @@ from lindoma.core.diagnostics import export_diagnostics
 from lindoma.core.logger import LOG_FILENAME
 from lindoma.ui.cards import label
 from lindoma.ui.i18n import tr
+from lindoma.ui.settings_search import search_terms
 from lindoma.ui.style_state import set_style_state
 from lindoma.user_paths import current
 
@@ -27,6 +28,7 @@ class DiagnosticsSection(QWidget):
         self._chooser: QFileDialog | None = None
         self.save_button = QPushButton(tr("Сохранить отчёт…", "Save a report…"))
         self.save_button.clicked.connect(self._choose)
+        search_terms(self.save_button, "отчёт журнал логи экспорт logs report export jsonl")
         self.status = label("", "muted")
         note = tr(
             "Отчёт содержит события озвучки из журнала. Текста чата, имён, токенов "

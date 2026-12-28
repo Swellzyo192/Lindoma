@@ -23,6 +23,7 @@ from lindoma.core.queue_settings import (
 )
 from lindoma.ui.cards import Card, caption, label
 from lindoma.ui.i18n import tr
+from lindoma.ui.settings_search import search_terms
 from lindoma.ui.style_state import set_style_state
 
 
@@ -49,6 +50,10 @@ class PerformanceSection(QWidget):
         self.group_window.setRange(MIN_GROUP_WINDOW, MAX_GROUP_WINDOW)
         self.group_window.setValue(saved.group_window_s)
         self.group_window.setEnabled(saved.group_duplicates)
+        search_terms(self.pause, "пауза между сообщениями задержка pause delay between messages")
+        search_terms(self.size_limit, "размер очереди лимит сообщений queue capacity size backlog")
+        search_terms(self.prepare_ahead, "буфер подготовка заранее prefetch prepare ahead")
+        search_terms(self.group_duplicates, "одинаковые сообщения repeated duplicate messages")
         self.group_duplicates.toggled.connect(self.group_window.setEnabled)
         self.save_button = QPushButton(tr("Сохранить", "Save"))
         self.save_button.setProperty("role", "accent")

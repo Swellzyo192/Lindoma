@@ -10,6 +10,7 @@ from lindoma.ui.cards import caption, label
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.mention_settings import MentionSection
+from lindoma.ui.settings_search import search_terms
 from lindoma.ui.style_state import set_style_state
 
 _PROBLEMS = {
@@ -49,6 +50,7 @@ class PronunciationSection(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.words = QPlainTextEdit()
+        search_terms(self.words, "словарь ударений произношение stress dictionary pronunciation")
         self.words.setPlaceholderText("творог = твор+ог\nкатана = кат+ана")
         self.save_button = QPushButton(tr("Сохранить словарь", "Save the dictionary"))
         self.save_button.setProperty("role", "accent")

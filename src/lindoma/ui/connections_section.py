@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 from lindoma.ui.cards import Card, label
 from lindoma.ui.i18n import tr
 from lindoma.ui.safe_text import plain
+from lindoma.ui.settings_search import search_terms
 from lindoma.ui.style_state import set_style_state
 
 if TYPE_CHECKING:
@@ -42,6 +43,8 @@ class ConnectionsSection(QWidget):
         self._sync()
         self.youtube_button = QPushButton(tr("Указать эфир", "Enter a stream"))
         self.youtube_button.clicked.connect(show_youtube)
+        search_terms(self.twitch_button, "Twitch OAuth вход авторизация аккаунт login sign in")
+        search_terms(self.youtube_button, "YouTube ютуб эфир канал stream channel video URL")
         twitch = Card("Twitch")
         twitch.body.addWidget(self.account)
         twitch.body.addWidget(self.message)

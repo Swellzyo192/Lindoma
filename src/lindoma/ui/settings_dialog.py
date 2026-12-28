@@ -27,7 +27,7 @@ from lindoma.ui.i18n import tr
 from lindoma.ui.lazy_page import LazyPage
 from lindoma.ui.performance_section import PerformanceSection
 from lindoma.ui.pronunciation_section import PronunciationSection
-from lindoma.ui.settings_search import SearchTarget, SettingsSearch, section_targets
+from lindoma.ui.settings_search import SearchTarget, SettingsSearch, search_terms, section_targets
 from lindoma.ui.settings_sidebar import SettingsSplit
 from lindoma.ui.window_geometry import fit_initial
 
@@ -53,6 +53,11 @@ def _audio(dialog: SettingsDialog) -> QWidget:
     )
     button = QPushButton(tr("Настроить вывод звука", "Set up the audio output"))
     button.clicked.connect(lambda: dialog.leave_for(dialog.session.show_audio))
+    search_terms(
+        button,
+        "громкость голоса наушники динамики устройство вывода voice volume headphones "
+        "speakers playback device",
+    )
     layout.addWidget(label(text, "muted"))
     layout.addWidget(button)
     layout.addStretch()

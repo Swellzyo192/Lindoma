@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Settings search also finds controls by common Russian and English terms, including OAuth, TTL and audio device names.
+
 ### Added
 
 - Test Chat can opt in to offline English pronunciation with the selected Silero v5.6 RU voice (#95).
