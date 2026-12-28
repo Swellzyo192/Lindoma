@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from typing_extensions import override
 
-from lindoma.tts import silero_worker
+import lindoma.tts.silero_worker as worker
 from lindoma.tts._base_types import BaseEngine
 from lindoma.tts.silero_errors import (
     BUSY,
@@ -66,9 +66,9 @@ SILERO_VOICES = tuple(
 SILERO_VOICE_IDS = tuple(voice.id for voice in SILERO_VOICES)
 
 _REPORTED = {
-    silero_worker.DAMAGED: DAMAGED,
-    silero_worker.NO_MEMORY: NO_MEMORY,
-    silero_worker.PHRASE: PHRASE,
+    worker.DAMAGED: DAMAGED,
+    worker.NO_MEMORY: NO_MEMORY,
+    worker.PHRASE: PHRASE,
 }
 
 
@@ -92,7 +92,7 @@ def _read_exact(stream, n):
 
 def _read_reply(p: subprocess.Popen[bytes]) -> bytes:
     status, size = struct.unpack(">BI", _read_exact(p.stdout, 5))
-    if status != silero_worker.OK or size > MAX_WAV:
+    if status != worker.OK or size > MAX_WAV:
         raise SileroWorkerError(_REPORTED.get(status, PROCESS_FAILED))
     return _read_exact(p.stdout, size)
 
@@ -194,7 +194,7 @@ class SileroEngine(BaseEngine):
         return PACKAGES[self.package_name]
 
     def is_ready(self) -> bool:
-        from lindoma.tts import silero_assets as assets
+        import lindoma.tts.silero_assets as assets
 
         try:
             installed = assets.python_path(self._cache).is_file()
@@ -222,7 +222,7 @@ class SileroEngine(BaseEngine):
         return DAMAGED if installed else NOT_INSTALLED
 
     def _command(self):
-        from lindoma.tts import silero_assets as assets
+        import lindoma.tts.silero_assets as assets
 
         return [
             str(assets.python_path(self._cache)),
