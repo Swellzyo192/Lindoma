@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from lindoma.core.runtime import PendingMessage
     from lindoma.ui.main_window import MainWindow
 
 
@@ -437,7 +438,16 @@ class TestMainWindowSimpleMode:
     ) -> None:
         from lindoma.ui import simple_mode as sm
 
-        state: dict[str, object] = {"drop_counts": {}, "sound_delay_s": None}
+        pending: list[PendingMessage] = []
+        state: dict[str, object] = {
+            "drop_counts": {},
+            "sound_delay_s": None,
+            "pending_messages": pending,
+            "inflight_message": None,
+            "active_message_id": None,
+            "paused": False,
+            "running": False,
+        }
         monkeypatch.setattr(sm, "SimpleModeController", type("FakeCtrl", (MagicMock,), state))
         main_window._open_simple_mode()
         assert main_window.tabs.currentWidget() is main_window.workspace

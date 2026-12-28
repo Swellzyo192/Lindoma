@@ -117,12 +117,15 @@ def test_statistics_name_every_reason(
     controller.drop_counts |= dict.fromkeys(SKIP_REASONS, 2)
     sync(panel)
     if english:
-        text = "From message to sound: 0.4 s · Not spoken: 27 (the queue is full: 4, "
+        text = "From message to sound: 0.4 s · Not spoken: 31 (the queue is full: 4, "
     else:
-        text = "От сообщения до звука: 0,4 с · Не озвучено: 27 (очередь переполнена: 4, "
+        text = "От сообщения до звука: 0,4 с · Не озвучено: 31 (очередь переполнена: 4, "
     assert panel.stats.text().startswith(text)
     assert panel.stats.text().endswith(": 2, …)")
-    assert panel.stats.toolTip().count(": ") == len(controller.drop_counts) + 1
+    tip = panel.stats.toolTip()
+    assert tip.count(": ") == len(controller.drop_counts) + 1
+    for names in SKIP_REASONS.values():
+        assert f"{names[int(english)]}: 2" in tip
 
 
 def test_tail_append_keeps_the_existing_cards(
