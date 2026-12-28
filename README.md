@@ -109,8 +109,9 @@ system default and says so.
 | installed | `.config/lindoma/logs` in the home folder of the user |
 | portable | `logs` in the folder of Lindoma |
 
-- The log has no message text, only its hash and length, and no tokens. The text is written
-  only at the level `DEBUG` with `logging.log_full_text` set to `true` in `settings.json`.
+- The log has no text of messages, names, channel or tokens, only the length of a text. The
+  text is written only at the level `DEBUG` with `logging.log_full_text` set to `true` in
+  `settings.json`.
 - `LINDOMA_LOG_LEVEL` sets the level: `DEBUG`, `INFO` (default), `WARNING` or `ERROR`.
 - `python scripts/analyze_logs.py <file or folder> [--json]` reports delays, errors,
   reconnects and memory.

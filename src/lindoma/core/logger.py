@@ -17,17 +17,16 @@ Three invariants this module enforces:
   ``<paths.log_dir>``, which is ``~/.config/lindoma/logs`` in profile mode and
   ``<root>/logs`` under ``--portable``. Nothing here knows about either layout -
   it asks the paths object.
-* **Secrets never land in a log.** Chat text, tokens and ``.env`` values are
-  reduced to ``sha256`` prefix (12 hex chars) plus the length. The full text is
-  written only on DEBUG *and* when the user explicitly opts in via
-  ``log_full_text`` in ``settings.json`` - both conditions, default off.
+* **Secrets never land in a log.** Fields named like tokens are redacted and chat
+  text is reduced to its length. The full text is written only on DEBUG *and* when
+  the user explicitly opts in via ``log_full_text`` in ``settings.json`` - both
+  conditions, default off.
 * **Logging never breaks the stream.** Every public helper swallows its own
   exceptions: a full disk or a locked file must not stop TTS.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import logging.handlers
@@ -47,7 +46,6 @@ __all__ = [
     "configure_logging",
     "get_event_logger",
     "get_logger",
-    "hash_text",
     "monotonic_ms",
     "reset_logging",
 ]
@@ -55,7 +53,6 @@ __all__ = [
 LOG_FILENAME = "runtime.log"
 MAX_BYTES = 10 * 1024 * 1024
 BACKUP_COUNT = 5
-HASH_PREFIX = 12
 
 _SESSION_ID = uuid.uuid4().hex[:12]
 
@@ -137,20 +134,6 @@ class _JsonFormatter(logging.Formatter):
 def _now() -> str:
     """UTC ISO-8601 with milliseconds and a ``Z`` suffix."""
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def hash_text(text: str) -> dict[str, Any]:
-    """Reduce ``text`` to ``{"text_hash": <12 hex>, "text_length": <int>}``.
-
-    This is what every text-bearing event stores. It is enough to correlate two
-    log lines that refer to the same message and see how long it was.
-    Do not share the hash as if it were anonymized data.
-    """
-    raw = (text or "").encode("utf-8", "replace")
-    return {
-        "text_hash": hashlib.sha256(raw).hexdigest()[:HASH_PREFIX],
-        "text_length": len(text or ""),
-    }
 
 
 def _settings_allow_full_text(paths: UserDataPaths) -> bool:
@@ -345,7 +328,7 @@ class EventLogger:
             # Secrets: chat text is logged verbatim only at DEBUG with the user's opt-in.
             if "text" in payload:
                 text = payload.pop("text") or ""
-                payload.update(hash_text(text))
+                payload["text_length"] = len(text)
                 # DEBUG first: the settings read hits the disk.
                 if logger.isEnabledFor(logging.DEBUG) and _settings_allow_full_text(paths):
                     payload["text"] = text
@@ -360,8 +343,6 @@ class EventLogger:
     def chat_message_received(
         self,
         platform: str,
-        channel: str,
-        user: str,
         text: str,
         queue_size: int,
         message_id: str | None = None,
@@ -369,8 +350,6 @@ class EventLogger:
         self.log(
             "chat_message_received",
             platform=platform,
-            channel=channel,
-            user=user,
             text=text,
             queue_size=queue_size,
             **({"message_id": message_id} if message_id else {}),
@@ -465,7 +444,6 @@ class EventLogger:
     def message_dropped(
         self,
         reason: str,
-        user: str,
         text: str,
         queue_size: int | None = None,
         message_id: str | None = None,
@@ -474,18 +452,16 @@ class EventLogger:
         self.log(
             "message_dropped",
             reason=reason,
-            user=user,
             text=text,
             queue_size=queue_size,
             **({"message_id": message_id} if message_id else {}),
         )
 
-    def chat_idle(self, channel: str, silent_s: float) -> None:
+    def chat_idle(self, silent_s: float) -> None:
         """Explains a gap in ``chat_message_received``: no messages for N seconds."""
         self.log(
             "chat_idle",
             level="warning",
-            channel=channel,
             silent_s=round(float(silent_s), 1),
         )
 
@@ -540,12 +516,9 @@ class EventLogger:
             dropped_by_reason=dropped_by_reason or {},
         )
 
-    def session_started(
-        self, channel: str, voice: str, platform: str, reason: str = "start"
-    ) -> None:
+    def session_started(self, voice: str, platform: str, reason: str = "start") -> None:
         self.log(
             "session_started",
-            channel=channel,
             voice=voice,
             platform=platform,
             reason=reason,
@@ -553,7 +526,6 @@ class EventLogger:
 
     def session_stopped(
         self,
-        channel: str,
         voice: str,
         platform: str,
         reason: str = "stop",
@@ -561,7 +533,6 @@ class EventLogger:
     ) -> None:
         self.log(
             "session_stopped",
-            channel=channel,
             voice=voice,
             platform=platform,
             reason=reason,

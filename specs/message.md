@@ -74,7 +74,6 @@ test chat has no cooldown, addressing or author name and follows 2-4 and 12.
    `test_runtime.py`, `test_internal_error.py`, `test_voice_effect.py`
 10. The log has no text of a message unless the user turned on both `DEBUG` and `log_full_text`,
     and never a secret, the name of a viewer or the channel. `test_logger.py`
-    Broken: names and channel are written.
 11. The window opens no port, except the loopback callback during the browser sign-in. No test.
 12. Only a cloud voice sends the text to the network. No test. A local voice is never replaced by a
     cloud one, and the effect sends the sound only to this computer. `test_speech.py`,
