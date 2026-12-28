@@ -6,20 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-28
+
 ### Changed
 
-- Kokoro 0.7.0: English decimals are read as "three point five". The portable ZIP has
-  19 packages less.
+- Kokoro 0.7.0 reads English decimals with "point": "three point five".
+- The portable ZIP is 92 MB instead of 105 MB.
 
 ### Fixed
 
-- Links on new domains such as `casino.bond/go` are filtered.
-- A message removed from a full queue no longer costs another one.
-- YouTube chat connects again. Lindoma reads it by itself, without the abandoned `pytchat`.
-- A stream without a chat is named as such, not as a wrong ID.
+- YouTube chat connects again, age-restricted streams included.
+- A YouTube stream without a chat gets a message of its own, not "wrong ID".
 - The application no longer closes after the Twitch sign-in on Windows.
-- An internal error shows a message and is written to the log instead of closing the
-  application.
+- An internal error is shown and logged, and the application keeps running.
+- Links on new domains such as `casino.bond/go` are filtered.
+- Removing a message from a full queue no longer drops another one.
 
 ## [0.5.3] - 2026-12-27
 
