@@ -13,6 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from lindoma.core.language import use_language
 from lindoma.core.message_filters import FilterSettings, MessageFilter
 from lindoma.core.runtime import SimpleModeController
 from lindoma.core.speech_text import phrase_text
@@ -20,6 +21,7 @@ from lindoma.tts import silero_assets, silero_worker
 from lindoma.tts.silero_cis import SILERO_CIS_VOICE_IDS, SILERO_CIS_VOICES, SileroCisEngine
 from lindoma.tts.silero_engine import SileroEngine
 from lindoma.tts.silero_worker import Accentor
+from lindoma.ui.language_filter import LanguageFilter
 from lindoma.ui.languages import NAMES
 from lindoma.ui.voice_catalog import preview_text
 from lindoma.ui.voice_packs import pack_for
@@ -46,6 +48,33 @@ def test_catalog_offers_every_voice_of_the_model() -> None:
     pack = pack_for("silero_cis")
     assert pack is not None
     assert pack.sample_voice in SILERO_CIS_VOICE_IDS
+
+
+@pytest.mark.parametrize(
+    ("interface", "expected"),
+    [
+        ("en", {"kbd": "Kabardian", "kjh": "Khakas", "udm": "Udmurt", "xal": "Kalmyk"}),
+        (
+            "ru",
+            {
+                "kbd": "Кабардино-черкесский",
+                "kjh": "Хакасский",
+                "udm": "Удмуртский",
+                "xal": "Калмыцкий",
+            },
+        ),
+    ],
+)
+def test_filter_selects_cis_languages_by_name(interface: str, expected: dict[str, str]) -> None:
+    use_language(interface)
+    widget = LanguageFilter()
+    widget.set_options((row.voice_id, row.language) for row in filter_voices(engine="silero_cis"))
+    for code, name in expected.items():
+        index = widget.findText(name)
+        assert index > 0, f"{code}: expected {name}"
+        widget.setCurrentIndex(index)
+        assert widget.selected == {code}
+    widget.deleteLater()
 
 
 def test_every_language_has_its_own_preview() -> None:
