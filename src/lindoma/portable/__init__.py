@@ -282,7 +282,6 @@ class DependencyChecker:
             "uvicorn": "uvicorn",
             "pydantic": "pydantic",
             "pydantic-settings": "pydantic_settings",
-            "jsonschema": "jsonschema",
             "pyyaml": "yaml",
             "psutil": "psutil",
             "requests": "requests",

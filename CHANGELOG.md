@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Kokoro 0.7.0: English decimals are read as "three point five". The portable ZIP has
+  19 packages less.
+
 ### Fixed
 
 - Links on new domains such as `casino.bond/go` are filtered.

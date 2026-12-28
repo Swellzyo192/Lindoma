@@ -52,7 +52,7 @@ NSIS_URL = "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.
 NOTICES_HEADER = f"""Third-party components of the Lindoma portable build
 
 The code of Lindoma has the MIT licence, see LICENSE. The components below keep their own
-licences. PyQt6, piper-tts, phonemizer-fork, obsws-python and eSpeak NG are under the GPL,
+licences. PyQt6, piper-tts, phonemizer, obsws-python and eSpeak NG are under the GPL,
 so the archive as a whole is not MIT-only.
 
 CPython {EMBEDDED_PYTHON_VERSION}: PSF-2.0
