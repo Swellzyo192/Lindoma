@@ -42,7 +42,7 @@ class AuthorSettings(QWidget):
     def save(self) -> None:
         try:
             author_speech.save(author_speech.AuthorMode(self.mode.currentData()))
-        except OSError:
+        except (OSError, ValueError):
             self.status.setText(tr("Не удалось сохранить режим.", "Could not save this mode."))
         else:
             self.status.setText(

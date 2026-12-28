@@ -67,7 +67,10 @@ def _unchanged(text: str, checker: MessageFilter) -> bool:
 def _readable_name(name: str, voice: str) -> bool:
     if voice.startswith(("silero_ru_", "silero_cis_ru_")):
         return (
-            not any(char.isascii() and char.isalpha() for char in name)
+            all(
+                not ch.isalpha() or ch.casefold() in "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+                for ch in name
+            )
             and "неизвестное слово" not in name
         )
     return bool(name)
