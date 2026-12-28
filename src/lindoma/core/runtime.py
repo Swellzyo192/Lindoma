@@ -198,7 +198,6 @@ class SimpleModeController:
         self._platform = (platform or "twitch").lower()
         self._log = get_logger("runtime")
         self._run_started_at: float | None = None
-        self._current_channel: str = ""
         self._filter = MessageFilter(
             filter_settings or FilterSettings(), clock, platform=self._platform
         )
@@ -553,7 +552,7 @@ class SimpleModeController:
 
     def _discard_waiting(self) -> None:
         for message_id in self._messages.clear():
-            self._note_drop("cleared", "", "", message_id=message_id)
+            self._note_drop("cleared", "", message_id=message_id)
 
     def _stop_reason(self) -> str:
         """Why the session ended — for the session_stopped event."""
@@ -627,10 +626,7 @@ class SimpleModeController:
         if self._thread_stop.is_set():
             return
         self._run_started_at = time.perf_counter()
-        self._current_channel = channel
-        self._log.session_started(
-            channel=channel, voice=voice_id, platform=self._platform, reason="start"
-        )
+        self._log.session_started(voice=voice_id, platform=self._platform, reason="start")
         stop = asyncio.Event()
         self._asyncio_stop = stop
         queue: asyncio.Queue[QueueItem | None] = asyncio.Queue(maxsize=self._queue_settings.size)
@@ -669,7 +665,6 @@ class SimpleModeController:
             except Exception:
                 pass
             self._log.session_stopped(
-                channel=channel,
                 voice=voice_id,
                 platform=self._platform,
                 reason=self._stop_reason(),
@@ -743,7 +738,7 @@ class SimpleModeController:
                 silent = time.perf_counter() - self._last_message_at
                 if silent >= 120.0:
                     self._idle_emitted = True
-                    self._log.chat_idle(self._current_channel or "?", silent)
+                    self._log.chat_idle(silent)
 
     def _count_drop(self, reason: str) -> None:
         self._dropped_by_reason[reason] = self._dropped_by_reason.get(reason, 0) + 1
@@ -751,7 +746,6 @@ class SimpleModeController:
     def _note_drop(
         self,
         reason: str,
-        user: str,
         text: str,
         queue_size: int | None = None,
         message_id: str | None = None,
@@ -761,7 +755,6 @@ class SimpleModeController:
         try:
             self._log.message_dropped(
                 reason=reason,
-                user=user,
                 text=text,
                 queue_size=queue_size,
                 message_id=message_id,
@@ -805,7 +798,7 @@ class SimpleModeController:
         """Return the text to speak, or None for junk and spam."""
         limit = self._max_text or self._filter.settings.stream_text_limit
         if len(message) > MAX_RAW_CHAT:
-            self._note_drop("input_length", "", "")
+            self._note_drop("input_length", "")
             return None
         text = clamp_text(message, MAX_RAW_CHAT)
         if not text:
@@ -813,7 +806,7 @@ class SimpleModeController:
         decision = self._filter.check(user, text)
         if decision.action == "skip":
             shown = clamp_text(text, limit)
-            self._note_drop(decision.reason_code, user, shown)
+            self._note_drop(decision.reason_code, shown)
             self._emit(
                 tr(
                     f"отфильтровано ({decision.reason}): {user}: {shown}",
@@ -825,7 +818,7 @@ class SimpleModeController:
         try:
             prefix = checked_prefix(decision.text, limit, self._filter)
         except SileroInputError as exc:
-            self._note_drop(exc.code, user, clamp_text(text, limit))
+            self._note_drop(exc.code, clamp_text(text, limit))
             return None
         self._filter.mark_seen(user)
         return prefix
@@ -840,7 +833,6 @@ class SimpleModeController:
         if dropped is not None:
             self._note_drop(
                 "queue_full",
-                dropped.user,
                 dropped.text,
                 queue.qsize(),
                 message_id=dropped.message_id,
@@ -851,8 +843,6 @@ class SimpleModeController:
         self._prepare_next()
         self._log.chat_message_received(
             platform=self._platform,
-            channel=self._current_channel,
-            user=user,
             text=text,
             queue_size=queue.qsize(),
             message_id=msg_id,
@@ -942,7 +932,7 @@ class SimpleModeController:
 
     def _finish_turn(self, item: QueueItem, *, skipped: bool) -> None:
         if skipped:
-            self._note_drop("skipped", item.user, item.text, message_id=item.message_id)
+            self._note_drop("skipped", item.text, message_id=item.message_id)
             self._emit(tr(f"⏭ пропущено: {item.user}", f"⏭ skipped: {item.user}"), "info")
         self._emit(
             tr("Пауза", "Paused")
@@ -994,9 +984,7 @@ class SimpleModeController:
         age_s = self._pause_clock.now() - item.received_at
         max_age = self._filter.settings.max_message_age_s
         if 0 < max_age < age_s:
-            self._note_drop(
-                "stale", item.user, item.text, queue.qsize(), message_id=item.message_id
-            )
+            self._note_drop("stale", item.text, queue.qsize(), message_id=item.message_id)
             self._emit(
                 tr(
                     f"⏱ устарело ({age_s:.1f}s > {max_age:.0f}s): {item.user}",
@@ -1019,7 +1007,7 @@ class SimpleModeController:
             return False
         except SileroInputError as exc:
             if not cancel.is_set():
-                self._note_drop(exc.code, item.user, item.text, message_id=item.message_id)
+                self._note_drop(exc.code, item.text, message_id=item.message_id)
                 self._emit(
                     tr("отфильтровано", "skipped") + f" ({skip_reason(exc.code)}): {item.user}",
                     "info",

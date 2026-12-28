@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import json
 import logging
+from operator import methodcaller
 from pathlib import Path
+from typing import Any
 
 import pytest
+from stream_session import Session, wait_for
 
 from lindoma.core import logger as evt
+from lindoma.core.message_filters import FilterSettings
 from lindoma.user_paths import UserDataPaths
 
 
@@ -32,7 +36,7 @@ def paths(tmp_path: Path) -> UserDataPaths:
     evt.reset_logging()
 
 
-def read_lines(paths: UserDataPaths) -> list[dict]:
+def read_lines(paths: UserDataPaths) -> list[dict[str, Any]]:
     log_path = paths.log_dir / evt.LOG_FILENAME
     if not log_path.is_file():
         return []
@@ -45,7 +49,7 @@ def read_lines(paths: UserDataPaths) -> list[dict]:
 
 def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
     log = evt.get_logger("test", paths=paths)
-    log.session_started(channel="streamer", voice="ru_RU-irina-medium", platform="twitch")
+    log.session_started(voice="ru_RU-irina-medium", platform="twitch")
 
     lines = read_lines(paths)
     assert len(lines) == 1
@@ -53,7 +57,6 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
     assert event["event"] == "session_started"
     assert event["ts"].endswith("Z") and "T" in event["ts"]
     assert isinstance(event["session_id"], str) and len(event["session_id"]) == 12
-    assert event["channel"] == "streamer"
     assert event["voice"] == "ru_RU-irina-medium"
     assert event["platform"] == "twitch"
 
@@ -62,11 +65,9 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
     "emit,event,required",
     [
         (
-            lambda log: log.chat_message_received(
-                platform="twitch", channel="c", user="u", text="hi", queue_size=3
-            ),
+            methodcaller("chat_message_received", platform="twitch", text="hi", queue_size=3),
             "chat_message_received",
-            {"platform", "channel", "user", "text_hash", "text_length", "queue_size"},
+            {"platform", "text_length", "queue_size"},
         ),
         (
             lambda log: log.synthesis_started(engine="piper", voice_id="v"),
@@ -136,14 +137,14 @@ def test_one_event_per_line_with_common_fields(paths: UserDataPaths):
             {"memory_mb", "cpu_percent", "queue_size", "messages_processed", "uptime_s"},
         ),
         (
-            lambda log: log.session_started(channel="c", voice="v", platform="twitch"),
+            methodcaller("session_started", voice="v", platform="twitch"),
             "session_started",
-            {"channel", "voice", "platform", "reason"},
+            {"voice", "platform", "reason"},
         ),
         (
-            lambda log: log.session_stopped(channel="c", voice="v", platform="twitch"),
+            methodcaller("session_stopped", voice="v", platform="twitch"),
             "session_stopped",
-            {"channel", "voice", "platform", "reason"},
+            {"voice", "platform", "reason"},
         ),
     ],
 )
@@ -163,16 +164,32 @@ def test_event_schema(paths: UserDataPaths, emit, event, required):
 def test_chat_text_never_appears_verbatim(paths: UserDataPaths):
     marker = "SECRET-MARKER-9f3a2b"
     log = evt.get_logger("test", paths=paths)
-    log.chat_message_received(
-        platform="twitch", channel="c", user="u", text=f"привет {marker}", queue_size=1
-    )
+    log.chat_message_received(platform="twitch", text=f"привет {marker}", queue_size=1)
 
     raw = (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
     assert marker not in raw
     event = read_lines(paths)[0]
     assert event["text_length"] == len(f"привет {marker}")
-    assert len(event["text_hash"]) == 12
     assert "text" not in event
+
+
+def test_log_of_a_chat_has_no_names_channel_or_text(
+    paths: UserDataPaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = FilterSettings(cooldown_seconds=0, swear_words=["blocked"])
+    spoken, rejected = "private phrase", "blocked fixture"
+    with Session(monkeypatch, settings=settings) as session:
+        session.push(rejected, spoken)
+        assert wait_for(lambda: session.controller.played == 1)
+
+    raw = (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
+    for private in (spoken, rejected, "viewer", "channel_one"):
+        assert private not in raw
+    events = {event["event"]: event for event in read_lines(paths)}
+    received = events["chat_message_received"]
+    assert received["text_length"] == len(spoken)
+    assert events["message_dropped"]["text_length"] == len(rejected)
+    assert events["playback_completed"]["message_id"] == received["message_id"]
 
 
 def test_full_text_only_with_optin_and_debug(paths: UserDataPaths, monkeypatch):
@@ -183,16 +200,14 @@ def test_full_text_only_with_optin_and_debug(paths: UserDataPaths, monkeypatch):
     )
     log = evt.get_logger("test", paths=paths)
 
-    log.chat_message_received(platform="twitch", channel="c", user="u", text=marker, queue_size=1)
+    log.chat_message_received(platform="twitch", text=marker, queue_size=1)
     assert marker not in (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
 
     monkeypatch.setenv("LINDOMA_LOG_LEVEL", "debug")
     evt.reset_logging()
     evt.configure_logging(paths)
     debug_log = evt.get_logger("test", paths=paths)
-    debug_log.chat_message_received(
-        platform="twitch", channel="c", user="u", text=marker, queue_size=1
-    )
+    debug_log.chat_message_received(platform="twitch", text=marker, queue_size=1)
     raw = (paths.log_dir / evt.LOG_FILENAME).read_text(encoding="utf-8")
     assert marker in raw
 
@@ -213,10 +228,10 @@ def test_debug_logging_requires_literal_json_true(paths, monkeypatch, nested, va
 
     marker = "private chat text"
     evt.get_logger("test", paths=paths).chat_message_received(
-        platform="twitch", channel="c", user="u", text=marker, queue_size=1
+        platform="twitch", text=marker, queue_size=1
     )
     (event,) = read_lines(paths)
-    assert event["text_hash"] == evt.hash_text(marker)["text_hash"]
+    assert event["text_length"] == len(marker)
     if value is True:
         assert event["text"] == marker and event["text_full"] is True
     else:
@@ -254,7 +269,7 @@ def test_level_from_environment(paths: UserDataPaths, monkeypatch):
     evt.reset_logging()
     evt.configure_logging(paths)
     log = evt.get_logger("test", paths=paths)
-    log.session_started(channel="c", voice="v", platform="twitch")
+    log.session_started(voice="v", platform="twitch")
     log.playback_failed(error_type="OSError")
     events = [e["event"] for e in read_lines(paths)]
     assert events == ["playback_failed"]
@@ -279,7 +294,7 @@ def test_portable_log_lives_inside_root(tmp_path: Path, monkeypatch):
     apply_user_paths(portable)
 
     log = evt.get_logger("test")
-    log.session_started(channel="c", voice="v", platform="twitch")
+    log.session_started(voice="v", platform="twitch")
 
     inside = list(root.rglob(evt.LOG_FILENAME))
     assert inside, "log not created inside the portable root"
@@ -291,7 +306,7 @@ def test_no_logger_is_silent_before_configuration(tmp_path: Path):
     """A get_logger() call with nothing configured must not create a file."""
     evt.reset_logging()
     log = evt.get_logger("test", paths=UserDataPaths(root=tmp_path))
-    log.session_started(channel="c", voice="v", platform="twitch")
+    log.session_started(voice="v", platform="twitch")
     assert not list(tmp_path.rglob(evt.LOG_FILENAME))
 
 
@@ -340,22 +355,22 @@ def test_secret_looking_fields_are_redacted(paths: UserDataPaths):
 
 
 def test_public_helpers_are_exported():
-    for name in ("get_logger", "get_event_logger", "monotonic_ms", "hash_text"):
+    for name in ("get_logger", "get_event_logger", "monotonic_ms"):
         assert name in evt.__all__
 
 
 def test_reset_logging_drops_the_cached_logger(paths: UserDataPaths):
     """After reset_logging(), a cached EventLogger must go silent, not write."""
     log = evt.get_logger("test", paths=paths)
-    log.session_started(channel="c", voice="v", platform="twitch")
+    log.session_started(voice="v", platform="twitch")
     assert len(read_lines(paths)) == 1
 
     evt.reset_logging()
-    log.session_started(channel="c", voice="v", platform="twitch")
+    log.session_started(voice="v", platform="twitch")
     assert len(read_lines(paths)) == 1  # nothing appended
 
     evt.configure_logging(paths)
-    log.session_started(channel="c", voice="v", platform="twitch")
+    log.session_started(voice="v", platform="twitch")
     assert len(read_lines(paths)) == 2
 
 
@@ -378,13 +393,12 @@ def test_playback_failed_logs_type_not_raw_detail(paths: UserDataPaths):
     assert read_lines(paths)[0]["error_type"] == "OSError"
 
 
-def test_message_dropped_hashes_text(paths: UserDataPaths):
+def test_message_dropped_keeps_only_the_length(paths: UserDataPaths) -> None:
     log = evt.get_logger("test", paths=paths)
-    log.message_dropped(reason="queue_full", user="bob", text="привет мир", queue_size=100)
+    log.message_dropped(reason="queue_full", text="привет мир", queue_size=100)
     line = read_lines(paths)[0]
     assert line["event"] == "message_dropped"
     assert line["reason"] == "queue_full"
-    assert line["user"] == "bob"
     assert line["text_length"] == len("привет мир")
     assert "text" not in line
 
@@ -404,7 +418,7 @@ def test_system_health_reports_dropped_by_reason(paths: UserDataPaths):
 
 def test_chat_idle_event(paths: UserDataPaths):
     log = evt.get_logger("test", paths=paths)
-    log.chat_idle("aunkere", 137.44)
+    log.chat_idle(137.44)
     line = read_lines(paths)[0]
     assert line["event"] == "chat_idle"
     assert line["silent_s"] == 137.4

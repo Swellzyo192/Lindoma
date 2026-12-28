@@ -75,4 +75,4 @@ def test_queue_full_drop_is_logged() -> None:
     handler(_Msg("b", "второе"))
     drops = [e for e in log.events if e["event"] == "message_dropped"]
     assert drops and drops[0]["reason"] == "queue_full"
-    assert drops[0]["user"] == "a"
+    assert drops[0]["text"] == "первое"
