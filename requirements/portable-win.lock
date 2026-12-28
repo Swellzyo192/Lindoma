@@ -1,5 +1,5 @@
 # CPython 3.14.11 / Windows x64; only the selected wheel hash per package.
-# Sources and lock refresh instructions: see PORTABLE.md.
+# Sources and lock refresh instructions: see docs/building.md.
 aiohappyeyeballs==2.7.1 --hash=sha256:9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472
 aiohttp==3.14.5 --hash=sha256:6f967dde489ca6a8c02d093ab245d2cbf50ccb5c36adf0188b17b0ca39d24b67
 aiosignal==1.4.0 --hash=sha256:053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e

@@ -99,8 +99,7 @@ _BARE_TLDS = frozenset(
         "bet",
     }
 )
-# Domain endings that are also file extensions: "main.py/main.js".
-_FILE_ENDINGS = frozenset({"py", "md", "rs", "sh"})
+_FILE_EXTENSIONS = frozenset({"py", "md", "rs", "sh"})
 _NOT_LINKS = frozenset({"asp.net", "ado.net", "vb.net"})
 _AROUND_WORD = "()[]{}<>«»\"'.,!?;:…"
 _HOST = re.compile(r"(?<![\w-])([\w-]+(?:\.[\w-]+)+)(?::\d+)?(/(?=\S))?")
@@ -180,7 +179,7 @@ def _is_address(host: str, slash: str) -> bool:
     if not _BARE_TLDS.isdisjoint(host.split(".")[1:]):
         return True
     ending = _suffix_list()(host).suffix.rpartition(".")[2] if slash else ""
-    return bool(ending) and ending not in _FILE_ENDINGS
+    return bool(ending) and ending not in _FILE_EXTENSIONS
 
 
 def _is_link(word: str) -> bool:

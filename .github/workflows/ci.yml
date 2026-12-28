@@ -16,7 +16,6 @@ jobs:
     name: pytest (full suite, incl. Qt offscreen)
     runs-on: ubuntu-latest
     env:
-      # Headless Qt: the offscreen QPA plugin needs no X server / display.
       QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -25,12 +24,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # System libraries the test suite dlopen()s at import time:
-      #  - libportaudio2: sounddevice (runtime dep) loads libportaudio.so.2
-      #  - the rest: the shared-object set headless PyQt6 needs for
-      #    QtCore/QtGui/QtWidgets with QT_QPA_PLATFORM=offscreen
-      #    (libEGL/libGL for the offscreen plugin, xkbcommon+dbus for the
-      #    platform glue, fontconfig/freetype/glib for text rendering).
+      # Loaded at import: PortAudio by sounddevice, the rest by headless Qt.
       - name: Install system libraries
         run: |
           sudo apt-get update
@@ -51,15 +45,10 @@ jobs:
           pip install -e .
           pip install pytest pytest-asyncio httpx2 jsonschema
 
-      # Verify the headless Qt import for real before the suite runs: this
-      # step fails fast with the exact missing .so if a library above is
-      # wrong, instead of the suite silently skipping Qt tests.
       - name: Verify PyQt6 imports headless (offscreen)
         run: |
           python -c "import PyQt6.QtCore, PyQt6.QtGui, PyQt6.QtWidgets; print('PyQt6 headless import OK (offscreen)')"
 
-      # Qt tests run for real here — no --ignore, no libEGL skips.
-      # -rs prints the reason for every skip so nothing hides silently.
       - name: Run full test suite (incl. Qt, offscreen)
         run: pytest tests/ -q -rs
 

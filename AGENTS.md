@@ -68,9 +68,8 @@ Releases are tagged on `main`, by a maintainer:
        git switch main && git pull --ff-only
        git tag v0.5.4-rc1 && git push origin v0.5.4-rc1
 
-2. Test the ZIP on Windows, outside `Temp`, because Windows deletes files there: every
-   settings page, a voice of each engine, live Twitch and YouTube, Skip, Pause and Clear,
-   unpacking over the previous version. An error is fixed in a pull request and needs `rc2`.
+2. Test the ZIP on Windows by [the checklist](docs/release-checklist.md), outside `Temp`,
+   because Windows deletes files there. An error is fixed in a pull request and needs `rc2`.
 3. Final: a pull request sets the version `0.5.4` and moves the notes from `[Unreleased]`
    to `## [0.5.4] - YYYY-MM-DD`. Nothing else changes after the last candidate. After the
    merge, tag `v0.5.4` the same way.
