@@ -113,6 +113,16 @@ def test_email_before_mention_in_test_chat(
     assert engine.spoken == spoken
 
 
+@pytest.mark.parametrize("mode", ["skip", "replace"])
+def test_test_chat_does_not_speak_url_path_after_email(
+    page: PhrasePage, engine: Engine, mode: str
+) -> None:
+    save_filter_settings(FilterSettings(link_mode=mode))
+    _say(page, "до https://example.test/users/alex@example.test/profile после")
+    assert _settled(page)
+    assert engine.spoken == (["до ссылка после"] if mode == "replace" else [])
+
+
 def test_silero_reads_the_checked_text(page: PhrasePage, engine: Engine) -> None:
     page._session.select_voice(SILERO_VOICE)
     _say(page, "мне 5 лет")

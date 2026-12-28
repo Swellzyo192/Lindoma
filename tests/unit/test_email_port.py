@@ -31,8 +31,32 @@ def test_complete_email(address: str) -> None:
     )
 
 
-def test_email_is_not_whitespace_token() -> None:
-    message = "контакт:viewer@example.test;после"
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://example.test/contact?recipient=alex@example.test&view=details",
+        "HTTP://example.test/users/alex@example.test/profile",
+        "https://alex@example.test:8080/profile",
+        "https\u200b://example.test/профиль/имя＠пример。тест/после",
+        "www.example.test/users/alex@example.test/profile",
+        "example.com/users/alex@example.test/profile",
+        "example.bond/users/alex@example.test/profile",
+    ],
+)
+def test_email_inside_url_covers_the_whole_url(address: str) -> None:
+    text = f"до ({address}), после"
+    assert protected_link_spans(text) == ((4, 4 + len(address)),)
+    assert MessageFilter(FilterSettings()).check_content(text).reason_code == "link"
+    assert MessageFilter(FilterSettings(link_mode="replace")).check_content(text).text == (
+        "до (ссылка), после"
+    )
+
+
+@pytest.mark.parametrize(
+    "address", ["viewer@example.test", "viewer@www.example.test", '"https://viewer"@example.test']
+)
+def test_email_is_not_whitespace_token(address: str) -> None:
+    message = f"контакт:{address};после"
     assert (
         MessageFilter(FilterSettings(link_mode="replace")).check_content(message).text
         == "контакт:ссылка;после"

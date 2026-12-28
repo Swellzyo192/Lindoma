@@ -201,6 +201,22 @@ def _is_link(word: str) -> bool:
     return any(_is_address(host, slash) for host, slash in _HOST.findall(word))
 
 
+def _email_inside_url(word: str, email_start: int) -> bool:
+    if email_start != 0:
+        # Slashes are legal in a mailbox name, even the two following a URL scheme.
+        return (
+            email_start > 0
+            and word.startswith("//", email_start)
+            and word[:email_start].lower().endswith(("http:", "https:"))
+        )
+    lower = word.lower()
+    host = _HOST.match(lower)
+    if host is None:
+        return False
+    has_path = bool(host[2]) or lower[host.end() :].startswith(("?", "#"))
+    return has_path and (lower.startswith("www.") or _is_address(host[1], host[2] or ""))
+
+
 def _url_spans(text: str, emails: tuple[Span, ...]) -> list[Span]:
     found: list[Span] = []
     offset = 0
@@ -211,8 +227,8 @@ def _url_spans(text: str, emails: tuple[Span, ...]) -> list[Span]:
         offset += len(word)
         if not link:
             continue
-        overlap = any(start < right and left < end for start, end in emails)
-        if overlap:
+        email_start = next((start for start, end in emails if start < right and left < end), None)
+        if email_start is not None and not _email_inside_url(link, email_start - left):
             parts = [text[left:start] for start, _ in emails if left <= start < right]
             parts.extend(text[end:right] for _, end in emails if left < end <= right)
             if not any(_is_link(part) for part in parts):
