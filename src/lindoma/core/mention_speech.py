@@ -9,6 +9,7 @@ from lindoma.core.community_voices import custom_name
 from lindoma.core.message_filters import MessageFilter, load_filter_settings, protected_link_spans
 from lindoma.core.settings_store import load_settings, update_settings
 from lindoma.core.text_limits import MAX_RAW_CHAT
+from lindoma.core.voice_downloader import own_voice
 from lindoma.user_paths import current
 
 if TYPE_CHECKING:
@@ -66,6 +67,9 @@ def save(settings: MentionSettings, path: Path | None = None) -> None:
 
 
 def is_russian_voice(voice: str) -> bool:
+    metadata = own_voice(voice)
+    if metadata is not None and metadata.language:
+        return metadata.language == "ru"
     name = custom_name(voice) or voice
     return name.lower().startswith(
         ("ru-", "ru_", "silero_ru_", "silero_cis_ru_", "kokoro_ru_", "rf_", "rm_")

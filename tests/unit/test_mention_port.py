@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from lindoma.core import voice_downloader
+from lindoma.core.community_voices import CommunityVoice, save_local_voice
 from lindoma.core.mention_speech import (
     MentionSettings,
     load,
@@ -75,3 +77,17 @@ def test_moderation_rechecked_after_mention_rendering() -> None:
     checker = MessageFilter(FilterSettings(swear_words=["Для"]), platform="twitch")
     with pytest.raises(SileroInputError):
         phrase_text("@Alex привет", "piper", "ru_RU-irina-medium", checker)
+
+
+@pytest.mark.parametrize(
+    ("name", "language", "prefix"),
+    [("Irina.onnx", "ru", "Для"), ("ru_RU-alias.onnx", "en", "For")],
+)
+def test_imported_voice_uses_its_registered_language(
+    name: str, language: str, prefix: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(voice_downloader, "PIPER_CACHE_DIR", tmp_path)
+    voice = CommunityVoice("", "", name, language, 1, "a" * 64, 1, "b" * 64)
+    save_local_voice(voice, tmp_path, lambda: None)
+    checker = MessageFilter(FilterSettings(), platform="twitch")
+    assert phrase_text("@Alex привет", "piper", voice.id, checker) == f"{prefix} Alex: привет"
