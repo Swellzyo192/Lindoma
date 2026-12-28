@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import re
 import subprocess
 import sys
 import zipfile
@@ -19,9 +20,12 @@ build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 
 
-def test_checked_in_portable_lock_pins_full_wheel_set():
-    hashes = build.validated_lock(build.PORTABLE_LOCK)
-    assert len(hashes) >= 70
+def test_checked_in_portable_lock_pins_every_requirement() -> None:
+    assert build.validated_lock(build.PORTABLE_LOCK)
+    sources = build.PORTABLE_LOCK.with_suffix(".in").read_text(encoding="utf-8")
+    pinned = build.PORTABLE_LOCK.read_text(encoding="utf-8").lower()
+    for name in re.findall(r"^[\w-]+", sources, re.MULTILINE):
+        assert f"\n{name.lower()}==" in pinned, name
 
 
 def test_missing_lock_fails_closed(tmp_path):

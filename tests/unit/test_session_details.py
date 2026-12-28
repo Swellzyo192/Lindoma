@@ -6,13 +6,12 @@ import asyncio
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
 import pytest
 
-from lindoma.chat.listeners import ChatEventListener, ChatMessage, YouTubeListener
+from lindoma.chat.listeners import ChatEventListener, ChatMessage
 from lindoma.core.message_filters import FilterSettings, load_filter_settings
 from lindoma.core.runtime import DEFAULT_VOICE, SimpleModeController
 from lindoma.voices.model import VoiceFilter
@@ -106,31 +105,3 @@ def test_zero_message_age_means_no_limit(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     path.write_text('{"filters": {"max_message_age_s": 0}}', encoding="utf-8")
     assert load_filter_settings(path).max_message_age_s == 0
-
-
-def test_youtube_forgets_seen_messages_only_for_another_stream(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    item = SimpleNamespace(id="same-id", message="hello", author=SimpleNamespace(name="viewer"))
-
-    def create(*_args: object, **_kwargs: object) -> MagicMock:
-        chat = MagicMock()
-        chat.is_alive.return_value = True
-        chat.get.return_value = SimpleNamespace(items=[item])
-        return chat
-
-    monkeypatch.setattr("pytchat.create", create)
-    received: list[ChatMessage] = []
-    listener = YouTubeListener()
-    listener.set_event_listener(ChatEventListener(on_message=received.append))
-
-    async def watch(stream: str) -> int:
-        await listener.connect(stream)
-        await asyncio.sleep(0.3)
-        await listener.disconnect()
-        return len(received)
-
-    async def scenario() -> list[int]:
-        return [await watch(stream) for stream in ("first-video", "first-video", "other-video")]
-
-    assert asyncio.run(scenario()) == [1, 1, 2]

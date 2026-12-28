@@ -8,11 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
 import pytest
 
 from lindoma import user_paths
-from lindoma.chat.listeners import TwitchListener, YouTubeListener
+from lindoma.chat.listeners import TwitchListener
 from lindoma.core import twitch_auth
 
 
@@ -124,51 +123,6 @@ async def test_twitch_conflict_does_not_report_connected(monkeypatch):
     client.close.assert_awaited_once()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("held", [True, False])
-async def test_real_pytchat_transport_error_uses_bounded_reconnect(monkeypatch, held):
-    import pytchat
-    from pytchat.core.pytchat import PytchatCore
-
-    monkeypatch.setattr(PytchatCore, "_setup", lambda self: setattr(self, "continuation", "test"))
-
-    def interrupted(req):
-        raise httpx.RemoteProtocolError("disconnected")
-
-    with httpx.Client(transport=httpx.MockTransport(interrupted)) as client:
-        original = pytchat.create
-
-        def create(target, **kw):
-            assert not kw["hold_exception"]
-            return original(target, client=client, **(kw | {"hold_exception": held}))
-
-        monkeypatch.setattr(pytchat, "create", create)
-        listener = YouTubeListener()
-        for attempt in range(1, 4):
-            await listener.connect("abcdefghijk")
-            await asyncio.wait_for(listener.wait_disconnected(), 1)
-            assert listener._poll_failures == attempt
-            assert bool(listener.fatal_disconnect_reason) is (attempt == 3)
-        await listener.disconnect()
-
-
-def test_youtube_obeys_poll_interval_and_idle_stop():
-    listener = YouTubeListener()
-    chat = MagicMock()
-    chat.is_alive.return_value = True
-    chat.get.return_value = SimpleNamespace(items=[], interval=3.25)
-    listener._chat = chat
-    waits = []
-
-    def wait(seconds):
-        waits.append(seconds)
-        listener._stop.set()
-
-    listener._stop.wait = wait
-    listener._pump()
-    assert waits == [3.25] and not listener.fatal_disconnect_reason
-
-
 def _refresh_worker(path, barrier, queue):
     def post(body):
         # Records actual rotations, not the number of callers.
@@ -215,20 +169,6 @@ def test_refresh_rejection_rereads_external_rotation(tmp_path):
 
     result = twitch_auth.get_valid_token(path, post=post, rejected_token="initial")
     assert result.ok and result.token == "new"
-
-
-def test_youtube_internal_retry_exhaustion_not_a_finished_stream():
-    from pytchat.exceptions import RetryExceedMaxCount
-
-    listener = YouTubeListener()
-    chat = MagicMock()
-    chat.is_alive.return_value = True
-    chat.get.side_effect = RetryExceedMaxCount()
-    listener._chat = chat
-    for attempt in range(1, 4):
-        listener._pump()
-        assert listener._poll_failures == attempt
-        assert bool(listener.fatal_disconnect_reason) is (attempt == 3)
 
 
 def test_periodic_validation_checks_short_lived_grants_before_the_hour():

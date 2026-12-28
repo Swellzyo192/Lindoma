@@ -1,25 +1,16 @@
 """Unit tests for chat/listeners.py."""
 
-import asyncio
-import sys
 from datetime import UTC, datetime, timezone
-from importlib import util as importlib_util
-from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
-_p = Path(__file__).parent.parent.parent / "src" / "lindoma" / "chat" / "listeners.py"
-_s = importlib_util.spec_from_file_location("lindoma.chat.listeners", str(_p))
-_m = importlib_util.module_from_spec(_s)
-sys.modules["lindoma.chat.listeners"] = _m
-_s.loader.exec_module(_m)
-
-ChatMessage = _m.ChatMessage
-ChatEventListener = _m.ChatEventListener
-TwitchListener = _m.TwitchListener
-YouTubeListener = _m.YouTubeListener
-KickListener = _m.KickListener
+from lindoma.chat.listeners import (
+    ChatEventListener,
+    ChatMessage,
+    KickListener,
+    TwitchListener,
+    YouTubeListener,
+)
 
 
 class _FakeHTTPError(Exception):
@@ -92,6 +83,9 @@ class TestChatEventListener:
             on_connect=lambda: called.append("conn"),
             on_disconnect=lambda: called.append("disc"),
         )
+        assert el.on_message
+        assert el.on_connect
+        assert el.on_disconnect
         el.on_message(
             ChatMessage(user="u", message="m", timestamp=datetime.now(UTC), platform="twitch")
         )
@@ -262,6 +256,7 @@ class TestTwitchListener:
         await handler(MagicMock())
         assert l.fatal_disconnect_reason is not None
         assert "отозвана" in l.fatal_disconnect_reason
+        assert l._disconnected is not None
         assert l._disconnected.is_set()
         await l.disconnect()
 
@@ -344,88 +339,3 @@ class TestKickRoomId:
         assert id1 == id2
         assert isinstance(id1, int)
         assert 0 <= id1 < 100000
-
-
-class TestYouTubeListener:
-    """YouTubeListener reads live chat through a fake pytchat module."""
-
-    def _fake_chat(self, items):
-        """Fake LiveChat: get() returns a Chatdata-like wrapper whose .items
-        yields `items` once, then an empty list forever.
-        """
-        chat = MagicMock()
-        chat.is_alive.return_value = True
-        delivered = []
-
-        class _Chatdata:
-            def __init__(self, items):
-                self.items = items
-
-        def _get():
-            if not delivered:
-                delivered.append(True)
-                return _Chatdata(list(items))
-            return _Chatdata([])
-
-        chat.get.side_effect = _get
-        return chat
-
-    def _fake_item(self, author="Вася", message="привет"):
-        a = MagicMock()
-        a.name = author
-        it = MagicMock()
-        it.author = a
-        it.message = message
-        return it
-
-    @pytest.mark.asyncio
-    async def test_connect_creates_chat_and_normalizes(self, monkeypatch):
-        fake = MagicMock()
-        chat = self._fake_chat([self._fake_item("Вася", "привет мир")])
-        fake.create.return_value = chat
-        monkeypatch.setattr("pytchat.create", fake.create)
-
-        l = YouTubeListener()
-        received = []
-        l.set_event_listener(ChatEventListener(on_message=received.append))
-        await l.connect("https://www.youtube.com/watch?v=jfKfPfyJRdk")
-
-        args, kwargs = fake.create.call_args
-        assert args[0] == "jfKfPfyJRdk"
-        assert kwargs.get("interruptable") is False
-
-        for _ in range(200):
-            if received:
-                break
-            await asyncio.sleep(0.01)
-        assert len(received) >= 1
-        msg = received[0]
-        assert msg.user == "Вася"
-        assert msg.message == "привет мир"
-        assert msg.platform == "youtube"
-        await l.disconnect()
-
-    @pytest.mark.asyncio
-    async def test_disconnect_terminates_chat(self, monkeypatch):
-        fake = MagicMock()
-        chat = self._fake_chat([])
-        fake.create.return_value = chat
-        monkeypatch.setattr("pytchat.create", fake.create)
-
-        l = YouTubeListener()
-        await l.connect("jfKfPfyJRdk")
-        await l.disconnect()
-        chat.terminate.assert_called_once()
-        assert l.connected is False
-
-    @pytest.mark.asyncio
-    async def test_wait_disconnected_returns_after_disconnect(self, monkeypatch):
-        fake = MagicMock()
-        chat = self._fake_chat([])
-        fake.create.return_value = chat
-        monkeypatch.setattr("pytchat.create", fake.create)
-
-        l = YouTubeListener()
-        await l.connect("jfKfPfyJRdk")
-        await l.disconnect()
-        await asyncio.wait_for(l.wait_disconnected(), timeout=2.0)

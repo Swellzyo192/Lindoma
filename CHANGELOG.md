@@ -6,10 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Kokoro 0.7.0: English decimals are read as "three point five". The portable ZIP has
+  19 packages less.
+
 ### Fixed
 
+- Links on new domains such as `casino.bond/go` are filtered.
 - A message removed from a full queue no longer costs another one.
-- YouTube chat connects again: "Cannot find channel id" is gone.
+- YouTube chat connects again. Lindoma reads it by itself, without the abandoned `pytchat`.
+- A stream without a chat is named as such, not as a wrong ID.
 - The application no longer closes after the Twitch sign-in on Windows.
 - An internal error shows a message and is written to the log instead of closing the
   application.

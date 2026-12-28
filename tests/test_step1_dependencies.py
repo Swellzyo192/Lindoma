@@ -7,12 +7,6 @@ def test_twitchio_import():
     assert twitchio.__version__ is not None
 
 
-def test_pytchat_import():
-    import pytchat
-
-    assert pytchat.__version__ is not None
-
-
 def test_obsws_import():
     # CI installs without the [obs] extra.
     pytest.importorskip(

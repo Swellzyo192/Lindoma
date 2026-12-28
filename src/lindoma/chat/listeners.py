@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import math
 import threading
 from abc import ABC, abstractmethod
 from collections import deque
@@ -12,25 +11,31 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timezone
 from http import HTTPStatus
-from typing import TYPE_CHECKING, cast
+from json import JSONDecodeError
+from typing import TYPE_CHECKING
+
+import httpx
 
 from lindoma.chat.twitch_session import (
     SessionFailure,
     TwitchSessionError,
     normalize_twitch_channel,
 )
+from lindoma.chat.youtube_chat import NoChatError, YouTubeChat
 from lindoma.chat.youtube_target import youtube_video_id
-from lindoma.chat.youtube_text import YouTubeTextProcessor
 from lindoma.core.language import tr
 from lindoma.core.logger import get_logger
 from lindoma.core.text_limits import DEFAULT_TEXT_LIMIT
 
 if TYPE_CHECKING:
     import twitchio
-    from pytchat.core.pytchat import PytchatCore
+
+    from lindoma.chat.youtube_text import YouTubeItem
 
 _SERVER_ERROR = 500
 _EARLY_LIMIT = 1024
+_POLL_ATTEMPTS = 15
+_RETRY_SECONDS = 2.0
 
 
 @dataclass
@@ -511,39 +516,27 @@ class TwitchListener(BaseChatListener):
         self._listener = listener
 
 
+def _is_temporary(error: Exception) -> bool:
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        return status == HTTPStatus.TOO_MANY_REQUESTS or status >= _SERVER_ERROR
+    return isinstance(error, (OSError, httpx.TransportError, JSONDecodeError))
+
+
 class YouTubeListener(BaseChatListener):
-    """YouTube Live chat listener on top of ``pytchat``.
-
-    ``pytchat`` is a synchronous polling client: :func:`pytchat.create`
-    returns a :class:`pytchat.core.LiveChat` whose :meth:`get` performs a
-    blocking HTTP poll and returns the *new* :class:`Chat` items since the
-    last call (it also extracts the video id from a full URL). This listener
-    therefore runs a daemon pump thread that calls ``get()`` in a loop and
-    normalises every item into a :class:`ChatMessage` (``platform="youtube"``),
-    dispatching it to the registered :class:`ChatEventListener` — the same
-    contract :class:`TwitchListener` fulfils from its twitchio websocket.
-
-    The controller calls :meth:`connect` / :meth:`disconnect` /
-    :meth:`wait_disconnected` from its own asyncio loop (a worker thread), so
-    ``pytchat.create`` is built with ``interruptable=False`` (its default
-    ``signal.signal(SIGINT)`` only works on the main thread) and the disconnect
-    event is marshalled back onto the controller loop with
-    ``call_soon_threadsafe`` (mirroring :class:`TwitchListener`).
-    """
+    """YouTube Live chat: a thread polls the chat and hands over its new messages."""
 
     def __init__(self):
         self._channel = ""
         self._listener = ChatEventListener()
         self._connected = False
-        self._chat = None
+        self._chat: YouTubeChat | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._disconnected: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._fatal_reason: str | None = None
-        self._answered = False
         self._broadcast_over = False
-        self._poll_failures = 0
         self._seen_message_ids: dict[str, None] = {}
 
     @property
@@ -557,10 +550,6 @@ class YouTubeListener(BaseChatListener):
 
     async def connect(self, channel: str, video_id: str | None = None):
         """Start polling the live chat of ``video_id`` (or ``channel`` URL)."""
-        import pytchat
-
-        from lindoma.chat.youtube_channel import install_channel_lookup
-
         try:
             target = youtube_video_id(video_id or channel)
         except ValueError as exc:
@@ -574,25 +563,21 @@ class YouTubeListener(BaseChatListener):
                     "The previous YouTube connection is still closing",
                 )
             )
-        if target != self._channel:
-            self._answered = False
-            self._poll_failures = 0
-            self._seen_message_ids.clear()
         self._channel = target
         self._fatal_reason = None
         self._broadcast_over = False
         self._disconnected = asyncio.Event()
         self._loop = asyncio.get_running_loop()
         self._stop.clear()
-        install_channel_lookup()
-        # pytchat's default installs a SIGINT handler, which raises outside the main thread.
-        create = cast("Callable[..., PytchatCore]", pytchat.create)
-        self._chat = create(
-            target,
-            interruptable=False,
-            hold_exception=False,
-            processor=YouTubeTextProcessor(),
-        )
+        try:
+            self._chat = await asyncio.to_thread(YouTubeChat, target)
+        except NoChatError:
+            raise RuntimeError(
+                tr(
+                    "У этого эфира нет чата: чат отключён или эфир закончился",
+                    "This stream has no chat: it is turned off, or the stream is over",
+                )
+            ) from None
         self._connected = True
         self._thread = threading.Thread(target=self._pump, name="lindoma-youtube-chat", daemon=True)
         self._thread.start()
@@ -600,87 +585,46 @@ class YouTubeListener(BaseChatListener):
             self._listener.on_connect()
 
     def _pump(self) -> None:
-        """Poll ``pytchat`` for new messages until stopped or the chat dies."""
-        import httpx
-        from pytchat.exceptions import (
-            ChatDataFinished,
-            FailedExtractContinuation,
-            NoContents,
-            RetryExceedMaxCount,
-        )
-
-        while not self._stop.is_set():
-            chat = self._chat
-            if chat is None:
-                break
+        """Poll the chat until it is stopped, over or broken."""
+        chat = self._chat
+        failures = 0
+        while chat is not None and not self._stop.is_set():
             try:
-                chatdata = chat.get()
-                # Some pytchat processors hold a transport error and return an empty result.
-                if not chat.is_alive():
-                    chat.raise_for_status()
-                    self._note_end()
-                    break
-                items = getattr(chatdata, "items", chatdata) or []
-                for item in items:
-                    if self._stop.is_set():
-                        break
-                    self._dispatch(item)
-                self._answered = True
-                self._poll_failures = 0
+                items = chat.read()
             except Exception as exc:
                 if self._stop.is_set():
                     break
-                if isinstance(exc, (NoContents, ChatDataFinished)) and not isinstance(
-                    exc, FailedExtractContinuation
-                ):
-                    self._note_end()
-                    break
-                self._poll_failures += 1
-                status = (
-                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                failures += 1
+                if failures < _POLL_ATTEMPTS and _is_temporary(exc):
+                    self._stop.wait(_RETRY_SECONDS)
+                    continue
+                self._fatal_reason = tr(
+                    f"YouTube-чат: ошибка опроса: {type(exc).__name__}",
+                    f"YouTube chat: read error: {type(exc).__name__}",
                 )
-                transient = isinstance(
-                    exc, (OSError, httpx.TransportError, RetryExceedMaxCount)
-                ) or (status is not None and (status == 429 or status >= 500))
-                if not transient or self._poll_failures >= 3:
-                    self._fatal_reason = tr(
-                        f"YouTube-чат: ошибка опроса: {type(exc).__name__}",
-                        f"YouTube chat: read error: {type(exc).__name__}",
-                    )
                 break
-            interval = getattr(chatdata, "interval", None)
-            if not isinstance(interval, (float, int)) or not math.isfinite(interval):
-                interval = 0.5
-            self._stop.wait(min(threading.TIMEOUT_MAX, max(0.5, interval)))
+            if items is None:
+                self._broadcast_over = True
+                break
+            failures = 0
+            for item in items:
+                if self._stop.is_set():
+                    break
+                self._dispatch(item)
+            self._stop.wait(max(0.5, chat.interval))
         self._connected = False
         self._set_disconnected()
 
-    def _note_end(self) -> None:
-        """Tell the end of a chat that was read from a chat that never answered."""
-        if self._answered:
-            self._broadcast_over = True
-        elif not self._stop.is_set():
-            self._fatal_reason = tr(
-                "YouTube-чат недоступен: стрим завершён или ID битый",
-                "The YouTube chat is unavailable: the stream is over or the ID is wrong",
-            )
-
-    def _dispatch(self, item) -> None:
-        text = (getattr(item, "message", "") or "").strip()
-        if not text:
+    def _dispatch(self, item: YouTubeItem) -> None:
+        if item.id in self._seen_message_ids:
             return
-        message_id = getattr(item, "id", None)
-        if isinstance(message_id, str) and message_id:
-            if message_id in self._seen_message_ids:
-                return
-            self._seen_message_ids[message_id] = None
+        if item.id:
+            self._seen_message_ids[item.id] = None
             if len(self._seen_message_ids) > 512:
                 del self._seen_message_ids[next(iter(self._seen_message_ids))]
-        author = getattr(item, "author", None)
-        user = (getattr(author, "name", "") or "").strip() or "?"
         msg = ChatMessage(
-            user=user,
-            message=text,
+            user=item.author.strip() or "?",
+            message=item.message.strip(),
             timestamp=datetime.now(UTC),
             platform="youtube",
             channel=self._channel,
@@ -713,7 +657,7 @@ class YouTubeListener(BaseChatListener):
         chat, self._chat = self._chat, None
         if chat is not None:
             try:
-                await asyncio.to_thread(chat.terminate)
+                await asyncio.to_thread(chat.close)
             except Exception:
                 pass
         thread = self._thread

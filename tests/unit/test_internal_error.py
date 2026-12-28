@@ -57,11 +57,11 @@ def test_error_in_a_slot_is_shown_and_logged(messages: list[tuple[str, int]]) ->
     assert "private text" not in text + log
 
 
-def test_errors_during_the_message_open_no_other(messages: list[tuple[str, int]]) -> None:
-    QTimer.singleShot(0, _fail)
-    QTimer.singleShot(0, _fail)
-    assert wait_for(lambda: _shown(messages))
-    QApplication.processEvents()
+def test_repeated_error_is_shown_once(messages: list[tuple[str, int]]) -> None:
+    for _time in range(2):
+        QTimer.singleShot(0, _fail)
+        assert wait_for(lambda: _shown(messages))
+        QApplication.processEvents()
     assert len(messages) == 1
 
 
