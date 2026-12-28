@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - A message removed from a full queue no longer costs another one.
+- YouTube chat connects again: "Cannot find channel id" is gone.
 
 ## [0.5.3] - 2026-12-27
 

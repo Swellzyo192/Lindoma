@@ -559,6 +559,8 @@ class YouTubeListener(BaseChatListener):
         """Start polling the live chat of ``video_id`` (or ``channel`` URL)."""
         import pytchat
 
+        from lindoma.chat.youtube_channel import install_channel_lookup
+
         try:
             target = youtube_video_id(video_id or channel)
         except ValueError as exc:
@@ -582,6 +584,7 @@ class YouTubeListener(BaseChatListener):
         self._disconnected = asyncio.Event()
         self._loop = asyncio.get_running_loop()
         self._stop.clear()
+        install_channel_lookup()
         # pytchat's default installs a SIGINT handler, which raises outside the main thread.
         create = cast("Callable[..., PytchatCore]", pytchat.create)
         self._chat = create(
