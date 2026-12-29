@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Literal, TypedDict, TypeGuard, cast
 from lindoma import __version__, build_info
 from lindoma.chat.twitch_session import SessionFailure
 from lindoma.core.diagnostic_reader import RECORD_BYTES, LogTail, read_tail
-from lindoma.core.logger import BACKUP_COUNT, LOG_FILENAME
+from lindoma.core.logger import BACKUP_COUNT, LOG_FILENAME, MAX_BYTES
 from lindoma.core.voice_effect import EFFECT_FAILURES
 from lindoma.tts.silero_errors import FAILURES
 
@@ -224,8 +224,9 @@ class _Event:
 
 
 def _decode(line: bytes) -> tuple[_Event | None, bool]:
-    if not line.strip() or len(line) > RECORD_BYTES:
-        return None, bool(line.strip())
+    oversized = len(line) > RECORD_BYTES
+    if oversized or not line.strip():
+        return None, oversized
     try:
         raw: object = json.loads(line)
     except (ValueError, RecursionError):
@@ -308,7 +309,10 @@ class _Collection:
             self.identities.add(tail.identity)
         self.files_read += 1
         self.partial |= tail.partial
-        self.trimmed |= tail.trimmed
+        if tail.trimmed:
+            # A byte-clipped file breaks continuity with previous rotations.
+            self.records.clear()
+            self.trimmed = True
         for line in tail.lines:
             event, invalid = _decode(line)
             self.partial |= invalid
@@ -379,9 +383,9 @@ def _collect_rotations(source: Path) -> _Collection:
     for number in range(min(BACKUP_COUNT, _MAX_BACKUPS), -1, -1):
         path = source.with_name(f"{source.name}.{number}") if number else source
         try:
-            result.add(read_tail(path, complete_lines=True))
+            result.add(read_tail(path, complete_lines=True, byte_limit=MAX_BYTES, line_limit=None))
         except FileNotFoundError:
-            if not number and result.files_read:
+            if result.files_read:
                 result.partial = True
         except OSError:
             result.partial = True
@@ -430,7 +434,7 @@ def _report_rows(header: DiagnosticReport, logs: _Collection) -> Iterator[Mappin
 
 
 def export_support_log(source: Path, destination: Path) -> DiagnosticReport:
-    """Export bounded oldest-to-newest log tails, with a shareable report header."""
+    """Export the newest eligible events across rotations, in chronological order."""
     if source.name != LOG_FILENAME:
         message = "report source must be runtime.log"
         raise ValueError(message)

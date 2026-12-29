@@ -185,6 +185,33 @@ def test_unsafe_rotated_files_are_not_opened(tmp_path: Path, kind: str) -> None:
     assert _read(export)[1]["event"] == "chat_idle"
 
 
+@pytest.mark.parametrize(("files", "per_file", "width"), [(4, 2500, 336), (1, 15000, 339)])
+def test_latest_events_are_contiguous_across_large_rotations(
+    tmp_path: Path, files: int, per_file: int, width: int
+) -> None:
+    source = tmp_path / "runtime.log"
+    for index in range(files):
+        number = files - index - 1
+        path = source.with_suffix(f".log.{number}") if number else source
+        with path.open("wb") as stream:
+            for ordinal in range(index * per_file, (index + 1) * per_file):
+                event = {"event": "system_health", "messages_processed": ordinal, "user": CANARY}
+                stream.write(json.dumps(event).encode().ljust(width - 1) + b"\n")
+
+    output = tmp_path / "report.jsonl"
+    header = diagnostics.export_support_log(source, output)
+    total = files * per_file
+    assert header["records"] == diagnostics._MAX_RECORDS
+    assert header["files_read"] == files
+    assert header["log_status"] == "available"
+    assert header["records_trimmed"]
+    _, *events = _read(output)
+    assert [row["messages_processed"] for row in events] == list(
+        range(total - diagnostics._MAX_RECORDS, total)
+    )
+    assert CANARY not in output.read_text(encoding="utf-8")
+
+
 def test_actual_limits_for_all_rotations(tmp_path: Path) -> None:
     source = tmp_path / "runtime.log"
     for i in range(5, -1, -1):
@@ -202,9 +229,36 @@ def test_actual_limits_for_all_rotations(tmp_path: Path) -> None:
     assert report["records"] == diagnostics._MAX_RECORDS
     assert report["records_trimmed"]
     _, *rows = _read(export)
-    expected = [40000 + counter for counter in range(101, 4196)]
-    expected.extend(50000 + counter for counter in range(100, 4196))
+    expected = [40000 + counter for counter in range(201, 4196)]
+    expected.extend(50000 + counter for counter in range(4196))
     assert [row["messages_processed"] for row in rows] == expected
+
+
+def test_byte_clipped_rotation_does_not_splice_in_older_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(diagnostics, "MAX_BYTES", 256)
+    source = tmp_path / "runtime.log"
+    source.with_suffix(".log.2").write_bytes(b'{"event":"session_started"}\n')
+    source.with_suffix(".log.1").write_bytes(b"x" * 300 + b'\n{"event":"system_health"}\n')
+    source.write_bytes(b'{"event":"chat_idle"}\n')
+    output = tmp_path / "report"
+    header = diagnostics.export_support_log(source, output)
+    assert header["records_trimmed"]
+    assert [r["event"] for r in _read(output)] == [
+        "diagnostic_report",
+        "system_health",
+        "chat_idle",
+    ]
+
+
+def test_missing_intermediate_rotation_marks_report_partial(tmp_path: Path) -> None:
+    source = tmp_path / "runtime.log"
+    _write(source.with_suffix(".log.2"), [_event("chat_idle", 100)])
+    _write(source, [_event("session_stopped", 200)])
+    report = diagnostics.export_support_log(source, tmp_path / "report")
+    assert report["files_read"] == 2
+    assert report["log_status"] == "partial"
 
 
 def test_destination_and_no_source_fail_without_mutation(

@@ -37,7 +37,7 @@ All notable changes to this project are documented here. The format follows
 - Use imported voice language metadata for mention prefixes, and support joined emoji and valid dotted handles in mixed Test Chat (#95, #111).
 - Report grouped and focus-filtered messages separately and clear rejected speech from instance state (#96, #83).
 - Ordinary runtime logs keep chat lengths and local message IDs without viewer names, channels or stable text hashes (#96).
-- Diagnostic reports include bounded recent rotated logs, build identity when available and report-local message ordinals (#96).
+- Diagnostic reports include the newest 8191 eligible events across rotated logs, the build ID when available and report-local message ordinals (#96).
 - Focus mode no longer treats mentions embedded in URLs with fullwidth separators as direct addresses (#109).
 
 ## [0.5.4] - 2026-12-28
