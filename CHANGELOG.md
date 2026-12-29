@@ -23,6 +23,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Show Kabardian, Khakas, Udmurt and Kalmyk by name in English voice filters instead of “Default” (#94).
 - Hide complete email addresses, including international domains and quoted local parts, before speech.
 - Settings, including Twitch sign-in and the diagnostics file picker, leave stream controls available (#112).
 - Protect pronunciation dictionaries from conflicting edits, recover from rejected Silero phrases and verify local offline kit paths and size limits (#79, #83, #84).

@@ -108,6 +108,9 @@ NAMES = {
 }
 
 
+_ENGLISH_FALLBACKS = {"kbd": "Kabardian", "kjh": "Khakas", "udm": "Udmurt", "xal": "Kalmyk"}
+
+
 def language_code(tag: str) -> str:
     """Reduce "ru-RU" or "ru_RU" to "ru"."""
     return tag.strip().lower().replace("_", "-").split("-")[0]
@@ -117,7 +120,10 @@ def language_label(code: str) -> str:
     """Return the name in the interface language, or the code of an unlisted language."""
     if language() == "ru" or code not in NAMES:
         return NAMES.get(code, code)
-    return QLocale.languageToString(QLocale.codeToLanguage(code))
+    qt_language = QLocale.codeToLanguage(code)
+    if qt_language == QLocale.Language.AnyLanguage:
+        return _ENGLISH_FALLBACKS.get(code, code)
+    return QLocale.languageToString(qt_language)
 
 
 def language_options(codes: Iterable[str]) -> list[tuple[str, str]]:
