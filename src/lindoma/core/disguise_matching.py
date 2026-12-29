@@ -99,10 +99,10 @@ def masked_matches(text: str, keys: TermKeys) -> list[Match]:
     matches: list[Match] = []
     for left, right in _tokens(text):
         start, end = left, right
-        # Keep sentence-ending punctuation outside the replacement.
-        while start < end and text[start] == ".":
+        # Internal separators protect handles and URLs; outer punctuation is not the word.
+        while start < end and text[start] in ".'":
             start += 1
-        while start < end and text[end - 1] == ".":
+        while start < end and text[end - 1] in ".':":
             end -= 1
         code = keys.match(_forms(text[start:end]))
         if code is not None:

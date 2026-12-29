@@ -62,9 +62,19 @@ def test_no_unrelated_word_expansion(text: str) -> None:
 @pytest.mark.parametrize(("term", "marker"), [("кот", "кoт"), ("cat", "cаt")])
 def test_short_mixed_word_requires_opt_in_and_whole_token(term: str, marker: str) -> None:
     settings = FilterSettings(swear_words=[term])
-    assert MessageFilter(settings).check_content(marker).text == marker
+    for control in (marker, f"{marker}:", f"'{marker}'."):
+        assert MessageFilter(settings).check_content(control).text == control
     settings.match_disguised_words = True
-    for control in (f"{marker}x", f"x{marker}", ".".join(term), "mix ТТS"):
+    for control in (
+        f"{marker}x",
+        f"x{marker}",
+        f"word:{marker}",
+        f"{marker}'s",
+        f"@{marker}",
+        f"{marker}_2",
+        ".".join(term),
+        "mix ТТS",
+    ):
         assert MessageFilter(settings).check_content(control).text == control
 
 
@@ -140,7 +150,10 @@ def test_input_bound_and_large_dictionary() -> None:
 
 @pytest.mark.parametrize("mode", ["skip", "replace"])
 @pytest.mark.parametrize(("term", "marker"), [("маяк", "м.а.я.к"), ("кот", "кoт"), ("cat", "cаt")])
-def test_live_handler_uses_masked_filter_within_limit(mode: str, term: str, marker: str) -> None:
+@pytest.mark.parametrize("punctuation", ["{}", "{}:", "'{}'."])
+def test_live_handler_uses_masked_filter_within_limit(
+    mode: str, term: str, marker: str, punctuation: str
+) -> None:
     import asyncio
     from datetime import UTC, datetime
 
@@ -161,7 +174,7 @@ def test_live_handler_uses_masked_filter_within_limit(mode: str, term: str, mark
     callback(
         ChatMessage(
             user="viewer",
-            message=f"до {marker} после",
+            message=f"до {punctuation.format(marker)} после",
             timestamp=datetime.now(UTC),
             platform="twitch",
         )
@@ -169,7 +182,7 @@ def test_live_handler_uses_masked_filter_within_limit(mode: str, term: str, mark
     if mode == "replace":
         item = queue.get_nowait()
         assert item is not None
-        assert item[1] == "до скрыто после"
+        assert item[1] == f"до {punctuation.format('скрыто')} после"
     assert queue.empty()
 
 
