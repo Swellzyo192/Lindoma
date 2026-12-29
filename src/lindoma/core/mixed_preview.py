@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
 
+from lindoma.core.english_aliases import AliasError, load_aliases
 from lindoma.core.mention_speech import mention_spans
 from lindoma.core.speech_text import approved_message, checked_mentions, checked_prefix, phrase_text
 from lindoma.core.stress import apply_stress
@@ -12,6 +13,7 @@ from lindoma.tts.silero_engine import SILERO_VOICE_IDS
 from lindoma.tts.silero_text import SileroInputError, normalize_silero_text, prepare_silero_speech
 
 if TYPE_CHECKING:
+    from lindoma.core.english_aliases import AliasBook
     from lindoma.core.message_filters import MessageFilter
 
 
@@ -20,8 +22,8 @@ class PreviewPhrase(NamedTuple):
     display: str
 
 
-def _prepared(text: str, voice: str, policy: MessageFilter) -> tuple[str, bool]:
-    normalized = normalize_silero_text(render(text))
+def _prepared(text: str, voice: str, policy: MessageFilter, aliases: AliasBook) -> tuple[str, bool]:
+    normalized = normalize_silero_text(render(text, aliases))
     approved = approved_message(normalized, policy)
     if approved != normalized:
         return approved, False
@@ -64,10 +66,15 @@ def prepare_preview(
     prefix = checked_prefix(allowed, limit, policy)
     if prefix != allowed:
         source = _spoken_handles(prefix, policy.platform)
-    spoken, exact = _prepared(checked_mentions(source, voice_id, policy), voice_id, policy)
+    try:
+        aliases = load_aliases()
+    except AliasError as exc:
+        code = "english_aliases_invalid"
+        raise SileroInputError(code) from exc
+    spoken, exact = _prepared(checked_mentions(source, voice_id, policy), voice_id, policy, aliases)
     if exact:
         return PreviewPhrase(spoken, prefix)
-    spoken, exact = _prepared(spoken, voice_id, policy)
+    spoken, exact = _prepared(spoken, voice_id, policy, aliases)
     if not exact:
         code = "replacement_invalid"
         raise SileroInputError(code)

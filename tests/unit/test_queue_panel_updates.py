@@ -116,14 +116,34 @@ def test_statistics_name_every_reason(
     controller.drop_counts = {"stale": 1, "queue_full": 4, "skipped": 1, "failed": 1}
     controller.drop_counts |= dict.fromkeys(SKIP_REASONS, 2)
     sync(panel)
+    total = 1 + 4 + 1 + 1 + 2 * len(SKIP_REASONS)
     if english:
-        text = "From message to sound: 0.4 s · Not spoken: 31 (the queue is full: 4, "
+        title = f"Not spoken: {total} ("
+        text = f"From message to sound: 0.4 s · {title}the queue is full: 4, "
+        queue_reasons = (
+            "too old: 1",
+            "the queue is full: 4",
+            "skipped by hand: 1",
+            "speech error: 1",
+        )
     else:
-        text = "От сообщения до звука: 0,4 с · Не озвучено: 31 (очередь переполнена: 4, "
+        title = f"Не озвучено: {total} ("
+        text = f"От сообщения до звука: 0,4 с · {title}очередь переполнена: 4, "
+        queue_reasons = (
+            "устарели: 1",
+            "очередь переполнена: 4",
+            "пропущены вручную: 1",
+            "ошибка озвучки: 1",
+        )
     assert panel.stats.text().startswith(text)
     assert panel.stats.text().endswith(": 2, …)")
     tip = panel.stats.toolTip()
+    assert tip.startswith(title)
+    assert tip.endswith(")")
+    assert "…" not in tip
     assert tip.count(": ") == len(controller.drop_counts) + 1
+    for queue_reason in queue_reasons:
+        assert queue_reason in tip
     for names in SKIP_REASONS.values():
         assert f"{names[int(english)]}: 2" in tip
 

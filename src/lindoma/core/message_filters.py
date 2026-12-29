@@ -147,6 +147,10 @@ SKIP_REASONS = {
     "no_speech": ("нечего произнести", "nothing to say"),
     "unreadable": ("нет букв, которые читает этот голос", "no letters that this voice reads"),
     "input_length": ("слишком длинное сообщение", "the message is too long"),
+    "english_aliases_invalid": (
+        "словарь английских произношений повреждён",
+        "English pronunciation aliases are invalid",
+    ),
     "english_lexicon": (
         "нет проверенного словаря произношения",
         "pronunciation dictionary unavailable or damaged",

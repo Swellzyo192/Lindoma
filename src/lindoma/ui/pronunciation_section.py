@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 from lindoma.core import stress
 from lindoma.ui.author_settings import AuthorSettings
 from lindoma.ui.cards import caption, label
+from lindoma.ui.english_aliases_section import EnglishAliasesSection
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.mention_settings import MentionSection
@@ -78,6 +79,8 @@ class PronunciationSection(QWidget):
         layout.addWidget(self.status)
         self.mentions = MentionSection()
         layout.addWidget(self.mentions)
+        self.english_aliases = EnglishAliasesSection()
+        layout.addWidget(self.english_aliases)
 
     def _load_words(self) -> None:
         try:

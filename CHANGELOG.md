@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Test Chat English pronunciation: separate user aliases and improved CamelCase names (#95).
+
 ### Added
 
 - Sandbox CLI can stage a verified portable upgrade in a new folder without overlaying old application files (#98).
