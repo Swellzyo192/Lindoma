@@ -166,21 +166,21 @@ class SettingsSplit(QSplitter):
         return longest + _ICON + 34
 
     def _toggle(self) -> None:
-        self._desired = (
-            max(self._threshold(), self._last_expanded) if self.list.compact else _COMPACT
-        )
+        self._desired = self._last_expanded if self.list.compact else _COMPACT
         self._fit()
 
     def _drag(self, position: int, _index: int) -> None:
-        self._desired = max(_COMPACT, min(position, _MAX_WIDTH))
-        if self._desired >= self._threshold():
+        width = min(position, _MAX_WIDTH)
+        self._desired = width if width >= self._threshold() else _COMPACT
+        if self._desired != _COMPACT:
             self._last_expanded = self._desired
         self._fit()
 
     def _fit(self) -> None:
         available = self.width() - self.handleWidth()
-        width = min(self._desired, _MAX_WIDTH, available - _PAGE_MIN)
-        compact = width < self._threshold()
+        threshold = self._threshold()
+        width = min(max(self._desired, threshold), _MAX_WIDTH, available - _PAGE_MIN)
+        compact = self._desired == _COMPACT or width < threshold
         if compact:
             width = _COMPACT
         self.list.set_compact(compact=compact)

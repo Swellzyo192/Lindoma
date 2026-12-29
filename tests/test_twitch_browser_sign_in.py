@@ -10,6 +10,7 @@ import socket
 import threading
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
@@ -102,7 +103,8 @@ def test_only_the_expected_callback_completes_the_sign_in(requests: list[dict[st
         silent.append(socket.create_connection(("127.0.0.1", CALLBACK.port or 0)))
         browser(url)
 
-    assert twitch_pkce.sign_in("app", browser_after_silence) == TOKENS
+    with patch.object(twitch_pkce, "_wait_for_answer", wraps=twitch_pkce._wait_for_answer) as wait:
+        assert twitch_pkce.sign_in("app", browser_after_silence) == TOKENS
     silent[0].close()
     visits[0].join(timeout=5)
     assert statuses == [400] * 5 + [200]
@@ -119,8 +121,9 @@ def test_only_the_expected_callback_completes_the_sign_in(requests: list[dict[st
     assert body["code"] == "one-code"
     assert body["redirect_uri"] == query["redirect_uri"][0] == twitch_pkce.REDIRECT_URI
     assert "client_secret" not in body
-    with pytest.raises(OSError, match="refused"):
-        socket.create_connection(("127.0.0.1", CALLBACK.port or 0), timeout=2)
+    wait.assert_called_once()
+    (listener,) = wait.call_args.args
+    assert listener.socket.fileno() == -1
 
 
 @pytest.mark.parametrize(
