@@ -11,6 +11,7 @@ import pytest
 from stream_session import SILERO_VOICE, VOICE, Session, wait_for
 
 from lindoma.chat.twitch_session import TwitchSessionError
+from lindoma.core import mention_speech
 from lindoma.core.language import use_language
 from lindoma.core.message_filters import FilterSettings
 from lindoma.core.runtime import SimpleModeController
@@ -26,6 +27,19 @@ def test_only_silero_gets_prepared_text(
         session.push("42 😀")
         assert wait_for(lambda: session.controller.played == 1)
     assert session.speakers.finished == [spoken]
+
+
+@pytest.mark.parametrize("platform", ["twitch", "youtube"])
+def test_name_only_speech_does_not_read_an_email(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    mention_speech.save(mention_speech.MentionSettings("name"))
+    settings = FilterSettings(link_mode="skip", cooldown_seconds=0.0)
+    with Session(monkeypatch, platform=platform, settings=settings) as session:
+        session.push("письмо viewer@example.test для @Mira", "@Alex, для @Mira!")
+        assert wait_for(lambda: session.controller.played == 1)
+    assert session.engine.spoken == session.speakers.finished == ["Alex, для Mira!"]
+    assert session.controller.drop_counts == {"link": 1}
 
 
 @pytest.mark.parametrize("platform", ["twitch", "youtube"])
@@ -235,3 +249,32 @@ def test_statuses_follow_the_language_of_the_interface(monkeypatch: pytest.Monke
     texts = [text for text, _kind in session.statuses]
     assert any("skipped (no letters or digits)" in text for text in texts)
     assert not [text for text in texts if re.search("[А-Яа-я]", text)]
+
+
+def test_stream_uses_only_explicit_shared_dictionary_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    from lindoma.core import english_aliases, stress
+
+    english_aliases.save_dictionary({"bonus": "бонус"}, previous={})
+    stress.save_dictionary(stress.parse_dictionary("творог = твор+ог\nraid = рэйд"))
+    with Session(monkeypatch, voice=SILERO_VOICE) as session:
+        session.push("творог RAID 2 bonus")
+        assert wait_for(lambda: session.controller.played == 1)
+    assert session.speakers.finished == ["твор+ог рэйд два bonus"]
+
+
+@pytest.mark.parametrize("mode", ["skip", "replace"])
+def test_stream_rechecks_shared_dictionary_words(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    from lindoma.core import stress
+
+    stress.save_dictionary(stress.parse_dictionary("raid = рэйд"))
+    settings = FilterSettings(
+        swear_words=["рэйд"], swear_mode=mode, swear_replacement="скрыто", cooldown_seconds=0
+    )
+    with Session(monkeypatch, voice=SILERO_VOICE, settings=settings) as session:
+        session.push("это raid", "конец")
+        assert wait_for(lambda: "конец" in session.speakers.finished)
+    assert session.speakers.finished == (
+        ["это скрыто", "конец"] if mode == "replace" else ["конец"]
+    )

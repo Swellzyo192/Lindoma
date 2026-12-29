@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from lindoma.core.community_voices import custom_name
+from lindoma.core.english_aliases import valid_pronunciation
 from lindoma.core.settings_store import (
     SettingsFormatError,
     load_settings,
@@ -33,6 +34,8 @@ TOO_MANY = "too_many"
 TOO_LONG = "too_long"
 
 _KEY = "accent_dictionary"
+_ENGLISH_KEY = "spoken_english_words"
+_ENGLISH_TOKEN = re.compile(r"[\w\u0300-\u036f]+(?:[.'’-][\w\u0300-\u036f]+)*")
 _SILERO = "silero_"
 _SILERO_RUSSIAN = ("silero_ru_", "silero_cis_ru_")
 # Edge is left out: nothing confirms that it follows the acute.
@@ -70,6 +73,15 @@ def _entry_problem(word: str, marked: str) -> str | None:
     return None
 
 
+def _english_entry(word: str, spoken: str) -> bool:
+    return (
+        word.isascii()
+        and word.isalpha()
+        and len(word) <= MAX_WORD_LENGTH
+        and valid_pronunciation(spoken)
+    )
+
+
 def parse_dictionary(text: str) -> dict[str, str]:
     """Read "word = w+ord" lines; StressDictionaryError at the first unusable one."""
     if len(text) > MAX_DICTIONARY_TEXT:
@@ -80,7 +92,9 @@ def parse_dictionary(text: str) -> dict[str, str]:
             continue
         word, separator, marked = (part.strip() for part in line.lower().partition("="))
         marked = _ACUTE_MARK.sub(r"+\1", marked)
-        problem = _entry_problem(word, marked) if separator else FORMAT
+        problem = None if _english_entry(word, marked) else _entry_problem(word, marked)
+        if not separator:
+            problem = FORMAT
         if word in entries:
             problem = DUPLICATE
         elif len(entries) == MAX_ENTRIES:
@@ -91,33 +105,48 @@ def parse_dictionary(text: str) -> dict[str, str]:
     return entries
 
 
-def _usable_entries(settings: Mapping[str, object]) -> dict[str, str]:
-    saved = settings.get(_KEY)
+def _usable_entries(settings: Mapping[str, object], key: str = _KEY) -> dict[str, str]:
+    saved = settings.get(key)
     if not isinstance(saved, Mapping):
+        return {}
+    mapping = cast("Mapping[str, object]", saved)
+    if key == _ENGLISH_KEY and len(mapping) > MAX_ENTRIES:
         return {}
     return {
         word: marked
-        for word, marked in cast("Mapping[str, object]", saved).items()
-        if isinstance(marked, str) and _entry_problem(word, marked) is None
+        for word, marked in mapping.items()
+        if isinstance(marked, str)
+        and (
+            _english_entry(word, marked)
+            if key == _ENGLISH_KEY
+            else _entry_problem(word, marked) is None
+        )
     }
 
 
 def _strict_entries(settings: Mapping[str, object]) -> dict[str, str]:
-    saved = settings.get(_KEY, {})
-    entries = _usable_entries(settings)
-    if not isinstance(saved, Mapping):
-        message = "Invalid stress dictionary"
+    combined: dict[str, str] = {}
+    for key in (_KEY, _ENGLISH_KEY):
+        saved = settings.get(key, {})
+        items = _usable_entries(settings, key)
+        if not isinstance(saved, Mapping) or len(items) != len(cast("Mapping[str, object]", saved)):
+            message = "Invalid pronunciation dictionary"
+            raise SettingsFormatError(message)
+        combined.update(items)
+    if len(combined) > MAX_ENTRIES:
+        message = "Pronunciation dictionary is too long"
         raise SettingsFormatError(message)
-    if len(entries) != len(cast("Mapping[str, object]", saved)) or len(entries) > MAX_ENTRIES:
-        message = "Invalid stress dictionary"
-        raise SettingsFormatError(message)
-    return entries
+    return combined
 
 
 def load_dictionary(*, strict: bool = False) -> dict[str, str]:
     """Read the saved words; editing must reject malformed entries instead of dropping them."""
     settings = load_settings(current().settings_file)
-    return _strict_entries(settings) if strict else _usable_entries(settings)
+    return (
+        _strict_entries(settings)
+        if strict
+        else _usable_entries(settings) | _usable_entries(settings, _ENGLISH_KEY)
+    )
 
 
 def save_dictionary(entries: dict[str, str], *, previous: Mapping[str, str] | None = None) -> None:
@@ -129,9 +158,25 @@ def save_dictionary(entries: dict[str, str], *, previous: Mapping[str, str] | No
                 raise StressDictionaryChangedError from exc
             if saved != previous:
                 raise StressDictionaryChangedError
-        data[_KEY] = entries
+        data[_KEY] = {key: value for key, value in entries.items() if not key.isascii()}
+        english = {key: value for key, value in entries.items() if key.isascii()}
+        if english:
+            data[_ENGLISH_KEY] = english
+        else:
+            data.pop(_ENGLISH_KEY, None)
 
     update_settings(current().settings_file, write)
+
+
+def english_words() -> dict[str, str]:
+    """Read only explicitly shared words, never the older Test Chat-only aliases."""
+    return _usable_entries(read_settings(current().settings_file), _ENGLISH_KEY)
+
+
+def replace_english(text: str, entries: Mapping[str, str]) -> str:
+    if not entries:
+        return text
+    return _ENGLISH_TOKEN.sub(lambda m: entries.get(m.group().lower(), m.group()), text)
 
 
 def _with_dictionary(text: str, entries: dict[str, str]) -> str:

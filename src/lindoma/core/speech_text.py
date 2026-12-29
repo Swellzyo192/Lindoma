@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from lindoma.chat.listeners import clamp_text
 from lindoma.core import mention_speech
-from lindoma.core.stress import apply_stress
+from lindoma.core.stress import apply_stress, english_words, replace_english
 from lindoma.core.text_limits import MAX_RAW_CHAT, MAX_TEXT_LIMIT
 from lindoma.tts.silero_text import (
     SileroInputError,
@@ -16,6 +16,8 @@ from lindoma.tts.silero_text import (
 from lindoma.voices.engines import ENGINES
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from lindoma.core.message_filters import MessageFilter
 
 
@@ -72,9 +74,32 @@ def checked_mentions(text: str, voice_id: str, message_filter: MessageFilter) ->
     return text
 
 
+def checked_english(
+    text: str, message_filter: MessageFilter, words: Mapping[str, str] | None = None
+) -> str:
+    """Apply only the streamer's own words, including to a safe replacement once."""
+    if not any(char.isascii() and char.isalpha() for char in text):
+        return text
+    entries = english_words() if words is None else words
+    for _ in range(2):
+        spoken = replace_english(text, entries)
+        if spoken == text:
+            return text
+        if len(spoken) > MAX_TEXT_LIMIT:
+            code = "expanded_length"
+            raise SileroInputError(code)
+        text = _allowed(spoken, message_filter)
+        if text == spoken:
+            return text
+    code = "replacement_invalid"
+    raise SileroInputError(code)
+
+
 def spoken_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:
     """Return the text for the engine of an accepted message; SileroInputError when nothing."""
     text = checked_mentions(_allowed(text, message_filter), voice_id, message_filter)
+    if engine == "silero" and voice_id in ENGINES[engine].voice_ids():
+        text = checked_english(text, message_filter)
     if ENGINES[engine].silero_text:
         text = checked_silero_text(text, voice_id, message_filter)
     return _allowed(apply_stress(text, voice_id), message_filter)

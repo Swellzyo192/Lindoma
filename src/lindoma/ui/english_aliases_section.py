@@ -31,7 +31,7 @@ _ERRORS = {
 
 class EnglishAliasesSection(Card):
     def __init__(self) -> None:
-        super().__init__(tr("Английские произношения", "English pronunciation"))
+        super().__init__(tr("Эксперимент тестового чата", "Test Chat experiment"))
         self.words = QPlainTextEdit()
         self.words.setPlaceholderText("good game = гуд гейм\nAlex = алекс")
         self.words.setMinimumHeight(110)

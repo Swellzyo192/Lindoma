@@ -51,13 +51,12 @@ def arrival(msg: ChatMessage, speech: str, wall: float, revision: int) -> Arriva
 class Candidate:
     message_id: str
     wall: float
-    queue_time: float
     viewers: set[bytes]
 
-    def accepts(self, new: Arrival, window: int, now: float, ttl: float) -> bool:
+    def accepts(self, new: Arrival, window: int, age: float, ttl: float) -> bool:
         return (
             0 <= new.wall - self.wall <= window
-            and (ttl == 0 or now - self.queue_time <= ttl)
+            and (ttl == 0 or age <= ttl)
             and len(self.viewers) < MAX_GROUP
             and new.viewer not in self.viewers
         )

@@ -6,7 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-- Test Chat English pronunciation: separate user aliases and improved CamelCase names (#95).
+- The pronunciation dictionary accepts English words for Silero v5.6 RU in Test Chat and on stream (#95).
+- Test Chat English pronunciation: separate preview-only aliases and improved CamelCase names (#95).
 - Settings search also finds controls by common Russian and English terms, including OAuth, TTL and audio device names.
 - Optional local pronunciation of known Latin author names with Silero v5.6 RU (#108).
 
@@ -25,6 +26,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A waiting group keeps its first place in the queue and expires from its newest message (#107).
+- Catch short blocked words written with mixed Latin and Cyrillic lookalikes next to ordinary punctuation when disguise matching is on (#104).
 - Fit catalog columns to the visible area and the actual card sizes when window or text sizes change.
 - Recognize U+2024 (one dot leader) in links and mail addresses before speech (#160).
 - Count only the viewer's text toward the stream limit. Omit the author prefix if the full phrase would exceed 1,000 characters (#108).

@@ -167,3 +167,13 @@ def test_retry_keeps_alias_snapshot_when_user_saves_new_dictionary(
     assert len(calls) == 2
     assert calls[0] is calls[1]
     assert english_aliases.load_dictionary()["hello"] == "новый"
+
+
+def test_mixed_preview_retries_with_the_explicit_shared_word() -> None:
+    _save("game = маркер")
+    stress.save_dictionary(stress.parse_dictionary("hello = приветствие"))
+    settings = FilterSettings(
+        swear_words=["маркер"], swear_mode="replace", swear_replacement="hello"
+    )
+    result = prepare_preview("game", "silero", VOICE, MessageFilter(settings), mixed=True)
+    assert result.spoken == "приветствие"

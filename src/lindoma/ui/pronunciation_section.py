@@ -20,8 +20,8 @@ _PROBLEMS = {
         "write it as “слово = сл+ово”.",
     ),
     stress.NOT_A_WORD: (
-        "слева нужно одно русское слово до {0} букв.",
-        "the left side must be one Russian word of up to {0} letters.",
+        "слева нужно слово до {0} букв, справа — произношение кириллицей.",
+        "use one word of up to {0} letters and a Cyrillic pronunciation.",
     ),
     stress.NO_MARK: (
         "справа нужен один «+» перед ударной гласной.",
@@ -51,8 +51,12 @@ class PronunciationSection(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.words = QPlainTextEdit()
-        search_terms(self.words, "словарь ударений произношение stress dictionary pronunciation")
-        self.words.setPlaceholderText("творог = твор+ог\nкатана = кат+ана")
+        search_terms(
+            self.words,
+            "словарь ударений английские слова произношение "
+            "English words stress dictionary pronunciation",
+        )
+        self.words.setPlaceholderText("творог = твор+ог\nraid = рэйд")
         self.save_button = QPushButton(tr("Сохранить словарь", "Save the dictionary"))
         self.save_button.setProperty("role", "accent")
         self.save_button.clicked.connect(self.save)
@@ -61,22 +65,31 @@ class PronunciationSection(QWidget):
         self._saved_text = ""
         self._load_words()
         purpose = tr(
-            "Впишите слова, в которых голос ошибается с ударением: по одному на строке, "
+            "Ударения и английские слова задаются здесь: по одной записи на строке, "
             "«+» перед ударной гласной. Другие формы слова нужны отдельной строкой.",
-            "Add the words that the voice stresses wrongly: one per line, with “+” before "
+            "One word and its pronunciation per line. Put “+” before "
             "the stressed vowel. Other forms of a word need their own lines.",
         )
         voices = tr(
-            "Работает с русскими голосами Silero, Piper и Kokoro RU, но не с Edge. "
+            "Ударения работают с русскими голосами Silero, Piper и Kokoro RU, но не с Edge. "
             "Ударение, поставленное в самом сообщении («прив+ет»), важнее словаря.",
-            "Works with the Russian voices of Silero, Piper and Kokoro RU, but not with Edge. "
+            "Russian stress works in Silero, Piper and Kokoro RU, but not Edge. "
             "A mark in the message itself (“прив+ет”) overrides the dictionary.",
+        )
+        english = tr(
+            "Для Silero v5.6 RU можно вписать английское слово и его произношение: raid = рэйд. "
+            "Одна запись работает и в эфире, и в тестовом чате.",
+            "For Silero v5.6 RU, enter an English word and its pronunciation: raid = рэйд. "
+            "The same entry applies on stream and in Test Chat.",
         )
         layout = QVBoxLayout(self)
         self.author = AuthorSettings()
         layout.addWidget(self.author)
         layout.addWidget(label(purpose, "muted"))
-        layout.addWidget(caption(tr("Словарь ударений", "Stress dictionary"), self.words))
+        layout.addWidget(label(english, "muted"))
+        layout.addWidget(
+            caption(tr("Словарь произношения", "Pronunciation dictionary"), self.words)
+        )
         layout.addWidget(self.words, 1)
         layout.addWidget(label(voices, "muted"))
         layout.addWidget(self.save_button)

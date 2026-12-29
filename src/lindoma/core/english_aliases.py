@@ -79,7 +79,7 @@ def _value_part(part: str) -> bool:
     )
 
 
-def _valid_value(value: str) -> bool:
+def valid_pronunciation(value: str) -> bool:
     return 0 < len(value) <= MAX_VALUE and all(
         _value_part(part) for word in value.split(" ") for part in word.split("-")
     )
@@ -88,7 +88,7 @@ def _valid_value(value: str) -> bool:
 def _add(entries: dict[str, str], key: str, value: str, line: int) -> None:
     if not _valid_key(key):
         raise AliasError(INVALID_KEY, line)
-    if not _valid_value(value):
+    if not valid_pronunciation(value):
         raise AliasError(INVALID_VALUE, line)
     if key in entries:
         raise AliasError(DUPLICATE, line)

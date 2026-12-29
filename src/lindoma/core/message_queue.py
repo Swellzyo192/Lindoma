@@ -32,6 +32,7 @@ class PendingMessage:
     message_id: str = ""
     group_count: int = 1
     arrived_at: float | None = field(default=None, repr=False, compare=False)
+    newest_at: float = field(default=0.0, repr=False, compare=False)
 
 
 class QueueItem(NamedTuple):
@@ -65,6 +66,7 @@ class PendingMessages:
         self._playing_id: str | None = None
         self._groups: dict[GroupIdentity, Candidate] = {}
         self.group_revision = 0
+        self._voice_ready_at: float | None = None
 
     def __contains__(self, message_id: str) -> bool:
         with self._lock:
@@ -107,14 +109,28 @@ class PendingMessages:
             self._groups.clear()
             self.group_revision += 1
 
-    def add_group(self, new: Arrival, message_id: str, queue_time: float) -> None:
+    def voice_ready(self, now: float) -> None:
+        with self._lock:
+            self._voice_ready_at = now
+
+    def _age(self, message: PendingMessage, now: float) -> float:
+        if self._voice_ready_at is None:
+            return 0.0
+        return now - max(message.newest_at, self._voice_ready_at)
+
+    def age(self, message_id: str, now: float) -> float | None:
+        with self._lock:
+            message = self._messages.get(message_id)
+            return self._age(message, now) if message is not None else None
+
+    def add_group(self, new: Arrival, message_id: str) -> None:
         with self._lock:
             if new.revision != self.group_revision:
                 return
             self._groups.pop(new.key, None)
             if len(self._groups) >= MAX_GROUPS:
                 self._groups.pop(next(iter(self._groups)))
-            self._groups[new.key] = Candidate(message_id, new.wall, queue_time, {new.viewer})
+            self._groups[new.key] = Candidate(message_id, new.wall, {new.viewer})
 
     def join_group(self, new: Arrival, window: int, queue_time: float, ttl: float) -> bool:
         with self._lock:
@@ -124,11 +140,11 @@ class PendingMessages:
             leader = self._messages.get(candidate.message_id)
             if leader is None or leader is self._inflight:
                 return False
-            if not candidate.accepts(new, window, queue_time, ttl):
+            if not candidate.accepts(new, window, self._age(leader, queue_time), ttl):
                 return False
             candidate.viewers.add(new.viewer)
             self._messages[candidate.message_id] = replace(
-                leader, group_count=leader.group_count + 1
+                leader, group_count=leader.group_count + 1, newest_at=queue_time
             )
             return True
 
@@ -201,6 +217,7 @@ class PendingMessages:
             self.group_revision += 1
             self._inflight = None
             self._playing_id = None
+            self._voice_ready_at = None
 
 
 class SpokenMessage(NamedTuple):

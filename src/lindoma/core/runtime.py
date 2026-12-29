@@ -973,11 +973,16 @@ class SimpleModeController:
         queue.put_nowait(QueueItem(user, text, msg_id, received_at))
         self._messages.add(
             PendingMessage(
-                user, text, platform=self._platform, message_id=msg_id, arrived_at=arrived_at
+                user,
+                text,
+                platform=self._platform,
+                message_id=msg_id,
+                arrived_at=arrived_at,
+                newest_at=received_at,
             )
         )
         if group is not None:
-            self._messages.add_group(group, msg_id, received_at)
+            self._messages.add_group(group, msg_id)
         self._prepare_next()
         self._log.chat_message_received(
             platform=self._platform,
@@ -1047,6 +1052,7 @@ class SimpleModeController:
         if not await self._load_voice(voice_id):
             return
         ready_at = self._pause_clock.now()
+        self._messages.voice_ready(ready_at)
         while not (stop.is_set() or self._thread_stop.is_set() or self._limit_reached):
             item = await queue.get()
             if item is None:
@@ -1134,9 +1140,9 @@ class SimpleModeController:
             and not self._thread_stop.is_set()
         ):
             await asyncio.sleep(0.1)
-        if stop.is_set() or self._thread_stop.is_set() or item.message_id not in self._messages:
+        age_s = self._messages.age(item.message_id, self._pause_clock.now())
+        if stop.is_set() or self._thread_stop.is_set() or age_s is None:
             return None
-        age_s = self._pause_clock.now() - item.received_at
         max_age = self._filter.settings.max_message_age_s
         if 0 < max_age < age_s:
             self._note_drop("stale", item.text, queue.qsize(), message_id=item.message_id)

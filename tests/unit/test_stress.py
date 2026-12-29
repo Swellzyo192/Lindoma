@@ -156,3 +156,43 @@ def test_foreign_dictionary_format_is_ignored() -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('{"accent_dictionary": ["замок"]}', encoding="utf-8")
     assert stress.load_dictionary() == {}
+
+
+def test_shared_english_entries_are_explicit_and_match_only_words() -> None:
+    from lindoma.core.mixed_preview import prepare_preview
+    from lindoma.core.settings_store import update_settings
+
+    update_settings(
+        current().settings_file,
+        lambda data: data.update(english_pronunciation_aliases_v1={"raid": "рейд"}),
+    )
+    text = "пишу RAID rail раid raid2 raid_more raid.py raid-day"
+    baseline = text.replace("raid2", "raid два")
+    assert prepare_preview(text, "silero", SILERO, MessageFilter(), mixed=False).spoken == baseline
+    stress.save_dictionary(parse_dictionary("raid = рэйд"))
+    assert phrase_text(text, "silero", SILERO, MessageFilter()) == baseline.replace("RAID", "рэйд")
+    assert phrase_text(text, "edge", EDGE, MessageFilter()) == text
+    assert phrase_text(text, "piper", PIPER, MessageFilter()) == text
+
+
+def test_shared_dictionary_saves_both_kinds_without_overwriting_other_edits() -> None:
+    stress.save_dictionary(parse_dictionary("рейд = р+ейд\nraid = рэйд"))
+    first = stress.load_dictionary(strict=True)
+    other = {**first, "twitch": "твич"}
+    stress.save_dictionary(other, previous=first)
+    with pytest.raises(stress.StressDictionaryChangedError):
+        stress.save_dictionary({"рейд": "р+ейд"}, previous=first)
+    assert stress.load_dictionary(strict=True) == other
+
+
+def test_shared_dictionary_bounds_and_checks_transformed_replacement() -> None:
+    stress.save_dictionary(parse_dictionary("a = " + "а" * 100 + "\nraid = маркер\nword = слово"))
+    with pytest.raises(SileroInputError, match="expanded_length"):
+        phrase_text("a " * 11, "silero", SILERO, MessageFilter())
+    settings = FilterSettings(
+        swear_words=["маркер"], swear_mode=SWEAR_MODE_REPLACE, swear_replacement="word"
+    )
+    assert phrase_text("это raid", "silero", SILERO, MessageFilter(settings)) == "это слово"
+    settings.swear_replacement = "raid"
+    with pytest.raises(SileroInputError, match="replacement_invalid"):
+        phrase_text("это raid", "silero", SILERO, MessageFilter(settings))

@@ -6,13 +6,21 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from lindoma.core.english_aliases import AliasError, load_aliases
 from lindoma.core.mention_speech import mention_spans
-from lindoma.core.speech_text import approved_message, checked_mentions, checked_prefix, phrase_text
-from lindoma.core.stress import apply_stress
+from lindoma.core.speech_text import (
+    approved_message,
+    checked_english,
+    checked_mentions,
+    checked_prefix,
+    phrase_text,
+)
+from lindoma.core.stress import apply_stress, english_words
 from lindoma.tts.mixed_ru_en import reject_residual_address, render
 from lindoma.tts.silero_engine import SILERO_VOICE_IDS
 from lindoma.tts.silero_text import SileroInputError, normalize_silero_text, prepare_silero_speech
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from lindoma.core.english_aliases import AliasBook
     from lindoma.core.message_filters import MessageFilter
 
@@ -22,7 +30,10 @@ class PreviewPhrase(NamedTuple):
     display: str
 
 
-def _prepared(text: str, voice: str, policy: MessageFilter, aliases: AliasBook) -> tuple[str, bool]:
+def _prepared(
+    text: str, voice: str, policy: MessageFilter, aliases: AliasBook, shared: Mapping[str, str]
+) -> tuple[str, bool]:
+    text = checked_english(text, policy, shared)
     normalized = normalize_silero_text(render(text, aliases))
     approved = approved_message(normalized, policy)
     if approved != normalized:
@@ -71,10 +82,12 @@ def prepare_preview(
     except AliasError as exc:
         code = "english_aliases_invalid"
         raise SileroInputError(code) from exc
-    spoken, exact = _prepared(checked_mentions(source, voice_id, policy), voice_id, policy, aliases)
+    source = checked_mentions(source, voice_id, policy)
+    shared = english_words()
+    spoken, exact = _prepared(source, voice_id, policy, aliases, shared)
     if exact:
         return PreviewPhrase(spoken, prefix)
-    spoken, exact = _prepared(spoken, voice_id, policy, aliases)
+    spoken, exact = _prepared(spoken, voice_id, policy, aliases, shared)
     if not exact:
         code = "replacement_invalid"
         raise SileroInputError(code)

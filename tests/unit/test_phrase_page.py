@@ -17,7 +17,7 @@ from rvc_server import MODEL_ID, RvcServer, make_wav
 from silero_process import FakeSilero
 from stream_session import SILERO_VOICE, VOICE, Engine, Speakers, wait_for
 
-from lindoma.core import audio_devices
+from lindoma.core import audio_devices, mention_speech
 from lindoma.core.message_filters import FilterSettings, save_filter_settings
 from lindoma.core.runtime import SimpleModeController
 from lindoma.core.voice_effect import UNAVAILABLE, EffectError, EffectSettings, save_effect_settings
@@ -99,6 +99,16 @@ def test_message_is_spoken_with_the_voice_of_the_session(
     assert engine.spoken == speakers.finished == ["привет всем"]
     assert page.status.text() == "Готово."
     assert page.speak_button.isEnabled()
+
+
+def test_name_only_speech_preserves_test_chat_input(page: PhrasePage, engine: Engine) -> None:
+    mention_speech.save(mention_speech.MentionSettings("name"))
+    save_filter_settings(FilterSettings(link_mode="replace"))
+    text = "@Alex, для @Mira: viewer@example.test"
+    _say(page, text)
+    assert _settled(page)
+    assert engine.spoken == ["Alex, для Mira: ссылка"]
+    assert page.text.text() == text
 
 
 @pytest.mark.parametrize(
@@ -755,3 +765,24 @@ def test_invalid_english_alias_dictionary_shows_localized_warning(
     assert page.status.property("role") == "warning"
     assert not engine.spoken
     assert not page.history.toPlainText()
+
+
+def test_shared_dictionary_applies_to_test_chat_and_preview(
+    page: PhrasePage, engine: Engine
+) -> None:
+    from lindoma.ui.pronunciation_section import PronunciationSection
+
+    section = PronunciationSection()
+    section.words.setPlainText("творог = твор+ог\nraid = рэйд")
+    assert section.save()
+    assert PronunciationSection().words.toPlainText().splitlines() == [
+        "творог = твор+ог",
+        "raid = рэйд",
+    ]
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    for mixed in (False, True):
+        page.settings.mixed.setChecked(mixed)
+        _say(page, "творог raid 2")
+        assert _settled(page)
+        assert engine.spoken[-1] == "твор+ог рэйд два"

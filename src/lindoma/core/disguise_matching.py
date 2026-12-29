@@ -13,7 +13,10 @@ if TYPE_CHECKING:
 
 _LATIN = frozenset(string.ascii_lowercase)
 _RUSSIAN = frozenset("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
-_GLYPHS = dict(zip("abcehkmoptxy", "авсенкмортху", strict=True))
+_EXACT = dict(zip("aAeEcCkKoOpPxXyYBHMT", "аАеЕсСкКоОрРхХуУВНМТ", strict=True))
+_EXACT_RU = str.maketrans(_EXACT)
+_EXACT_EN = str.maketrans({ru: en for en, ru in _EXACT.items()})
+_GLYPHS = {en.lower(): ru.lower() for en, ru in _EXACT.items()}
 _TO_RU = str.maketrans(_GLYPHS)
 _TO_EN = str.maketrans({ru: en for en, ru in _GLYPHS.items()})
 _DIGITS_EN = str.maketrans(
@@ -78,7 +81,7 @@ def _keys(terms: tuple[str, ...]) -> frozenset[str]:
     return frozenset(
         word
         for term in terms
-        if len(word := unicodedata.normalize("NFC", term.lower())) >= _MIN
+        if len(word := unicodedata.normalize("NFC", term.lower())) > 1
         and word.isalpha()
         and _scripts(word) in (1, 2)
     )
@@ -196,14 +199,16 @@ def _forms(word: str, options: MaskOptions) -> tuple[str, ...]:
             value.translate(_TO_RU).translate(_DIGITS_RU) if digits else value.translate(_TO_RU)
         )
         forms.extend(_stretched(russian) if options.extended else (russian,))
-    return tuple(forms)
+    return tuple(form for form in forms if len(form) >= _MIN)
 
 
 def _trim(text: str, left: int, right: int, options: MaskOptions) -> tuple[int, int]:
     punctuation = ".!*:" if options.extended else (".:" if options.strict else ".")
     word = text[left:right]
     start = left + len(word) - len(word.lstrip(punctuation))
-    end = left + len(word.rstrip(punctuation))
+    end = left + len(word.rstrip(punctuation + ":"))
+    if start + 1 < end and text[start] == text[end - 1] == "'":
+        return start + 1, end - 1
     return start, end
 
 
@@ -238,13 +243,20 @@ def _candidates(text: str, options: MaskOptions) -> Iterator[tuple[int, int, str
             yield left, right, text[left:right]
 
 
+def _candidate_forms(word: str, literal: str, options: MaskOptions) -> tuple[str, ...]:
+    # Short terms allow only literal mixed-script lookalikes, not collapsed or stretched masks.
+    if 1 < len(literal) < _MIN and literal.isalpha() and _scripts(literal) == _MIXED:
+        return literal.translate(_EXACT_RU).lower(), literal.translate(_EXACT_EN).lower()
+    return _forms(word, options)
+
+
 def masked_matches(text: str, keys: Keys, options: MaskOptions) -> list[Match]:
     if len(text) > _MAX or (not keys.manual and not keys.presets):
         return []
     plain, spans = _mapped(text)
     result: list[Match] = []
     for left, right, word in _candidates(plain, options):
-        code = keys.match(_forms(word, options))
+        code = keys.match(_candidate_forms(word, plain[left:right], options))
         if code and left < right:
             result.append(Match(spans[left][0], spans[right - 1][1], code))
     return result
