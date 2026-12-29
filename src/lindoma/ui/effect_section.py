@@ -72,6 +72,7 @@ class EffectSection(QWidget):
         layout.addWidget(self.status)
         layout.addWidget(self._server_card())
         layout.addStretch()
+        self._saved = self._draft()
 
     def _effect_card(self) -> Card:
         card = Card(tr("Эффект голоса (экспериментально)", "Voice effect (experimental)"))
@@ -177,17 +178,36 @@ class EffectSection(QWidget):
         found = tr("Моделей на сервере: {0}.", "Models on the server: {0}.")
         self._show(found.format(len(models)), "success")
 
-    def save(self) -> None:
-        model_id = self.models.currentData()
-        if self.enabled.isChecked() and not model_id:
-            self._show(tr("Выберите модель.", "Choose a model."), "error")
-            return
-        settings = EffectSettings(
+    def _draft(self) -> EffectSettings:
+        model_id = str(self.models.currentData() or "")
+        return EffectSettings(
             enabled=self.enabled.isChecked(),
             port=self.port.value(),
-            model_id=model_id or "",
+            model_id=model_id,
             model_name=self.models.currentText() if model_id else "",
         )
+
+    def has_unsaved_changes(self) -> bool:
+        return self._draft() != self._saved
+
+    def discard_changes(self) -> None:
+        self.enabled.setChecked(self._saved.enabled)
+        self.port.setValue(self._saved.port)
+        if self._saved.model_id:
+            index = self.models.findData(self._saved.model_id)
+            if index < 0:
+                self._show_models([VoiceModel(self._saved.model_id, self._saved.model_name)])
+            else:
+                self.models.setCurrentIndex(index)
+        else:
+            self.models.setCurrentIndex(-1)
+        self._show("", "muted")
+
+    def save(self) -> bool:
+        settings = self._draft()
+        if settings.enabled and not settings.model_id:
+            self._show(tr("Выберите модель.", "Choose a model."), "error")
+            return False
         try:
             save_effect_settings(settings)
         except OSError:
@@ -196,9 +216,12 @@ class EffectSection(QWidget):
                 "Could not save. Check the settings file.",
             )
             self._show(text, "error")
+            return False
         else:
+            self._saved = settings
             text = tr(
                 "Сохранено. Действует со следующего сообщения.",
                 "Saved. Applied from the next message.",
             )
             self._show(text, "success")
+            return True

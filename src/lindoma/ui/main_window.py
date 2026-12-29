@@ -363,6 +363,10 @@ class MainWindow(QMainWindow):
 
     @override
     def closeEvent(self, a0: QCloseEvent | None) -> None:
+        if self._settings_window is not None and not self._settings_window.close():
+            if a0 is not None:
+                a0.ignore()
+            return
         status = self._unfinished_work()
         if status:
             # The event loop must keep running: workers report their end through it.
@@ -372,7 +376,7 @@ class MainWindow(QMainWindow):
                 a0.ignore()
             return
         self._close_timer.stop()
-        for window in (self._catalog_window, self._settings_window, self.voice_picker):
+        for window in (self._catalog_window, self.voice_picker):
             if window is not None:
                 window.close()
         self._save_volume()

@@ -113,10 +113,23 @@ class FiltersSection(QWidget):
         self.save_button.clicked.connect(self.save)
         # The defaults on the screen must not replace rules that could not be read.
         self.save_button.setEnabled(not problem)
+        self._saved: FilterSettings | None = None
         note = tr(
             "Действуют со следующего запуска озвучки.", "Applied on the next start of speech."
         )
+        self._default_note = note
         self.status = label(problem or note, "error" if problem else "muted")
+        layout = QVBoxLayout(self)
+        layout.addLayout(self._build_form())
+        layout.addWidget(self._preset_card(saved.preset_ids))
+        layout.addWidget(self._mask_card(saved))
+        layout.addWidget(self.save_button)
+        layout.addWidget(self.status)
+        layout.addStretch()
+        if not problem:
+            self._saved = self._draft()
+
+    def _build_form(self) -> QFormLayout:
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         rows: tuple[tuple[str, QWidget], ...] = (
@@ -131,13 +144,7 @@ class FiltersSection(QWidget):
         )
         for text, editor in rows:
             form.addRow(caption(text, editor), editor)
-        layout = QVBoxLayout(self)
-        layout.addLayout(form)
-        layout.addWidget(self._preset_card(saved.preset_ids))
-        layout.addWidget(self._mask_card(saved))
-        layout.addWidget(self.save_button)
-        layout.addWidget(self.status)
-        layout.addStretch()
+        return form
 
     def _search_terms(self) -> None:
         search_terms(self.cooldown, "пауза на зрителя задержка антиспам cooldown viewer delay")
@@ -205,13 +212,13 @@ class FiltersSection(QWidget):
     def _sync_phrase(self) -> None:
         self.phrase.setEnabled(self.word_action.currentData() == "replace")
 
-    def _edited(self) -> FilterSettings:
+    def _draft(self, base: FilterSettings | None = None) -> FilterSettings:
         words = (line.strip() for line in self.words.toPlainText().splitlines())
         phrase = self.phrase.text().strip()
         if not phrase and not self.phrase.isEnabled():
             phrase = SWEAR_REPLACEMENT
         return replace(
-            load_filter_settings(),
+            base or FilterSettings(),
             cooldown_seconds=self.cooldown.value(),
             max_message_age_s=self.age.value(),
             stream_text_limit=self.stream_length.value(),
@@ -226,8 +233,37 @@ class FiltersSection(QWidget):
             match_whole_script_disguises=self.strict.isChecked(),
         )
 
-    def save(self) -> None:
+    def _edited(self) -> FilterSettings:
+        return self._draft(load_filter_settings())
+
+    def has_unsaved_changes(self) -> bool:
+        return self._saved is not None and self._draft() != self._saved
+
+    def discard_changes(self) -> None:
+        if self._saved is None:
+            return
+        saved = self._saved
+        self.cooldown.setValue(saved.cooldown_seconds)
+        self.age.setValue(saved.max_message_age_s)
+        self.stream_length.setValue(saved.stream_text_limit)
+        self.test_length.setValue(saved.test_text_limit)
+        self.links.setCurrentIndex(self.links.findData(saved.link_mode))
+        self.words.setPlainText("\n".join(saved.swear_words))
+        self.word_action.setCurrentIndex(self.word_action.findData(saved.swear_mode))
+        self.phrase.setText(saved.swear_replacement)
+        self._sync_phrase()
+        for preset_id, box in self.presets.items():
+            box.setChecked(preset_id in saved.preset_ids)
+        self.disguised.setChecked(saved.match_disguised_words)
+        self.extended.setChecked(saved.match_extended_disguises)
+        self.strict.setChecked(saved.match_whole_script_disguises)
+        self._sync_masks()
+        set_style_state(self.status, "role", "muted")
+        self.status.setText(self._default_note)
+
+    def save(self) -> bool:
         role = "error"
+        ok = False
         try:
             save_filter_settings(self._edited())
         except FilterSettingsError as exc:
@@ -238,6 +274,8 @@ class FiltersSection(QWidget):
                 "Could not save the filters. Check the settings file.",
             )
         else:
+            self._saved = self._draft()
+            ok = True
             role = "success"
             text = tr(
                 "Сохранено. Действуют со следующего запуска озвучки.",
@@ -245,3 +283,4 @@ class FiltersSection(QWidget):
             )
         set_style_state(self.status, "role", role)
         self.status.setText(text)
+        return ok

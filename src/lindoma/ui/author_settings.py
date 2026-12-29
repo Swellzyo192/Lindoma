@@ -61,11 +61,25 @@ class AuthorSettings(QWidget):
         )
         layout.addWidget(self.save_button)
         layout.addWidget(self.status)
+        self._saved = self._draft()
+
+    def _draft(self) -> tuple[str, bool]:
+        return (str(self.mode.currentData()), self.latin_names.isChecked())
+
+    def has_unsaved_changes(self) -> bool:
+        return self._draft() != self._saved
+
+    def discard_changes(self) -> None:
+        mode, latin_names = self._saved
+        self.mode.setCurrentIndex(self.mode.findData(mode))
+        self.latin_names.setChecked(latin_names)
+        self._sync_name_option()
+        self.status.setText("")
 
     def _sync_name_option(self) -> None:
         self.latin_names.setEnabled(self.mode.currentData() != author_speech.AuthorMode.NEVER)
 
-    def save(self) -> None:
+    def save(self) -> bool:
         try:
             author_speech.save(
                 author_speech.AuthorMode(self.mode.currentData()),
@@ -73,7 +87,10 @@ class AuthorSettings(QWidget):
             )
         except (OSError, ValueError):
             self.status.setText(tr("Не удалось сохранить режим.", "Could not save this mode."))
+            return False
         else:
+            self._saved = self._draft()
             self.status.setText(
                 tr("Сохранено для следующего подключения.", "Saved for the next connection.")
             )
+            return True

@@ -42,6 +42,7 @@ def narrow_window(request: pytest.FixtureRequest) -> Iterator[SettingsDialog]:
     try:
         yield dialog
     finally:
+        dialog.discard_unsaved_changes()
         dialog.close()
         manager.apply(original)
 
