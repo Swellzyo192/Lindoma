@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An optional speech filter catches selected words written with mixed Cyrillic and Latin
+  lookalikes, including three-letter words, or with dots between four or more letters.
+
 ## [0.5.5] - 2026-12-29
 
 ### Fixed

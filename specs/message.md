@@ -26,8 +26,8 @@ Order of the text steps. A new step takes its place here:
    stress. Links and words are checked again after the last step that changed the text.
    Planned: mentions, author name, English words.
 
-- Planned: lookalike letters belong to the comparison with the blocked words and never change the
-  text.
+- The optional lookalike check compares whole words with the blocked words. It does not
+  transliterate the text shown or sent to the engine.
 - The length limit counts the text of the viewer, not what the program adds.
 - If the viewer's own text fails the check after words or numbers were replaced, the filter
   setting decides; if it became too long, the message is dropped.
