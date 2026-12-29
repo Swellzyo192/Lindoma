@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Find an existing setting by its Russian or English name in the settings window.
+
 ## [0.5.5] - 2026-12-29
 
 ### Fixed

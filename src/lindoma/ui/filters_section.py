@@ -31,7 +31,7 @@ from lindoma.core.message_filters import (
     save_filter_settings,
 )
 from lindoma.core.text_limits import MAX_TEXT_LIMIT
-from lindoma.ui.cards import Card, caption, label
+from lindoma.ui.cards import Card, caption, label, name_widget
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.style_state import set_style_state
@@ -149,6 +149,7 @@ class FiltersSection(QWidget):
         for preset in PRESETS:
             platform = "YouTube" if preset.platform == "youtube" else "Twitch"
             box = QCheckBox(f"{platform}: {tr(preset.label_ru, preset.label_en).lower()}")
+            name_widget(box, f"settings-preset-{preset.id}")
             box.setChecked(preset.id in enabled)
             self.presets[preset.id] = box
             card.body.addWidget(box)

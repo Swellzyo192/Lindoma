@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
 from lindoma import __version__
 from lindoma.build_info import build_commit
 from lindoma.ui.appearance import AppearanceSection
-from lindoma.ui.cards import label
+from lindoma.ui.cards import label, name_widget
 from lindoma.ui.connections_section import ConnectionsSection
 from lindoma.ui.diagnostics_section import DiagnosticsSection
 from lindoma.ui.effect_section import EffectSection
@@ -28,6 +28,7 @@ from lindoma.ui.i18n import tr
 from lindoma.ui.lazy_page import LazyPage
 from lindoma.ui.performance_section import PerformanceSection
 from lindoma.ui.pronunciation_section import PronunciationSection
+from lindoma.ui.settings_search import SearchTarget, SettingsSearch
 from lindoma.ui.window_geometry import fit_initial
 
 if TYPE_CHECKING:
@@ -51,6 +52,7 @@ def _audio(dialog: SettingsDialog) -> QWidget:
         "A new device is used from the next start.",
     )
     button = QPushButton(tr("Настроить вывод звука", "Set up the audio output"))
+    name_widget(button, "settings-audio-output")
     button.clicked.connect(lambda: dialog.leave_for(dialog.session.show_audio))
     layout.addWidget(label(text, "muted"))
     layout.addWidget(button)
@@ -91,19 +93,56 @@ class SettingsDialog(QDialog):
         for ru, en, build in SECTIONS:
             self.section_list.addItem(tr(ru, en))
             self.pages.addWidget(LazyPage(partial(build, self)))
-        self.section_list.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.book = QStackedWidget()
+        self.book.addWidget(self.pages)
+        self.search = SettingsSearch(
+            self,
+            tuple((ru, en) for ru, en, _build in SECTIONS),
+            self._visit,
+            self.book.setCurrentIndex,
+        )
+        self.book.addWidget(self.search.results)
+        self.section_list.currentRowChanged.connect(self._select_section)
+        self.section_list.itemClicked.connect(self.search.field.clear)
         self.section_list.setCurrentRow(0)
+        self._layout_window()
+
+    def _layout_window(self) -> None:
         close = QPushButton(tr("Закрыть", "Close"))
         close.clicked.connect(self.close)
         content = QHBoxLayout()
         content.addWidget(self.section_list)
-        content.addWidget(self.pages, 1)
+        detail = QVBoxLayout()
+        detail.addWidget(self.search.field)
+        detail.addWidget(self.book, 1)
+        content.addLayout(detail, 1)
         buttons = QHBoxLayout()
         buttons.addStretch()
         buttons.addWidget(close)
         layout = QVBoxLayout(self)
         layout.addLayout(content, 1)
         layout.addLayout(buttons)
+
+    def _select_section(self, row: int) -> None:
+        self.search.field.clear()
+        self.pages.setCurrentIndex(row)
+
+    def _visit(self, target: SearchTarget) -> None:
+        self.section_list.setCurrentRow(target.section)
+        page = self.pages.currentWidget()
+        if not isinstance(page, LazyPage):
+            return
+        page.ensure_built()
+        widget = page.widget()
+        if widget is None:
+            return
+        control = target.resolve(widget)
+        if control is not None:
+            page.ensureWidgetVisible(control)
+            if control.isEnabled() and control.focusPolicy() != Qt.FocusPolicy.NoFocus:
+                control.setFocus(Qt.FocusReason.ShortcutFocusReason)
+                return
+        self.section_list.setFocus()
 
     def leave_for(self, show_control: Callable[[], None]) -> None:
         """Close the settings and show a control of the stream page."""
