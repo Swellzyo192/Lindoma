@@ -25,6 +25,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Fit catalog columns to the visible area and the actual card sizes when window or text sizes change.
 - Recognize U+2024 (one dot leader) in links and mail addresses before speech (#160).
 - Count only the viewer's text toward the stream limit. Omit the author prefix if the full phrase would exceed 1,000 characters (#108).
 - Hide complete email addresses, including international domains and quoted local parts, before speech.
