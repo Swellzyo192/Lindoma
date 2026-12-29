@@ -8,6 +8,8 @@ Reads Twitch or YouTube live chat and speaks the messages: offline with Piper, K
 or Silero, or in the cloud with Edge TTS. If Edge fails during a stream, Lindoma can use
 the local Piper voice Irina when it is available.
 
+**Озвучка чата Twitch и YouTube для стримеров.** Lindoma читает сообщения зрителей вслух с помощью локальных голосов Piper, Kokoro и Silero или облачного Edge TTS. Портативная версия для Windows 10/11 x64 не требует установки Python. [Полное описание на русском](README.ru.md).
+
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![CI](https://github.com/Swellzyo192/Lindoma/actions/workflows/ci.yml/badge.svg)
