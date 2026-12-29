@@ -1355,11 +1355,11 @@ class VoiceCatalogWindow(QMainWindow):
 
     @override
     def eventFilter(self, watched: QObject | None, event: QEvent | None) -> bool:
-        if event is not None and (
-            (watched is self._scroll.viewport() and event.type() == QEvent.Type.Resize)
-            or (watched is self._grid_container and event.type() == QEvent.Type.LayoutRequest)
-        ):
-            self._grid_timer.start(0)
+        if event is not None:
+            if watched is self._scroll.viewport() and event.type() == QEvent.Type.Resize:
+                self._fit_grid()
+            elif watched is self._grid_container and event.type() == QEvent.Type.LayoutRequest:
+                self._grid_timer.start(0)
         return super().eventFilter(watched, event)
 
     def _fitting_columns(self, width: int) -> int:

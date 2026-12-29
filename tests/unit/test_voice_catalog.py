@@ -786,7 +786,10 @@ def test_voices_of_one_package_share_a_card(tmp_path: Path) -> None:
 
 @pytest.mark.usefixtures("fake_index_copy")
 @pytest.mark.parametrize("language", ["ru", "en"])
-def test_catalog_fits_a_narrow_window(qapp: QApplication, tmp_path: Path, language: str) -> None:
+@pytest.mark.parametrize("wide_filter", [False, True], ids=["default", "wide-filter"])
+def test_catalog_fits_a_narrow_window(
+    qapp: QApplication, tmp_path: Path, language: str, *, wide_filter: bool
+) -> None:
     from lindoma.core.language import use_language
     from lindoma.ui.theme import WINUI_STYLESHEET
 
@@ -801,6 +804,8 @@ def test_catalog_fits_a_narrow_window(qapp: QApplication, tmp_path: Path, langua
     ]
     win = VoiceCatalogWindow(entries=entries, cache_dir=tmp_path)
     win.setStyleSheet(WINUI_STYLESHEET)
+    if wide_filter:
+        win._language_combo.setMinimumWidth(180)
     win.show()
     win.resize(600, 600)
     qapp.processEvents()
