@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING, Protocol, cast
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -115,6 +115,8 @@ class SettingsGroup(QWidget):
 class SettingsDialog(QDialog):
     """Settings of the application; those of the session stay on the stream page."""
 
+    close_cancelled = pyqtSignal()
+
     def __init__(
         self, session: SimpleModeWindow, show_stream: Callable[[], None], parent: QWidget
     ) -> None:
@@ -122,6 +124,7 @@ class SettingsDialog(QDialog):
         self.session = session
         self._show_stream = show_stream
         self._closing_confirmed = False
+        self._confirming_close = False
         self.setWindowTitle(tr("Настройки · Lindoma", "Settings · Lindoma"))
         self.setMinimumWidth(460)
         fit_initial(self, 720, 520)
@@ -222,19 +225,11 @@ class SettingsDialog(QDialog):
             return "discard"
         return "cancel"
 
-    def _confirm_close(self) -> bool:
-        dirty = self._dirty_sections()
-        if not dirty:
-            return True
-        self.show()
-        self.raise_()
-        self.activateWindow()
-        choice = self._ask_unsaved([title for _row, title, _section in dirty])
-        if choice == "cancel":
-            return False
-        if choice == "discard":
-            self.discard_unsaved_changes()
-            return True
+    @property
+    def confirming_close(self) -> bool:
+        return self._confirming_close
+
+    def _save_dirty_sections(self) -> bool:
         failed_row: int | None = None
         for row, _title, section in self._dirty_sections():
             if not _save_section(section) and failed_row is None:
@@ -242,8 +237,31 @@ class SettingsDialog(QDialog):
         if failed_row is not None:
             self.book.setCurrentIndex(0)
             self.section_list.setCurrentRow(failed_row)
+            self.close_cancelled.emit()
             return False
         return True
+
+    def _confirm_close(self) -> bool:
+        if self._confirming_close:
+            return False
+        dirty = self._dirty_sections()
+        if not dirty:
+            return True
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self._confirming_close = True
+        try:
+            choice = self._ask_unsaved([title for _row, title, _section in dirty])
+        finally:
+            self._confirming_close = False
+        if choice == "cancel":
+            self.close_cancelled.emit()
+            return False
+        if choice == "discard":
+            self.discard_unsaved_changes()
+            return True
+        return self._save_dirty_sections()
 
     @override
     def reject(self) -> None:

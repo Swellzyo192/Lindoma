@@ -272,6 +272,7 @@ class MainWindow(QMainWindow):
 
         if self._settings_window is None:
             self._settings_window = SettingsDialog(self._session(), self._open_simple_mode, self)
+            self._settings_window.close_cancelled.connect(self._close_timer.stop)
         self._settings_window.show()
         self._settings_window.raise_()
         self._settings_window.activateWindow()
@@ -393,5 +394,7 @@ class MainWindow(QMainWindow):
             )
 
     def _retry_close(self) -> None:
+        if self._settings_window is not None and self._settings_window.confirming_close:
+            return
         if self._simple_window is None or not self._simple_window.running:
             self.close()

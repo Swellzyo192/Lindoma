@@ -562,3 +562,81 @@ def test_settings_save_includes_rvc_change_arriving_during_prompt(
     assert load_queue_settings().pause_s == 4.0
     assert load_effect_settings().model_id == "rvc-late"
     assert load_effect_settings().model_name == "Late Model"
+
+
+def _wait_ms(ms: int) -> None:
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
+def _open_dirty_settings_in_main() -> tuple[MainWindow, SettingsDialog]:
+    reg = VoiceRegistry(cache_dir=current().cache_dir)
+    main = MainWindow(reg)
+    main.show()
+    main._show_session()
+    main._open_settings()
+    dialog = main._settings_window
+    assert dialog is not None
+    _open_all_groups(dialog)
+    perf = dialog.findChild(PerformanceSection)
+    assert perf is not None
+    perf.pause.setValue(3.5)
+    return main, dialog
+
+
+def test_retry_close_waits_for_settings_confirmation_cancel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    main, dialog = _open_dirty_settings_in_main()
+    prompts = 0
+    visible_after_tick = False
+
+    def nested_cancel(_titles: list[str]) -> str:
+        nonlocal prompts, visible_after_tick
+        prompts += 1
+        _wait_ms(150)
+        visible_after_tick = main.isVisible()
+        return "cancel"
+
+    monkeypatch.setattr(dialog, "_ask_unsaved", nested_cancel)
+    main._close_timer.start()
+    assert not dialog.close()
+    assert prompts == 1
+    assert visible_after_tick
+    assert not main._close_timer.isActive()
+    _wait_ms(150)
+    assert prompts == 1
+    assert main.isVisible()
+    assert dialog.isVisible()
+    assert load_queue_settings().pause_s == 0.0
+    dialog.discard_unsaved_changes()
+    dialog.close()
+    main.close()
+
+
+@pytest.mark.parametrize("choice", ["save", "discard"])
+def test_retry_close_completes_after_settings_save_or_discard(
+    monkeypatch: pytest.MonkeyPatch,
+    choice: str,
+) -> None:
+    main, dialog = _open_dirty_settings_in_main()
+    prompts = 0
+    visible_after_tick = False
+
+    def nested_choice(_titles: list[str]) -> str:
+        nonlocal prompts, visible_after_tick
+        prompts += 1
+        _wait_ms(150)
+        visible_after_tick = main.isVisible()
+        return choice
+
+    monkeypatch.setattr(dialog, "_ask_unsaved", nested_choice)
+    main._close_timer.start()
+    assert dialog.close()
+    assert prompts == 1
+    assert visible_after_tick
+    assert not dialog.isVisible()
+    _wait_ms(150)
+    assert not main.isVisible()
+    assert load_queue_settings().pause_s == (3.5 if choice == "save" else 0.0)
