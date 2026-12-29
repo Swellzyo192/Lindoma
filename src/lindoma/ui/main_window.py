@@ -272,6 +272,7 @@ class MainWindow(QMainWindow):
 
         if self._settings_window is None:
             self._settings_window = SettingsDialog(self._session(), self._open_simple_mode, self)
+            self._settings_window.close_cancelled.connect(self._close_timer.stop)
         self._settings_window.show()
         self._settings_window.raise_()
         self._settings_window.activateWindow()
@@ -363,6 +364,11 @@ class MainWindow(QMainWindow):
 
     @override
     def closeEvent(self, a0: QCloseEvent | None) -> None:
+        if self._settings_window is not None and not self._settings_window.close():
+            self._close_timer.stop()
+            if a0 is not None:
+                a0.ignore()
+            return
         status = self._unfinished_work()
         if status:
             # The event loop must keep running: workers report their end through it.
@@ -372,7 +378,7 @@ class MainWindow(QMainWindow):
                 a0.ignore()
             return
         self._close_timer.stop()
-        for window in (self._catalog_window, self._settings_window, self.voice_picker):
+        for window in (self._catalog_window, self.voice_picker):
             if window is not None:
                 window.close()
         self._save_volume()
@@ -388,5 +394,7 @@ class MainWindow(QMainWindow):
             )
 
     def _retry_close(self) -> None:
+        if self._settings_window is not None and self._settings_window.confirming_close:
+            return
         if self._simple_window is None or not self._simple_window.running:
             self.close()

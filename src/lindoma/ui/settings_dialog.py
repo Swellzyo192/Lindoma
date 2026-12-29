@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
+    QMessageBox,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
+from typing_extensions import override
 
 from lindoma import __version__
 from lindoma.build_info import build_commit
@@ -34,7 +36,22 @@ from lindoma.ui.window_geometry import fit_initial
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from PyQt6.QtGui import QCloseEvent
+
     from lindoma.ui.simple_mode import SimpleModeWindow
+
+
+class _EditableSection(Protocol):
+    def has_unsaved_changes(self) -> bool: ...
+    def discard_changes(self) -> None: ...
+    def save(self) -> bool: ...
+
+
+def _save_section(section: _EditableSection) -> bool:
+    save_all = getattr(section, "save_changes", None)
+    if callable(save_all):
+        return bool(save_all())
+    return section.save()
 
 
 def _connections(dialog: SettingsDialog) -> QWidget:
@@ -98,12 +115,16 @@ class SettingsGroup(QWidget):
 class SettingsDialog(QDialog):
     """Settings of the application; those of the session stay on the stream page."""
 
+    close_cancelled = pyqtSignal()
+
     def __init__(
         self, session: SimpleModeWindow, show_stream: Callable[[], None], parent: QWidget
     ) -> None:
         super().__init__(parent)
         self.session = session
         self._show_stream = show_stream
+        self._closing_confirmed = False
+        self._confirming_close = False
         self.setWindowTitle(tr("Настройки · Lindoma", "Settings · Lindoma"))
         self.setMinimumWidth(460)
         fit_initial(self, 720, 520)
@@ -148,9 +169,121 @@ class SettingsDialog(QDialog):
             target.control.setFocus(Qt.FocusReason.ShortcutFocusReason)
             page.ensureWidgetVisible(target.control)
 
+    def _dirty_sections(self) -> list[tuple[int, str, _EditableSection]]:
+        dirty: list[tuple[int, str, _EditableSection]] = []
+        for row in range(self.pages.count()):
+            page = self.pages.widget(row)
+            if not isinstance(page, LazyPage):
+                continue
+            group = page.widget()
+            if not isinstance(group, SettingsGroup):
+                continue
+            for title, section in group.sections:
+                checker = getattr(section, "has_unsaved_changes", None)
+                if callable(checker) and checker():
+                    dirty.append((row, title, cast("_EditableSection", section)))
+        return dirty
+
+    def has_unsaved_changes(self) -> bool:
+        return bool(self._dirty_sections())
+
+    def discard_unsaved_changes(self) -> None:
+        for _row, _title, section in self._dirty_sections():
+            section.discard_changes()
+
+    def _ask_unsaved(self, titles: list[str]) -> str:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(tr("Несохранённые настройки", "Unsaved settings"))
+        if len(titles) == 1:
+            header = tr(
+                "Есть несохранённые изменения в разделе «{0}».",
+                "There are unsaved changes in “{0}”.",
+            ).format(titles[0])
+        else:
+            header = tr(
+                "Есть несохранённые изменения в разделах: {0}.",
+                "There are unsaved changes in: {0}.",
+            ).format(", ".join(titles))
+        prompt = tr("Сохранить их перед закрытием?", "Save them before closing?")
+        box.setText(f"{header}\n\n{prompt}")
+        save_btn = box.addButton(tr("Сохранить", "Save"), QMessageBox.ButtonRole.AcceptRole)
+        discard_btn = box.addButton(
+            tr("Отбросить", "Discard"), QMessageBox.ButtonRole.DestructiveRole
+        )
+        cancel_btn = box.addButton(
+            tr("Вернуться к редактированию", "Return to editing"),
+            QMessageBox.ButtonRole.RejectRole,
+        )
+        box.setDefaultButton(save_btn)
+        box.setEscapeButton(cancel_btn)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is save_btn:
+            return "save"
+        if clicked is discard_btn:
+            return "discard"
+        return "cancel"
+
+    @property
+    def confirming_close(self) -> bool:
+        return self._confirming_close
+
+    def _save_dirty_sections(self) -> bool:
+        failed_row: int | None = None
+        for row, _title, section in self._dirty_sections():
+            if not _save_section(section) and failed_row is None:
+                failed_row = row
+        if failed_row is not None:
+            self.book.setCurrentIndex(0)
+            self.section_list.setCurrentRow(failed_row)
+            self.close_cancelled.emit()
+            return False
+        return True
+
+    def _confirm_close(self) -> bool:
+        if self._confirming_close:
+            return False
+        dirty = self._dirty_sections()
+        if not dirty:
+            return True
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self._confirming_close = True
+        try:
+            choice = self._ask_unsaved([title for _row, title, _section in dirty])
+        finally:
+            self._confirming_close = False
+        if choice == "cancel":
+            self.close_cancelled.emit()
+            return False
+        if choice == "discard":
+            self.discard_unsaved_changes()
+            return True
+        return self._save_dirty_sections()
+
+    @override
+    def reject(self) -> None:
+        if self._closing_confirmed or self._confirm_close():
+            super().reject()
+
+    @override
+    def closeEvent(self, a0: QCloseEvent | None) -> None:
+        if not self._confirm_close():
+            if a0 is not None:
+                a0.ignore()
+            return
+        self._closing_confirmed = True
+        try:
+            super().closeEvent(a0)
+        finally:
+            self._closing_confirmed = False
+
     def leave_for(self, show_control: Callable[[], None]) -> None:
         """Close the settings and show a control of the stream page."""
-        self.close()
+        if not self.close():
+            return
         self._show_stream()
         show_control()
 

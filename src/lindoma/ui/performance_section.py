@@ -58,15 +58,16 @@ class PerformanceSection(QWidget):
         self.save_button = QPushButton(tr("Сохранить", "Save"))
         self.save_button.setProperty("role", "accent")
         self.save_button.clicked.connect(self.save)
-        self.status = label(
-            tr("Действует со следующего запуска озвучки.", "Applied on the next start of speech."),
-            "muted",
+        self._default_note = tr(
+            "Действует со следующего запуска озвучки.", "Applied on the next start of speech."
         )
+        self.status = label(self._default_note, "muted")
         layout = QVBoxLayout(self)
         layout.addWidget(self._queue_card())
         layout.addWidget(self.save_button)
         layout.addWidget(self.status)
         layout.addStretch()
+        self._saved = self._draft()
 
     def _queue_card(self) -> Card:
         card = Card(tr("Очередь сообщений", "Message queue"))
@@ -110,14 +111,31 @@ class PerformanceSection(QWidget):
         card.body.addLayout(group_form)
         return card
 
-    def save(self) -> None:
-        settings = QueueSettings(
+    def _draft(self) -> QueueSettings:
+        return QueueSettings(
             pause_s=self.pause.value(),
             prepare_ahead=self.prepare_ahead.isChecked(),
             size=self.size_limit.value(),
             group_duplicates=self.group_duplicates.isChecked(),
             group_window_s=self.group_window.value(),
         )
+
+    def has_unsaved_changes(self) -> bool:
+        return self._draft() != self._saved
+
+    def discard_changes(self) -> None:
+        self.pause.setValue(self._saved.pause_s)
+        self.size_limit.setValue(self._saved.size)
+        self.prepare_ahead.setChecked(self._saved.prepare_ahead)
+        self.group_duplicates.setChecked(self._saved.group_duplicates)
+        self.group_window.setValue(self._saved.group_window_s)
+        self.group_window.setEnabled(self._saved.group_duplicates)
+        set_style_state(self.status, "role", "muted")
+        self.status.setText(self._default_note)
+
+    def save(self) -> bool:
+        settings = self._draft()
+        ok = False
         role = "success"
         text = tr(
             "Сохранено. Действует со следующего запуска озвучки.",
@@ -131,5 +149,9 @@ class PerformanceSection(QWidget):
                 "Не удалось сохранить. Проверьте файл настроек.",
                 "Could not save. Check the settings file.",
             )
+        else:
+            self._saved = settings
+            ok = True
         set_style_state(self.status, "role", role)
         self.status.setText(text)
+        return ok

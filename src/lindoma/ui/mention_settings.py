@@ -30,12 +30,15 @@ class MentionSection(QWidget):
         self.status = label("", "muted")
         self.save_button = QPushButton(tr("Сохранить обращения", "Save mentions"))
         self.save_button.clicked.connect(self.save)
+        self._saved: mention_speech.MentionSettings | None = None
         try:
             saved = mention_speech.load()
         except OSError:
             self.save_button.setEnabled(False)
             saved = mention_speech.MentionSettings()
             self.status.setText(tr("Не удалось прочитать настройки.", "Could not read settings."))
+        else:
+            self._saved = saved
         self.mode.setCurrentIndex(self.mode.findData(saved.mode))
         self.prefix.setText(saved.prefix)
         self.mode.currentIndexChanged.connect(self._sync)
@@ -55,6 +58,18 @@ class MentionSection(QWidget):
             cast("str", self.mode.currentData()), self.prefix.text()
         )
 
+    def has_unsaved_changes(self) -> bool:
+        return self._saved is not None and self._draft() != self._saved
+
+    def discard_changes(self) -> None:
+        if self._saved is None:
+            return
+        self.mode.setCurrentIndex(self.mode.findData(self._saved.mode))
+        self.prefix.setText(self._saved.prefix)
+        self._sync()
+        self.status.setText("")
+        set_style_state(self.status, "role", "muted")
+
     def _sync(self) -> None:
         draft = self._draft()
         custom = draft.mode == "custom"
@@ -64,9 +79,10 @@ class MentionSection(QWidget):
         en = mention_speech.render("@Alex hello!", draft, russian=False, platform=None)
         self.preview.setText(f"{ru}\n{en}")
 
-    def save(self) -> None:
+    def save(self) -> bool:
+        draft = self._draft()
         try:
-            mention_speech.save(self._draft())
+            mention_speech.save(draft)
         except (ValueError, OSError):
             self.status.setText(
                 tr(
@@ -75,6 +91,9 @@ class MentionSection(QWidget):
                 )
             )
             set_style_state(self.status, "role", "error")
+            return False
         else:
+            self._saved = draft
             self.status.setText(tr("Сохранено.", "Saved."))
             set_style_state(self.status, "role", "success")
+            return True

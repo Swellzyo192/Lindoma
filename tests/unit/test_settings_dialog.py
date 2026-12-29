@@ -55,6 +55,7 @@ def dialog() -> Iterator[SettingsDialog]:
     session = SimpleModeWindow(controller, parent=owner)
     result = SettingsDialog(session, session.show, owner)
     yield result
+    result.discard_unsaved_changes()
     result.close()
     session.close()
 

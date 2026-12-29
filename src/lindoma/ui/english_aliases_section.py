@@ -39,6 +39,7 @@ class EnglishAliasesSection(Card):
         self.save_button.clicked.connect(self.save)
         self.status = label("", "muted")
         self._saved: dict[str, str] | None = None
+        self._saved_text = ""
         help_text = tr(
             "Только для английского режима в тестовом чате и голосов Silero v5.6 RU. "
             "Свои записи важнее встроенных. Сначала самая длинная фраза, затем точный регистр. "
@@ -76,23 +77,43 @@ class EnglishAliasesSection(Card):
                 "error",
             )
         else:
-            self.words.setPlainText(
-                "\n".join(f"{key} = {spoken}" for key, spoken in self._saved.items())
-            )
+            self._saved_text = "\n".join(f"{key} = {spoken}" for key, spoken in self._saved.items())
+            self.words.setPlainText(self._saved_text)
 
-    def save(self) -> None:
+    def has_unsaved_changes(self) -> bool:
+        if self._saved is None:
+            return False
+        text = self.words.toPlainText()
+        if text == self._saved_text:
+            return False
+        try:
+            return english_aliases.parse_dictionary(text) != self._saved
+        except english_aliases.AliasError:
+            return True
+
+    def discard_changes(self) -> None:
         if self._saved is None:
             return
+        self.words.setPlainText(self._saved_text)
+        self._show("", "muted")
+
+    def save(self) -> bool:
+        if self._saved is None:
+            return False
         try:
             entries = english_aliases.parse_dictionary(self.words.toPlainText())
             english_aliases.save_dictionary(entries, previous=self._saved)
         except english_aliases.AliasError as exc:
             location = tr("Строка {0}: ", "Line {0}: ").format(exc.line) if exc.line else ""
             self._show(location + tr(*_ERRORS[exc.code]), "error")
+            return False
         except OSError:
             self._show(
                 tr("Не удалось сохранить словарь.", "Could not save the dictionary."), "error"
             )
+            return False
         else:
             self._saved = entries
+            self._saved_text = self.words.toPlainText()
             self._show(tr("Сохранено.", "Saved."), "success")
+            return True
