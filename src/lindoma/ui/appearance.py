@@ -12,6 +12,7 @@ from lindoma.core.settings_store import SettingsFormatError
 from lindoma.ui import i18n
 from lindoma.ui.cards import label, name_widget
 from lindoma.ui.i18n import tr
+from lindoma.ui.settings_search import search_terms
 from lindoma.ui.theme import ACCENTS, MODES, Appearance, palette_for, theme_manager
 
 if TYPE_CHECKING:
@@ -63,6 +64,9 @@ class AppearanceSection(QWidget):
         self.error = label("", "error")
         self.error.hide()
         self._setup_layout()
+        search_terms(self.mode, "тема тёмная светлая ночная дневная theme dark light")
+        search_terms(self.accent, "цвет акцента палитра accent color colour palette")
+        search_terms(self.language, "язык интерфейса локализация interface language locale")
         self.manager.changed.connect(self.sync)
         self.sync()
         self.reset.clicked.connect(self._reset_theme)

@@ -34,6 +34,7 @@ from lindoma.core.text_limits import MAX_TEXT_LIMIT
 from lindoma.ui.cards import Card, caption, label
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
+from lindoma.ui.settings_search import search_terms
 from lindoma.ui.style_state import set_style_state
 
 _WORDS_HEIGHT = 110
@@ -106,6 +107,7 @@ class FiltersSection(QWidget):
         self.phrase.setPlaceholderText(tr("слово скрыто", "word hidden"))
         self.word_action.currentIndexChanged.connect(self._sync_phrase)
         self._sync_phrase()
+        self._search_terms()
         self.save_button = QPushButton(tr("Сохранить фильтры", "Save filters"))
         self.save_button.setProperty("role", "accent")
         self.save_button.clicked.connect(self.save)
@@ -136,6 +138,18 @@ class FiltersSection(QWidget):
         layout.addWidget(self.save_button)
         layout.addWidget(self.status)
         layout.addStretch()
+
+    def _search_terms(self) -> None:
+        search_terms(self.cooldown, "пауза на зрителя задержка антиспам cooldown viewer delay")
+        search_terms(self.age, "возраст сообщения время жизни TTL message age expiry timeout")
+        search_terms(
+            self.stream_length, "лимит символов трансляции live stream character message length"
+        )
+        search_terms(self.test_length, "лимит символов тестового чата test chat character limit")
+        search_terms(self.links, "ссылки почта email URL web links")
+        search_terms(self.words, "запрещённые слова мат blacklist blocked words profanity")
+        search_terms(self.word_action, "действие при совпадении block word action moderation")
+        search_terms(self.phrase, "фраза замены replacement phrase")
 
     def _preset_card(self, enabled: list[str]) -> Card:
         card = Card(tr("Готовые наборы слов", "Word presets"))

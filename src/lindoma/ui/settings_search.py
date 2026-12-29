@@ -16,6 +16,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 
+_SEARCH_TERMS = "settingsSearchTerms"
+
+
+def search_terms(control: QWidget, terms: str) -> None:
+    """Attach optional bilingual synonyms to a real searchable control."""
+    control.setProperty(_SEARCH_TERMS, terms)
+
+
 @dataclass(frozen=True)
 class SearchTarget:
     group: int
@@ -24,9 +32,9 @@ class SearchTarget:
     control: QWidget
 
     def matches(self, words: list[str]) -> bool:
-        terms = f"{self.name} {self.path}".casefold().replace("ё", "е")
-        if "пауза" in terms or "pause" in terms:
-            terms += " задержка delay"
+        aliases: object = self.control.property(_SEARCH_TERMS)
+        extra = aliases if isinstance(aliases, str) else ""
+        terms = f"{self.name} {self.path} {extra}".casefold().replace("ё", "е")
         return all(word in terms for word in words)
 
 

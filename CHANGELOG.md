@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 - Test Chat English pronunciation: separate user aliases and improved CamelCase names (#95).
+- Settings search also finds controls by common Russian and English terms, including OAuth, TTL and audio device names.
 
 ### Added
 
