@@ -22,4 +22,4 @@ Modules:
   lindoma.cli      — CLI interface
 """
 
-__version__ = "0.5.4"
+__version__ = "0.5.5rc1"

@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Links and mail addresses written with stress marks, invisible characters or wide dots are no
+  longer spoken.
+- A skipped message whose synthesis fails is counted once and does not bring the session closer to
+  a stop.
+- With the English interface, the voice filter names Kabardian, Khakas, Udmurt and Kalmyk instead
+  of "Default".
+- `runtime.log` no longer holds names of viewers, the channel or a hash of the message text.
+
 ## [0.5.4] - 2026-12-28
 
 ### Changed
