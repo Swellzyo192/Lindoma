@@ -371,6 +371,11 @@ def _intact(generation: Path, lock: dict[str, Any], check: Callable[[], None]) -
         return False
 
 
+def runtime_matches_lock(generation: Path, lock: dict[str, Any]) -> bool:
+    """Verify a runtime receipt against the requested lock without running Python."""
+    return _intact(generation, lock, lambda: None)
+
+
 class Transfer(NamedTuple):
     """Where the files of an installation come from and who hears about it."""
 
