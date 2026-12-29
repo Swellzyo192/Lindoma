@@ -59,6 +59,26 @@ def test_stream_does_not_speak_url_parameters_after_email(
     assert session.engine.spoken == (["до ссылка после", "ок"] if mode == "replace" else ["ок"])
 
 
+@pytest.mark.parametrize("platform", ["twitch", "youtube"])
+@pytest.mark.parametrize("mode", ["skip", "replace"])
+def test_one_dot_leader_is_filtered_in_stream(
+    monkeypatch: pytest.MonkeyPatch, platform: str, mode: str
+) -> None:
+    settings = FilterSettings(link_mode=mode, cooldown_seconds=0.0)
+    with Session(monkeypatch, platform=platform, settings=settings) as session:
+        session.push(
+            "до example\u2024com после",
+            "до viewer@example\u2024test после",
+            "до https://example\u2024com/users/viewer@example\u2024test/profile после",
+            "@streamer asp.net main.py",
+        )
+        expected = ["до ссылка после"] * 3 if mode == "replace" else []
+        expected.append("Для streamer: asp.net main.py")
+        assert wait_for(lambda: expected[-1] in session.speakers.finished)
+        assert session.engine.spoken == session.speakers.finished == expected
+        assert session.controller.drop_counts == ({"link": 3} if mode == "skip" else {})
+
+
 def test_message_that_waited_for_the_voice_to_load_is_not_stale(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

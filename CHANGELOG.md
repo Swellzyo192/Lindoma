@@ -25,6 +25,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Recognize U+2024 (one dot leader) in links and mail addresses before speech (#160).
 - Count only the viewer's text toward the stream limit. Omit the author prefix if the full phrase would exceed 1,000 characters (#108).
 - Hide complete email addresses, including international domains and quoted local parts, before speech.
 - Settings, including Twitch sign-in and the diagnostics file picker, leave stream controls available (#112).
