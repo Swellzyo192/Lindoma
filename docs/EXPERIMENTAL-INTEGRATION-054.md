@@ -19,3 +19,16 @@ Use the per-topic commits in this branch and the linked historical Issues as the
 ## Acceptance boundaries
 
 The integration is tested using real Qt widgets and synthetic incoming messages, worker and playback boundaries. This does not establish native Windows DPI/accessibility, physical audible onset, real Twitch/YouTube authorization/metadata, actual listening, GPU or OBS behavior. The optional mixed-language preview requires native listening with installed voices before a stable release. The common filter intentionally remains bounded rather than a full RFC mailbox/URL parser or heavy moderation system. Mouse tooltip animation follows the native Qt/OS behavior; it is not independently timed here.
+
+
+### Optional Latin author names (#108)
+
+In Settings → Voice and audio → Pronunciation, enable author announcements and
+**English names in Russian**. The additional option is off by default and applies
+on the next stream connection, only for the five built-in Silero v5.6 RU voices.
+It uses the verified offline dictionary for known name components and keeps
+the original author identity for change/skip tracking. Unsafe, unknown or
+too-long names are omitted entirely, leaving an otherwise approved message intact.
+The option does not enable mixed-language message processing, change mention
+rendering, use Test Chat aliases or switch voices. Listening and native Windows
+acceptance remain separate.
