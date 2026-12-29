@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ntpath
 import stat
 import unicodedata
 from pathlib import Path, PureWindowsPath
@@ -9,6 +10,14 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import os
+    from collections.abc import Callable
+
+
+def _legacy_windows_reserved(name: str) -> bool:
+    return PureWindowsPath(name).is_reserved()
+
+
+_windows_reserved: Callable[[str], bool] = getattr(ntpath, "isreserved", _legacy_windows_reserved)
 
 
 def name_key(name: str) -> str:
@@ -22,7 +31,7 @@ def check_name(name: str) -> None:
         or name.endswith((" ", "."))
         or "~" in name
         or any(c in forbidden or c < " " for c in name)
-        or PureWindowsPath(name).is_reserved()
+        or _windows_reserved(name)
         or name.partition(".")[0].upper() in {"CONIN$", "CONOUT$"}
     ):
         message = "Unsupported Windows filename; no installation changed."

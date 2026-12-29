@@ -13,6 +13,7 @@ from zipfile import BadZipFile, ZipFile, ZipInfo
 import pytest
 
 from lindoma.portable.upgrade import prepare_candidate
+from lindoma.portable.upgrade_paths import check_name
 
 if TYPE_CHECKING:
     from typing import BinaryIO, Never
@@ -120,7 +121,6 @@ def test_bad_digest_is_rejected(upgrade: Upgrade) -> None:
         "../outside",
         "/absolute",
         "C:/absolute",
-        r"src\bad.py",
         "src/../../outside",
         "src/./evil",
         "src//double",
@@ -145,6 +145,41 @@ def test_unsafe_or_user_data_archive_entries_are_rejected(upgrade: Upgrade, memb
         prepare_candidate(upgrade.old, upgrade.archive, digest, upgrade.destination)
     assert not upgrade.destination.exists()
     assert _files(upgrade.old) == before
+
+
+@pytest.mark.parametrize("member", [r"src\bad.py", "src/bad.py"])
+def test_stored_path_separator_controls_portable_upgrade(upgrade: Upgrade, member: str) -> None:
+    _write_zip(upgrade.archive, _RELEASE)
+    with ZipFile(upgrade.archive, "a") as archive:
+        # ZipInfo's constructor rewrites backslashes on Windows before writing.
+        entry = ZipInfo("placeholder")
+        entry.filename = member
+        archive.writestr(entry, b"marker")
+    with ZipFile(upgrade.archive) as archive:
+        assert archive.infolist()[-1].orig_filename == member
+    before = _files(upgrade.old)
+    digest = _digest(upgrade.archive)
+    if member == "src/bad.py":
+        candidate = prepare_candidate(upgrade.old, upgrade.archive, digest, upgrade.destination)
+        assert (candidate / member).read_bytes() == b"marker"
+    else:
+        with pytest.raises(ValueError, match=r"Invalid archive name|Unsupported Windows filename"):
+            prepare_candidate(upgrade.old, upgrade.archive, digest, upgrade.destination)
+        assert not upgrade.destination.exists()
+    assert _files(upgrade.old) == before
+
+
+@pytest.mark.parametrize(
+    "name", ["CON", "con.txt", "aUx", "CoM1.dat", "LPT¹", "CONIN$", "conout$.txt"]
+)
+def test_reserved_device_names_are_rejected(name: str) -> None:
+    with pytest.raises(ValueError, match="Unsupported Windows filename"):
+        check_name(name)
+
+
+@pytest.mark.parametrize("name", ["config.json", "console.txt", "COM10", "note.aux"])
+def test_ordinary_names_remain_supported(name: str) -> None:
+    check_name(name)
 
 
 @pytest.mark.parametrize("launcher", ["missing", "duplicated", "deep"])
