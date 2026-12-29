@@ -81,6 +81,7 @@ SECRET_KEY_HINTS = (
     "session_key",
 )
 REDACTED = "[REDACTED]"
+_CHAT_IDENTIFIERS = frozenset({"channel", "user", "text_hash"})
 
 
 def _redact_secrets(payload: dict[str, Any]) -> dict[str, Any]:
@@ -92,7 +93,7 @@ def _redact_secrets(payload: dict[str, Any]) -> dict[str, Any]:
         if isinstance(value, dict):
             safe = {}
             for key, entry in value.items():
-                if not isinstance(key, str):
+                if not isinstance(key, str) or key.lower().replace("-", "_") in _CHAT_IDENTIFIERS:
                     continue
                 hint = key.lower().replace("-", "_")
                 sensitive = any(part in hint for part in SECRET_KEY_HINTS)
@@ -326,6 +327,7 @@ class EventLogger:
             payload.update({k: v for k, v in fields.items() if v is not None})
 
             # Secrets: chat text is logged verbatim only at DEBUG with the user's opt-in.
+            payload.pop("text_full", None)
             if "text" in payload:
                 text = payload.pop("text") or ""
                 payload["text_length"] = len(text)

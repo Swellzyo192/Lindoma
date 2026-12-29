@@ -28,6 +28,7 @@ from lindoma.ui.audio_section import AudioSection
 from lindoma.ui.calibration import CalibrationPanel
 from lindoma.ui.cards import Card, caption, label, name_widget
 from lindoma.ui.error_text import error_text
+from lindoma.ui.focus_panel import FocusPanel
 from lindoma.ui.i18n import tr
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.safe_text import plain, tooltip
@@ -211,6 +212,8 @@ class SimpleModeWindow(QMainWindow):
         card.body.addWidget(self._target_label)
         card.body.addLayout(row)
         card.body.addWidget(self.twitch)
+        self.focus = FocusPanel(self._controller)
+        card.body.addWidget(self.focus)
         return card
 
     def _connect_sections(self) -> None:
@@ -233,6 +236,8 @@ class SimpleModeWindow(QMainWindow):
         """Turn the window into a part of the stream page, which has its own volume slider."""
         self.setWindowFlags(Qt.WindowType.Widget)
         self._shell.setContentsMargins(0, 0, 8, 0)
+        # Leave room for the source heading, channel label and input in a stacked workspace.
+        self._scroll.setMinimumHeight(4 * self._channel_edit.sizeHint().height())
         self.audio.hide_volume()
 
     def _show_control(self, control: QWidget) -> None:
@@ -349,6 +354,7 @@ class SimpleModeWindow(QMainWindow):
         self._channel_edit.setVisible(not youtube)
         self._video_id_edit.setVisible(youtube)
         self.twitch.setVisible(not youtube)
+        self.focus.set_platform(self.platform)
         self._target_label.setText(
             tr("Ссылка или ID YouTube-эфира", "YouTube stream link or ID")
             if youtube

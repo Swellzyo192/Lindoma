@@ -34,6 +34,7 @@ from lindoma.core.text_limits import MAX_TEXT_LIMIT
 from lindoma.ui.cards import Card, caption, label
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
+from lindoma.ui.settings_search import search_terms
 from lindoma.ui.style_state import set_style_state
 
 _WORDS_HEIGHT = 110
@@ -106,6 +107,7 @@ class FiltersSection(QWidget):
         self.phrase.setPlaceholderText(tr("слово скрыто", "word hidden"))
         self.word_action.currentIndexChanged.connect(self._sync_phrase)
         self._sync_phrase()
+        self._search_terms()
         self.save_button = QPushButton(tr("Сохранить фильтры", "Save filters"))
         self.save_button.setProperty("role", "accent")
         self.save_button.clicked.connect(self.save)
@@ -132,9 +134,22 @@ class FiltersSection(QWidget):
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(self._preset_card(saved.preset_ids))
+        layout.addWidget(self._mask_card(saved))
         layout.addWidget(self.save_button)
         layout.addWidget(self.status)
         layout.addStretch()
+
+    def _search_terms(self) -> None:
+        search_terms(self.cooldown, "пауза на зрителя задержка антиспам cooldown viewer delay")
+        search_terms(self.age, "возраст сообщения время жизни TTL message age expiry timeout")
+        search_terms(
+            self.stream_length, "лимит символов трансляции live stream character message length"
+        )
+        search_terms(self.test_length, "лимит символов тестового чата test chat character limit")
+        search_terms(self.links, "ссылки почта email URL web links")
+        search_terms(self.words, "запрещённые слова мат blacklist blocked words profanity")
+        search_terms(self.word_action, "действие при совпадении block word action moderation")
+        search_terms(self.phrase, "фраза замены replacement phrase")
 
     def _preset_card(self, enabled: list[str]) -> Card:
         card = Card(tr("Готовые наборы слов", "Word presets"))
@@ -153,6 +168,39 @@ class FiltersSection(QWidget):
             self.presets[preset.id] = box
             card.body.addWidget(box)
         return card
+
+    def _mask_card(self, saved: FilterSettings) -> Card:
+        card = Card(tr("Обход фильтра", "Word disguises"))
+        self.disguised = QCheckBox(tr("Замаскированные слова", "Match disguised words"))
+        self.extended = QCheckBox(tr("Разделители, цифры, повторы", "Separators, digits, repeats"))
+        self.strict = QCheckBox(tr("Слова в другом алфавите", "Words in another script"))
+        for box, checked in (
+            (self.disguised, saved.match_disguised_words),
+            (self.extended, saved.match_extended_disguises),
+            (self.strict, saved.match_whole_script_disguises),
+        ):
+            box.setChecked(checked)
+            card.body.addWidget(box)
+        card.body.addWidget(
+            label(
+                tr(
+                    "Для целых слов от четырёх букв. Слова целиком в другом алфавите "
+                    "могут давать ложные совпадения.",
+                    "Whole words of 4+ letters. Matching entire words in another script "
+                    "may produce false positives.",
+                ),
+                "muted",
+            )
+        )
+        self.disguised.toggled.connect(self._sync_masks)
+        self._sync_masks()
+        return card
+
+    def _sync_masks(self) -> None:
+        for box in (self.extended, self.strict):
+            box.setEnabled(self.disguised.isChecked())
+            if not self.disguised.isChecked():
+                box.setChecked(False)
 
     def _sync_phrase(self) -> None:
         self.phrase.setEnabled(self.word_action.currentData() == "replace")
@@ -173,6 +221,9 @@ class FiltersSection(QWidget):
             swear_mode=str(self.word_action.currentData()),
             swear_replacement=phrase,
             preset_ids=[preset_id for preset_id, box in self.presets.items() if box.isChecked()],
+            match_disguised_words=self.disguised.isChecked(),
+            match_extended_disguises=self.extended.isChecked(),
+            match_whole_script_disguises=self.strict.isChecked(),
         )
 
     def save(self) -> None:

@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_staged as cg  # noqa: E402
@@ -46,3 +48,13 @@ def test_guard_checks_refresh_token_assignment(tmp_path, monkeypatch):
     subprocess.run(["git", "add", "example.txt"], cwd=tmp_path, check=True)
     monkeypatch.chdir(tmp_path)
     assert cg.main() == 1
+
+
+@pytest.mark.parametrize(("extra", "expected"), [(b"plain", 0), (b"TOKEN=fixture", 1)])
+def test_guard_scans_non_utf8_assets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: bytes, expected: int
+) -> None:
+    monkeypatch.chdir(_repo(tmp_path))
+    (tmp_path / "asset.bin").write_bytes(b"\xff\x00\xfe\n" + extra)
+    subprocess.run([cg.git_executable(), "add", "asset.bin"], check=True)
+    assert cg.main() == expected

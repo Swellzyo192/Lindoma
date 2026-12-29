@@ -13,14 +13,17 @@ from PyQt6.QtWidgets import (
 )
 
 from lindoma.core.queue_settings import (
+    MAX_GROUP_WINDOW,
     MAX_PAUSE_S,
     MAX_QUEUE_SIZE,
+    MIN_GROUP_WINDOW,
     QueueSettings,
     load_queue_settings,
     save_queue_settings,
 )
 from lindoma.ui.cards import Card, caption, label
 from lindoma.ui.i18n import tr
+from lindoma.ui.settings_search import search_terms
 from lindoma.ui.style_state import set_style_state
 
 
@@ -41,6 +44,17 @@ class PerformanceSection(QWidget):
         self.size_limit.setValue(saved.size)
         self.prepare_ahead = QCheckBox(tr("Готовить речь заранее", "Prepare speech ahead"))
         self.prepare_ahead.setChecked(saved.prepare_ahead)
+        self.group_duplicates = QCheckBox(tr("Объединять повторы", "Group duplicates"))
+        self.group_duplicates.setChecked(saved.group_duplicates)
+        self.group_window = QSpinBox()
+        self.group_window.setRange(MIN_GROUP_WINDOW, MAX_GROUP_WINDOW)
+        self.group_window.setValue(saved.group_window_s)
+        self.group_window.setEnabled(saved.group_duplicates)
+        search_terms(self.pause, "пауза между сообщениями задержка pause delay between messages")
+        search_terms(self.size_limit, "размер очереди лимит сообщений queue capacity size backlog")
+        search_terms(self.prepare_ahead, "буфер подготовка заранее prefetch prepare ahead")
+        search_terms(self.group_duplicates, "одинаковые сообщения repeated duplicate messages")
+        self.group_duplicates.toggled.connect(self.group_window.setEnabled)
         self.save_button = QPushButton(tr("Сохранить", "Save"))
         self.save_button.setProperty("role", "accent")
         self.save_button.clicked.connect(self.save)
@@ -78,6 +92,22 @@ class PerformanceSection(QWidget):
         card.body.addWidget(label(full, "muted"))
         card.body.addWidget(self.prepare_ahead)
         card.body.addWidget(label(ahead, "muted"))
+        card.body.addWidget(self.group_duplicates)
+        card.body.addWidget(
+            label(
+                tr(
+                    "Одинаковые сообщения разных зрителей в очереди прозвучат один раз.",
+                    "Identical messages waiting in the queue from different viewers play once.",
+                ),
+                "muted",
+            )
+        )
+        group_form = QFormLayout()
+        group_form.addRow(
+            caption(tr("Окно объединения, с", "Grouping window, s"), self.group_window),
+            self.group_window,
+        )
+        card.body.addLayout(group_form)
         return card
 
     def save(self) -> None:
@@ -85,6 +115,8 @@ class PerformanceSection(QWidget):
             pause_s=self.pause.value(),
             prepare_ahead=self.prepare_ahead.isChecked(),
             size=self.size_limit.value(),
+            group_duplicates=self.group_duplicates.isChecked(),
+            group_window_s=self.group_window.value(),
         )
         role = "success"
         text = tr(

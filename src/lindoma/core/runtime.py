@@ -18,14 +18,15 @@ import itertools
 import threading
 import time
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.chat.twitch_session import normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
-from lindoma.core import audio_devices
+from lindoma.core import audio_devices, author_speech, focus_mode, waiting_groups
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.language import tr
+from lindoma.core.latency import LatencySnapshot, StreamLatency
 from lindoma.core.logger import get_logger, monotonic_ms
 from lindoma.core.message_filters import (
     FilterSettings,
@@ -75,6 +76,8 @@ from lindoma.voices.model import VoiceSource
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator
+
+    from lindoma.core.waiting_groups import Arrival
 
 __all__ = [
     "CURATED_VOICES",
@@ -140,6 +143,12 @@ def _message_ids() -> Iterator[str]:
     session_id = uuid.uuid4().hex[:8]
     for number in itertools.count(1):
         yield f"{session_id}:{number}"
+
+
+class _Admission(NamedTuple):
+    focus: focus_mode.FocusSettings
+    group_revision: int
+    arrived: float
 
 
 class SimpleModeController:
@@ -221,7 +230,14 @@ class SimpleModeController:
         self._message_ids = _message_ids()
         self._last_message_at: float | None = None
         self._idle_emitted = False
+        self._init_queue()
+
+    def _init_queue(self) -> None:
+        self._latency = StreamLatency()
         self._messages = PendingMessages()
+        self._focus_lock = threading.Lock()
+        self._focus = focus_mode.FocusSettings()
+        self._authors = author_speech.AuthorAnnouncements(author_speech.AuthorMode.NEVER)
         self._history = SpokenHistory()
         self._pause_clock = PauseClock()
 
@@ -246,7 +262,10 @@ class SimpleModeController:
 
     def skip_waiting(self, message_id: str) -> bool:
         """Remove exactly the displayed waiting item; never reserve a future skip."""
-        return self._messages.remove_waiting(message_id)
+        removed = self._messages.remove_waiting(message_id)
+        if removed:
+            self._latency.remove_waiting()
+        return removed
 
     @property
     def volume(self) -> float:
@@ -263,6 +282,10 @@ class SimpleModeController:
         return self._messages.snapshot()
 
     @property
+    def pending_count(self) -> int:
+        return self._messages.pending_count
+
+    @property
     def spoken_history(self) -> list[SpokenMessage]:
         """Snapshot, the oldest first; it survives a restart of the session."""
         return self._history.snapshot()
@@ -271,6 +294,9 @@ class SimpleModeController:
     def drop_counts(self) -> dict[str, int]:
         """Count the messages of this session that were not spoken, by reason."""
         return dict(self._dropped_by_reason)
+
+    def latency_snapshot(self) -> LatencySnapshot:
+        return self._latency.snapshot()
 
     @property
     def sound_delay_s(self) -> float | None:
@@ -363,7 +389,9 @@ class SimpleModeController:
 
     def set_voice_tuning(self, voice_id: str, volume: float, speed: float) -> VoiceTuning:
         """Persist per-voice volume/speed; applied at the next synth/play."""
-        return save_voice_tuning(voice_id, volume, speed)
+        saved = save_voice_tuning(voice_id, volume, speed)
+        self._messages.invalidate_groups()
+        return saved
 
     def start(
         self,
@@ -394,12 +422,9 @@ class SimpleModeController:
         self._thread_stop.clear()
         self._error = None
         self._consecutive_failures = 0
-        self._played = 0
-        self._dropped = 0
-        self._dropped_by_reason = {}
-        self._sound_delay_s = None
-        self._pause_clock = PauseClock()
+        self._reset_session_stats()
         self._queue_settings = load_queue_settings()
+        self._load_admission_settings()
         self._effect = SessionEffect(self._report_effect)
         self._messages.reset()
         self._voice_id = voice_id
@@ -424,6 +449,14 @@ class SimpleModeController:
             daemon=True,
         )
         self._thread.start()
+
+    def _reset_session_stats(self) -> None:
+        self._played = 0
+        self._dropped = 0
+        self._dropped_by_reason = {}
+        self._sound_delay_s = None
+        self._latency = StreamLatency()
+        self._pause_clock = PauseClock()
 
     def stop(self, timeout: float | None = None) -> None:
         """Request stop and wait up to the timeout; running stays true while draining."""
@@ -511,23 +544,12 @@ class SimpleModeController:
 
         An injected player takes ``(wav, volume)`` and optionally the device.
         """
-
-        def note_delay() -> None:
-            self._sound_delay_s = self._pause_clock.now() - received_at
-
         voice_gain = get_voice_tuning(self._voice_id).volume
         if self._thread_stop.is_set():
             raise StageStoppedError
         player = self._player
         if player is None:
-            output = Output(
-                device=self._device,
-                volume=lambda: self._volume,
-                cancel=cancel,
-                strict=self.strict_device,
-                started=note_delay,
-            )
-            play(wav, output, voice_gain)
+            play(wav, self._native_output(cancel, received_at), voice_gain)
             return
         try:
             params = list(inspect.signature(player).parameters.values())
@@ -542,6 +564,32 @@ class SimpleModeController:
             player(wav, volume, self._device)
         else:
             player(wav, volume)
+
+    def _native_output(self, cancel: threading.Event, received_at: float) -> Output:
+        started = time.perf_counter()
+        first_written = False
+        message = self._messages.inflight
+        arrived_at = message.arrived_at if message is not None else None
+
+        def note_delay() -> None:
+            self._sound_delay_s = self._pause_clock.now() - received_at
+
+        def note_first_write() -> None:
+            nonlocal first_written
+            if not first_written:
+                first_written = True
+                self._latency.observe("first_write", monotonic_ms(started))
+                if arrived_at is not None:
+                    self._latency.observe("intake_to_write", (time.monotonic() - arrived_at) * 1000)
+
+        return Output(
+            device=self._device,
+            volume=lambda: self._volume,
+            cancel=cancel,
+            strict=self.strict_device,
+            started=note_delay,
+            first_write=note_first_write,
+        )
 
     def _clear_queue(self, queue: asyncio.Queue[QueueItem | None]) -> None:
         """Publish the clear on the owner loop, including the item held by a paused worker."""
@@ -664,6 +712,7 @@ class SimpleModeController:
                 await listener.disconnect()
             except Exception:
                 pass
+            self.flush_latency_summary()
             self._log.session_stopped(
                 voice=voice_id,
                 platform=self._platform,
@@ -734,11 +783,28 @@ class SimpleModeController:
                 uptime_s=monotonic_ms(self._run_started_at or time.perf_counter()) / 1000.0,
                 dropped_by_reason=dict(self._dropped_by_reason),
             )
+            self.flush_latency_summary()
             if self._last_message_at is not None and not self._idle_emitted:
                 silent = time.perf_counter() - self._last_message_at
                 if silent >= 120.0:
                     self._idle_emitted = True
                     self._log.chat_idle(silent)
+
+    def flush_latency_summary(self) -> None:
+        snapshot = self._latency.snapshot()
+        for stage, timing in snapshot.stages.items():
+            self._log.log(
+                "stream_latency_summary",
+                stage=stage,
+                samples=timing.samples,
+                p50_ms=round(timing.p50_ms, 2),
+                p95_ms=round(timing.p95_ms, 2),
+            )
+        self._log.log(
+            "stream_turn_summary",
+            cancelled_turns=snapshot.cancelled_turns,
+            removed_waiting=snapshot.removed_waiting,
+        )
 
     def _count_drop(self, reason: str) -> None:
         self._dropped_by_reason[reason] = self._dropped_by_reason.get(reason, 0) + 1
@@ -762,26 +828,66 @@ class SimpleModeController:
         except Exception:  # noqa: BLE001
             pass
 
+    def _load_admission_settings(self) -> None:
+        self._authors = author_speech.AuthorAnnouncements.from_settings(self._filter)
+        self.set_focus(focus_mode.load())
+
+    def set_focus(self, policy: focus_mode.FocusSettings) -> None:
+        with self._focus_lock:
+            self._focus = policy
+            self._messages.invalidate_groups()
+
+    def _admission(self) -> _Admission:
+        with self._focus_lock:
+            return _Admission(self._focus, self._messages.group_revision, time.monotonic())
+
+    def _handler_closed(self, queue: asyncio.Queue[QueueItem | None], *, owned: bool) -> bool:
+        return owned and (self._queue is not queue or self._thread_stop.is_set())
+
     def _make_handler(self, queue: asyncio.Queue[QueueItem | None]) -> Callable[..., None]:
         session_queue = self._queue is queue
 
-        def closed() -> bool:
-            return session_queue and (self._queue is not queue or self._thread_stop.is_set())
+        strict = self._group_filter()
 
-        def put(user: str, text: str) -> None:
-            if not closed():
-                self._enqueue(queue, user, text)
+        def put(msg: ChatMessage, admission: _Admission) -> None:
+            if self._handler_closed(queue, owned=session_queue):
+                return
+            text = self._filter_text(msg.user, msg.message, focus=admission.focus)
+            if text is not None:
+                group = self._group_for(msg, text, strict, admission)
+                self._enqueue(queue, msg.user, text, group, arrived_at=admission.arrived)
+            self._latency.observe("intake", (time.monotonic() - admission.arrived) * 1000)
 
         def handler(msg: ChatMessage) -> None:
-            if closed():
+            if self._handler_closed(queue, owned=session_queue):
                 return
-            text = self._filter_text(msg.user, msg.message)
-            if text is None or self._call_in_loop(put, msg.user, text):
+            if len(msg.message) > MAX_RAW_CHAT:
+                self._note_drop("input_length", "")
                 return
-            if not session_queue:  # standalone handler (no owning event loop)
-                put(msg.user, text)
+            admission = self._admission()
+            if not self._call_in_loop(put, msg, admission) and not session_queue:
+                put(msg, admission)
 
         return handler
+
+    def _group_filter(self) -> MessageFilter | None:
+        return (
+            self._filter.without_replacements()
+            if self._queue_settings.group_duplicates
+            and self._authors.mode == author_speech.AuthorMode.NEVER
+            else None
+        )
+
+    def _group_for(
+        self, msg: ChatMessage, text: str, strict: MessageFilter | None, admission: _Admission
+    ) -> Arrival | None:
+        if strict is None or text != msg.message or "@" in text:
+            return None
+        try:
+            spoken = spoken_text(text, self._engine_name, self._voice_id, strict)
+        except SileroInputError:
+            return None
+        return waiting_groups.arrival(msg, spoken, admission.arrived, admission.group_revision)
 
     def _call_in_loop(self, callback: Callable[..., None], *args: object) -> bool:
         """Schedule the call on the session loop; False when no session runs."""
@@ -794,7 +900,9 @@ class SimpleModeController:
             return False
         return True
 
-    def _filter_text(self, user: str, message: str) -> str | None:
+    def _filter_text(
+        self, user: str, message: str, *, focus: focus_mode.FocusSettings | None = None
+    ) -> str | None:
         """Return the text to speak, or None for junk and spam."""
         limit = self._max_text or self._filter.settings.stream_text_limit
         if len(message) > MAX_RAW_CHAT:
@@ -803,6 +911,11 @@ class SimpleModeController:
         text = clamp_text(message, MAX_RAW_CHAT)
         if not text:
             return None
+        return self._admit_text(user, text, limit, focus)
+
+    def _admit_text(
+        self, user: str, text: str, limit: int, focus: focus_mode.FocusSettings | None
+    ) -> str | None:
         decision = self._filter.check(user, text)
         if decision.action == "skip":
             shown = clamp_text(text, limit)
@@ -815,6 +928,9 @@ class SimpleModeController:
                 "info",
             )
             return None
+        if focus is not None and not focus_mode.matches(text, focus, self._platform):
+            self._note_drop("focus_filtered", "")
+            return None
         try:
             prefix = checked_prefix(decision.text, limit, self._filter)
         except SileroInputError as exc:
@@ -823,10 +939,26 @@ class SimpleModeController:
         self._filter.mark_seen(user)
         return prefix
 
-    def _enqueue(self, queue: asyncio.Queue[QueueItem | None], user: str, text: str) -> None:
+    def _enqueue(
+        self,
+        queue: asyncio.Queue[QueueItem | None],
+        user: str,
+        text: str,
+        group: Arrival | None = None,
+        *,
+        arrived_at: float | None = None,
+    ) -> None:
         """Add the message; a full queue loses its oldest one."""
         msg_id = next(self._message_ids)
         received_at = self._pause_clock.now()
+        if group is not None and self._messages.join_group(
+            group,
+            self._queue_settings.group_window_s,
+            received_at,
+            self._filter.settings.max_message_age_s,
+        ):
+            self._note_drop("duplicate_grouped", "", queue.qsize(), msg_id)
+            return
         if queue.full():
             self._drop_removed(queue)
         dropped = queue.get_nowait() if queue.full() else None
@@ -839,7 +971,13 @@ class SimpleModeController:
             )
             self._messages.discard(dropped.message_id)
         queue.put_nowait(QueueItem(user, text, msg_id, received_at))
-        self._messages.add(PendingMessage(user, text, platform=self._platform, message_id=msg_id))
+        self._messages.add(
+            PendingMessage(
+                user, text, platform=self._platform, message_id=msg_id, arrived_at=arrived_at
+            )
+        )
+        if group is not None:
+            self._messages.add_group(group, msg_id, received_at)
         self._prepare_next()
         self._log.chat_message_received(
             platform=self._platform,
@@ -866,13 +1004,19 @@ class SimpleModeController:
             return
         # Without an active playback the worker may be loading the voice on this engine.
         last = self._max_messages and self._played + 1 >= self._max_messages
-        if last or self.paused or self.active_message_id is None:
+        if last or self.paused or self.active_message_id is None or self._speech.occupied:
             return
         message = self._messages.next_waiting()
         if message is not None:
-            self._speech.prepare(message.message_id, message.message)
+            utterance = self._utterance(message.user, message.message, self._authors.projected)
+            self._speech.prepare(message.message_id, utterance.text)
+
+    def _utterance(self, user: str, text: str, previous: str | None) -> author_speech.Utterance:
+        target = author_speech.SpeechTarget(self._engine_name, self._voice_id)
+        return self._authors.utterance(text, user, previous, target)
 
     def _report_synthesis(self, voice_id: str, message_id: str, speech: Speech) -> None:
+        self._latency.observe("synthesis", speech.synth_ms)
         if speech.fell_back:
             self._emit(
                 tr(
@@ -912,7 +1056,7 @@ class SimpleModeController:
             cancel = await self._wait_turn(item, queue, stop)
             spoken = skipped = False
             if cancel is not None:
-                spoken = await self._speak(item, voice_id, cancel)
+                spoken = await self._observed_turn(item, voice_id, cancel)
                 skipped = not spoken and cancel.is_set() and not self._thread_stop.is_set()
             self._messages.discard(item.message_id)
             if spoken or skipped:
@@ -929,6 +1073,16 @@ class SimpleModeController:
                 "info",
             )
             self._request_stop()
+
+    async def _observed_turn(self, item: QueueItem, voice_id: str, cancel: threading.Event) -> bool:
+        self._latency.observe("turn_wait", (self._pause_clock.now() - item.received_at) * 1000)
+        spoken = False
+        try:
+            spoken = await self._speak(item, voice_id, cancel)
+            return spoken
+        finally:
+            if not spoken and cancel.is_set():
+                self._latency.cancel_turn()
 
     def _finish_turn(self, item: QueueItem, *, skipped: bool) -> None:
         if skipped:
@@ -960,6 +1114,7 @@ class SimpleModeController:
         except Exception as exc:
             self._log.synthesis_failed(error_type=_error_type(exc), engine=self._engine_name)
             raise
+        self._latency.observe("voice_load", monotonic_ms(started))
         took = f"{voice_id} ({time.perf_counter() - started:.1f}s)"
         self._emit(tr(f"Голос готов: {took}", f"The voice is ready: {took}"), "info")
         return True
@@ -1002,7 +1157,8 @@ class SimpleModeController:
             engine=self._engine_name, voice_id=voice_id, message_id=item.message_id
         )
         try:
-            speech = await self._speech.take(item.message_id, item.text)
+            utterance = self._utterance(item.user, item.text, self._authors.completed)
+            speech = await self._speech.take(item.message_id, utterance.text)
         except StageStoppedError:
             return False
         except SileroInputError as exc:
@@ -1033,7 +1189,11 @@ class SimpleModeController:
                 self._record_failure(exc, tr("синтез", "synthesis"))
             return False
         self._report_synthesis(voice_id, item.message_id, speech)
-        return not cancel.is_set() and await self._play(item, speech, cancel)
+        self._authors.projected = utterance.after
+        if cancel.is_set() or not await self._play(item, speech, cancel):
+            return False
+        self._authors.completed = utterance.after
+        return True
 
     async def _play(self, item: QueueItem, speech: Speech, cancel: threading.Event) -> bool:
         started = time.perf_counter()
@@ -1060,14 +1220,19 @@ class SimpleModeController:
                 )
                 self._record_failure(exc, tr("воспроизведение", "playback"))
             return False
+        if cancel.is_set() or self._thread_stop.is_set():
+            return False
+        duration_ms = monotonic_ms(started)
+        self._latency.observe("playback", duration_ms)
         self._log.playback_completed(
-            duration_ms=monotonic_ms(started),
+            duration_ms=duration_ms,
             device=self._device,
             fallback=speech.fell_back,
             message_id=item.message_id,
         )
         self._history.add(
-            PendingMessage(item.user, item.text, self._platform, message_id=item.message_id)
+            self._messages.inflight
+            or PendingMessage(item.user, item.text, self._platform, message_id=item.message_id)
         )
         self._played += 1
         self._consecutive_failures = 0

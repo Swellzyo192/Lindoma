@@ -20,9 +20,9 @@ from unittest.mock import Mock
 import pytest
 
 from lindoma.chat.listeners import ChatMessage
-from lindoma.core import audio_devices
+from lindoma.core import audio_devices, author_speech, mention_speech
 from lindoma.core.bounded import Stage, StageStoppedError, is_busy
-from lindoma.core.message_filters import FilterSettings
+from lindoma.core.message_filters import FilterSettings, MessageFilter
 from lindoma.core.message_queue import SpeechAhead
 from lindoma.core.playback import PLAYBACK_LATENCY_S, Output, write_samples
 from lindoma.core.queue_settings import QueueSettings, save_queue_settings
@@ -36,6 +36,7 @@ from lindoma.core.runtime import (
     synthesize_with_fallback,
 )
 from lindoma.core.speech import Speech
+from lindoma.core.text_limits import MAX_TEXT_LIMIT
 from lindoma.core.voice_settings import VoiceTuning
 
 EDGE_VOICE = "ru-RU-SvetlanaNeural"
@@ -1829,3 +1830,150 @@ def test_playing_is_emitted_before_output_and_idle_after():
     finally:
         release.set()
         controller.stop()
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        (author_speech.AuthorMode.NEVER, ("first", "second", "third")),
+        (author_speech.AuthorMode.ALWAYS, ("Alice: first", "ALICE: second", "Bob: third")),
+        (author_speech.AuthorMode.CHANGE, ("Alice: first", "second", "Bob: third")),
+    ],
+)
+def test_author_modes_from_listener_through_completion(
+    mode: author_speech.AuthorMode, expected: tuple[str, ...]
+) -> None:
+    author_speech.save(mode)
+    played: list[bytes] = []
+    controller = make_controller(max_messages=3)[0]
+
+    def record(wav: bytes, _volume: float) -> None:
+        played.append(wav)
+
+    controller._player = record
+    controller.start("test", EDGE_VOICE)
+    listener = wait_listener(controller)
+    for name, body in (("Alice", "first"), ("ALICE", "second"), ("Bob", "third")):
+        listener.push(name, body)
+    assert controller.wait(4) is None
+    assert [wav.decode().removeprefix(f"RIFF{EDGE_VOICE}:") for wav in played] == list(expected)
+    assert [row.message.message for row in controller.spoken_history] == [
+        "first",
+        "second",
+        "third",
+    ]
+
+
+def test_skip_after_prefetch_does_not_consume_author() -> None:
+    author_speech.save(author_speech.AuthorMode.CHANGE)
+    save_queue_settings(QueueSettings(group_duplicates=True))
+    engine = FakeEngine()
+    controller = make_controller(max_messages=2, engines={"edge": engine, "piper": FakeEngine()})[0]
+    first, release = threading.Event(), threading.Event()
+    calls: list[bytes] = []
+
+    def play(wav: bytes, _volume: float) -> None:
+        calls.append(wav)
+        if len(calls) == 1:
+            first.set()
+            assert release.wait(5)
+
+    controller._player = play
+    controller.start("test", EDGE_VOICE)
+    try:
+        listener = wait_listener(controller)
+        listener.push("Alice", "first")
+        assert first.wait(4)
+        listener.push("Alice", "next")
+        assert wait_for(
+            lambda: engine.speak_calls == [("Alice: first", EDGE_VOICE), ("next", EDGE_VOICE)]
+        )
+        assert controller.skip(controller.active_message_id or "")
+        release.set()
+        listener.push("Alice", "last")
+        assert controller.wait(4) is None
+    finally:
+        release.set()
+        controller.stop()
+    assert [row.message.message for row in controller.spoken_history] == ["next", "last"]
+    assert len(calls) == 3
+    assert calls[1].endswith(b"Alice: next")
+    assert calls[2].endswith(b":last")
+    assert controller.drop_counts["skipped"] == 1
+
+
+def test_optional_prefix_never_unblocks_or_truncates_approved_body() -> None:
+    checker = MessageFilter(
+        FilterSettings(swear_words=["marker"], swear_mode="replace")
+    ).without_replacements()
+    announce = author_speech.AuthorAnnouncements(author_speech.AuthorMode.ALWAYS, checker)
+    target = author_speech.SpeechTarget("edge", EDGE_VOICE)
+    for name in ("marker", "some@example.org", "<script>", "12", "x" * 49):
+        assert announce.utterance("hello", name, None, target) == ("hello", None)
+    body = "x" * (MAX_TEXT_LIMIT - len("Alice: "))
+    assert announce.utterance(body, "Alice", None, target) == (f"Alice: {body}", "alice")
+    over = body + "x"
+    assert announce.utterance(over, "Alice", None, target) == (over, None)
+
+
+def test_burst_does_not_rerender_buffered_author(monkeypatch: pytest.MonkeyPatch) -> None:
+    author_speech.save(author_speech.AuthorMode.ALWAYS)
+    save_queue_settings(QueueSettings(size=200))
+    engine = FakeEngine()
+    controller = make_controller(engines={"piper": engine})[0]
+    active, release = threading.Event(), threading.Event()
+
+    def hold(_wav: bytes, _volume: float) -> None:
+        active.set()
+        release.wait(5)
+
+    controller._player = hold
+    render = Mock(wraps=controller._utterance)
+    monkeypatch.setattr(controller, "_utterance", render)
+    controller.start("test", DEFAULT_VOICE)
+    try:
+        listener = wait_listener(controller)
+        listener.push("Alice", "first")
+        assert active.wait(4)
+        listener.push("Bob", "@Nick " + "word " * 85)
+        assert wait_for(lambda: len(engine.speak_calls) == 2)
+        for i in range(150):
+            listener.push("Carol", f"other {i}")
+        flushed = threading.Event()
+        assert controller._call_in_loop(flushed.set)
+        assert flushed.wait(4)
+        assert len(controller.pending_messages) == 152
+        assert render.call_count == len(engine.speak_calls) == 2
+    finally:
+        controller.clear()
+        release.set()
+        controller.stop()
+
+
+@pytest.mark.parametrize(
+    ("author_mode", "mention_mode", "first", "next_"),
+    [
+        (author_speech.AuthorMode.ALWAYS, "for", "Алиса: Для", "Алиса: Для"),
+        (author_speech.AuthorMode.CHANGE, "custom", "Алиса: Ответ для", "Ответ для"),
+    ],
+)
+def test_author_keeps_leading_mention_through_playback(
+    author_mode: author_speech.AuthorMode, mention_mode: str, first: str, next_: str
+) -> None:
+    author_speech.save(author_mode)
+    mention_speech.save(mention_speech.MentionSettings(mention_mode, "Ответ для"))
+    engine = FakeEngine()
+    controller = make_controller(max_messages=2, engines={"piper": engine})[0]
+    controller.start("test", DEFAULT_VOICE)
+    listener = wait_listener(controller)
+    listener.push("Алиса", "@Nick, привет")
+    listener.push("Алиса", "@Mira, привет")
+    assert controller.wait(4) is None
+    assert engine.speak_calls == [
+        (f"{first} Nick: привет", DEFAULT_VOICE),
+        (f"{next_} Mira: привет", DEFAULT_VOICE),
+    ]
+    assert [row.message.message for row in controller.spoken_history] == [
+        "@Nick, привет",
+        "@Mira, привет",
+    ]

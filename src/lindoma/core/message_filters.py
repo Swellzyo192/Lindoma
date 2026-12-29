@@ -27,12 +27,14 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from lindoma.core.filter_presets import PRESET_IDS, allow_stress, preset_pattern
+from lindoma.core.disguise_matching import MaskOptions, Match, keys_for, masked_matches
+from lindoma.core.email_spans import Span, email_spans, without_format_chars
+from lindoma.core.filter_presets import PRESET_IDS, PRESETS, allow_stress, preset_pattern
 from lindoma.core.language import tr
 from lindoma.core.settings_store import (
     SettingsFormatError,
@@ -42,6 +44,7 @@ from lindoma.core.settings_store import (
 )
 from lindoma.core.text_limits import (
     DEFAULT_TEXT_LIMIT,
+    MAX_RAW_CHAT,
     MAX_TEXT_LIMIT,
     is_text_limit,
     text_limit,
@@ -122,6 +125,9 @@ class FilterSettings:
     preset_ids: list[str] = field(default_factory=list)
     stream_text_limit: int = DEFAULT_TEXT_LIMIT
     test_text_limit: int = DEFAULT_TEXT_LIMIT
+    match_disguised_words: bool = False
+    match_extended_disguises: bool = False
+    match_whole_script_disguises: bool = False
 
 
 class FilterSettingsError(ValueError):
@@ -142,6 +148,15 @@ SKIP_REASONS = {
     "no_speech": ("нечего произнести", "nothing to say"),
     "unreadable": ("нет букв, которые читает этот голос", "no letters that this voice reads"),
     "input_length": ("слишком длинное сообщение", "the message is too long"),
+    "english_aliases_invalid": (
+        "словарь английских произношений повреждён",
+        "English pronunciation aliases are invalid",
+    ),
+    "english_lexicon": (
+        "нет проверенного словаря произношения",
+        "pronunciation dictionary unavailable or damaged",
+    ),
+    "english_protected_input": ("скрытый символ или адрес", "a hidden character or address"),
     "expanded_length": (
         "слишком длинное после чтения чисел",
         "too long after the numbers are spelled out",
@@ -199,13 +214,63 @@ def _has_address(word: str) -> bool:
     return any(_is_address(host, slash) for host, slash in _HOST.findall(word))
 
 
-def _hide_links(text: str) -> str:
-    words = _BETWEEN_WORDS.split(text)
-    for index, word in enumerate(words):
+def _email_inside_url(word: str, email_start: int) -> bool:
+    if email_start != 0:
+        # Slashes are legal in a mailbox name, even the two following a URL scheme.
+        return (
+            email_start > 0
+            and word.startswith("//", email_start)
+            and word[:email_start].lower().endswith(("http:", "https:"))
+        )
+    lower = word.lower()
+    host = _HOST.match(lower)
+    if host is None:
+        return False
+    has_path = bool(host[2]) or lower[host.end() :].startswith(("?", "#"))
+    return has_path and (lower.startswith("www.") or _is_address(host[1], host[2] or ""))
+
+
+def _url_spans(text: str, emails: tuple[Span, ...]) -> list[Span]:
+    found: list[Span] = []
+    offset = 0
+    for word in _BETWEEN_WORDS.split(text):
         link = word.strip(_AROUND_WORD)
+        left = offset + len(word) - len(word.lstrip(_AROUND_WORD))
+        right = left + len(link)
+        offset += len(word)
+        if not link:
+            continue
+        email_start = next((start for start, end in emails if start < right and left < end), None)
+        if email_start is not None and not _email_inside_url(link, email_start - left):
+            parts = [text[left:start] for start, _ in emails if left <= start < right]
+            parts.extend(text[end:right] for _, end in emails if left < end <= right)
+            if not any(_is_link(part) for part in parts):
+                continue
         if _is_link(link):
-            words[index] = word.replace(link, LINK_REPLACEMENT)
-    return "".join(words)
+            found.append((left, right))
+    return found
+
+
+def protected_link_spans(text: str) -> tuple[Span, ...]:
+    visible, offsets = without_format_chars(text)
+    emails = tuple(email_spans(visible))
+    urls = _url_spans(visible, emails)
+    merged: list[Span] = []
+    for left, right in sorted((*emails, *urls)):
+        if merged and left < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(right, merged[-1][1]))
+        else:
+            merged.append((left, right))
+    return tuple((offsets[left], offsets[right - 1] + 1) for left, right in merged)
+
+
+def _hide_links(text: str) -> str:
+    pieces: list[str] = []
+    start = 0
+    for left, right in protected_link_spans(text):
+        pieces.extend((text[start:left], LINK_REPLACEMENT))
+        start = right
+    return "".join(pieces) + text[start:]
 
 
 def _without_disguise(text: str) -> str:
@@ -236,6 +301,30 @@ def _word_patterns(settings: FilterSettings, platform: str | None) -> dict[str, 
 
 def _first_hit(text: str, patterns: dict[str, re.Pattern[str]]) -> str | None:
     return next((code for code, pattern in patterns.items() if pattern.search(text)), None)
+
+
+def _masked_words(text: str, settings: FilterSettings, platform: str | None) -> list[Match]:
+    if not settings.match_disguised_words:
+        return []
+    presets = tuple(
+        term
+        for preset in PRESETS
+        if preset.id in settings.preset_ids and preset.platform == platform
+        for term in preset.terms
+    )
+    keys = keys_for(tuple(settings.swear_words), presets)
+    options = MaskOptions(settings.match_extended_disguises, settings.match_whole_script_disguises)
+    return masked_matches(text, keys, options)
+
+
+def _replace_masks(text: str, masks: list[Match], phrase: str) -> str:
+    pieces: list[str] = []
+    end = 0
+    for hit in masks:
+        if hit.start >= end:
+            pieces.extend((text[end : hit.start], phrase))
+            end = hit.end
+    return "".join(pieces) + text[end:]
 
 
 def _seconds(value: object, default: float) -> float:
@@ -303,13 +392,31 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
 
     settings.stream_text_limit = text_limit(raw.get("stream_text_limit"))
     settings.test_text_limit = text_limit(raw.get("test_text_limit"))
+    _load_masks(raw, settings)
     return settings
+
+
+def _load_masks(raw: dict[str, Any], settings: FilterSettings) -> None:
+    for key in (
+        "match_disguised_words",
+        "match_extended_disguises",
+        "match_whole_script_disguises",
+    ):
+        if key in raw and not isinstance(raw[key], bool):
+            raise SettingsFormatError(_BAD_FORMAT)
+    settings.match_disguised_words = raw.get("match_disguised_words") is True
+    settings.match_extended_disguises = raw.get("match_extended_disguises") is True
+    settings.match_whole_script_disguises = raw.get("match_whole_script_disguises") is True
 
 
 def _phrase_is_filtered(settings: FilterSettings) -> bool:
     phrase = _without_disguise(settings.swear_replacement)
     platforms = ("twitch", "youtube")
-    return any(_first_hit(phrase, _word_patterns(settings, platform)) for platform in platforms)
+    return bool(protected_link_spans(phrase)) or any(
+        _first_hit(phrase, _word_patterns(settings, platform))
+        or _masked_words(phrase, settings, platform)
+        for platform in platforms
+    )
 
 
 def _invalid_field(settings: FilterSettings) -> str | None:
@@ -346,6 +453,9 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
         "preset_ids": list(settings.preset_ids),
         "stream_text_limit": settings.stream_text_limit,
         "test_text_limit": settings.test_text_limit,
+        "match_disguised_words": settings.match_disguised_words,
+        "match_extended_disguises": settings.match_extended_disguises,
+        "match_whole_script_disguises": settings.match_whole_script_disguises,
     }
 
     def merge(data: dict[str, Any]) -> None:
@@ -384,6 +494,16 @@ class MessageFilter:
     def settings(self) -> FilterSettings:
         return self._settings
 
+    @property
+    def platform(self) -> str | None:
+        return self._platform
+
+    def without_replacements(self) -> MessageFilter:
+        return MessageFilter(
+            replace(self.settings, swear_mode="skip", link_mode="skip"),
+            platform=self._platform,
+        )
+
     def check(self, user: str, text: str) -> FilterDecision:
         """Run ``text`` through the filters; return the decision (no state change).
 
@@ -408,6 +528,8 @@ class MessageFilter:
 
     def _check_shape(self, text: str) -> FilterDecision:
         # Not isalnum(): engines are silent on "①" and "²" or fail on them.
+        if self._settings.match_disguised_words and len(text) > MAX_RAW_CHAT:
+            return FilterDecision.skip("input_length")
         if not any(ch.isalpha() or ch.isdecimal() for ch in text):
             return FilterDecision.skip("no_alphanumeric")
         hidden = _hide_links(text)
@@ -418,19 +540,38 @@ class MessageFilter:
     def _check_words(self, text: str) -> FilterDecision:
         patterns = _word_patterns(self._settings, self._platform)
         plain = _without_disguise(text)
-        code = _first_hit(plain, patterns)
+        masks = _masked_words(text, self._settings, self._platform)
+        code = _first_hit(plain, patterns) or (masks[0].code if masks else None)
         if code is None:
             return FilterDecision("keep", text, "")
         if self._settings.swear_mode != SWEAR_MODE_REPLACE:
             return FilterDecision.skip(code)
         phrase = self._settings.swear_replacement
-        for pattern in patterns.values():
-            plain = pattern.sub(lambda _: phrase, plain)
-        plain = plain[:MAX_TEXT_LIMIT]
-        # The phrase, its neighbours or the cut can form a blocked word or a link again.
-        if not phrase or _first_hit(plain, patterns) or _hide_links(plain) != plain:
+        if masks:
+            text = _replace_masks(text, masks, phrase)
+            plain = _without_disguise(text)
+        if _first_hit(plain, patterns):
+            for pattern in patterns.values():
+                plain = pattern.sub(lambda _: phrase, plain)
+            text = plain
+        if (
+            not phrase
+            or len(text) > MAX_RAW_CHAT * MAX_REPLACEMENT_LENGTH
+            or (self._settings.match_disguised_words and len(text) > MAX_TEXT_LIMIT)
+            or protected_link_spans(text)
+        ):
             return FilterDecision.skip("replacement_invalid")
-        return FilterDecision("keep", plain, "")
+        prefix = text[:MAX_TEXT_LIMIT]
+        if self._unsafe_replacement(prefix, patterns):
+            return FilterDecision.skip("replacement_invalid")
+        return FilterDecision("keep", prefix, "")
+
+    def _unsafe_replacement(self, text: str, patterns: dict[str, re.Pattern[str]]) -> bool:
+        return bool(
+            protected_link_spans(text)
+            or _first_hit(_without_disguise(text), patterns)
+            or _masked_words(text, self._settings, self._platform)
+        )
 
     def mark_seen(self, user: str) -> None:
         """Record that ``user``'s message was accepted now (starts the cooldown)."""

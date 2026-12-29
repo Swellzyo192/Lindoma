@@ -6,8 +6,10 @@ import asyncio
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, NamedTuple
+
+from lindoma.core.waiting_groups import MAX_GROUPS, Arrival, Candidate, GroupIdentity
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,6 +30,8 @@ class PendingMessage:
     is_vip: bool = False
     is_mod: bool = False
     message_id: str = ""
+    group_count: int = 1
+    arrived_at: float | None = field(default=None, repr=False, compare=False)
 
 
 class QueueItem(NamedTuple):
@@ -59,6 +63,8 @@ class PendingMessages:
         self._inflight: PendingMessage | None = None
         self._inflight_cancel = threading.Event()
         self._playing_id: str | None = None
+        self._groups: dict[GroupIdentity, Candidate] = {}
+        self.group_revision = 0
 
     def __contains__(self, message_id: str) -> bool:
         with self._lock:
@@ -67,6 +73,14 @@ class PendingMessages:
     def snapshot(self) -> list[PendingMessage]:
         with self._lock:
             return list(self._messages.values())
+
+    @property
+    def pending_count(self) -> int:
+        with self._lock:
+            detached = (
+                self._inflight is not None and self._inflight.message_id not in self._messages
+            )
+            return len(self._messages) + int(detached)
 
     @property
     def inflight(self) -> PendingMessage | None:
@@ -87,6 +101,36 @@ class PendingMessages:
     def add(self, message: PendingMessage) -> None:
         with self._lock:
             self._messages[message.message_id] = message
+
+    def invalidate_groups(self) -> None:
+        with self._lock:
+            self._groups.clear()
+            self.group_revision += 1
+
+    def add_group(self, new: Arrival, message_id: str, queue_time: float) -> None:
+        with self._lock:
+            if new.revision != self.group_revision:
+                return
+            self._groups.pop(new.key, None)
+            if len(self._groups) >= MAX_GROUPS:
+                self._groups.pop(next(iter(self._groups)))
+            self._groups[new.key] = Candidate(message_id, new.wall, queue_time, {new.viewer})
+
+    def join_group(self, new: Arrival, window: int, queue_time: float, ttl: float) -> bool:
+        with self._lock:
+            candidate = self._groups.get(new.key)
+            if new.revision != self.group_revision or candidate is None:
+                return False
+            leader = self._messages.get(candidate.message_id)
+            if leader is None or leader is self._inflight:
+                return False
+            if not candidate.accepts(new, window, queue_time, ttl):
+                return False
+            candidate.viewers.add(new.viewer)
+            self._messages[candidate.message_id] = replace(
+                leader, group_count=leader.group_count + 1
+            )
+            return True
 
     def claim(self, message_id: str) -> threading.Event | None:
         """Mark the message as being spoken and return the event that cancels it.
@@ -145,12 +189,16 @@ class PendingMessages:
             current = self._inflight.message_id if self._inflight else None
             discarded = [message_id for message_id in self._messages if message_id != current]
             self._messages.clear()
+            self._groups.clear()
+            self.group_revision += 1
             return discarded
 
     def reset(self) -> None:
         """Forget everything between two sessions."""
         with self._lock:
             self._messages.clear()
+            self._groups.clear()
+            self.group_revision += 1
             self._inflight = None
             self._playing_id = None
 
@@ -216,17 +264,21 @@ class SpeechAhead:
 
     def __init__(self, synthesize: Callable[[str, str], Speech]) -> None:
         self._synthesize = synthesize
-        self._message_id = ""
+        self._key = ("", "")
         self._task: asyncio.Task[Speech] | None = None
+
+    @property
+    def occupied(self) -> bool:
+        return self._task is not None
 
     def prepare(self, message_id: str, text: str) -> asyncio.Task[Speech]:
         if self._task is None:
-            self._message_id = message_id
+            self._key = (message_id, text)
             self._task = asyncio.create_task(asyncio.to_thread(self._synthesize, message_id, text))
         return self._task
 
     async def take(self, message_id: str, text: str) -> Speech:
-        if self._message_id != message_id:
+        if self._key != (message_id, text):
             await self.discard()
         try:
             return await self.prepare(message_id, text)

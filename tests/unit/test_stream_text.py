@@ -28,6 +28,37 @@ def test_only_silero_gets_prepared_text(
     assert session.speakers.finished == [spoken]
 
 
+@pytest.mark.parametrize("platform", ["twitch", "youtube"])
+@pytest.mark.parametrize("mode", ["skip", "replace"])
+def test_address_and_word_masks_in_stream(
+    monkeypatch: pytest.MonkeyPatch, platform: str, mode: str
+) -> None:
+    settings = FilterSettings(
+        link_mode=mode,
+        swear_mode=mode,
+        swear_words=["маяк"],
+        swear_replacement="скрыто",
+        match_disguised_words=True,
+        cooldown_seconds=0.0,
+    )
+    with Session(monkeypatch, platform=platform, settings=settings) as session:
+        session.push("@Alex до viewer@example。test после", "до м.a.я.к после", "контроль")
+        assert wait_for(lambda: "контроль" in session.speakers.finished)
+    expected = ["Для Alex: до ссылка после", "до скрыто после"] if mode == "replace" else []
+    assert session.engine.spoken == [*expected, "контроль"]
+
+
+@pytest.mark.parametrize("mode", ["skip", "replace"])
+def test_stream_does_not_speak_url_parameters_after_email(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    settings = FilterSettings(link_mode=mode, cooldown_seconds=0.0)
+    with Session(monkeypatch, settings=settings) as session:
+        session.push("до https://example.test/mail?to=alex@example.test&view=details после", "ок")
+        assert wait_for(lambda: "ок" in session.speakers.finished)
+    assert session.engine.spoken == (["до ссылка после", "ок"] if mode == "replace" else ["ок"])
+
+
 def test_message_that_waited_for_the_voice_to_load_is_not_stale(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

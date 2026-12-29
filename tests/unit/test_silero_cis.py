@@ -62,6 +62,23 @@ def test_filter_names_every_language_in_english() -> None:
         assert widget.selected == {code}
 
 
+def test_filter_names_cis_languages_in_russian() -> None:
+    use_language("ru")
+    widget = LanguageFilter()
+    widget.set_options((row.voice_id, row.language) for row in filter_voices(engine="silero_cis"))
+    expected = {
+        "kbd": "Кабардино-черкесский",
+        "kjh": "Хакасский",
+        "udm": "Удмуртский",
+        "xal": "Калмыцкий",
+    }
+    for code, name in expected.items():
+        index = widget.findText(name)
+        assert index > 0, f"{code}: expected {name}"
+        widget.setCurrentIndex(index)
+        assert widget.selected == {code}
+
+
 def test_every_language_has_its_own_preview() -> None:
     texts = {voice.language: preview_text(voice.language) for voice in SILERO_CIS_VOICES}
     assert "Hello, this is a voice test" not in texts.values()

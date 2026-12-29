@@ -5,13 +5,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
-from PyQt6.QtWidgets import QComboBox, QDoubleSpinBox, QHBoxLayout, QSlider, QWidget
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QSlider, QWidget
 
+from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.core.voice_options import find_engine_name
 from lindoma.core.voice_settings import get_voice_tuning
+from lindoma.tts.silero_engine import SILERO_VOICE_IDS
 from lindoma.ui.cards import Card, caption, label, name_widget
 from lindoma.ui.i18n import tr
 from lindoma.ui.speed_control import rate_row, rate_slider, rate_text
+from lindoma.user_paths import current
 from lindoma.voices.engines import ENGINES
 
 if TYPE_CHECKING:
@@ -45,12 +48,14 @@ class PhraseSettings(Card):
     """Starts from the values of the stream and never writes them back."""
 
     voice_changed = pyqtSignal()
+    save_failed = pyqtSignal()
 
     def __init__(self, session: SimpleModeWindow) -> None:
         super().__init__(tr("Голос и звук теста", "Voice and sound of the test"))
         self._session = session
         # Until the user moves a slider, the saved values of the voice apply.
         self._own_tuning = False
+        self._own_volume = False
         self.voice = _choice("test-voice")
         self.device = _choice("test-device")
         self.cloud_note = label(
@@ -60,6 +65,20 @@ class PhraseSettings(Card):
             ),
             "muted",
         )
+        self.mixed = QCheckBox(
+            tr("Английские слова по-русски (тест)", "English with a Russian accent (test)")
+        )
+        name_widget(self.mixed, "test-mixed-ru-en")
+        self.mixed.setToolTip(
+            tr(
+                "Приближённое произношение без перевода и без сети. Только Silero v5.6 RU.",
+                "Approximate offline pronunciation, not translation. Silero v5.6 RU only.",
+            )
+        )
+        self.mixed.setChecked(
+            read_settings(current().settings_file).get("test_mixed_ru_en") is True
+        )
+        self.mixed.toggled.connect(self._save_mixed)
         self.speed = rate_slider()
         name_widget(self.speed, "test-speed")
         self.speed_caption = caption(tr("Скорость речи", "Speech rate"), self.speed)
@@ -74,7 +93,7 @@ class PhraseSettings(Card):
         self._setup_ui()
         self.voice.currentIndexChanged.connect(self._change_voice)
         self.speed.valueChanged.connect(self._tune)
-        self.volume.valueChanged.connect(self._tune)
+        self.volume.valueChanged.connect(self._tune_volume)
         self.volume_slider.valueChanged.connect(self._slide_volume)
 
     def _setup_ui(self) -> None:
@@ -87,6 +106,7 @@ class PhraseSettings(Card):
             caption(tr("Голос", "Voice"), self.voice),
             self.voice,
             self.cloud_note,
+            self.mixed,
             self.speed_caption,
             rate_row(self.speed),
             caption(volume_text, self.volume_slider),
@@ -123,17 +143,34 @@ class PhraseSettings(Card):
         self._show_voice()
         self.voice_changed.emit()
 
+    def _save_mixed(self) -> None:
+        enabled = self.mixed.isChecked()
+        try:
+            update_settings(
+                current().settings_file, lambda data: data.update(test_mixed_ru_en=enabled)
+            )
+        except OSError:
+            with QSignalBlocker(self.mixed):
+                self.mixed.setChecked(not enabled)
+            self.save_failed.emit()
+
     def _show_voice(self) -> None:
+        self.mixed.setVisible(self.voice_id in SILERO_VOICE_IDS)
         self.cloud_note.setVisible(ENGINES[find_engine_name(self.voice_id)].cloud)
         if not self._own_tuning:
             tuning = get_voice_tuning(self.voice_id)
             with QSignalBlocker(self.speed), QSignalBlocker(self.volume):
                 self.speed.setValue(round(tuning.speed * 100))
-                self.volume.setValue(tuning.volume * 100)
+                if not self._own_volume:
+                    self.volume.setValue(tuning.volume * 100)
         self._show_tuning()
 
     def _slide_volume(self, value: int) -> None:
         self.volume.setValue(value / _VOLUME_STEPS)
+
+    def _tune_volume(self) -> None:
+        self._own_volume = True
+        self._tune()
 
     def _tune(self) -> None:
         self._own_tuning = True

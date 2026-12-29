@@ -2,6 +2,9 @@
 
 **Multi-engine TTS chat reader for streamers**
 
+This experimental sandbox is based on stable v0.5.5, not a released build. See
+[the integration record](docs/EXPERIMENTAL-INTEGRATION-055.md) for scope and acceptance boundaries.
+
 Reads Twitch or YouTube live chat and speaks the messages: offline with Piper, Kokoro
 or Silero, or in the cloud with Edge TTS, which falls back to the Piper voice Irina when the network drops.
 

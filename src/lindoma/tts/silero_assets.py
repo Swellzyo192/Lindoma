@@ -371,6 +371,11 @@ def _intact(generation: Path, lock: dict[str, Any], check: Callable[[], None]) -
         return False
 
 
+def runtime_matches_lock(generation: Path, lock: dict[str, Any]) -> bool:
+    """Verify a runtime receipt against the requested lock without running Python."""
+    return _intact(generation, lock, lambda: None)
+
+
 class Transfer(NamedTuple):
     """Where the files of an installation come from and who hears about it."""
 
@@ -429,12 +434,25 @@ class _Downloads:
 
     def _copy(self, source: Path, dest: Path, artifact: _Artifact) -> None:
         """Copy and check the copy: the file in the user's folder may change meanwhile."""
-        if not source.is_file():
-            raise SileroError(FOLDER_INCOMPLETE)
-        size = source.stat().st_size
+        try:
+            _private_dir(source.parent)
+            if not stat.S_ISREG(source.lstat().st_mode):
+                raise SileroError(FOLDER_INCOMPLETE)
+        except (OSError, ValueError) as exc:
+            raise SileroError(FOLDER_INCOMPLETE) from exc
         with source.open("rb") as reader, dest.open("wb") as writer:
+            info = os.fstat(reader.fileno())
+            size = info.st_size
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or not 0 < size <= _MAX_DOWNLOAD
+                or artifact.size not in (None, size)
+            ):
+                raise SileroError(FOLDER_INCOMPLETE)
             while data := reader.read(1024 * 1024):
                 self.check()
+                if writer.tell() + len(data) > size:
+                    raise SileroError(FOLDER_INCOMPLETE)
                 writer.write(data)
                 self._report(100 * writer.tell() / size, writer.tell() / 1e6, size / 1e6)
         if not _is_exact(dest, artifact.size, artifact.sha256):

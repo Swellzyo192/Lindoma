@@ -256,7 +256,6 @@ class TwitchSetupDialog(QDialog):
     def __init__(self, parent: QWidget | None = None, client_id: str = "") -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Вход в Twitch", "Twitch sign-in"))
-        self.setModal(True)
         self.setMinimumWidth(_DIALOG_WIDTH)
         self._url = ""
         self._device_code = _DeviceCode()

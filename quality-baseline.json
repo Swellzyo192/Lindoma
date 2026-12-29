@@ -296,16 +296,6 @@
 "S101:a96e881f4127": 1,
 "S101:e9eada2d7a5b": 1
 },
-"scripts/check_staged.py": {
-"B607:38256a6f6b02": 1,
-"B607:fe00f296970d": 1,
-"PLW1510:fe00f296970d": 1,
-"S607:a0c70fc4570c": 1,
-"S607:fe00f296970d": 1,
-"reportUnknownArgumentType:764bd72d88e9": 1,
-"reportUnknownMemberType:2c57e368efad": 1,
-"reportUnknownMemberType:d8f32d8db61f": 1
-},
 "scripts/e2e_long_run.py": {
 "F401:3c0b907d15a7": 1,
 "SLF001:2f69e31a1028": 1,
@@ -559,24 +549,7 @@
 "suppression:9695b53980bf": 1
 },
 "src/lindoma/core/diagnostics.py": {
-"PLR2004:3900ada163cd": 1,
-"T201:da910278d7c0": 1,
-"reportArgumentType:3900ada163cd": 1,
-"reportMissingTypeArgument:2737f70865ed": 1,
-"reportMissingTypeArgument:2a906aabecf4": 1,
-"reportOperatorIssue:3900ada163cd": 1,
-"reportOptionalOperand:3900ada163cd": 1,
-"reportUnknownArgumentType:2753d4155c55": 1,
-"reportUnknownArgumentType:3900ada163cd": 1,
-"reportUnknownMemberType:2753d4155c55": 1,
-"reportUnknownMemberType:2a5b6d034b9c": 2,
-"reportUnknownMemberType:33c76e519af2": 1,
-"reportUnknownParameterType:2a906aabecf4": 1,
-"reportUnknownVariableType:0f8f0be49d4d": 1,
-"reportUnknownVariableType:2737f70865ed": 1,
-"reportUnknownVariableType:2a5b6d034b9c": 2,
-"reportUnknownVariableType:33c76e519af2": 1,
-"reportUnknownVariableType:9e27e3235ada": 1
+"T201:da910278d7c0": 1
 },
 "src/lindoma/core/env.py": {
 "ANN001:6e2966fd725e": 6,
@@ -690,7 +663,7 @@
 "PLR0913:29b36ada7e74": 16,
 "PLR0913:917aa1991dca": 6,
 "PLR0913:f6b9aa12c56a": 8,
-"PLR0915:29b36ada7e74": 43,
+"PLR0915:29b36ada7e74": 41,
 "PLR0917:f6b9aa12c56a": 6,
 "PLR2004:04241bf9cbb4": 1,
 "PLR2004:0b734f5281a2": 1,
@@ -2042,7 +2015,7 @@
 "PLR0912:0b847c6b7b04": 12,
 "PLR0913:0b847c6b7b04": 9,
 "PLR0913:b8e3c9bfe44c": 7,
-"PLR0915:0b847c6b7b04": 43,
+"PLR0915:0b847c6b7b04": 41,
 "PLR0917:0b847c6b7b04": 8,
 "PLR0917:b8e3c9bfe44c": 7,
 "RUF013:5b99ed80392c": 2,
@@ -5758,7 +5731,6 @@
 "ANN001:d7adfcf53c6c": 4,
 "ANN201:04ef1cba305d": 1,
 "ANN201:09a128d9fb3b": 1,
-"ANN201:0c64a941eae8": 1,
 "ANN201:2c19a300f593": 1,
 "ANN201:4041289d6ebd": 1,
 "ANN201:4634ed341974": 1,

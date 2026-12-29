@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from threading import Event
+from threading import Event, get_ident
 from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock
 
@@ -99,6 +99,28 @@ def test_message_is_spoken_with_the_voice_of_the_session(
     assert engine.spoken == speakers.finished == ["привет всем"]
     assert page.status.text() == "Готово."
     assert page.speak_button.isEnabled()
+
+
+@pytest.mark.parametrize(
+    ("mode", "spoken"), [("skip", []), ("replace", ["Для Alex: до ссылка после"])]
+)
+def test_email_before_mention_in_test_chat(
+    page: PhrasePage, engine: Engine, mode: str, spoken: list[str]
+) -> None:
+    save_filter_settings(FilterSettings(link_mode=mode))
+    _say(page, "@Alex до viewer@example。test после")
+    assert _settled(page)
+    assert engine.spoken == spoken
+
+
+@pytest.mark.parametrize("mode", ["skip", "replace"])
+def test_test_chat_does_not_speak_url_path_after_email(
+    page: PhrasePage, engine: Engine, mode: str
+) -> None:
+    save_filter_settings(FilterSettings(link_mode=mode))
+    _say(page, "до https://example.test/users/alex@example.test/profile после")
+    assert _settled(page)
+    assert engine.spoken == (["до ссылка после"] if mode == "replace" else [])
 
 
 def test_silero_reads_the_checked_text(page: PhrasePage, engine: Engine) -> None:
@@ -274,6 +296,31 @@ def test_own_settings_do_not_reach_the_stream(page: PhrasePage, played: Mock) ->
     assert current().settings_file.read_bytes() == before
 
 
+@pytest.mark.parametrize("use_slider", [True, False])
+def test_voice_change_keeps_explicit_test_volume(
+    page: PhrasePage, played: Mock, *, use_slider: bool
+) -> None:
+    save_voice_tuning(VOICE, 1, 1.5)
+    save_voice_tuning(SILERO_VOICE, 1, 1.2)
+    settings = page.settings
+    settings.refresh()
+    saved = current().settings_file.read_bytes()
+    if use_slider:
+        settings.volume_slider.setValue(1)
+    else:
+        settings.volume.setValue(0.01)
+    for voice_id, expected_rate in ((SILERO_VOICE, 120), (VOICE, 150)):
+        settings.voice.setCurrentIndex(settings.voice.findData(voice_id))
+        assert _settled(page)
+        assert settings.speed.value() == expected_rate
+        assert settings.volume.value() == 0.01
+        assert settings.volume_slider.value() == 1
+        _say(page, "привет")
+        assert _settled(page)
+        assert played.call_args.args[2] == pytest.approx(0.0001)
+    assert current().settings_file.read_bytes() == saved
+
+
 def test_settings_follow_the_stream_until_they_are_changed(page: PhrasePage) -> None:
     save_voice_tuning(VOICE, 0.5, 1.5)
     page.settings.refresh()
@@ -428,3 +475,267 @@ def test_effect_failure_preserves_completed_dry_audio_but_stop_overrides_it(
     assert page.history.toPlainText() == before
     assert page.text.text() == "не озвучивать"
     assert speakers.finished == ["сухой голос"]
+
+
+def test_mixed_english_uses_selected_voice_offline(page: PhrasePage, engine: Engine) -> None:
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    assert not page.settings.mixed.isHidden()
+    assert not page.settings.mixed.isChecked()
+    page.settings.mixed.click()
+    _say(page, "го next game 120 FPS")
+    assert _settled(page)
+    assert engine.spoken == ["го некст гейм сто двадцать эф пи эс"]
+    assert page.history.toPlainText().endswith("го next game 120 FPS")
+    page._session.select_voice(VOICE)
+    page.settings.refresh()
+    assert page.settings.mixed.isHidden()
+
+
+def test_mixed_english_checks_phonetic_before_dispatch(page: PhrasePage, engine: Engine) -> None:
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    save_filter_settings(FilterSettings(swear_words=["гейм"]))
+    _say(page, "next game")
+    assert _settled(page)
+    assert not engine.spoken
+    assert not page.history.toPlainText()
+
+
+def test_mixed_preparation_is_off_gui_and_cancel_prevents_dispatch(
+    page: PhrasePage, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lindoma.tts import mixed_ru_en
+    from lindoma.tts.english_lexicon import Lexicon, load_lexicon
+
+    entered, finish = Event(), Event()
+    threads: list[int] = []
+
+    def delayed() -> Lexicon:
+        threads.append(get_ident())
+        entered.set()
+        assert finish.wait(3)
+        return load_lexicon()
+
+    monkeypatch.setattr(mixed_ru_en, "load_lexicon", delayed)
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "hello")
+    assert entered.wait(1)
+    page.stop_button.click()
+    finish.set()
+    assert _settled(page)
+    assert threads
+    assert get_ident() not in threads
+    assert not engine.spoken
+    assert not page.history.toPlainText()
+
+
+@pytest.mark.parametrize(
+    ("mode", "prefix", "expected"),
+    [
+        ("for", "", "Для элэкс: хэлоу"),
+        ("addressed", "", "Обращение к элэкс: хэлоу"),
+        ("name", "", "элэкс хэлоу"),
+        ("legacy", "", "Собака элэкс хэлоу"),
+        ("custom", "Welcome", "уэлкэм элэкс: хэлоу"),
+        ("custom", "invalid@", "Для элэкс: хэлоу"),
+    ],
+)
+def test_mixed_english_and_all_mention_modes(
+    page: PhrasePage,
+    engine: Engine,
+    mode: str,
+    prefix: str,
+    expected: str,
+) -> None:
+    from lindoma.core.settings_store import update_settings
+
+    update_settings(
+        current().settings_file,
+        lambda data: data.update(mention_mode=mode, mention_prefix=prefix),
+    )
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "@Alex hello")
+    assert _settled(page)
+    assert engine.spoken == [expected]
+    assert page.history.toPlainText().endswith("@Alex hello")
+
+
+@pytest.mark.parametrize(
+    ("mode", "expect"),
+    [
+        ("replace", ["Для элэкс и мирэ: хэлоу ссылка ссылка"]),
+        ("skip", []),
+    ],
+)
+def test_mixed_multiple_mentions_with_private_addresses(
+    page: PhrasePage, engine: Engine, mode: str, expect: list[str]
+) -> None:
+    save_filter_settings(FilterSettings(link_mode=mode))
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "@Alex @Mira hello viewer+tag@example.test https://example.test/@Hidden")
+    assert _settled(page)
+    assert engine.spoken == expect
+    displayed = page.history.toPlainText()
+    assert "example.test" not in displayed
+    assert "viewer" not in displayed
+    assert "@Hidden" not in displayed
+    assert bool(displayed) == bool(expect)
+
+
+@pytest.mark.parametrize("word", ["Alex", "элэкс", "Welcome", "уэлкэм", "Для"])
+def test_mixed_mentions_follow_moderation(
+    page: PhrasePage,
+    engine: Engine,
+    word: str,
+) -> None:
+    from lindoma.core.settings_store import update_settings
+
+    if word in ("Welcome", "уэлкэм"):
+        update_settings(
+            current().settings_file,
+            lambda data: data.update(mention_mode="custom", mention_prefix="Welcome"),
+        )
+    save_filter_settings(FilterSettings(swear_words=[word]))
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "@Alex hello")
+    assert _settled(page)
+    assert not engine.spoken
+    assert not page.history.toPlainText()
+
+
+def test_mixed_youtube_dotted_mention_and_emoji_reach_selected_engine(
+    page: PhrasePage, engine: Engine
+) -> None:
+    page._session.show_youtube()
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "@Mira.Smith hello 👩‍💻")
+    assert _settled(page)
+    assert engine.spoken == ["Для мирэ смис: хэлоу"]
+    assert page.history.toPlainText().endswith("@Mira.Smith hello 👩‍💻")
+
+
+def test_default_mention_uses_unadapted_text_for_russian_voice(
+    page: PhrasePage,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lindoma.tts import mixed_ru_en
+
+    monkeypatch.setattr(mixed_ru_en, "load_lexicon", Mock(side_effect=AssertionError))
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    assert not page.settings.mixed.isChecked()
+    _say(page, "@Alex привет")
+    assert _settled(page)
+    assert engine.spoken == ["Для Alex: привет"]
+
+
+def test_clipped_mention_is_not_pronounced_in_parts(page: PhrasePage, engine: Engine) -> None:
+    save_filter_settings(FilterSettings(test_text_limit=10))
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "привет @Alex hello")
+    assert _settled(page)
+    assert engine.spoken == ["привет"]
+
+
+def test_replacement_after_mixed_mention_is_audible_but_not_blocked_name(
+    page: PhrasePage, engine: Engine
+) -> None:
+    save_filter_settings(
+        FilterSettings(swear_words=["элэкс"], swear_mode="replace", swear_replacement="скрыто")
+    )
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "@Alex hello")
+    assert _settled(page)
+    assert engine.spoken == ["Для скрыто: хэлоу"]
+    assert page.history.toPlainText().endswith("Для скрыто: хэлоу")
+
+
+def test_editable_english_aliases_saved_and_applied_by_real_test_chat(
+    page: PhrasePage, engine: Engine
+) -> None:
+    from lindoma.ui.pronunciation_section import PronunciationSection
+
+    section = PronunciationSection()
+    editor = section.english_aliases
+    editor.words.setPlainText("good game = гуд гейм\nAlex = алекс")
+    editor.save_button.click()
+    assert editor.status.property("role") == "success"
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    _say(page, "@Alex привет")
+    assert _settled(page)
+    assert engine.spoken == ["Для Alex: привет"]
+    page.settings.mixed.click()
+    _say(page, "@Alex good game")
+    assert _settled(page)
+    assert engine.spoken[-1] == "Для алекс: гуд гейм"
+    assert page.history.toPlainText().endswith("@Alex good game")
+
+
+def test_bad_alias_edit_preserves_draft_and_previous_spoken_result(
+    page: PhrasePage, engine: Engine
+) -> None:
+    from lindoma.ui.pronunciation_section import PronunciationSection
+
+    section = PronunciationSection()
+    editor = section.english_aliases
+    editor.words.setPlainText("hello = хэлло")
+    editor.save_button.click()
+    editor.words.setPlainText("hello = https://example.test")
+    editor.save_button.click()
+    assert editor.status.property("role") == "error"
+    assert editor.words.toPlainText() == "hello = https://example.test"
+    reopened = PronunciationSection()
+    assert reopened.english_aliases.words.toPlainText() == "hello = хэлло"
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "hello")
+    assert _settled(page)
+    assert engine.spoken == ["хэлло"]
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("ru", "Фильтр не пропустит сообщение: словарь английских произношений повреждён."),
+        ("en", "The filter skips this: English pronunciation aliases are invalid."),
+    ],
+)
+def test_invalid_english_alias_dictionary_shows_localized_warning(
+    page: PhrasePage, engine: Engine, language: str, expected: str
+) -> None:
+    from lindoma.core.language import use_language
+    from lindoma.core.settings_store import update_settings
+
+    use_language(language)
+    update_settings(
+        current().settings_file,
+        lambda data: data.update(english_pronunciation_aliases_v1={"hello": "@invalid"}),
+    )
+    page._session.select_voice(SILERO_VOICE)
+    page.settings.refresh()
+    page.settings.mixed.click()
+    _say(page, "hello")
+    assert _settled(page)
+    assert page.status.text() == expected
+    assert page.status.property("role") == "warning"
+    assert not engine.spoken
+    assert not page.history.toPlainText()

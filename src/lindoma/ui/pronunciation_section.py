@@ -5,9 +5,13 @@ from __future__ import annotations
 from PyQt6.QtWidgets import QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
 from lindoma.core import stress
+from lindoma.ui.author_settings import AuthorSettings
 from lindoma.ui.cards import caption, label
+from lindoma.ui.english_aliases_section import EnglishAliasesSection
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
+from lindoma.ui.mention_settings import MentionSection
+from lindoma.ui.settings_search import search_terms
 from lindoma.ui.style_state import set_style_state
 
 _PROBLEMS = {
@@ -29,11 +33,14 @@ _PROBLEMS = {
     ),
     stress.DUPLICATE: ("это слово уже есть выше.", "this word is already above."),
     stress.TOO_MANY: ("в словаре не больше {1} слов.", "the dictionary holds at most {1} words."),
+    stress.TOO_LONG: ("словарь слишком длинный.", "the dictionary is too long."),
 }
 
 
 def _problem_text(error: stress.StressDictionaryError) -> str:
-    place = tr("Не сохранено. Строка {0}: ", "Not saved. Line {0}: ").format(error.line)
+    place = tr("Не сохранено. ", "Not saved. ")
+    if error.line is not None:
+        place += tr("Строка {0}: ", "Line {0}: ").format(error.line)
     reason = tr(*_PROBLEMS[error.code]).format(stress.MAX_WORD_LENGTH, stress.MAX_ENTRIES)
     return place + reason
 
@@ -44,19 +51,14 @@ class PronunciationSection(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.words = QPlainTextEdit()
+        search_terms(self.words, "словарь ударений произношение stress dictionary pronunciation")
         self.words.setPlaceholderText("творог = твор+ог\nкатана = кат+ана")
         self.save_button = QPushButton(tr("Сохранить словарь", "Save the dictionary"))
         self.save_button.setProperty("role", "accent")
         self.save_button.clicked.connect(self.save)
         self.status = label("", "muted")
-        try:
-            saved = stress.load_dictionary()
-        except OSError as exc:
-            # An empty editor must not replace words that could not be read.
-            self.save_button.setEnabled(False)
-            self._show(error_text(exc), "error")
-        else:
-            self.words.setPlainText("\n".join(f"{word} = {saved[word]}" for word in saved))
+        self._saved_words: dict[str, str] | None = None
+        self._load_words()
         purpose = tr(
             "Впишите слова, в которых голос ошибается с ударением: по одному на строке, "
             "«+» перед ударной гласной. Другие формы слова нужны отдельной строкой.",
@@ -70,22 +72,47 @@ class PronunciationSection(QWidget):
             "A mark in the message itself (“прив+ет”) overrides the dictionary.",
         )
         layout = QVBoxLayout(self)
+        layout.addWidget(AuthorSettings())
         layout.addWidget(label(purpose, "muted"))
         layout.addWidget(caption(tr("Словарь ударений", "Stress dictionary"), self.words))
         layout.addWidget(self.words, 1)
         layout.addWidget(label(voices, "muted"))
         layout.addWidget(self.save_button)
         layout.addWidget(self.status)
+        self.mentions = MentionSection()
+        layout.addWidget(self.mentions)
+        self.english_aliases = EnglishAliasesSection()
+        layout.addWidget(self.english_aliases)
+
+    def _load_words(self) -> None:
+        try:
+            saved = stress.load_dictionary(strict=True)
+        except OSError as exc:
+            self.words.setReadOnly(True)
+            self.save_button.setEnabled(False)
+            self._show(error_text(exc), "error")
+        else:
+            self._saved_words = saved
+            self.words.setPlainText("\n".join(f"{word} = {saved[word]}" for word in saved))
 
     def _show(self, text: str, role: str) -> None:
         set_style_state(self.status, "role", role)
         self.status.setText(text)
 
     def save(self) -> None:
+        if self._saved_words is None:
+            return
         try:
-            stress.save_dictionary(stress.parse_dictionary(self.words.toPlainText()))
+            words = stress.parse_dictionary(self.words.toPlainText())
+            stress.save_dictionary(words, previous=self._saved_words)
         except stress.StressDictionaryError as exc:
             self._show(_problem_text(exc), "error")
+        except stress.StressDictionaryChangedError:
+            text = tr(
+                "Словарь изменился. Скопируйте свои правки и откройте настройки заново.",
+                "The dictionary changed. Copy your edits and reopen Settings.",
+            )
+            self._show(text, "error")
         except OSError:
             text = tr(
                 "Не удалось сохранить. Проверьте файл настроек.",
@@ -93,6 +120,7 @@ class PronunciationSection(QWidget):
             )
             self._show(text, "error")
         else:
+            self._saved_words = words
             text = tr(
                 "Сохранено. Действует со следующего сообщения.",
                 "Saved. Applied from the next message.",

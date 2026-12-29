@@ -10,6 +10,8 @@ from lindoma.user_paths import current
 
 MAX_PAUSE_S = 10.0
 MAX_QUEUE_SIZE = 500
+MIN_GROUP_WINDOW = 2
+MAX_GROUP_WINDOW = 5
 _KEY = "queue"
 
 
@@ -18,6 +20,8 @@ class QueueSettings:
     pause_s: float = 0.0
     prepare_ahead: bool = True
     size: int = 100
+    group_duplicates: bool = False
+    group_window_s: int = 3
 
 
 def load_queue_settings() -> QueueSettings:
@@ -40,6 +44,11 @@ def load_queue_settings() -> QueueSettings:
         result = replace(result, prepare_ahead=prepare_ahead)
     if type(size) is int and 1 <= size <= MAX_QUEUE_SIZE:
         result = replace(result, size=size)
+    if isinstance(saved.get("group_duplicates"), bool):
+        result = replace(result, group_duplicates=saved["group_duplicates"] is True)
+    window = saved.get("group_window_s")
+    if type(window) is int and MIN_GROUP_WINDOW <= window <= MAX_GROUP_WINDOW:
+        result = replace(result, group_window_s=window)
     return result
 
 

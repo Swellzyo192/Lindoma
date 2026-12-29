@@ -6,6 +6,39 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Test Chat English pronunciation: separate user aliases and improved CamelCase names (#95).
+- Settings search also finds controls by common Russian and English terms, including OAuth, TTL and audio device names.
+- Optional local pronunciation of known Latin author names with Silero v5.6 RU (#108).
+
+### Added
+
+- Sandbox CLI can stage a verified portable upgrade in a new folder without overlaying old application files (#98).
+- Diagnostics shows bounded session timing percentiles and queue health; first audio write is distinct from audible onset (#96).
+
+- Test Chat can opt in to offline English pronunciation with the selected Silero v5.6 RU voice (#95).
+- Optional whole-word matching for mixed-script masks, separators, digits and repeated letters, including a separate strict cross-script option (#92, #104, #105).
+- Five pronunciation modes for viewer mentions, with an editable prefix (#111).
+- Live chat can announce every author or only a changed author after completed playback (#108).
+- Live chat can group exact repeats from distinct viewers while the original still waits (#107).
+- Focus mode can admit only genuinely addressed live messages on Twitch or YouTube (#109).
+- Settings has five navigable groups, a compact sidebar and search that opens the matching control (#112).
+
+### Fixed
+
+- Count only the viewer's text toward the stream limit. Omit the author prefix if the full phrase would exceed 1,000 characters (#108).
+- Hide complete email addresses, including international domains and quoted local parts, before speech.
+- Settings, including Twitch sign-in and the diagnostics file picker, leave stream controls available (#112).
+- Protect pronunciation dictionaries from conflicting edits, recover from rejected Silero phrases and verify local offline kit paths and size limits (#79, #83, #84).
+- Replace complete web URLs containing email addresses; preserve the selected mention prefix when announcing authors (#111, #108).
+- Avoid rendering an already prepared waiting message again on every incoming chat event (#108).
+- Preserve manually set Test Chat volume across voice changes; fit the channel field and settings controls at compact window sizes (#112).
+- Keep expanded settings navigation readable when the system font needs a wider sidebar, without overriding manual collapse (#112).
+- Use imported voice language metadata for mention prefixes, and support joined emoji and valid dotted handles in mixed Test Chat (#95, #111).
+- Report grouped and focus-filtered messages separately and clear rejected speech from instance state (#96, #83).
+- Keep viewer and channel identifiers out of generic and nested log metadata (#96).
+- Diagnostic reports include the newest 8191 eligible events across rotated logs, the build ID when available and report-local message ordinals (#96).
+- Focus mode no longer treats mentions embedded in URLs with fullwidth separators as direct addresses (#109).
+
 ## [0.5.5] - 2026-12-29
 
 ### Fixed

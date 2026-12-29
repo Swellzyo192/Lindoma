@@ -21,7 +21,8 @@ from lindoma.tts.kokoro_engine import KokoroEngine, KokoroModelNotReady
 from lindoma.tts.kokoro_ru import KokoroRuEngine
 from lindoma.tts.piper_engine import PiperEngine
 from lindoma.tts.silero_cis import SileroCisEngine
-from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError
+from lindoma.tts.silero_engine import SileroEngine, SileroNotReadyError, SileroWorkerError
+from lindoma.tts.silero_errors import PHRASE
 from lindoma.tts.silero_text import SileroInputError
 from lindoma.tts.types import (
     _PRIORITY_ORDER,
@@ -100,6 +101,10 @@ class TTSInstance:
             raise ValueError(f"Unknown source: {config.source}")
         return engine_class()
 
+    def _finish_speech(self, state: InstanceState = InstanceState.IDLE) -> None:
+        self.state = state
+        self._current_text = None
+
     async def speak(
         self, text: str, on_complete: Callable = None, on_error: Callable = None
     ) -> bytes:
@@ -137,15 +142,13 @@ class TTSInstance:
             # Scale the decoded frames, not the WAV header.
             audio = apply_audio_volume(audio, self.config.volume)
 
-            self.state = InstanceState.IDLE
-            self._current_text = None
+            self._finish_speech()
             if self._on_speak_complete:
                 await self._on_speak_complete(text)
             return audio
 
         except (SileroNotReadyError, SileroInputError, KokoroModelNotReady):
-            self.state = InstanceState.IDLE
-            self._current_text = None
+            self._finish_speech()
             raise
         except asyncio.CancelledError:
             if self._silero_inflight:
@@ -153,7 +156,11 @@ class TTSInstance:
             raise
         except Exception as e:
             stopped = self._silero_cancel is not None and self._silero_cancel.is_set()
-            self.state = InstanceState.IDLE if stopped else InstanceState.ERROR
+            self._finish_speech(
+                InstanceState.IDLE
+                if stopped or (isinstance(e, SileroWorkerError) and e.code == PHRASE)
+                else InstanceState.ERROR
+            )
             if self._on_error:
                 await self._on_error(text, e)
             raise
@@ -177,8 +184,7 @@ class TTSInstance:
             if self._silero_cancel is not None:
                 self._silero_cancel.set()
             self._engine.cancel()
-        self.state = InstanceState.IDLE
-        self._current_text = None
+        self._finish_speech()
 
     def get_status(self) -> dict:
         """Return instance status for API."""

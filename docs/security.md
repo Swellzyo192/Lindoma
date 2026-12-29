@@ -25,3 +25,11 @@ authentication off to use it.
 - For a bug report send the export of **Settings > Diagnostics**, not the raw log. It has no
   message text, names, exact times or hashes. The same from the console:
   `python -m lindoma.core.diagnostics runtime.log support.jsonl`.
+
+The sandbox supports the bounded multi-file diagnostic report in Settings > Diagnostics and
+`python -m lindoma.core.diagnostics runtime.log support.jsonl --report`. The report retains the
+newest 8191 eligible events across the current log and fixed-name backups, with one header.
+If a file is too large, the report uses its tail and newer files, without splicing earlier history.
+Links, non-regular files, incomplete or oversized records are not included. It may be marked
+partial when logs change during export. Report-local ordinals and elapsed time are not original
+message IDs or physical acoustic measurements.

@@ -132,11 +132,16 @@ def test_session_plays_on_the_sound_device_with_the_master_volume(
     )
     controller.set_volume(0.5)
     controller.start("channel")
-    assert finished.wait(5)
-    controller.stop()
-    assert controller.error is None
-    assert controller.played == 1
-    assert heard[:10] == [0.5] * 10
+    try:
+        assert finished.wait(5)
+        # The sound-device callback can finish before the worker records playback.
+        assert controller.wait(5) is None
+        assert not controller.running
+        assert controller.error is None
+        assert controller.played == 1
+        assert heard[:10] == [0.5] * 10
+    finally:
+        controller.stop()
 
 
 @pytest.mark.parametrize("error", [ClientError("offline"), NoAudioReceived("empty")])

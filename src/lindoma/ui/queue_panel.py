@@ -41,7 +41,16 @@ def _card_key(message: object) -> tuple[str, ...]:
     Messages without an ID may share a key; their cards look the same, so any
     of them can stand for any other.
     """
-    shown = ("message_id", "platform", "user", "message", "is_subscriber", "is_vip", "is_mod")
+    shown = (
+        "message_id",
+        "platform",
+        "user",
+        "message",
+        "is_subscriber",
+        "is_vip",
+        "is_mod",
+        "group_count",
+    )
     return tuple(str(getattr(message, name, "")) for name in shown)
 
 
@@ -73,6 +82,9 @@ class QueueCard(QtWidget):
         author.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         author.setToolTip(tooltip(str(self._msg.user)))
         meta.addWidget(author, 1)
+        count = getattr(self._msg, "group_count", 1)
+        if count > 1:
+            meta.addWidget(plain(QLabel(f"×{count}")))
         self._status_icon = plain(QLabel())
         meta.addWidget(self._status_icon)
         layout.addLayout(meta)
@@ -113,6 +125,7 @@ def _drop_text(reason: str) -> str:
     texts = {
         "queue_full": tr("очередь переполнена", "the queue is full"),
         "stale": tr("устарели", "too old"),
+        "focus_filtered": tr("нет обращения", "not addressed"),
         "skipped": tr("пропущены вручную", "skipped by hand"),
         "cleared": tr("очищены вручную", "cleared by hand"),
         "failed": tr("ошибка озвучки", "speech error"),
@@ -424,7 +437,7 @@ class QueuePanel(QWidget):
         if isinstance(volume, (float, int)):
             self.reflect_master_volume(round(volume * 100))
         sig = (
-            [(getattr(m, "message_id", ""), m.user, m.message) for m in pending],
+            [_card_key(m) for m in pending],
             paused,
             active_id,
             self._inflight_id,
@@ -448,7 +461,11 @@ class QueuePanel(QWidget):
         self._update_controls()
 
     def _show_stats(self, delay_s: float | None, drops: dict[str, int]) -> None:
+        drops = drops.copy()
+        grouped = drops.pop("duplicate_grouped", 0)
         texts = [_delay_text(delay_s), _drops_text(drops, _SHOWN_REASONS)]
+        if grouped:
+            texts.append(tr("Объединено: {0}", "Grouped: {0}").format(grouped))
         self.stats.setText(" · ".join(text for text in texts if text))
         self.stats.setToolTip(tooltip(_drops_text(drops, len(drops))))
         self.stats.setVisible(bool(self.stats.text()))
