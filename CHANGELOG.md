@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-29
+
 ### Fixed
 
 - Links and mail addresses written with stress marks, invisible characters or wide dots are no
