@@ -158,7 +158,7 @@ SECTIONS: tuple[tuple[str, str, Callable[[SettingsDialog], QWidget]], ...] = (
     ("Произношение", "Pronunciation", lambda _dialog: PronunciationSection()),
     ("Эффект голоса", "Voice effect", lambda _dialog: EffectSection()),
     ("Производительность", "Performance", lambda _dialog: PerformanceSection()),
-    ("Диагностика", "Diagnostics", lambda _dialog: DiagnosticsSection()),
+    ("Диагностика", "Diagnostics", lambda dialog: DiagnosticsSection(dialog.session.controller)),
     ("О программе", "About", _about),
 )
 
