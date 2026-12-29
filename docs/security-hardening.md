@@ -37,6 +37,17 @@ The defensive measures below apply to every release. The Desktop is the normal m
   python -m lindoma.core.diagnostics /path/to/runtime.log ./support.jsonl
   ```
 
+  This is the same bounded report saved by Settings → Diagnostics: recent
+  records from the current log and up to five fixed-name rotated backups, in
+  oldest-to-newest order. Each tail is at most 512 KiB and 4096 lines; records
+  over 64 KiB or incomplete/invalid records are skipped. Up to 8191 events
+  plus the header are retained. Links and non-regular files are not read.
+  Rotation can occur during export; the report is not an atomic log snapshot.
+  The header describes the installed build if known and marks partial or
+  trimmed data. Export-local ordinals and relative wall-clock elapsed time
+  are scoped to the observed session segment, not original IDs or measured
+  acoustic latency. Without `--report`, the CLI retains its bounded single-file
+  event export (no header).
   The output omits raw text, chat names, device labels, exact timestamps,
   message hashes, exception bodies and arbitrary fields. Review it before
   sharing. CI scans tracked files for secrets; the baseline contains only
