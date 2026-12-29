@@ -104,7 +104,7 @@ _NOT_LINKS = frozenset({"asp.net", "ado.net", "vb.net"})
 _AROUND_WORD = "()[]{}<>«»\"'.,!?;:…"
 _HOST = re.compile(r"(?<![\w-])([\w-]+(?:\.[\w-]+)+)(?::\d+)?(/(?=\S))?")
 # These work in an address as the usual ones.
-_WIDE_SIGNS = str.maketrans("。．｡＠", "...@")
+_WIDE_SIGNS = str.maketrans("。．｡\u2024＠", "....@")
 _BETWEEN_WORDS = re.compile(r"([\s,]+)")
 
 

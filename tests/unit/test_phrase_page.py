@@ -101,6 +101,21 @@ def test_message_is_spoken_with_the_voice_of_the_session(
     assert page.speak_button.isEnabled()
 
 
+@pytest.mark.parametrize("mode", ["skip", "replace"])
+@pytest.mark.parametrize("address", ["example\u2024com", "viewer@example\u2024test"])
+def test_one_dot_leader_is_filtered_in_test_chat(
+    page: PhrasePage, engine: Engine, speakers: Speakers, mode: str, address: str
+) -> None:
+    save_filter_settings(FilterSettings(link_mode=mode))
+    _say(page, f"до ({address}) после")
+    assert _settled(page)
+    control = "@streamer asp.net main.py asp\u2024net main\u2024py"
+    _say(page, control)
+    assert _settled(page)
+    expected = ["до (ссылка) после"] if mode == "replace" else []
+    assert engine.spoken == speakers.finished == [*expected, control]
+
+
 def test_silero_reads_the_checked_text(page: PhrasePage, engine: Engine) -> None:
     page._session.select_voice(SILERO_VOICE)
     _say(page, "мне 5 лет")

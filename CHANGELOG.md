@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Links and mail addresses written with a one dot leader (`U+2024`) instead of a dot are filtered.
+
 ## [0.5.5] - 2026-12-29
 
 ### Fixed
