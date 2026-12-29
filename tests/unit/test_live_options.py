@@ -42,5 +42,5 @@ def test_independent_viewers_stay_separate_when_announcing_names() -> None:
 
 def test_russian_voices_omit_unreadable_author_without_losing_body() -> None:
     speaker = author_speech.AuthorAnnouncements(author_speech.AuthorMode.ALWAYS, MessageFilter())
-    target = author_speech.SpeechTarget("silero", "silero_ru_aidar", 500)
+    target = author_speech.SpeechTarget("silero", "silero_ru_aidar")
     assert speaker.utterance("привет", "ОлегΩ", None, target) == ("привет", None)

@@ -36,6 +36,7 @@ from lindoma.core.runtime import (
     synthesize_with_fallback,
 )
 from lindoma.core.speech import Speech
+from lindoma.core.text_limits import MAX_TEXT_LIMIT
 from lindoma.core.voice_settings import VoiceTuning
 
 EDGE_VOICE = "ru-RU-SvetlanaNeural"
@@ -1906,13 +1907,13 @@ def test_optional_prefix_never_unblocks_or_truncates_approved_body() -> None:
         FilterSettings(swear_words=["marker"], swear_mode="replace")
     ).without_replacements()
     announce = author_speech.AuthorAnnouncements(author_speech.AuthorMode.ALWAYS, checker)
+    target = author_speech.SpeechTarget("edge", EDGE_VOICE)
     for name in ("marker", "some@example.org", "<script>", "12", "x" * 49):
-        assert announce.utterance(
-            "hello", name, None, author_speech.SpeechTarget("edge", EDGE_VOICE, 100)
-        ) == ("hello", None)
-    assert announce.utterance(
-        "hello", "Alice", None, author_speech.SpeechTarget("edge", EDGE_VOICE, 7)
-    ) == ("hello", None)
+        assert announce.utterance("hello", name, None, target) == ("hello", None)
+    body = "x" * (MAX_TEXT_LIMIT - len("Alice: "))
+    assert announce.utterance(body, "Alice", None, target) == (f"Alice: {body}", "alice")
+    over = body + "x"
+    assert announce.utterance(over, "Alice", None, target) == (over, None)
 
 
 def test_burst_does_not_rerender_buffered_author(monkeypatch: pytest.MonkeyPatch) -> None:

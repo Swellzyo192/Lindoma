@@ -13,6 +13,7 @@ from lindoma.core import author_speech
 from lindoma.core.author_speech import AuthorAnnouncements, AuthorMode, SpeechTarget
 from lindoma.core.message_filters import FilterSettings, MessageFilter
 from lindoma.core.settings_store import update_settings
+from lindoma.core.text_limits import MAX_TEXT_LIMIT
 from lindoma.tts import known_nickname
 from lindoma.tts.english_lexicon import LEXICON
 from lindoma.tts.silero_text import SileroInputError
@@ -22,7 +23,7 @@ from lindoma.user_paths import current
 if TYPE_CHECKING:
     from lindoma.tts.english_lexicon import Lexicon
 
-_TARGET = SpeechTarget("silero", SILERO_VOICE, 500)
+_TARGET = SpeechTarget("silero", SILERO_VOICE)
 
 
 def _push(session: Session, user: str, text: str) -> None:
@@ -86,6 +87,28 @@ def test_real_stream_adapts_only_opted_in_author_not_message_or_mention(
         assert not session.controller.drop_counts
 
 
+def test_stream_author_does_not_consume_the_viewer_text_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    author_speech.save(AuthorMode.ALWAYS)
+    body = "виден текст " * 4 + "из чата!!"
+    assert len(body) == 57
+    policy = FilterSettings(cooldown_seconds=0, stream_text_limit=60, swear_words=["маркер"])
+    with Session(monkeypatch, settings=policy) as session:
+        _push(session, "alex", body)
+        _push(session, "alex", body + " да дальше")
+        _push(session, "alex", body + " да маркер")
+        assert wait_for(
+            lambda: session.controller.played == 2 and bool(session.controller.drop_counts)
+        )
+    assert session.speakers.finished == [f"alex: {body}", f"alex: {body} да"]
+    assert [row.message.message for row in session.controller.spoken_history] == [
+        body,
+        body + " да",
+    ]
+    assert session.controller.drop_counts == {"blocked_word": 1}
+
+
 @pytest.mark.parametrize(
     "name",
     [
@@ -117,8 +140,10 @@ def test_original_and_phonetic_then_numeric_name_pass_independent_moderation(mar
 
 
 def test_author_expansion_rejects_prefix_not_body() -> None:
-    target = SpeechTarget("silero", SILERO_VOICE, 19)
-    assert _announce().utterance("привет", "Alex42", None, target) == ("привет", None)
+    body = "я" * (MAX_TEXT_LIMIT - len("элэкс сорок два: "))
+    assert _announce().utterance(body, "Alex42", None, _TARGET) == (f"элэкс 42: {body}", "alex42")
+    over = body + "я"
+    assert _announce().utterance(over, "Alex42", None, _TARGET) == (over, None)
     assert _announce().utterance("english", "Alex", None, _TARGET) == ("english", None)
 
 
@@ -139,9 +164,9 @@ def test_damaged_lexicon_or_non_target_does_not_change_the_message(
         "привет",
         None,
     )
-    cis = SpeechTarget("silero_cis", "silero_cis_ru_baya", 500)
+    cis = SpeechTarget("silero_cis", "silero_cis_ru_baya")
     assert _announce().utterance("привет", "Alex42", None, cis) == ("привет", None)
-    piper = SpeechTarget("piper", "ru_RU-irina-medium", 500)
+    piper = SpeechTarget("piper", "ru_RU-irina-medium")
     assert _announce().utterance("привет", "Alex42", None, piper) == ("Alex42: привет", "alex42")
 
 

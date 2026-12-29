@@ -26,6 +26,7 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - Show Kabardian, Khakas, Udmurt and Kalmyk by name in English voice filters instead of “Default” (#94).
+- Count only the viewer's text toward the stream limit. Omit the author prefix if the full phrase would exceed 1,000 characters (#108).
 - Hide complete email addresses, including international domains and quoted local parts, before speech.
 - Settings, including Twitch sign-in and the diagnostics file picker, leave stream controls available (#112).
 - Protect pronunciation dictionaries from conflicting edits, recover from rejected Silero phrases and verify local offline kit paths and size limits (#79, #83, #84).

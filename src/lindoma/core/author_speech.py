@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from lindoma.core.settings_store import read_settings, update_settings
 from lindoma.core.speech_text import checked_mentions, spoken_text
+from lindoma.core.text_limits import MAX_TEXT_LIMIT
 from lindoma.tts.known_nickname import pronounce
 from lindoma.tts.silero_engine import SILERO_VOICE_IDS
 from lindoma.tts.silero_text import SileroInputError
@@ -71,7 +72,6 @@ def _safe_name(name: str) -> str:
 class SpeechTarget(NamedTuple):
     engine: str
     voice: str
-    limit: int
 
 
 def _unchanged(text: str, checker: MessageFilter) -> bool:
@@ -109,14 +109,14 @@ def _with_name(
     try:
         body = checked_mentions(body, target.voice, checker)
         original = f"{name}: {body}"
-        if len(original) > target.limit or not _unchanged(original, checker):
+        if len(original) > MAX_TEXT_LIMIT or not _unchanged(original, checker):
             return None
         adapted = _adapt_name(name, target, latin_names=latin_names)
         if adapted is None:
             return None
         phrase = f"{adapted}: {body}"
         if phrase != original and (
-            len(phrase) > target.limit
+            len(phrase) > MAX_TEXT_LIMIT
             or not _unchanged(adapted, checker)
             or not _unchanged(phrase, checker)
         ):
@@ -129,7 +129,7 @@ def _with_name(
         return None
     valid = (
         _readable_name(rendered_name, target.voice)
-        and len(rendered) <= target.limit
+        and len(rendered) <= MAX_TEXT_LIMIT
         and _unchanged(rendered_name, checker)
         and _unchanged(rendered, checker)
     )

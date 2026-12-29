@@ -1022,8 +1022,7 @@ class SimpleModeController:
             self._speech.prepare(message.message_id, utterance.text)
 
     def _utterance(self, user: str, text: str, previous: str | None) -> author_speech.Utterance:
-        limit = self._max_text or self._filter.settings.stream_text_limit
-        target = author_speech.SpeechTarget(self._engine_name, self._voice_id, limit)
+        target = author_speech.SpeechTarget(self._engine_name, self._voice_id)
         return self._authors.utterance(text, user, previous, target)
 
     def _report_synthesis(self, voice_id: str, message_id: str, speech: Speech) -> None:
