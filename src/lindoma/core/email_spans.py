@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
 Span = tuple[int, int]
 _AT = frozenset("@＠")
-_DOTS = frozenset(".。．｡")
+_DOTS = frozenset(".。．｡\u2024")
 _LOCAL_EXTRA = frozenset(".!#$%&'*+-/=?^_`{|}~")
 _MAILTO = "mailto:"
 

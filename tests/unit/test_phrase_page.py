@@ -123,6 +123,22 @@ def test_test_chat_does_not_speak_url_path_after_email(
     assert engine.spoken == (["до ссылка после"] if mode == "replace" else [])
 
 
+@pytest.mark.parametrize("mode", ["skip", "replace"])
+@pytest.mark.parametrize(
+    "address", ["example\u2024com", "viewer@example\u2024test", '"viewer team"@example\u2024test']
+)
+def test_one_dot_leader_is_filtered_in_test_chat(
+    page: PhrasePage, engine: Engine, speakers: Speakers, mode: str, address: str
+) -> None:
+    save_filter_settings(FilterSettings(link_mode=mode))
+    _say(page, f"до ({address}) после")
+    assert _settled(page)
+    _say(page, "@streamer asp.net main.py")
+    assert _settled(page)
+    expected = ["до (ссылка) после"] if mode == "replace" else []
+    assert engine.spoken == speakers.finished == [*expected, "Для streamer: asp.net main.py"]
+
+
 def test_silero_reads_the_checked_text(page: PhrasePage, engine: Engine) -> None:
     page._session.select_voice(SILERO_VOICE)
     _say(page, "мне 5 лет")

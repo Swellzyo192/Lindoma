@@ -12,6 +12,8 @@ from lindoma.core.message_filters import FilterSettings, MessageFilter, protecte
         "viewer@пример。тест",
         "viewer@пример．тест",
         "viewer@пример｡тест",
+        "viewer@example\u2024test",
+        '"viewer team"@example\u2024test',
         "viewer@exam+ple.test",
         "viewer@example.t+est",
         "viewer@examp\u0301le.test",
@@ -56,7 +58,13 @@ def test_email_inside_url_covers_the_whole_url(address: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "address", ["viewer@example.test", "viewer@www.example.test", '"https://viewer"@example.test']
+    "address",
+    [
+        "viewer@example.test",
+        "viewer@www.example.test",
+        '"https://viewer"@example.test',
+        "viewer@example\u2024test",
+    ],
 )
 def test_email_is_not_whitespace_token(address: str) -> None:
     message = f"контакт:{address};после"
@@ -72,11 +80,10 @@ def test_not_an_address() -> None:
         assert checker.check_content(message).text == message
 
 
-def test_new_email_from_word_replacement_is_rejected() -> None:
+@pytest.mark.parametrize("address", ["viewer@example.test", "viewer@example\u2024test"])
+def test_new_email_from_word_replacement_is_rejected(address: str) -> None:
     checker = MessageFilter(
-        FilterSettings(
-            swear_words=["marker"], swear_mode="replace", swear_replacement="viewer@example.test"
-        )
+        FilterSettings(swear_words=["marker"], swear_mode="replace", swear_replacement=address)
     )
     assert checker.check_content("marker").reason_code == "replacement_invalid"
 
