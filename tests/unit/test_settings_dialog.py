@@ -195,6 +195,20 @@ def test_report_never_replaces_a_file(tmp_path: Path) -> None:
     assert "Файл уже есть" in section.status.text()
 
 
+def test_report_includes_events_before_rotation(tmp_path: Path) -> None:
+    section = DiagnosticsSection()
+    log = current().log_dir / LOG_FILENAME
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.with_suffix(".log.1").write_bytes(b'{"event":"session_started","user":"private-marker"}\n')
+    log.write_bytes(b'{"event":"synthesis_failed","error_type":"TimeoutError"}\n')
+    target = tmp_path / "report.jsonl"
+    section.export(target)
+    text = target.read_text(encoding="utf-8")
+    assert "событий: 2" in section.status.text()
+    assert text.index("session_started") < text.index("synthesis_failed")
+    assert "private-marker" not in text
+
+
 def test_performance_section_saves_the_queue_options() -> None:
     section = PerformanceSection()
     assert (section.pause.value(), section.size_limit.value()) == (0, 100)

@@ -559,24 +559,7 @@
 "suppression:9695b53980bf": 1
 },
 "src/lindoma/core/diagnostics.py": {
-"PLR2004:3900ada163cd": 1,
-"T201:da910278d7c0": 1,
-"reportArgumentType:3900ada163cd": 1,
-"reportMissingTypeArgument:2737f70865ed": 1,
-"reportMissingTypeArgument:2a906aabecf4": 1,
-"reportOperatorIssue:3900ada163cd": 1,
-"reportOptionalOperand:3900ada163cd": 1,
-"reportUnknownArgumentType:2753d4155c55": 1,
-"reportUnknownArgumentType:3900ada163cd": 1,
-"reportUnknownMemberType:2753d4155c55": 1,
-"reportUnknownMemberType:2a5b6d034b9c": 2,
-"reportUnknownMemberType:33c76e519af2": 1,
-"reportUnknownParameterType:2a906aabecf4": 1,
-"reportUnknownVariableType:0f8f0be49d4d": 1,
-"reportUnknownVariableType:2737f70865ed": 1,
-"reportUnknownVariableType:2a5b6d034b9c": 2,
-"reportUnknownVariableType:33c76e519af2": 1,
-"reportUnknownVariableType:9e27e3235ada": 1
+"T201:da910278d7c0": 1
 },
 "src/lindoma/core/env.py": {
 "ANN001:6e2966fd725e": 6,

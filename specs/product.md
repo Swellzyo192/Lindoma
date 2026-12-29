@@ -115,7 +115,7 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | SE-3 | A new ZIP over the old folder keeps the settings, the voice and the sign-in | Manual: Запуск, Распаковать новый ZIP поверх старой папки |
 | SE-4 | A word in Russian or English leads to the setting | Planned |
 | SE-5 | The report has no text of a message, name of a viewer or channel | `test_diagnostics.py` |
-| SE-5 | The report has the events before a failure also just after a new log file began | Broken |
+| SE-5 | The report has the events before a failure also just after a new log file began | `test_diagnostics.py`, `test_settings_dialog.py` |
 | TR-1 | With a local voice no text of a message goes to the network (rule 12) | No test |
 | TR-1 | The log has no text of a message by default (rule 10) | `test_logger.py` |
 

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Diagnostic reports keep recent events from before a log rotation without exposing chat data.
+
 ## [0.5.5] - 2026-12-29
 
 ### Fixed
