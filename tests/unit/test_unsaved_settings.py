@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets", reason="PyQt6 not installed")
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QEventLoop, Qt, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton, QWidget
 
@@ -18,7 +18,12 @@ from lindoma.core.language import language as current_language
 from lindoma.core.language import use_language
 from lindoma.core.message_filters import load_filter_settings
 from lindoma.core.queue_settings import load_queue_settings
-from lindoma.core.voice_effect import load_effect_settings
+from lindoma.core.voice_effect import (
+    EffectSettings,
+    VoiceModel,
+    load_effect_settings,
+    save_effect_settings,
+)
 from lindoma.ui.appearance import AppearanceSection
 from lindoma.ui.author_settings import AuthorSettings
 from lindoma.ui.effect_section import EffectSection
@@ -484,3 +489,76 @@ def test_real_message_box_localization_and_buttons(
         dialog.close()
         session.close()
         use_language(previous_language)
+
+
+def test_main_window_close_cancel_stops_retry_timer(monkeypatch: pytest.MonkeyPatch) -> None:
+    reg = VoiceRegistry(cache_dir=current().cache_dir)
+    main = MainWindow(reg)
+    main.show()
+    main._show_session()
+    main._open_settings()
+    dialog = main._settings_window
+    assert dialog is not None
+    _open_all_groups(dialog)
+    perf = dialog.findChild(PerformanceSection)
+    assert perf is not None
+    perf.pause.setValue(2.5)
+
+    asked = _stub_prompt(monkeypatch, dialog, lambda: "cancel")
+    main._close_timer.start()
+    assert main._close_timer.isActive()
+
+    assert not main.close()
+    assert not main._close_timer.isActive()
+    assert len(asked) == 1
+
+    loop = QEventLoop()
+    QTimer.singleShot(250, loop.quit)
+    loop.exec()
+    assert len(asked) == 1
+    assert main.isVisible()
+    assert dialog.isVisible()
+
+    dialog.discard_unsaved_changes()
+    dialog.close()
+    main.close()
+
+
+def test_effect_discard_clears_dirty_after_model_rename() -> None:
+    save_effect_settings(
+        EffectSettings(enabled=True, port=8765, model_id="m1", model_name="Original")
+    )
+    section = EffectSection()
+    assert not section.has_unsaved_changes()
+
+    section._on_found([VoiceModel("m1", "Renamed on server")], "")
+    assert section.has_unsaved_changes()
+
+    section.discard_changes()
+    assert not section.has_unsaved_changes()
+    assert section.models.currentText() == "Original"
+
+
+def test_settings_save_includes_rvc_change_arriving_during_prompt(
+    settings_window: tuple[SettingsDialog, MagicMock],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dialog, _show_stream = settings_window
+    dialog.show()
+    _open_all_groups(dialog)
+    perf = dialog.findChild(PerformanceSection)
+    effect = dialog.findChild(EffectSection)
+    assert perf is not None
+    assert effect is not None
+    perf.pause.setValue(4.0)
+
+    def ask_and_mutate(_titles: list[str]) -> str:
+        effect._on_found([VoiceModel("rvc-late", "Late Model")], "")
+        return "save"
+
+    monkeypatch.setattr(dialog, "_ask_unsaved", ask_and_mutate)
+    assert dialog.close()
+    assert not dialog.has_unsaved_changes()
+    assert load_queue_settings().pause_s == 4.0
+    assert load_effect_settings().model_id == "rvc-late"
+    assert load_effect_settings().model_name == "Late Model"

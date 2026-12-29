@@ -236,7 +236,7 @@ class SettingsDialog(QDialog):
             self.discard_unsaved_changes()
             return True
         failed_row: int | None = None
-        for row, _title, section in dirty:
+        for row, _title, section in self._dirty_sections():
             if not _save_section(section) and failed_row is None:
                 failed_row = row
         if failed_row is not None:

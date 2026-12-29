@@ -198,6 +198,7 @@ class EffectSection(QWidget):
             if index < 0:
                 self._show_models([VoiceModel(self._saved.model_id, self._saved.model_name)])
             else:
+                self.models.setItemText(index, self._saved.model_name or self._saved.model_id)
                 self.models.setCurrentIndex(index)
         else:
             self.models.setCurrentIndex(-1)

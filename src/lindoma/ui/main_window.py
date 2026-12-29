@@ -364,6 +364,7 @@ class MainWindow(QMainWindow):
     @override
     def closeEvent(self, a0: QCloseEvent | None) -> None:
         if self._settings_window is not None and not self._settings_window.close():
+            self._close_timer.stop()
             if a0 is not None:
                 a0.ignore()
             return
