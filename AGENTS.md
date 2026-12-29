@@ -14,6 +14,8 @@ How to write code:
 - Planned is not a permission to build. Start only when the issue has "agreed" from the other
   maintainer. Code in an experimental branch is not agreed either: do not copy it without that word.
 - Build only what was agreed. Another idea goes to the final message, not to the code.
+- If the code does not meet a rule or a criterion of `specs/`, fix the code or ask. Do not change
+  the text to fit the code.
 - The simplest code that solves a problem present now. No options, layers or patterns
   for a future need.
 - Reuse an existing function or component before adding one. The same logic lives in one place.
