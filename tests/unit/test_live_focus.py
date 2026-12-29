@@ -43,6 +43,17 @@ def message(user: str, text: str) -> ChatMessage:
         ("twitch", "note a@streamer.com", False),
         ("twitch", "custom://host/@streamer", False),
         ("twitch", "notes.example/path/@streamer", False),
+        ("twitch", "custom：／／opaque?@streamer", False),
+        ("twitch", "custom：//opaque?@streamer", False),
+        ("twitch", "custom:／／opaque?@streamer", False),
+        ("twitch", "notes．invalid?@streamer", False),
+        ("twitch", "ＭＡＩＬＴＯ：?@streamer", False),
+        ("youtube", "custom：／／opaque?@café", False),
+        ("youtube", "notes．invalid?@two.words", False),
+        ("twitch", "Hello @streamer！", True),
+        ("twitch", "custom：／／opaque?@streamer and @streamer", True),
+        ("youtube", "Hello @café。", True),
+        ("youtube", "Hello @ｃａｆé", False),
         ("twitch", "QUESTION: hi", True),
         ("twitch", "questionnaire", False),
         ("twitch", "question.com/path", False),
@@ -71,6 +82,23 @@ def test_focus_does_not_replace_moderation_or_lose_late_mentions() -> None:
     receive(message("eve", "@streamer marker"))
     assert [row.message for row in ctrl.pending_messages] == ["hello friend", "@streamer qu"]
     assert ctrl.drop_counts == {"focus_filtered": 1, "cooldown": 1}
+
+
+@pytest.mark.parametrize(("platform", "alias"), [("twitch", "streamer"), ("youtube", "café")])
+def test_url_separator_variants_do_not_enqueue_or_consume_cooldown(
+    platform: str, alias: str
+) -> None:
+    controller = SimpleModeController(
+        platform=platform, filter_settings=FilterSettings(cooldown_seconds=100)
+    )
+    controller.set_focus(policy())
+    queue: asyncio.Queue[QueueItem | None] = asyncio.Queue()
+    receive = controller._make_handler(queue)
+    valid = f"hello @{alias}！"
+    for text in (f"custom：／／opaque?@{alias}", valid, f"@{alias} another"):
+        receive(ChatMessage("fixture", text, datetime.now(UTC), platform))
+    assert [row.message for row in controller.pending_messages] == [valid]
+    assert controller.drop_counts == {"focus_filtered": 1, "cooldown": 1}
 
 
 def test_focus_admission_snapshot_precedes_deferred_enqueue(

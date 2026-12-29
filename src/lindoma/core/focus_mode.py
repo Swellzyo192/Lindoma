@@ -127,14 +127,17 @@ def _prefix_end(text: str, prefix: str) -> int:
 def _address_token(text: str, start: int, end: int) -> bool:
     left = text.rfind(" ", 0, start) + 1
     right = text.find(" ", end)
-    token = text[left : right if right >= 0 else len(text)].casefold()
-    if "://" in token or token.startswith("mailto:"):
+    address = unicodedata.normalize(
+        "NFKC", text[left : right if right >= 0 else len(text)]
+    ).casefold()
+    if "://" in address or address.startswith("mailto:"):
         return False
-    if token.startswith("@"):
+    if text.startswith("@", left):
         return True
     if start:
-        return not ("." in text[left:start] and any(c in text[left:start] for c in "/?#="))
-    head = token.strip(".,;:!?()[]{}").split("/", 1)[0].split("?", 1)[0]
+        before = unicodedata.normalize("NFKC", text[left:start])
+        return not ("." in before and any(c in before for c in "/?#="))
+    head = address.strip(".,;:!?()[]{}").split("/", 1)[0].split("?", 1)[0]
     host, sep, suffix = head.rpartition(".")
     return not (host and sep and len(suffix) > 1 and suffix.isalpha())
 
