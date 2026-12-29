@@ -17,9 +17,9 @@ Three invariants this module enforces:
   ``<paths.log_dir>``, which is ``~/.config/lindoma/logs`` in profile mode and
   ``<root>/logs`` under ``--portable``. Nothing here knows about either layout -
   it asks the paths object.
-* **Secrets never land in a log.** Chat text, tokens and ``.env`` values are
-  reduced to ``sha256`` prefix (12 hex chars) plus the length. The full text is
-  written only on DEBUG *and* when the user explicitly opts in via
+* **Privacy by default.** Chat text is reduced to its length; usernames,
+  channel names and stable text hashes are omitted. Sensitive fields are masked.
+  Full text is written only on DEBUG *and* when the user explicitly opts in via
   ``log_full_text`` in ``settings.json`` - both conditions, default off.
 * **Logging never breaks the stream.** Every public helper swallows its own
   exceptions: a full disk or a locked file must not stop TTS.
@@ -84,10 +84,11 @@ SECRET_KEY_HINTS = (
     "session_key",
 )
 REDACTED = "[REDACTED]"
+_CHAT_IDENTIFIERS = frozenset({"channel", "user", "text_hash"})
 
 
 def _redact_secrets(payload: dict[str, Any]) -> dict[str, Any]:
-    """Redact secret fields recursively without mutating caller data."""
+    """Mask credential fields and omit chat identifiers without mutating caller data."""
 
     def clean(value: Any, *, depth: int) -> Any:
         if depth > 12:
@@ -95,7 +96,7 @@ def _redact_secrets(payload: dict[str, Any]) -> dict[str, Any]:
         if isinstance(value, dict):
             safe = {}
             for key, entry in value.items():
-                if not isinstance(key, str):
+                if not isinstance(key, str) or key.lower().replace("-", "_") in _CHAT_IDENTIFIERS:
                     continue
                 hint = key.lower().replace("-", "_")
                 sensitive = any(part in hint for part in SECRET_KEY_HINTS)
@@ -142,9 +143,8 @@ def _now() -> str:
 def hash_text(text: str) -> dict[str, Any]:
     """Reduce ``text`` to ``{"text_hash": <12 hex>, "text_length": <int>}``.
 
-    This is what every text-bearing event stores. It is enough to correlate two
-    log lines that refer to the same message and see how long it was.
-    Do not share the hash as if it were anonymized data.
+    Retained for callers that explicitly need this legacy fingerprint. Runtime
+    events use their local message ID instead; the digest is not anonymized text.
     """
     raw = (text or "").encode("utf-8", "replace")
     return {
@@ -172,6 +172,19 @@ def _settings_allow_full_text(paths: UserDataPaths) -> bool:
         return data.get("log_full_text") is True
     except Exception:  # noqa: BLE001 - logging must never raise
         return False
+
+
+def _text_metadata(
+    payload: dict[str, object], logger: logging.Logger, paths: UserDataPaths
+) -> None:
+    text = payload.pop("text", None)
+    payload.pop("text_full", None)
+    if not isinstance(text, str):
+        return
+    payload["text_length"] = len(text)
+    if logger.isEnabledFor(logging.DEBUG) and _settings_allow_full_text(paths):
+        payload["text"] = text
+        payload["text_full"] = True
 
 
 def _resolve_level() -> int:
@@ -342,14 +355,7 @@ class EventLogger:
             }
             payload.update({k: v for k, v in fields.items() if v is not None})
 
-            # Secrets: chat text is logged verbatim only at DEBUG with the user's opt-in.
-            if "text" in payload:
-                text = payload.pop("text") or ""
-                payload.update(hash_text(text))
-                # DEBUG first: the settings read hits the disk.
-                if logger.isEnabledFor(logging.DEBUG) and _settings_allow_full_text(paths):
-                    payload["text"] = text
-                    payload["text_full"] = True
+            _text_metadata(payload, logger, paths)
 
             payload["level"] = level.lower()
             payload = _redact_secrets(payload)
