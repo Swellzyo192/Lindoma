@@ -22,7 +22,16 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from typing import TYPE_CHECKING, Any, cast
 
-from PyQt6.QtCore import QObject, QSignalBlocker, Qt, QThread, QThreadPool, pyqtSignal
+from PyQt6.QtCore import (
+    QEvent,
+    QObject,
+    QSignalBlocker,
+    Qt,
+    QThread,
+    QThreadPool,
+    QTimer,
+    pyqtSignal,
+)
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -39,6 +48,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from typing_extensions import override
 
 from lindoma.core import own_kokoro, voice_downloader
 from lindoma.core.community_voices import (
@@ -81,6 +91,8 @@ QUALITIES = {
 }
 
 PAGE_SIZE = 18
+_TWO_COLUMNS_WIDTH = 820
+_THREE_COLUMNS_WIDTH = 1400
 # A model arrives in thousands of chunks and one redraw of a page takes 12-29 ms.
 PROGRESS_INTERVAL = 0.2
 
@@ -995,6 +1007,9 @@ class VoiceCatalogWindow(QMainWindow):
         super().__init__(parent)
         self._page = 0
         self._grid_columns = 2
+        self._grid_timer = QTimer(self)
+        self._grid_timer.setSingleShot(True)
+        self._grid_timer.timeout.connect(self._fit_grid)
         self._entries = (
             entries if entries is not None else build_catalog_entries(check_installed=False)
         )
@@ -1078,7 +1093,9 @@ class VoiceCatalogWindow(QMainWindow):
         self._scroll = QScrollArea()
         self._scroll.setObjectName("voice_catalog_scroll")
         self._scroll.setWidgetResizable(True)
-        self._scroll.viewport().setProperty("role", "surface")
+        viewport = self._scroll.viewport()
+        if viewport is not None:
+            viewport.setProperty("role", "surface")
         self._grid_container = QWidget()
         self._grid_container.setProperty("role", "surface")
         self._grid = QGridLayout(self._grid_container)
@@ -1086,6 +1103,9 @@ class VoiceCatalogWindow(QMainWindow):
         self._grid.setAlignment(Qt.AlignmentFlag.AlignTop)
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._scroll.setWidget(self._grid_container)
+        if viewport is not None:
+            viewport.installEventFilter(self)
+        self._grid_container.installEventFilter(self)
         layout.addWidget(self._scroll, 1)
 
     def _build_pager(self) -> QHBoxLayout:
@@ -1324,6 +1344,7 @@ class VoiceCatalogWindow(QMainWindow):
             row, col = divmod(index, self._grid_columns)
             self._grid.addWidget(card, row, col)
             self._cards.append(card)
+        self._grid_timer.start(0)
 
     def closeEvent(self, event):
         # Transfers outlive their windows; previews must not.
@@ -1332,11 +1353,37 @@ class VoiceCatalogWindow(QMainWindow):
             previews.cancel(previews.active)
         super().closeEvent(event)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if not hasattr(self, "_grid"):
+    @override
+    def eventFilter(self, watched: QObject | None, event: QEvent | None) -> bool:
+        if event is not None and (
+            (watched is self._scroll.viewport() and event.type() == QEvent.Type.Resize)
+            or (watched is self._grid_container and event.type() == QEvent.Type.LayoutRequest)
+        ):
+            self._grid_timer.start(0)
+        return super().eventFilter(watched, event)
+
+    def _fitting_columns(self, width: int) -> int:
+        preferred = 3 if width >= _THREE_COLUMNS_WIDTH else 2 if width >= _TWO_COLUMNS_WIDTH else 1
+        widths = [max(card.minimumWidth(), card.minimumSizeHint().width()) for card in self._cards]
+        spacing = self._grid.horizontalSpacing()
+        for columns in range(preferred, 1, -1):
+            used = min(columns, len(widths))
+            needed = sum(max(widths[col::columns]) for col in range(used))
+            if needed + max(0, used - 1) * spacing <= width:
+                return columns
+        return 1
+
+    def _fit_grid(self) -> None:
+        viewport = self._scroll.viewport()
+        if viewport is None:
             return
-        cols = 3 if self.width() >= 1400 else 2 if self.width() >= 820 else 1
+        margins = self._grid.contentsMargins()
+        width = viewport.width() - margins.left() - margins.right()
+        scrollbar = self._scroll.verticalScrollBar()
+        if scrollbar is not None and not scrollbar.isVisible():
+            # Reserve space so a new vertical scrollbar cannot undo this fit.
+            width -= scrollbar.sizeHint().width()
+        cols = self._fitting_columns(width)
         if cols == self._grid_columns:
             return
         self._grid_columns = cols
