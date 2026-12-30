@@ -66,7 +66,7 @@ What is in none of the tables is not agreed: start with an issue.
 | SE-1 | I want to start without installing Python or registering an application |
 | SE-2 | I want to try a voice and the filters before the stream |
 | SE-3 | I want my settings, voices and sign-in to survive a restart and an update |
-| SE-4 | Planned (#112): I want to find a setting by a word |
+| SE-4 | I want to find a setting by a word |
 | SE-5 | I want to send a report of a failure without the texts and names of my viewers |
 | TR-1 | I want the messages of my viewers to stay on my computer unless I choose a cloud voice |
 
@@ -113,7 +113,7 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | SE-2 | Changes in the test chat do not change the stream | `test_phrase_page.py` |
 | SE-3 | Channel, voice and volume are the same after a restart | `test_session_settings.py` |
 | SE-3 | A new ZIP over the old folder keeps the settings, the voice and the sign-in | Manual: Запуск, Распаковать новый ZIP поверх старой папки |
-| SE-4 | A word in Russian or English leads to the setting | Planned |
+| SE-4 | A word in Russian or English leads to the setting | `test_settings_search.py` |
 | SE-5 | The report has no text of a message, name of a viewer or channel | `test_diagnostics.py` |
 | SE-5 | The report has the events before a failure also just after a new log file began | `test_diagnostics.py`, `test_settings_dialog.py` |
 | TR-1 | With a local voice no text of a message goes to the network (rule 12) | No test |
