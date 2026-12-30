@@ -1,4 +1,4 @@
-"""Word stress in Russian speech: marks in messages and the user's dictionary.
+"""Russian stress marks and the streamer's English-to-Russian pronunciations.
 
 A mark is "+" before the stressed vowel or an acute after it: "прив+ет", "приве́т".
 """
@@ -16,8 +16,10 @@ from lindoma.user_paths import current
 
 MAX_ENTRIES = 256
 MAX_WORD_LENGTH = 64
+MAX_PRONUNCIATION = 128
 ACUTE = "\u0301"
 
+PRONUNCIATION = "pronunciation"
 FORMAT = "format"
 NOT_A_WORD = "not_a_word"
 NO_MARK = "no_mark"
@@ -26,6 +28,8 @@ DUPLICATE = "duplicate"
 TOO_MANY = "too_many"
 
 _KEY = "accent_dictionary"
+_ENGLISH_KEY = "spoken_english_words"
+_ENGLISH_TOKEN = re.compile(r"[\w\u0300-\u036f]+(?:[.'’-][\w\u0300-\u036f]+)*")
 _SILERO = "silero_"
 _SILERO_RUSSIAN = ("silero_ru_", "silero_cis_ru_")
 # Edge is left out: nothing confirms that it follows the acute.
@@ -49,6 +53,17 @@ class StressDictionaryError(ValueError):
         super().__init__(code)
 
 
+def _english_word(word: str) -> bool:
+    return word.isascii() and word.isalpha() and len(word) <= MAX_WORD_LENGTH
+
+
+def _english_pronunciation(value: str) -> bool:
+    return 0 < len(value) <= MAX_PRONUNCIATION and all(
+        _WORD.fullmatch(part) or _PLUS_MARK.fullmatch(part)
+        for part in value.replace("-", " ").split(" ")
+    )
+
+
 def _entry_problem(word: str, marked: str) -> str | None:
     if not _WORD.fullmatch(word) or len(word) > MAX_WORD_LENGTH:
         return NOT_A_WORD
@@ -67,7 +82,12 @@ def parse_dictionary(text: str) -> dict[str, str]:
             continue
         word, separator, marked = (part.strip() for part in line.lower().partition("="))
         marked = _ACUTE_MARK.sub(r"+\1", marked)
-        problem = _entry_problem(word, marked) if separator else FORMAT
+        if not separator:
+            problem = FORMAT
+        elif _english_word(word):
+            problem = None if _english_pronunciation(marked) else PRONUNCIATION
+        else:
+            problem = _entry_problem(word, marked)
         if word in entries:
             problem = DUPLICATE
         elif len(entries) == MAX_ENTRIES:
@@ -89,13 +109,46 @@ def _usable_entries(settings: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def load_dictionary() -> dict[str, str]:
-    """Return the saved words with their marks; OSError when the settings are unreadable."""
-    return _usable_entries(load_settings(current().settings_file))
+def _english_entries(settings: Mapping[str, object]) -> dict[str, str]:
+    saved = settings.get(_ENGLISH_KEY)
+    if not isinstance(saved, dict):
+        return {}
+    mapping = cast("dict[str, object]", saved)
+    if len(mapping) > MAX_ENTRIES:
+        return {}
+    return {
+        word: spoken
+        for word, spoken in mapping.items()
+        if _english_word(word) and isinstance(spoken, str) and _english_pronunciation(spoken)
+    }
+
+
+def load_dictionary(*, for_speech: bool = False) -> dict[str, str]:
+    reader = read_settings if for_speech else load_settings
+    data = reader(current().settings_file)
+    return _usable_entries(data) | _english_entries(data)
 
 
 def save_dictionary(entries: dict[str, str]) -> None:
-    update_settings(current().settings_file, lambda data: data.update({_KEY: entries}))
+    def write(settings: dict[str, object]) -> None:
+        # Keep the stress field readable by older versions and leave preview-only aliases alone.
+        settings[_KEY] = {k: v for k, v in entries.items() if not _english_word(k)}
+        english = {k: v for k, v in entries.items() if _english_word(k)}
+        if english:
+            settings[_ENGLISH_KEY] = english
+        else:
+            settings.pop(_ENGLISH_KEY, None)
+
+    update_settings(current().settings_file, write)
+
+
+def replace_english(text: str, words: Mapping[str, str]) -> str:
+    if not words:
+        return text
+    return _ENGLISH_TOKEN.sub(
+        lambda m: words.get(m.group().lower(), m.group()) if m.group().isascii() else m.group(),
+        text,
+    )
 
 
 def _with_dictionary(text: str, entries: dict[str, str]) -> str:
@@ -113,7 +166,7 @@ def _with_dictionary(text: str, entries: dict[str, str]) -> str:
     return result if len(result) <= MAX_TEXT_LIMIT else text
 
 
-def apply_stress(text: str, voice_id: str) -> str:
+def apply_stress(text: str, voice_id: str, words: dict[str, str] | None = None) -> str:
     """Write the stress the way the voice understands it, or drop the marks."""
     if voice_id.startswith(_SILERO) and not voice_id.startswith(_SILERO_RUSSIAN):
         return text
@@ -121,5 +174,7 @@ def apply_stress(text: str, voice_id: str) -> str:
     silero = voice_id.startswith(_SILERO_RUSSIAN)
     if not silero and not (custom_name(voice_id) or voice_id).startswith(_ACUTE_VOICES):
         return _ACUTE_MARK.sub(r"\1", text)
-    text = _with_dictionary(text, _usable_entries(read_settings(current().settings_file)))
+    if words is None:
+        words = _usable_entries(read_settings(current().settings_file))
+    text = _with_dictionary(text, words)
     return _ACUTE_MARK.sub(r"+\1", text) if silero else text

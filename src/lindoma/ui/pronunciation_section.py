@@ -11,7 +11,7 @@ from lindoma.ui.i18n import tr
 from lindoma.ui.style_state import set_style_state
 
 PRONUNCIATION_TITLES: dict[str, tuple[str, str]] = {
-    "words": ("Словарь ударений", "Stress dictionary"),
+    "words": ("Словарь произношения", "Pronunciation dictionary"),
 }
 
 
@@ -21,8 +21,12 @@ _PROBLEMS = {
         "write it as “слово = сл+ово”.",
     ),
     stress.NOT_A_WORD: (
-        "слева нужно одно русское слово до {0} букв.",
-        "the left side must be one Russian word of up to {0} letters.",
+        "слева нужно одно русское или английское слово до {0} букв.",
+        "the left side must be one Russian or English word of up to {0} letters.",
+    ),
+    stress.PRONUNCIATION: (
+        "запишите произношение русскими буквами, например «raid = рэйд».",
+        "write the pronunciation in Russian letters, for example “raid = рэйд”.",
     ),
     stress.NO_MARK: (
         "справа нужен один «+» перед ударной гласной.",
@@ -49,7 +53,7 @@ class PronunciationSection(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.words = QPlainTextEdit()
-        self.words.setPlaceholderText("творог = твор+ог\nкатана = кат+ана")
+        self.words.setPlaceholderText("творог = твор+ог\nraid = рэйд")
         self.save_button = QPushButton(tr("Сохранить словарь", "Save the dictionary"))
         self.save_button.setProperty("role", "accent")
         self.save_button.clicked.connect(self.save)
@@ -64,14 +68,16 @@ class PronunciationSection(QWidget):
             self.words.setPlainText("\n".join(f"{word} = {saved[word]}" for word in saved))
         purpose = tr(
             "Впишите слова, в которых голос ошибается с ударением: по одному на строке, "
-            "«+» перед ударной гласной. Другие формы слова нужны отдельной строкой.",
+            "«+» перед ударной гласной. Для русских голосов Silero v5.6 можно также задать "
+            "чтение целого английского слова: «raid = рэйд».",
             "Add the words that the voice stresses wrongly: one per line, with “+” before "
-            "the stressed vowel. Other forms of a word need their own lines.",
+            "the stressed vowel. For Silero v5.6 Russian voices you can also spell out an English "
+            "word, for example “raid = рэйд”.",
         )
         voices = tr(
-            "Работает с русскими голосами Silero, Piper и Kokoro RU, но не с Edge. "
+            "Ударения работают с русскими голосами Silero, Piper и Kokoro RU, но не с Edge. "
             "Ударение, поставленное в самом сообщении («прив+ет»), важнее словаря.",
-            "Works with the Russian voices of Silero, Piper and Kokoro RU, but not with Edge. "
+            "Stress marks work with Russian Silero, Piper and Kokoro RU voices, but not Edge. "
             "A mark in the message itself (“прив+ет”) overrides the dictionary.",
         )
         layout = QVBoxLayout(self)

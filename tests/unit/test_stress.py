@@ -109,7 +109,7 @@ def test_dictionary_is_parsed() -> None:
     ("line", "code"),
     [
         ("замок", "format"),
-        ("castle = c+astle", "not_a_word"),
+        ("castle = c+astle", "pronunciation"),
         ("два слова = дв+а слова", "not_a_word"),
         ("а" * 65 + " = +" + "а" * 65, "not_a_word"),
         ("замок = замок", "no_mark"),
@@ -156,3 +156,51 @@ def test_foreign_dictionary_format_is_ignored() -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('{"accent_dictionary": ["замок"]}', encoding="utf-8")
     assert stress.load_dictionary() == {}
+
+
+def test_shared_words_keep_existing_profile_and_only_match_whole_words() -> None:
+    path = current().settings_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = {
+        "accent_dictionary": {"кот": "к+от"},
+        "english_pronunciation_aliases_v1": {"raid": "иной"},
+    }
+    path.write_text(json.dumps(old), encoding="utf-8")
+    filters = MessageFilter()
+    assert phrase_text("это raid", "silero", SILERO, filters) == "это raid"
+    assert stress.load_dictionary() == {"кот": "к+от"}
+    words = parse_dictionary("кот = к+от\nRAID = рэйд")
+    stress.save_dictionary(words)
+    assert stress.load_dictionary() == words
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        **old,
+        "spoken_english_words": {"raid": "рэйд"},
+    }
+    text = "RAID, raider braid raid_party raid-bot un.raid raid's raid2"
+    assert phrase_text(text, "silero", SILERO, filters) == text.replace("RAID", "рэйд").replace(
+        "raid2", "raid два"
+    )
+    for engine, voice in [("edge", EDGE), ("piper", PIPER), ("silero_cis", "silero_cis_ru_aigul")]:
+        assert phrase_text("это raid", engine, voice, filters) == "это raid"
+    stress.save_dictionary({"кот": "к+от"})
+    assert json.loads(path.read_text(encoding="utf-8")) == old
+    assert phrase_text("это raid", "silero", SILERO, filters) == "это raid"
+
+
+def test_rewritten_english_words_still_obey_the_filter_and_length_limit() -> None:
+    stress.save_dictionary({"raid": "м+аяк", "safe": "тихо"})
+    filters = MessageFilter(FilterSettings(swear_words=["маяк"]))
+    with pytest.raises(SileroInputError, match="blocked_word"):
+        phrase_text("raid", "silero", SILERO, filters)
+    replace = MessageFilter(
+        FilterSettings(swear_words=["маяк"], swear_mode="replace", swear_replacement="safe")
+    )
+    assert phrase_text("raid", "silero", SILERO, replace) == "тихо"
+    cycle = MessageFilter(
+        FilterSettings(swear_words=["маяк"], swear_mode="replace", swear_replacement="raid")
+    )
+    with pytest.raises(SileroInputError, match="replacement_invalid"):
+        phrase_text("raid", "silero", SILERO, cycle)
+    stress.save_dictionary({"a": "длинный"})
+    with pytest.raises(SileroInputError, match="expanded_length"):
+        phrase_text("a " * 200, "silero", SILERO, MessageFilter())

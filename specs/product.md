@@ -57,7 +57,7 @@ What is in none of the tables is not agreed: start with an issue.
 | SP-3 | I want a blocked word caught when its letters are replaced by similar ones |
 | VO-1 | I want to choose a voice that I like and that my computer can handle |
 | VO-2 | I want Russian stress and numbers read correctly |
-| VO-3 | Planned (#95): I want English words of the chat read so that I understand them |
+| VO-3 | I want English words of the chat read so that I understand them |
 | VO-4 | Planned (#111): I want `@name` read naturally |
 | CO-1 | I want to skip, hold or drop messages at once |
 | CO-2 | I want to set volume, speed and output, so that the voice fits the sound of my stream |
@@ -99,7 +99,7 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | VO-1 | An own Piper voice appears in the list and can be removed | `test_local_voices.py` |
 | VO-2 | A word of the stress dictionary gets its stress in Russian Piper, Kokoro and Silero voices | `test_stress.py` |
 | VO-2 | A Russian Silero voice reads `500$` as «пятьсот долларов» | `test_ru_numbers.py` |
-| VO-3 | An English word from my dictionary is read as I wrote it, in the test chat and on the stream | Planned |
+| VO-3 | An English word from my dictionary is read as I wrote it, in the test chat and on the stream | `test_phrase_page.py`, `test_stream_text.py` |
 | VO-4 | `@Alex` is read without the sign | Planned |
 | CO-1 | Skip stops the current message, and the next one sounds | `test_stream_skip.py` |
 | CO-1 | Pause lets the current message finish and holds the next; Clear drops the waiting ones | `test_runtime.py` |
