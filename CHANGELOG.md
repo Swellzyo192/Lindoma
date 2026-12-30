@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 
 - Fit catalog columns to the visible area and the actual card sizes when window or text sizes change.
 - Diagnostic reports keep recent events from before a log rotation without exposing chat data.
+- The link filter also checks percent-encoded and Unicode spellings of addresses, including a
+  one dot leader (`U+2024`), without changing ordinary text.
 
 ## [0.5.5] - 2026-12-29
 
