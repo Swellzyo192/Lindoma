@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -18,23 +19,31 @@ from PyQt6.QtWidgets import (
 
 from lindoma import __version__
 from lindoma.build_info import build_commit
-from lindoma.ui.appearance import AppearanceSection
+from lindoma.ui.appearance import APPEARANCE_TITLES, AppearanceSection
 from lindoma.ui.cards import label, name_widget
-from lindoma.ui.connections_section import ConnectionsSection
-from lindoma.ui.diagnostics_section import DiagnosticsSection
-from lindoma.ui.effect_section import EffectSection
-from lindoma.ui.filters_section import FiltersSection
+from lindoma.ui.connections_section import CONNECTION_TITLES, ConnectionsSection
+from lindoma.ui.diagnostics_section import DIAGNOSTIC_TITLES, DiagnosticsSection
+from lindoma.ui.effect_section import EFFECT_TITLES, EffectSection
+from lindoma.ui.filters_section import FILTER_TITLES, FiltersSection
 from lindoma.ui.i18n import tr
 from lindoma.ui.lazy_page import LazyPage
-from lindoma.ui.performance_section import PerformanceSection
-from lindoma.ui.pronunciation_section import PronunciationSection
+from lindoma.ui.performance_section import QUEUE_TITLES, PerformanceSection
+from lindoma.ui.pronunciation_section import PRONUNCIATION_TITLES, PronunciationSection
 from lindoma.ui.settings_search import SearchTarget, SettingsSearch
 from lindoma.ui.window_geometry import fit_initial
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from lindoma.ui.simple_mode import SimpleModeWindow
+
+
+AUDIO_TITLES: dict[str, tuple[str, str]] = {
+    "settings-audio-output": ("Настроить вывод звука", "Set up the audio output"),
+}
+
+_ABOUT_HEADING = f"Lindoma {__version__}"
+_ABOUT_TITLES = {"": (_ABOUT_HEADING, _ABOUT_HEADING)}
 
 
 def _connections(dialog: SettingsDialog) -> QWidget:
@@ -51,7 +60,7 @@ def _audio(dialog: SettingsDialog) -> QWidget:
         "The output device and the voice volume are next to the start button. "
         "A new device is used from the next start.",
     )
-    button = QPushButton(tr("Настроить вывод звука", "Set up the audio output"))
+    button = QPushButton(tr(*AUDIO_TITLES["settings-audio-output"]))
     name_widget(button, "settings-audio-output")
     button.clicked.connect(lambda: dialog.leave_for(dialog.session.show_audio))
     layout.addWidget(label(text, "muted"))
@@ -64,7 +73,7 @@ def _about(_dialog: SettingsDialog) -> QWidget:
     page = QWidget()
     layout = QVBoxLayout(page)
     text = tr("Озвучка чата Twitch и YouTube", "Reads Twitch and YouTube chat aloud")
-    layout.addWidget(label(f"Lindoma {__version__}", "heading"))
+    layout.addWidget(label(_ABOUT_HEADING, "heading"))
     layout.addWidget(label(text, "muted"))
     if commit := build_commit():
         build = label(tr("Сборка {0}", "Build {0}").format(commit), "muted")
@@ -90,14 +99,14 @@ class SettingsDialog(QDialog):
         self.section_list.setAccessibleName(tr("Раздел настроек", "Settings section"))
         self.section_list.setFixedWidth(156)
         self.pages = QStackedWidget()
-        for ru, en, build in SECTIONS:
-            self.section_list.addItem(tr(ru, en))
-            self.pages.addWidget(LazyPage(partial(build, self)))
+        for section in SECTIONS:
+            self.section_list.addItem(tr(*section.names))
+            self.pages.addWidget(LazyPage(partial(section.build, self)))
         self.book = QStackedWidget()
         self.book.addWidget(self.pages)
         self.search = SettingsSearch(
             self,
-            tuple((ru, en) for ru, en, _build in SECTIONS),
+            SECTIONS,
             self._visit,
             self.book.setCurrentIndex,
         )
@@ -151,14 +160,29 @@ class SettingsDialog(QDialog):
         show_control()
 
 
-SECTIONS: tuple[tuple[str, str, Callable[[SettingsDialog], QWidget]], ...] = (
-    ("Оформление", "Appearance", lambda _dialog: AppearanceSection()),
-    ("Подключения", "Connections", _connections),
-    ("Фильтры чата", "Chat filters", lambda _dialog: FiltersSection()),
-    ("Звук", "Audio", _audio),
-    ("Произношение", "Pronunciation", lambda _dialog: PronunciationSection()),
-    ("Эффект голоса", "Voice effect", lambda _dialog: EffectSection()),
-    ("Производительность", "Performance", lambda _dialog: PerformanceSection()),
-    ("Диагностика", "Diagnostics", lambda _dialog: DiagnosticsSection()),
-    ("О программе", "About", _about),
+@dataclass(frozen=True)
+class Section:
+    names: tuple[str, str]
+    build: Callable[[SettingsDialog], QWidget]
+    titles: Mapping[str, tuple[str, str]]
+
+
+SECTIONS = (
+    Section(("Оформление", "Appearance"), lambda _dialog: AppearanceSection(), APPEARANCE_TITLES),
+    Section(("Подключения", "Connections"), _connections, CONNECTION_TITLES),
+    Section(("Фильтры чата", "Chat filters"), lambda _dialog: FiltersSection(), FILTER_TITLES),
+    Section(("Звук", "Audio"), _audio, AUDIO_TITLES),
+    Section(
+        ("Произношение", "Pronunciation"),
+        lambda _dialog: PronunciationSection(),
+        PRONUNCIATION_TITLES,
+    ),
+    Section(("Эффект голоса", "Voice effect"), lambda _dialog: EffectSection(), EFFECT_TITLES),
+    Section(
+        ("Производительность", "Performance"), lambda _dialog: PerformanceSection(), QUEUE_TITLES
+    ),
+    Section(
+        ("Диагностика", "Diagnostics"), lambda _dialog: DiagnosticsSection(), DIAGNOSTIC_TITLES
+    ),
+    Section(("О программе", "About"), _about, _ABOUT_TITLES),
 )

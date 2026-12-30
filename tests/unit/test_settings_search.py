@@ -19,7 +19,6 @@ from lindoma.ui.filters_section import FiltersSection
 from lindoma.ui.lazy_page import LazyPage
 from lindoma.ui.performance_section import PerformanceSection
 from lindoma.ui.settings_dialog import SECTIONS, SettingsDialog
-from lindoma.ui.settings_search import TARGETS
 from lindoma.ui.simple_mode import SimpleModeWindow
 
 if TYPE_CHECKING:
@@ -150,7 +149,7 @@ def test_search_click_does_not_activate_the_setting(dialog: SettingsDialog) -> N
 def test_every_indexed_target_reaches_its_existing_control(dialog: SettingsDialog) -> None:
     result = dialog.search
     seen: set[tuple[int, str]] = set()
-    for target in TARGETS:
+    for target in result.targets():
         identity = (target.section, target.control)
         assert identity not in seen
         seen.add(identity)
@@ -168,3 +167,46 @@ def test_every_indexed_target_reaches_its_existing_control(dialog: SettingsDialo
         if control.isEnabled() and control.focusPolicy() != Qt.FocusPolicy.NoFocus:
             assert QApplication.focusWidget() is control
     assert not load_filter_settings().swear_words
+
+
+def test_renamed_page_label_is_the_search_title_and_focus_target(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lindoma.ui import performance_section
+
+    names = ("Число ожидающих фраз", "Pending phrase count")
+    monkeypatch.setitem(performance_section.QUEUE_TITLES, "size_limit", names)
+    assert _page(dialog, 6).widget() is None
+    result = dialog.search
+    result.field.setText("Messages in the queue")
+    assert not result._matches
+    for query in (*names, "capacity"):
+        result.field.setText(query)
+        item = result.results.item(0)
+        assert item is not None
+        assert item.text().splitlines()[0] == tr(*names)
+    assert _page(dialog, 6).widget() is None
+    _key(result.field, Qt.Key.Key_Return)
+    QApplication.processEvents()
+    section = _page(dialog, 6).widget()
+    assert isinstance(section, PerformanceSection)
+    assert section.size_limit.accessibleName() == tr(*names)
+    assert QApplication.focusWidget() is section.size_limit
+
+
+def test_connections_search_uses_the_actual_youtube_button_text(dialog: SettingsDialog) -> None:
+    from lindoma.ui.connections_section import ConnectionsSection
+
+    result = dialog.search
+    assert _page(dialog, 1).widget() is None
+    for query in ("Указать эфир", "Enter a stream"):
+        result.field.setText(query)
+        item = result.results.item(0)
+        assert item is not None
+        assert item.text().splitlines()[0] == tr("Указать эфир", "Enter a stream")
+    _key(result.field, Qt.Key.Key_Return)
+    QApplication.processEvents()
+    page = _page(dialog, 1).widget()
+    assert isinstance(page, ConnectionsSection)
+    assert page.youtube_button.text() == tr("Указать эфир", "Enter a stream")
+    assert QApplication.focusWidget() is page.youtube_button

@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- Find an existing setting by its Russian or English name in the settings window.
+- Find an existing setting by the Russian or English name shown on its page, or by a synonym.
 
 ## [0.5.5] - 2026-12-29
 

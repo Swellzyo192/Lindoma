@@ -17,6 +17,12 @@ if TYPE_CHECKING:
     from lindoma.ui.twitch_setup import TwitchAccount
 
 
+CONNECTION_TITLES: dict[str, tuple[str, str]] = {
+    "twitch_button": ("Twitch", "Twitch"),
+    "youtube_button": ("Указать эфир", "Enter a stream"),
+}
+
+
 class ConnectionsSection(QWidget):
     """Shows the Twitch account of the session and leads to the YouTube stream field."""
 
@@ -40,9 +46,9 @@ class ConnectionsSection(QWidget):
         account.busy_changed.connect(self._sync)
         account.notice.connect(self._show_message)
         self._sync()
-        self.youtube_button = QPushButton(tr("Указать эфир", "Enter a stream"))
+        self.youtube_button = QPushButton(tr(*CONNECTION_TITLES["youtube_button"]))
         self.youtube_button.clicked.connect(show_youtube)
-        twitch = Card("Twitch")
+        twitch = Card(tr(*CONNECTION_TITLES["twitch_button"]))
         twitch.body.addWidget(self.account)
         twitch.body.addWidget(self.message)
         for button in (self.twitch_button, self.check_button, self.sign_out_button):

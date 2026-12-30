@@ -206,7 +206,7 @@ def test_performance_section_saves_the_queue_options() -> None:
     assert load_queue_settings() == QueueSettings(pause_s=1.5, prepare_ahead=False, size=20)
     assert "Сохранено" in section.status.text()
     assert PerformanceSection().size_limit.value() == 20
-    assert "Производительность" in [title for title, _en, _build in SECTIONS]
+    assert "Производительность" in [section.names[0] for section in SECTIONS]
 
 
 def _find_models(section: EffectSection) -> None:
