@@ -6,9 +6,16 @@ every form is listed.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import TYPE_CHECKING
+
+from lindoma.core.settings_store import update_settings
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _PROFANITY = (
     "блядь",
@@ -109,6 +116,16 @@ PRESETS = (
     FilterPreset("youtube_insults", "youtube", "Грубые оскорбления", "Abusive insults", _INSULTS),
 )
 PRESET_IDS = tuple(preset.id for preset in PRESETS)
+
+
+def save_first_start_choice(path: Path, *, block: bool) -> None:
+    def write(data: dict[str, object]) -> None:
+        # Another instance can create the profile while the question is open.
+        if os.path.lexists(path):
+            raise FileExistsError(path)
+        data["filters"] = {"preset_ids": ["twitch_profanity", "youtube_profanity"] if block else []}
+
+    update_settings(path, write)
 
 
 def allow_stress(pattern: str) -> str:
