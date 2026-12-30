@@ -102,8 +102,15 @@ def test_message_is_spoken_with_the_voice_of_the_session(
 
 
 @pytest.mark.parametrize("mode", ["skip", "replace"])
-@pytest.mark.parametrize("address", ["example\u2024com", "viewer@example\u2024test"])
-def test_one_dot_leader_is_filtered_in_test_chat(
+@pytest.mark.parametrize(
+    "address",
+    [
+        "example\u2024com",
+        "viewer@example\u2024test",
+        "example%2eｃｏｍ/watch?user=viewer%40host%2Etest",
+    ],
+)
+def test_unicode_and_encoded_addresses_are_filtered_in_test_chat(
     page: PhrasePage, engine: Engine, speakers: Speakers, mode: str, address: str
 ) -> None:
     save_filter_settings(FilterSettings(link_mode=mode))

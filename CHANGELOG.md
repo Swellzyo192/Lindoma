@@ -8,7 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Links and mail addresses written with a one dot leader (`U+2024`) instead of a dot are filtered.
+- The link filter also checks percent-encoded and Unicode spellings of addresses, including a
+  one dot leader (`U+2024`), without changing ordinary text.
 
 ## [0.5.5] - 2026-12-29
 

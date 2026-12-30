@@ -31,6 +31,9 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import unquote
+
+from idna import IDNAError, uts46_remap
 
 from lindoma.core.filter_presets import PRESET_IDS, allow_stress, preset_pattern
 from lindoma.core.language import tr
@@ -103,8 +106,6 @@ _FILE_EXTENSIONS = frozenset({"py", "md", "rs", "sh"})
 _NOT_LINKS = frozenset({"asp.net", "ado.net", "vb.net"})
 _AROUND_WORD = "()[]{}<>«»\"'.,!?;:…"
 _HOST = re.compile(r"(?<![\w-])([\w-]+(?:\.[\w-]+)+)(?::\d+)?(/(?=\S))?")
-# These work in an address as the usual ones.
-_WIDE_SIGNS = str.maketrans("。．｡\u2024＠", "....@")
 _BETWEEN_WORDS = re.compile(r"([\s,]+)")
 
 
@@ -184,10 +185,30 @@ def _is_address(host: str, slash: str) -> bool:
     return bool(ending) and ending not in _FILE_EXTENSIONS
 
 
+def _address_char(char: str) -> str:
+    if char.isascii():
+        return char
+    try:
+        return uts46_remap(char, std3_rules=False)
+    except IDNAError:
+        # Keep the chat's dot and at-sign disguises even if IDNA rejects that character.
+        sign = unicodedata.normalize("NFKC", char)
+        return sign if sign in (".", "@") else char
+
+
 def _is_link(word: str) -> bool:
-    word = _without_disguise(word).translate(_WIDE_SIGNS).lower()
+    raw = _without_disguise(word).lower()
+    if _address_with_stress(raw):
+        return True
+    decoded = unquote(raw)
+    if not decoded.isascii():
+        decoded = _without_disguise("".join(map(_address_char, decoded)))
+    return decoded != raw and _address_with_stress(decoded.lower())
+
+
+def _address_with_stress(word: str) -> bool:
     # "+" is a stress mark inside a word, but it can also follow an address.
-    return _has_address(word) or _has_address(word.replace("+", ""))
+    return _has_address(word) or ("+" in word and _has_address(word.replace("+", "")))
 
 
 def _has_address(word: str) -> bool:

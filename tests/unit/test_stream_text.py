@@ -30,18 +30,23 @@ def test_only_silero_gets_prepared_text(
 
 @pytest.mark.parametrize("platform", ["twitch", "youtube"])
 @pytest.mark.parametrize("mode", ["skip", "replace"])
-def test_one_dot_leader_is_filtered_in_stream(
+def test_unicode_and_encoded_addresses_are_filtered_in_stream(
     monkeypatch: pytest.MonkeyPatch, platform: str, mode: str
 ) -> None:
     settings = FilterSettings(cooldown_seconds=0.0, link_mode=mode)
     control = "@streamer asp.net main.py asp\u2024net main\u2024py"
     with Session(monkeypatch, settings=settings, platform=platform) as session:
-        session.push("до (example\u2024com) после", "почта viewer@example\u2024test", control)
+        session.push(
+            "до (example\u2024com) после",
+            "почта viewer@example\u2024test",
+            "путь example%2eｃｏｍ/watch?user=viewer%40host%2Etest",
+            control,
+        )
         assert wait_for(lambda: control in session.speakers.finished)
         assert session.controller.running
-    expected = ["до (ссылка) после", "почта ссылка"] if mode == "replace" else []
+    expected = ["до (ссылка) после", "почта ссылка", "путь ссылка"] if mode == "replace" else []
     assert session.engine.spoken == session.speakers.finished == [*expected, control]
-    assert session.controller.drop_counts == ({"link": 2} if mode == "skip" else {})
+    assert session.controller.drop_counts == ({"link": 3} if mode == "skip" else {})
 
 
 def test_message_that_waited_for_the_voice_to_load_is_not_stale(
