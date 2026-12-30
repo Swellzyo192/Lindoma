@@ -106,9 +106,11 @@ class PerformanceSection(QWidget):
             label(
                 tr(
                     "Одинаковые ожидающие сообщения разных зрителей: "
-                    "одна озвучка за короткое окно.",
+                    "одна озвучка за короткое окно. Группировка не применяется "
+                    "при озвучке имени автора.",
                     "Identical waiting messages from different viewers: "
-                    "one utterance within a short window.",
+                    "one utterance within a short window. Grouping is inactive "
+                    "while author names are spoken.",
                 ),
                 "muted",
             )

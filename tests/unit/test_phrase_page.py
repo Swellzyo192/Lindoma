@@ -124,6 +124,31 @@ def test_unicode_and_encoded_addresses_are_filtered_in_test_chat(
     assert engine.spoken == speakers.finished == [*expected, control]
 
 
+def test_test_chat_ignores_author_announcement_option(page: PhrasePage, engine: Engine) -> None:
+    save_filter_settings(FilterSettings(announce_author=True))
+    _say(page, "hello")
+    assert _settled(page)
+    assert engine.spoken == ["hello"]
+
+
+def test_all_four_features_leave_test_chat_as_a_manual_phrase_player(
+    page: PhrasePage,
+    engine: Engine,
+) -> None:
+    from lindoma.core import focus_mode, stress
+    from lindoma.core.queue_settings import QueueSettings, save_queue_settings
+
+    stress.save_dictionary({"raid": "рэйд"})
+    focus_mode.save(focus_mode.FocusSettings(enabled=True, twitch_aliases=("streamer",)))
+    save_queue_settings(QueueSettings(group_duplicates=True))
+    save_filter_settings(FilterSettings(announce_author=True))
+    page._session.select_voice(SILERO_VOICE)
+    for _ in range(2):
+        _say(page, "Скоро raid 42")
+        assert _settled(page)
+    assert engine.spoken == ["Скоро рэйд сорок два", "Скоро рэйд сорок два"]
+
+
 def test_silero_reads_the_checked_text(page: PhrasePage, engine: Engine) -> None:
     page._session.select_voice(SILERO_VOICE)
     _say(page, "мне 5 лет")

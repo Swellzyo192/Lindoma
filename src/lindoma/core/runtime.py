@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.chat.twitch_session import normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
-from lindoma.core import audio_devices, focus_mode
+from lindoma.core import audio_devices, author_speech, focus_mode
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.language import tr
 from lindoma.core.logger import get_logger, monotonic_ms
@@ -201,9 +201,10 @@ class SimpleModeController:
         self._platform = (platform or "twitch").lower()
         self._log = get_logger("runtime")
         self._run_started_at: float | None = None
-        self._filter, self._focus = (
+        self._filter, self._focus, self._authors = (
             MessageFilter(filter_settings or FilterSettings(), clock, platform=self._platform),
             focus_mode.load(),
+            author_speech.AuthorState(),
         )
 
         self._thread: threading.Thread | None = None
@@ -392,7 +393,10 @@ class SimpleModeController:
         if platform is not None:
             self._platform = platform.lower()
         channel = _chat_target(channel, self._platform)
-        self._filter = MessageFilter(self._filter_settings, self._clock, platform=self._platform)
+        self._filter, self._authors = (
+            MessageFilter(self._filter_settings, self._clock, platform=self._platform),
+            author_speech.AuthorState(),
+        )
         self._stop_requested = False
         self._final_status = tr("Остановлено", "Stopped")
         self._thread_stop.clear()
@@ -615,6 +619,7 @@ class SimpleModeController:
                 asyncio.set_event_loop(None)
                 loop.close()
                 self._messages.reset()
+                self._authors = author_speech.AuthorState()
                 self._queue = self._asyncio_stop = None
                 self._emit(self._final_status, "stopped")
                 if self._error is not None:
@@ -868,6 +873,9 @@ class SimpleModeController:
         focus: focus_mode.FocusSettings | None = None,
     ) -> None:
         """Add the message; a full queue loses its oldest one unless the message joins."""
+        # Author changes belong to each message's own viewer.
+        if self._filter.settings.announce_author:
+            group_at = None
         msg_id = next(self._message_ids)
         received_at = self._pause_clock.now()
         message = PendingMessage(
@@ -925,11 +933,19 @@ class SimpleModeController:
             return
         # Without an active playback the worker may be loading the voice on this engine.
         last = self._max_messages and self._played + 1 >= self._max_messages
-        if last or self.paused or self.active_message_id is None:
+        if last or self.paused or self.active_message_id is None or self._speech.occupied:
             return
         message = self._messages.next_waiting()
         if message is not None:
-            self._speech.prepare(message.message_id, message.message)
+            try:
+                utterance = self._utterance(message.user, message.message, self._authors.projected)
+            except SileroInputError:
+                return  # The worker counts the failure only when this message takes its turn.
+            self._speech.prepare(message.message_id, utterance.text)
+
+    def _utterance(self, user: str, text: str, previous: str | None) -> author_speech.Utterance:
+        target = author_speech.SpeechTarget(self._engine_name, self._voice_id)
+        return author_speech.utterance(text, user, previous, target, self._filter)
 
     def _report_synthesis(self, voice_id: str, message_id: str, speech: Speech) -> None:
         if speech.fell_back:
@@ -1063,7 +1079,8 @@ class SimpleModeController:
             engine=self._engine_name, voice_id=voice_id, message_id=item.message_id
         )
         try:
-            speech = await self._speech.take(item.message_id, item.text)
+            utterance = self._utterance(item.user, item.text, self._authors.completed)
+            speech = await self._speech.take(item.message_id, utterance.text)
         except StageStoppedError:
             return False
         except SileroInputError as exc:
@@ -1094,7 +1111,11 @@ class SimpleModeController:
                 self._record_failure(exc, tr("синтез", "synthesis"))
             return False
         self._report_synthesis(voice_id, item.message_id, speech)
-        return not cancel.is_set() and await self._play(item, speech, cancel)
+        self._authors.projected = utterance.after
+        played = not cancel.is_set() and await self._play(item, speech, cancel)
+        if played:
+            self._authors.completed = utterance.after
+        return played
 
     async def _play(self, item: QueueItem, speech: Speech, cancel: threading.Event) -> bool:
         started = time.perf_counter()
@@ -1183,7 +1204,12 @@ class SimpleModeController:
         return self._speaker(voice_id).synthesize(text)
 
     def _prepare_speech(self, message_id: str, text: str) -> Speech:
-        speech = self._synthesize(text, self._voice_id)
+        # In author mode the exact final text was validated before preparing it.
+        speech = (
+            self._speaker(self._voice_id).synthesize(text)
+            if self._filter.settings.announce_author
+            else self._synthesize(text, self._voice_id)
+        )
 
         def cancelled() -> bool:
             return self._thread_stop.is_set() or not self._messages.wanted(message_id)
