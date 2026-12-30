@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Assign optional Windows global shortcuts to skip the current message or pause/resume the stream queue.
+
 - Add English words such as `raid = рэйд` to the pronunciation dictionary for Silero v5.6 Russian voices in Test Chat and streams.
 - Optional live focus mode for messages addressed to the streamer; existing queued messages are unchanged.
 - Optional grouping of identical waiting chat messages from different viewers, with a repetition count.

@@ -77,6 +77,8 @@ _ALIASES = {
         3,
         "settings-audio-output",
     ): "громкость устройство наушники динамики volume sound device headphones",
+    (3, "hotkey-skip"): "горячая клавиша hotkey global shortcut",
+    (3, "hotkey-pause"): "горячая клавиша hotkey global shortcut",
     (4, "words"): "ударение ударений stress",
     (5, "enabled"): "эффект voice",
     (5, "port"): "rvc",
