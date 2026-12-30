@@ -27,4 +27,5 @@ authentication off to use it.
   `python -m lindoma.core.diagnostics runtime.log support.jsonl`.
   It keeps the newest 8191 eligible events from the current log and up to five consecutive
   backups, oldest first. It reads at most 10 MiB from each regular file, stopping at a gap
-  or a clipped tail; links are not read. Export during rotation is not an atomic snapshot.
+  or a clipped tail. Regular logs can have hard links; symbolic links and special files are
+  not read. Export during rotation is not an atomic snapshot.

@@ -139,44 +139,48 @@ def _safe_event(source: object) -> dict[str, object] | None:
     return exported
 
 
-def _regular(info: os.stat_result) -> bool:
-    return (
-        stat.S_ISREG(info.st_mode)
-        and info.st_nlink == 1
-        and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    )
+def _log_files(source: Path) -> list[Path]:
+    files: list[Path] = []
+    backups = BACKUP_COUNT if source.name == LOG_FILENAME else 0
+    for number in range(backups + 1):
+        path = source.with_name(f"{source.name}.{number}") if number else source
+        try:
+            regular = stat.S_ISREG(path.lstat().st_mode)
+            duplicate = regular and any(path.samefile(newer) for newer in files)
+        except OSError as exc:
+            if number:
+                break
+            if isinstance(exc, FileNotFoundError):
+                continue  # The active log can be absent during rollover.
+            raise
+        if duplicate or (number and not regular):
+            break
+        if not regular:
+            message = "unsafe log file"
+            raise OSError(message)
+        files.append(path)
+    if not files:
+        raise FileNotFoundError(source)
+    files.reverse()
+    return files
 
 
-def _read_tail(path: Path) -> tuple[bytes, tuple[int, int], bool]:
-    info = path.lstat()
-    if not _regular(info):
-        message = "unsafe log file"
-        raise OSError(message)
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    fd = os.open(path, flags | getattr(os, "O_BINARY", 0))
-    try:
-        with os.fdopen(fd, "rb", closefd=False) as stream:
-            opened = os.fstat(fd)
-            if not _regular(opened) or not os.path.samestat(info, opened):
-                message = "log changed while opening"
-                raise OSError(message)
-            offset = max(0, opened.st_size - MAX_BYTES)
-            starts_mid_line = False
-            if offset:
-                stream.seek(offset - 1)
-                starts_mid_line = stream.read(1) != b"\n"
-            expected = opened.st_size - offset
-            data = stream.read(expected)
-            clipped = bool(offset) or len(data) != expected
-            if starts_mid_line:
-                data = data.partition(b"\n")[2]
-            return data, (opened.st_dev, opened.st_ino), clipped
-    finally:
-        os.close(fd)
-
-
-def _events(data: bytes, limit: int) -> deque[dict[str, object]]:
-    records: deque[dict[str, object]] = deque(maxlen=limit)
+def _append_log(path: Path, records: deque[dict[str, object]]) -> None:
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode):
+            message = "unsafe log file"
+            raise OSError(message)
+        offset = max(0, opened.st_size - MAX_BYTES)
+        stream.seek(max(0, offset - 1))
+        starts_mid_line = bool(offset) and stream.read(1) != b"\n"
+        data = stream.read(opened.st_size - offset)
+    if offset or len(data) != opened.st_size - offset:
+        records.clear()  # Earlier events are not contiguous with a clipped tail.
+    if starts_mid_line:
+        data = data.partition(b"\n")[2]
     for line in BytesIO(data):
         if len(line) > _MAX_LOG_LINE:
             continue
@@ -186,42 +190,18 @@ def _events(data: bytes, limit: int) -> deque[dict[str, object]]:
             continue
         if record is not None:
             records.append(record)
-    return records
-
-
-def _collect(source: Path) -> list[deque[dict[str, object]]]:
-    batches: list[deque[dict[str, object]]] = []
-    identities: set[tuple[int, int]] = set()
-    remaining = _MAX_RECORDS
-    backups = BACKUP_COUNT if source.name == LOG_FILENAME else 0
-    for number in range(backups + 1):
-        path = source.with_name(f"{source.name}.{number}") if number else source
-        try:
-            data, identity, clipped = _read_tail(path)
-        except OSError as exc:
-            if number:
-                break
-            if isinstance(exc, FileNotFoundError):
-                continue
-            raise
-        if identity in identities:
-            break
-        identities.add(identity)
-        records = _events(data, remaining)
-        batches.append(records)
-        remaining -= len(records)
-        # Do not splice older history across a gap in the bounded tail.
-        if clipped or remaining == 0:
-            break
-    if not batches:
-        message = "no readable logs"
-        raise FileNotFoundError(message)
-    return batches
 
 
 def export_diagnostics(source: Path, destination: Path) -> int:
     """Export recent events in chronological order without overwriting any file."""
-    batches = _collect(source)
+    records: deque[dict[str, object]] = deque(maxlen=_MAX_RECORDS)
+    for path in _log_files(source):
+        try:
+            _append_log(path, records)
+        except OSError:
+            if path == source:
+                raise
+            records.clear()
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -232,15 +212,14 @@ def export_diagnostics(source: Path, destination: Path) -> int:
             delete=False,
         ) as output:
             temporary = Path(output.name)
-            for records in reversed(batches):
-                for record in records:
-                    output.write(json.dumps(record, ensure_ascii=False) + "\n")
+            for record in records:
+                output.write(json.dumps(record, ensure_ascii=False) + "\n")
         # os.link creates the new name atomically and cannot clobber an existing file.
         os.link(temporary, destination)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    return sum(map(len, batches))
+    return len(records)
 
 
 def main() -> int:

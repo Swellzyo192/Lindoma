@@ -2,16 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
 from lindoma.chat.twitch_session import SessionFailure
 from lindoma.core import diagnostics
 from lindoma.core.diagnostics import export_diagnostics
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_diagnostics_only_exports_allowlisted_telemetry(tmp_path):
@@ -121,7 +118,7 @@ def test_byte_clipped_rotation_is_not_spliced_onto_older_events(
     ] == ["system_health", "synthesis_failed"]
 
 
-@pytest.mark.parametrize("kind", ["missing", "symlink", "hardlink", "directory", "fifo"])
+@pytest.mark.parametrize("kind", ["missing", "symlink", "directory", "fifo"])
 def test_rotation_gap_does_not_read_through_unsafe_files(tmp_path: Path, kind: str) -> None:
     source = tmp_path / "runtime.log"
     older = source.with_suffix(".log.2")
@@ -132,8 +129,6 @@ def test_rotation_gap_does_not_read_through_unsafe_files(tmp_path: Path, kind: s
             backup.symlink_to(older)
         except OSError:
             pytest.skip("symlink not available")
-    elif kind == "hardlink":
-        backup.hardlink_to(older)
     elif kind == "directory":
         backup.mkdir()
     elif kind == "fifo":
@@ -198,3 +193,94 @@ def test_invalid_and_oversized_records_are_skipped(
     assert [
         json.loads(row)["event"] for row in target.read_text(encoding="utf-8").splitlines()
     ] == ["session_started", "chat_idle", "synthesis_failed"]
+
+
+@pytest.mark.parametrize("number", [0, 1])
+def test_another_hard_link_does_not_prevent_export(tmp_path: Path, number: int) -> None:
+    source = tmp_path / "runtime.log"
+    source.write_bytes(b'{"event":"synthesis_failed"}\n')
+    log = source.with_suffix(".log.1") if number else source
+    if number:
+        log.write_bytes(b'{"event":"session_started","user":"private-marker"}\n')
+    alias = tmp_path / "saved-log"
+    alias.hardlink_to(log)
+    before = alias.read_bytes()
+    report = tmp_path / "report.jsonl"
+    assert export_diagnostics(source, report) == number + 1
+    rows = [json.loads(line) for line in report.read_text(encoding="utf-8").splitlines()]
+    assert rows == ([{"event": "session_started"}] if number else []) + [
+        {"event": "synthesis_failed"}
+    ]
+    assert alias.read_bytes() == before
+
+
+def test_two_rotation_names_for_one_log_do_not_repeat_its_events(tmp_path: Path) -> None:
+    source = tmp_path / "runtime.log"
+    source.write_bytes(b'{"event":"synthesis_failed"}\n')
+    older = source.with_suffix(".log.2")
+    older.write_bytes(b'{"event":"session_started"}\n')
+    source.with_suffix(".log.1").hardlink_to(older)
+    report = tmp_path / "report"
+    assert export_diagnostics(source, report) == 2
+    assert [json.loads(line)["event"] for line in report.read_text().splitlines()] == [
+        "session_started",
+        "synthesis_failed",
+    ]
+
+
+@pytest.mark.parametrize("operation", ["lstat", "samefile"])
+def test_rotation_discovery_error_keeps_newer_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    source = tmp_path / "runtime.log"
+    source.write_bytes(b'{"event":"synthesis_failed"}\n')
+    source.with_suffix(".log.1").write_bytes(b'{"event":"chat_idle"}\n')
+    unavailable = source.with_suffix(".log.2")
+    unavailable.write_bytes(b'{"event":"session_started"}\n')
+    source.with_suffix(".log.3").write_bytes(b'{"event":"session_stopped"}\n')
+    lstat = Path.lstat
+    samefile = Path.samefile
+
+    def inspect(path: Path) -> os.stat_result:
+        if path == unavailable:
+            raise PermissionError
+        return lstat(path)
+
+    def compare(path: Path, other: Path) -> bool:
+        if path == unavailable:
+            raise FileNotFoundError
+        return samefile(path, other)
+
+    if operation == "lstat":
+        monkeypatch.setattr(Path, "lstat", inspect)
+    else:
+        monkeypatch.setattr(Path, "samefile", compare)
+    report = tmp_path / "report"
+    assert export_diagnostics(source, report) == 2
+    assert [json.loads(row)["event"] for row in report.read_text().splitlines()] == [
+        "chat_idle",
+        "synthesis_failed",
+    ]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO not available")
+def test_log_replaced_with_fifo_while_opening_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "runtime.log"
+    source.write_bytes(b'{"event":"system_health"}\n')
+    inspect = Path.lstat
+
+    def swap_after_inspection(path: Path) -> os.stat_result:
+        result = inspect(path)
+        if path == source:
+            source.unlink()
+            os.mkfifo(source)
+        return result
+
+    report = tmp_path / "report"
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "lstat", swap_after_inspection)
+        with pytest.raises(OSError, match="unsafe log file"):
+            export_diagnostics(source, report)
+    assert not report.exists()

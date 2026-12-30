@@ -1,59 +1,69 @@
-# Lindoma: портативная версия
+# Lindoma: portable edition
 
-Windows 10/11 x64. Python и зависимости внутри, установка не нужна. Распакуйте архив и
-запустите `Lindoma.exe`.
+English | [Русский (на GitHub)](https://github.com/Swellzyo192/Lindoma/blob/main/PORTABLE.ru.md)
 
-Если Windows сообщает, что не хватает DLL, установите
+Both language versions of this guide are available in the repository. The portable ZIP contains
+this English `PORTABLE.md`.
+
+Windows 10/11 x64. Python and the dependencies are bundled; no installation is needed.
+Extract the archive and start `Lindoma.exe`.
+
+Archives and their SHA-256 checksums: [Lindoma releases](https://github.com/Swellzyo192/Lindoma/releases).
+
+If Windows reports a missing DLL, install the
 [Visual C++ Redistributable x64](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist).
 
-Не распаковывайте в `Temp`: Windows удаляет оттуда файлы. Для Silero нужен короткий путь,
-например `C:\Lindoma`.
+Do not extract into `Temp`: Windows deletes files from there. Silero needs a short path,
+for example `C:\Lindoma`.
 
-### Предупреждение Windows при первом запуске
+### Windows warning on first launch
 
-`Lindoma.exe` не подписан, поэтому SmartScreen может показать «Система Windows
-защитила ваш компьютер». Сверьте SHA-256 архива с указанным на странице выпуска, затем
-нажмите «Подробнее» → «Выполнить в любом случае». Если запуск EXE запрещён,
-используйте `lindoma.bat`.
+`Lindoma.exe` is unsigned, so SmartScreen may show "Windows protected your PC". Download the
+archive from the project's release page and verify its SHA-256 against the listed checksum.
+Only after checking, select **More info** → **Run anyway**. If EXE startup is blocked,
+use `lindoma.bat`.
 
-## Обновление
+## Updating
 
-Закройте Lindoma и распакуйте новый архив поверх старой папки с заменой файлов. Настройки,
-голоса и вход в Twitch сохранятся: архив не содержит `config/settings.json`. Архивы 0.5.1
-и старше его содержат, поэтому перед возвратом на них сохраните копию файла.
+Close Lindoma and back up the `config` and `cache` folders. Extract the new archive over the
+old folder, replacing files. Settings and voices remain in place: the current archive contains
+neither `config/settings.json` nor the user cache. Twitch sign-in also remains when updating in
+the same folder as the same user. Archives for 0.5.1 and earlier contain `config/settings.json`,
+so keep a copy of that file before rolling back to those versions.
 
-## Голоса
+## Voices
 
-1. Откройте страницу «Каталог».
-2. Нажмите «Скачать» на карточке голоса Piper или «Установить…» на карточке другого движка.
-   Kokoro, Kokoro RU, Silero RU и Silero CIS устанавливаются целиком: одна загрузка открывает
-   все голоса движка.
-3. Выберите голос на странице «Стрим».
+1. Open the **Catalog** page.
+2. Select **Download** on a Piper voice card or **Install…** on a card for another engine.
+   Kokoro, Kokoro RU, Silero RU and Silero CIS are installed as packages: one download
+   makes all the voices of the package available.
+3. Select a voice on the **Stream** page.
 
-Интернет нужен только для загрузки. Голоса Edge не скачиваются и работают через интернет.
-Голос из своих файлов добавляет кнопка «Свои голоса…». Подробнее о Silero:
-[docs/silero.md](docs/silero.md).
+Installing offline voices usually needs internet access. Once installed, they work without it.
+Edge voices are not downloaded and need an internet connection to speak.
+The **Your voices…** button adds a voice from your own files. See the [Silero guide](docs/silero.md)
+(in Russian) for installation and use without internet.
 
-## Где что лежит
+## Where files are stored
 
-| Что | Где |
-|---|---|
-| Настройки | `config/settings.json` |
-| Голоса, в том числе свои | `cache/` |
-| Журнал | `logs/runtime.log` |
-| Вход в Twitch | диспетчер учётных данных Windows |
+| What | Where |
+|------|-------|
+| Settings | `config/settings.json` |
+| Voices, including your own | `cache/` |
+| Log | `logs/runtime.log` |
+| Twitch sign-in | Windows Credential Manager |
 
-- **Резервная копия:** папки `config` и `cache`.
-- **Перенос:** скопируйте папку Lindoma. Вход в Twitch привязан к компьютеру, пользователю и
-  пути, на новом месте войдите заново.
-- **Удаление:** нажмите «Выйти» в «Настройки → Подключения» и удалите папку.
+- **Backup:** the `config` and `cache` folders.
+- **Moving:** copy the Lindoma folder. Twitch sign-in is tied to the computer, user and path;
+  sign in again at the new location.
+- **Removing:** select **Sign out** in **Settings → Connections** and delete the folder.
 
-## Если программа не запускается
+## If the program does not start
 
-`lindoma.bat` запускает её с консолью, в которой видна ошибка. `lindoma.bat --check-deps`
-проверяет состав, `lindoma.bat --version` показывает версию и коммит сборки.
+`lindoma.bat` starts it with a console showing the error. `lindoma.bat --check-deps` checks the
+bundled dependencies, and `lindoma.bat --version` shows the version and build commit.
 
-## Лицензии
+## Licences
 
-Код Lindoma под MIT, см. `LICENSE`. В архив входят и компоненты под GPL; все лицензии и
-исходники перечислены в `THIRD-PARTY-NOTICES.txt`.
+Lindoma code is under the MIT licence: see [LICENSE](LICENSE). The ZIP also includes GPL
+components; all licences and source information are listed in `THIRD-PARTY-NOTICES.txt`.
