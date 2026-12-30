@@ -21,6 +21,7 @@ The portable build for Windows 10/11 x64 needs no installation and brings its ow
 [all releases](https://github.com/Swellzyo192/Lindoma/releases). Each release page lists the
 changes and the SHA-256 of the archive. Unpack it and start `Lindoma.exe`; updating and the
 Windows warning about an unsigned program are described in [PORTABLE.md](PORTABLE.md).
+The features below describe the current source; see the notes for changes in a particular release.
 
 ## About the name
 
@@ -35,23 +36,28 @@ translation is claimed.
 - **454 voices** in six engines, see [Engines](#engines), and
   [own Piper and Kokoro voices](docs/own-voices.md).
 - **Queue** with pause, skip and clear. Skip stops the message that is being spoken.
+- **Optional global Windows shortcuts** for skip and pause/resume in Settings > Audio. Both are
+  unassigned by default. Windows reserves registered combinations while Lindoma runs.
+  Use the [manual release checklist](docs/release-checklist.md) for in-game testing.
 - **Filters**: links and e-mail addresses, a pause between the messages of one user, blocked words,
   length and age of a message.
 - **Test chat** to try a voice without a stream, and a history of the last 100 fully played messages.
 - **Volume and speed** of each voice, a separate output device for OBS.
 - **Stress dictionary** for the Russian voices of Piper, Kokoro RU and Silero.
 - **Interface** in Russian and English, light and dark, with five accent colours.
-- **Experimental: voice effect** through an RVC model on a separate local server.
+- **Experimental: voice effect** through an RVC model on a separate local server. Off by default;
+  Lindoma does not install or start the server. If conversion fails, the original speech plays.
 - **Experimental: HTTP API and mobile panel**, local only. The desktop mode does not start a
-  listener; use `python -m lindoma.cli --headless` for local testing. Loopback, Host and
-  Origin checks do not authenticate a caller: do not publish or forward the port and do not
-  put it behind a reverse proxy. See
+  listener; use `python -m lindoma.cli --headless` for local testing. The panel controls only
+  the API queue, not the desktop queue. Loopback, Host and Origin checks do not authenticate
+  a caller: do not publish or forward the port or put it behind a reverse proxy. See
   [security boundaries](docs/security.md).
 
 ## Not ready yet
 
-- OBS control and Stream Deck: written, never tried with a live OBS or a real device.
-- Kick chat, plugins and hotkeys: not available in the application, see
+- Experimental OBS control and Stream Deck: written, never tried with a live OBS or a real device.
+  Ordinary OBS audio capture does not require the control adapter.
+- Kick chat and plugins: not available in the application, see
   [specs/product.md](specs/product.md).
 
 ## Engines
@@ -66,7 +72,8 @@ translation is claimed.
 | Edge TTS | Microsoft cloud | 315 | many | no download | service of Microsoft |
 
 Offline voices need their model files installed first, usually by downloading them from the
-**Catalog**. Silero also supports installing from a folder prepared on another computer.
+**Catalog**. Silero uses a CPU-only runtime; CUDA is not available. Silero also supports
+installing from a folder prepared on another computer.
 Installation, licences and use without internet for Silero: [docs/silero.md](docs/silero.md).
 
 ## Installation from source
