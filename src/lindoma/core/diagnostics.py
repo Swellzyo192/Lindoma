@@ -6,10 +6,15 @@ import argparse
 import json
 import math
 import os
+import stat
 import tempfile
+from collections import deque
+from io import BytesIO
 from pathlib import Path
+from typing import cast
 
 from lindoma.chat.twitch_session import SessionFailure
+from lindoma.core.logger import BACKUP_COUNT, LOG_FILENAME, MAX_BYTES
 from lindoma.core.voice_effect import EFFECT_FAILURES
 from lindoma.tts.silero_errors import FAILURES
 
@@ -103,62 +108,118 @@ _ENUMS = {
     },
 }
 _MAX_LOG_LINE = 1024 * 1024
+_MAX_RECORDS = 8191
+_MAX_NUMBER = 1e15
 
 
-def _safe_event(source: object) -> dict | None:
+def _safe_event(source: object) -> dict[str, object] | None:
     if not isinstance(source, dict):
         return None
-    kind = source.get("event")
+    fields = cast("dict[str, object]", source)
+    kind = fields.get("event")
     if not isinstance(kind, str) or kind not in _EVENTS:
         return None
-    exported: dict = {"event": kind}
+    exported: dict[str, object] = {"event": kind}
     for key in _NUMBERS:
-        value = source.get(key)
-        if type(value) in (int, float) and 0 <= value <= 1e15 and math.isfinite(value):
+        value = fields.get(key)
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and 0 <= value <= _MAX_NUMBER
+            and math.isfinite(value)
+        ):
             exported[key] = value
     for key, choices in _ENUMS.items():
-        value = source.get(key)
+        value = fields.get(key)
         if isinstance(value, str) and value in choices:
             exported[key] = value
-    if type(source.get("fallback")) is bool:
-        exported["fallback"] = source["fallback"]
+    fallback = fields.get("fallback")
+    if isinstance(fallback, bool):
+        exported["fallback"] = fallback
     return exported
 
 
+def _log_files(source: Path) -> list[Path]:
+    files: list[Path] = []
+    backups = BACKUP_COUNT if source.name == LOG_FILENAME else 0
+    for number in range(backups + 1):
+        path = source.with_name(f"{source.name}.{number}") if number else source
+        try:
+            regular = stat.S_ISREG(path.lstat().st_mode)
+            duplicate = regular and any(path.samefile(newer) for newer in files)
+        except OSError as exc:
+            if number:
+                break
+            if isinstance(exc, FileNotFoundError):
+                continue  # The active log can be absent during rollover.
+            raise
+        if duplicate or (number and not regular):
+            break
+        if not regular:
+            message = "unsafe log file"
+            raise OSError(message)
+        files.append(path)
+    if not files:
+        raise FileNotFoundError(source)
+    files.reverse()
+    return files
+
+
+def _append_log(path: Path, records: deque[dict[str, object]]) -> None:
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode):
+            message = "unsafe log file"
+            raise OSError(message)
+        offset = max(0, opened.st_size - MAX_BYTES)
+        stream.seek(max(0, offset - 1))
+        starts_mid_line = bool(offset) and stream.read(1) != b"\n"
+        data = stream.read(opened.st_size - offset)
+    if offset or len(data) != opened.st_size - offset:
+        records.clear()  # Earlier events are not contiguous with a clipped tail.
+    if starts_mid_line:
+        data = data.partition(b"\n")[2]
+    for line in BytesIO(data):
+        if len(line) > _MAX_LOG_LINE:
+            continue
+        try:
+            record = _safe_event(json.loads(line))
+        except (ValueError, RecursionError):
+            continue
+        if record is not None:
+            records.append(record)
+
+
 def export_diagnostics(source: Path, destination: Path) -> int:
-    """Create a new export; never overwrite the source or any other file."""
+    """Export recent events in chronological order without overwriting any file."""
+    records: deque[dict[str, object]] = deque(maxlen=_MAX_RECORDS)
+    for path in _log_files(source):
+        try:
+            _append_log(path, records)
+        except OSError:
+            if path == source:
+                raise
+            records.clear()
     temporary: Path | None = None
-    count = 0
     try:
-        with (
-            source.open("rb") as incoming,
-            tempfile.NamedTemporaryFile(
-                dir=destination.parent,
-                prefix=".lindoma-diagnostics-",
-                mode="w",
-                encoding="utf-8",
-                delete=False,
-            ) as output,
-        ):
+        with tempfile.NamedTemporaryFile(
+            dir=destination.parent,
+            prefix=".lindoma-diagnostics-",
+            mode="w",
+            encoding="utf-8",
+            delete=False,
+        ) as output:
             temporary = Path(output.name)
-            while line := incoming.readline(_MAX_LOG_LINE + 1):
-                if len(line) > _MAX_LOG_LINE:
-                    while line and not line.endswith(b"\n"):
-                        line = incoming.readline(_MAX_LOG_LINE + 1)
-                    continue
-                try:
-                    record = _safe_event(json.loads(line))
-                except (ValueError, RecursionError):
-                    continue
-                if record is not None:
-                    output.write(json.dumps(record, ensure_ascii=False) + "\n")
-                    count += 1
+            for record in records:
+                output.write(json.dumps(record, ensure_ascii=False) + "\n")
         # os.link creates the new name atomically and cannot clobber an existing file.
         os.link(temporary, destination)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    return count
+    return len(records)
 
 
 def main() -> int:

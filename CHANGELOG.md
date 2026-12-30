@@ -10,6 +10,11 @@ All notable changes to this project are documented here. The format follows
 
 - Find an existing setting by the Russian or English name shown on its page, or by a synonym.
 
+### Fixed
+
+- Fit catalog columns to the visible area and the actual card sizes when window or text sizes change.
+- Diagnostic reports keep recent events from before a log rotation without exposing chat data.
+
 ## [0.5.5] - 2026-12-29
 
 ### Fixed
