@@ -13,4 +13,4 @@ Decisions in force. When one changes, its line changes together with the code.
 | D-07 | An update is unpacking the ZIP over the old folder | settings and voices stay, and the user needs no tool | an update has to change saved data, or a file left from an old version breaks the program |
 | D-08 | A voice of the catalog is pinned by size and SHA-256 | a changed file is found at the download, not on the stream | not planned |
 | D-09 | Stress and English words are in one dictionary | the user looks in one place | the two kinds of words need different fields |
-| D-10 | Planned: a word of the user is found only as a whole word, a word set finds all forms | `мат` hides «математика», and the user does not expect it | users have to add many forms by hand |
+| D-10 | A word of the user is found only as a whole word, a word set finds all forms | `мат` hides «математика», and the user does not expect it | users have to add many forms by hand |

@@ -252,13 +252,17 @@ def _without_disguise(text: str) -> str:
 
 @lru_cache(maxsize=8)
 def _words_pattern(words: tuple[str, ...]) -> re.Pattern[str] | None:
-    """Match any of the user's words anywhere in the text, the longest first."""
+    """Match complete entries of the user's list, the longest first."""
     plain = [_without_disguise(word) for word in words]
     longest_first = sorted((word for word in plain if word), key=len, reverse=True)
     if not longest_first:
         return None
-    patterns = (allow_stress(re.escape(word)) for word in longest_first)
-    return re.compile("|".join(patterns), re.IGNORECASE)
+    patterns = "|".join(allow_stress(re.escape(word)) for word in longest_first)
+    # A Silero stress mark inside a word is not a boundary: вол+окно, мат+ематика.
+    vowel = "[аеёиоуыэюя]"
+    left = rf"(?<!\w)(?!(?<=[а-яё]\+){vowel})"
+    right = rf"(?!\w|(?<=[а-яё])\+{vowel})"
+    return re.compile(f"{left}(?:{patterns}){right}", re.IGNORECASE)
 
 
 def _word_patterns(settings: FilterSettings, platform: str | None) -> dict[str, re.Pattern[str]]:

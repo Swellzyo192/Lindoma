@@ -231,10 +231,10 @@ def test_mixed_letters_in_test_chat(
     save_filter_settings(
         FilterSettings(swear_words=[term], swear_mode=mode, swear_replacement="скрыто")
     )
-    _say(page, f"до {marker} после")
+    _say(page, f"до {marker} после {marker}123")
     assert _settled(page)
-    assert engine.spoken == ([] if mode == "skip" else ["до скрыто после"])
-    assert page.text.text() == f"до {marker} после"
+    assert engine.spoken == ([] if mode == "skip" else [f"до скрыто после {marker}123"])
+    assert page.text.text() == f"до {marker} после {marker}123"
 
 
 def test_nothing_is_spoken_when_the_filters_are_unreadable(
