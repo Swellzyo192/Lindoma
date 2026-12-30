@@ -26,7 +26,7 @@ import math
 import re
 import time
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from heapq import merge
 from typing import TYPE_CHECKING, Any, cast
@@ -131,6 +131,7 @@ class FilterSettings:
     preset_ids: list[str] = field(default_factory=list)
     stream_text_limit: int = DEFAULT_TEXT_LIMIT
     test_text_limit: int = DEFAULT_TEXT_LIMIT
+    announce_author: bool = False
 
 
 class FilterSettingsError(ValueError):
@@ -320,11 +321,12 @@ def _is_word(word: str) -> bool:
     return bool(word.strip()) and len(word) <= MAX_SWEAR_WORD_LENGTH
 
 
-def _saved_filters(path: Path) -> dict[str, Any]:
-    filters = load_settings(path).get("filters", {})
+def _saved_filters(path: Path) -> tuple[dict[str, Any], bool]:
+    profile = load_settings(path)
+    filters = profile.get("filters", {})
     if not isinstance(filters, dict):
         raise SettingsFormatError(_BAD_FORMAT)
-    return cast("dict[str, Any]", filters)
+    return cast("dict[str, Any]", filters), profile.get("author_speech") == "change"
 
 
 def _rules(filters: dict[str, Any], key: str) -> list[object]:
@@ -346,8 +348,8 @@ def load_filter_settings(path: Path | None = None) -> FilterSettings:
 
     Other unknown or malformed values fall back to the documented defaults.
     """
-    raw = _saved_filters(path or SETTINGS_PATH)
-    settings = FilterSettings()
+    raw, announce_author = _saved_filters(path or SETTINGS_PATH)
+    settings = FilterSettings(announce_author=announce_author)
 
     settings.cooldown_seconds = _seconds(raw.get("cooldown_seconds"), DEFAULT_COOLDOWN_SECONDS)
     settings.max_message_age_s = _seconds(raw.get("max_message_age_s"), DEFAULT_MAX_MESSAGE_AGE_S)
@@ -415,6 +417,7 @@ def save_filter_settings(settings: FilterSettings, path: Path | None = None) -> 
     }
 
     def merge(data: dict[str, Any]) -> None:
+        data["author_speech"] = "change" if settings.announce_author else "never"
         saved = data.get("filters")
         data["filters"] = {
             **(cast("dict[str, Any]", saved) if isinstance(saved, dict) else {}),
@@ -449,6 +452,11 @@ class MessageFilter:
     @property
     def settings(self) -> FilterSettings:
         return self._settings
+
+    def without_replacements(self) -> MessageFilter:
+        """Check generated speech without letting it introduce replacement phrases."""
+        strict = replace(self._settings, link_mode=LINK_MODE_SKIP, swear_mode=SWEAR_MODE_SKIP)
+        return MessageFilter(strict, platform=self._platform)
 
     def check(self, user: str, text: str) -> FilterDecision:
         """Run ``text`` through the filters; return the decision (no state change).

@@ -24,14 +24,14 @@ Order of the text steps. A new step takes its place here:
    Planned: addressed to the streamer, grouping.
 2. For the engine: mentions -> author name -> replaced English words -> numbers and symbols ->
    stress. Links and words are checked again after the last step that changed the text.
-   Planned: mentions, author name, English words.
+   Planned: mentions, English words.
 
 - Lookalike letters belong to the comparison with the blocked words and never change the
   text.
 - The length limit counts the text of the viewer, not what the program adds.
 - If the viewer's own text fails the check after words or numbers were replaced, the filter
   setting decides; if it became too long, the message is dropped.
-- Planned: the name of the author is spoken when the author changes, as "Alex: hello". It is left
+- The name of the author is spoken when the author changes, as "Alex: hello". It is left
   out if it is blocked, or if name and message are longer than 1000 characters together.
 
 Settings:
@@ -77,8 +77,8 @@ test chat has no cooldown, addressing or author name and follows 2-4 and 12.
 11. The window opens no port, except the loopback callback during the browser sign-in. No test.
 12. Only a cloud voice sends the text to the network. No test. A local voice is never replaced by a
     cloud one, and the effect sends the sound only to this computer. `test_speech.py`,
-    `test_voice_effect.py` Planned: the name of a viewer goes to a cloud voice only if the user
-    turned names on.
+    `test_voice_effect.py` The name of a viewer goes to a cloud voice only if the user
+    turned names on. `test_author_announcements.py`
 13. A voice of the catalog comes only from the listed hosts and is installed only if its size and
     SHA-256 match. An own voice is checked only against the data of its author.
     `test_model_transport.py`
@@ -86,8 +86,8 @@ test chat has no cooldown, addressing or author name and follows 2-4 and 12.
     turning the filters off. `test_filter_settings.py`, `test_stream_text.py`
 15. A new option is off in existing settings. While it is off, the text, the sound and the order
     are the same as without it. Each new option brings a test of this.
-16. Planned: speech prepared ahead is made again if a message lost before it changes its text,
-    for example the author name.
+16. Speech prepared ahead is made again if a message lost before it changes its text,
+    for example the author name. `test_author_announcements.py`
 17. Planned: a group joins only waiting messages with the same shown text, keeps the place of the
     first and the age of the newest, and counts the joined ones with their own reason. While
     author names are on, nothing is grouped.

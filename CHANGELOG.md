@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Optionally speak the chat author name when it changes, without changing the displayed message.
+
 - Find an existing setting by the Russian or English name shown on its page, or by a synonym.
 - The blocked-word filter also recognises mixed Cyrillic and Latin lookalikes.
 

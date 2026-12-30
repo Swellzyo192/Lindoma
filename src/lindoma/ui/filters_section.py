@@ -45,6 +45,7 @@ FILTER_TITLES: dict[str, tuple[str, str]] = {
     "words": ("Запрещённые слова", "Blocked words"),
     "word_action": ("При совпадении", "On a match"),
     "phrase": ("Фраза замены", "Replacement phrase"),
+    "announce_author": ("Имя при смене автора", "Name on author change"),
 }
 
 
@@ -158,10 +159,29 @@ class FiltersSection(QWidget):
             form.addRow(caption(text, editor), editor)
         layout = QVBoxLayout(self)
         layout.addLayout(form)
+        layout.addWidget(self._author_card(enabled=saved.announce_author))
         layout.addWidget(self._preset_card(saved.preset_ids))
         layout.addWidget(self.save_button)
         layout.addWidget(self.status)
         layout.addStretch()
+
+    def _author_card(self, *, enabled: bool) -> Card:
+        card = Card(tr("Автор сообщения", "Message author"))
+        self.announce_author = QCheckBox(tr(*FILTER_TITLES["announce_author"]))
+        self.announce_author.setChecked(enabled)
+        card.body.addWidget(self.announce_author)
+        card.body.addWidget(
+            label(
+                tr(
+                    "Только для озвучки чата. При выборе облачного голоса имя зрителя "
+                    "передаётся этому движку вместе с сообщением.",
+                    "Live chat only. With a cloud voice selected, the viewer name "
+                    "is sent to that engine along with the message.",
+                ),
+                "muted",
+            )
+        )
+        return card
 
     def _preset_card(self, enabled: list[str]) -> Card:
         card = Card(tr("Готовые наборы слов", "Word presets"))
@@ -196,6 +216,7 @@ class FiltersSection(QWidget):
             max_message_age_s=self.age.value(),
             stream_text_limit=self.stream_length.value(),
             test_text_limit=self.test_length.value(),
+            announce_author=self.announce_author.isChecked(),
             link_mode=str(self.links.currentData()),
             swear_words=[word for word in words if word],
             swear_mode=str(self.word_action.currentData()),

@@ -123,6 +123,13 @@ def test_unicode_and_encoded_addresses_are_filtered_in_test_chat(
     assert engine.spoken == speakers.finished == [*expected, control]
 
 
+def test_test_chat_ignores_author_announcement_option(page: PhrasePage, engine: Engine) -> None:
+    save_filter_settings(FilterSettings(announce_author=True))
+    _say(page, "hello")
+    assert _settled(page)
+    assert engine.spoken == ["hello"]
+
+
 def test_silero_reads_the_checked_text(page: PhrasePage, engine: Engine) -> None:
     page._session.select_voice(SILERO_VOICE)
     _say(page, "мне 5 лет")
