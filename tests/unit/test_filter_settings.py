@@ -70,13 +70,32 @@ def test_old_file_keeps_its_values(tmp_path: Path) -> None:
     assert load_filter_settings(path) == settings
 
 
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        ({}, 2.0),
+        ({"cooldown_seconds": 5}, 5.0),
+        ({"cooldown_seconds": 0}, 0.0),
+        ({"cooldown_seconds": 7.5}, 7.5),
+    ],
+)
+def test_viewer_pause_defaults_without_changing_saved_profiles(
+    tmp_path: Path, filters: dict[str, float], expected: float
+) -> None:
+    path = tmp_path / "settings.json"
+    original = json.dumps({"filters": filters, "theme": "dark"}).encode("utf-8")
+    path.write_bytes(original)
+    assert load_filter_settings(path).cooldown_seconds == expected
+    assert path.read_bytes() == original
+
+
 @pytest.mark.parametrize("value", ["Infinity", "NaN", -1, None, [], "нет"])
 def test_unusable_seconds_become_the_default(tmp_path: Path, value: object) -> None:
     path = tmp_path / "settings.json"
     saved = {"cooldown_seconds": value, "max_message_age_s": value}
     path.write_text(json.dumps({"filters": saved}), encoding="utf-8")
     settings = load_filter_settings(path)
-    assert (settings.cooldown_seconds, settings.max_message_age_s) == (5.0, 20.0)
+    assert (settings.cooldown_seconds, settings.max_message_age_s) == (2.0, 20.0)
 
 
 @pytest.mark.parametrize(
