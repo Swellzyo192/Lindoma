@@ -96,6 +96,10 @@ sys.exit(main(["--gui", "--portable", sys.argv[1]]))
 
 def test_smoke_hook_off_by_default(tmp_path: Path) -> None:
     """Without LINDOMA_GUI_SMOKE the GUI prints no marker and does not exit by itself."""
+    # The first-start question was already answered; test the ordinary event loop.
+    profile = UserDataPaths(root=tmp_path, portable=True)
+    profile.ensure_dirs()
+    profile.settings_file.write_text('{"filters": {"preset_ids": []}}', encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k != "LINDOMA_GUI_SMOKE"}
     env["QT_QPA_PLATFORM"] = "offscreen"
     result = subprocess.run(

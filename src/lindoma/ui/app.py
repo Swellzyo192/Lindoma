@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import cast
 
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
+from lindoma.core.filter_presets import save_first_start_choice
 from lindoma.ui.i18n import tr
 from lindoma.ui.main_window import MainWindow
 
 
 class GuiStartupError(RuntimeError):
-    """A missing mandatory GUI dependency; safe to display."""
+    """The desktop cannot start; safe to display."""
 
 
 class LindomaApp(MainWindow):
@@ -35,9 +37,8 @@ class LindomaApp(MainWindow):
             raise GuiStartupError(text.format(", ".join(missing)))
         profile = user_paths if user_paths is not None else resolved.user_paths
         profile.ensure_dirs()
-        super().__init__(
-            VoiceRegistry(user_paths=profile), settings_path=cast("Path", profile.settings_file)
-        )
+        self._settings_file = cast("Path", profile.settings_file)
+        super().__init__(VoiceRegistry(user_paths=profile), settings_path=self._settings_file)
         self._paths = resolved
         self._user_paths = profile
         icon = QIcon(str(Path(__file__).resolve().parents[1] / "assets" / "lindoma.ico"))
@@ -46,3 +47,29 @@ class LindomaApp(MainWindow):
             app = QApplication.instance()
             if app is not None:
                 app.setWindowIcon(icon)
+
+    def confirm_first_start(self) -> bool:
+        if os.path.lexists(self._settings_file):
+            return True
+        button = QMessageBox.StandardButton
+        answer = QMessageBox.question(
+            self,
+            "Lindoma",
+            tr(
+                "Блокировать мат в сообщениях чатов Twitch и YouTube?",
+                "Block profanity in Twitch and YouTube chat messages?",
+            ),
+            button.Yes | button.No | button.Cancel,
+            button.No,
+        )
+        if answer not in (button.Yes, button.No):
+            return False
+        try:
+            save_first_start_choice(self._settings_file, block=answer == button.Yes)
+        except OSError as exc:
+            text = tr(
+                "Выбор не сохранён. Проверьте файл настроек и запустите Lindoma снова.",
+                "Your choice was not saved. Check the settings file and restart Lindoma.",
+            )
+            raise GuiStartupError(text) from exc
+        return True
