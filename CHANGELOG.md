@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - Fit catalog columns to the visible area and the actual card sizes when window or text sizes change.
+- Diagnostic reports keep recent events from before a log rotation without exposing chat data.
 
 ## [0.5.5] - 2026-12-29
 
