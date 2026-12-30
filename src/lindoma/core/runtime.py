@@ -873,6 +873,9 @@ class SimpleModeController:
         focus: focus_mode.FocusSettings | None = None,
     ) -> None:
         """Add the message; a full queue loses its oldest one unless the message joins."""
+        # Author changes belong to each message's own viewer.
+        if self._filter.settings.announce_author:
+            group_at = None
         msg_id = next(self._message_ids)
         received_at = self._pause_clock.now()
         message = PendingMessage(
