@@ -165,24 +165,16 @@ def test_message_with_a_blocked_word_is_spoken_with_the_phrase(
 
 
 @pytest.mark.parametrize("mode", ["skip", "replace"])
-@pytest.mark.parametrize(("term", "marker"), [("маяк", "м.a.я.к"), ("кот", "кoт"), ("cat", "cаt")])
-def test_masked_filter_in_test_chat(
+@pytest.mark.parametrize(("term", "marker"), [("кот", "кoт"), ("cat", "cаt")])
+def test_mixed_letters_in_test_chat(
     page: PhrasePage, engine: Engine, mode: str, term: str, marker: str
 ) -> None:
     save_filter_settings(
-        FilterSettings(
-            swear_words=[term],
-            match_disguised_words=True,
-            swear_mode=mode,
-            swear_replacement="скрыто",
-        )
+        FilterSettings(swear_words=[term], swear_mode=mode, swear_replacement="скрыто")
     )
     _say(page, f"до {marker} после")
     assert _settled(page)
-    if mode == "skip":
-        assert not engine.spoken
-    else:
-        assert engine.spoken == ["до скрыто после"]
+    assert engine.spoken == ([] if mode == "skip" else ["до скрыто после"])
     assert page.text.text() == f"до {marker} после"
 
 

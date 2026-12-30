@@ -8,9 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- An optional speech filter catches selected words written with mixed Cyrillic and Latin
-  lookalikes, including three-letter words, or with dots between four or more letters.
-  A following colon or quotation marks around the word are kept when it is replaced.
+- The blocked-word filter also recognises mixed Cyrillic and Latin lookalikes.
 
 ## [0.5.5] - 2026-12-29
 

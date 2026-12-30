@@ -93,7 +93,7 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | SP-1 | The first start asks whether to block swearing | Planned |
 | SP-1 | If the filters cannot be read, Start does not begin the speech | `test_stream_text.py` |
 | SP-2 | A link or a mail address is not spoken, with or without `https://` | `test_message_filters.py` (rule 3) |
-| SP-3 | With lookalike matching on and `кот` blocked, `кoт` with a Latin `o` is not spoken; the text of others is unchanged | `test_disguised_words.py`, `test_phrase_page.py` |
+| SP-3 | With `кот` blocked, `кoт` with a Latin `o` is not spoken; the text of others is unchanged | `test_disguised_words.py`, `test_phrase_page.py` |
 | VO-1 | A voice with a published sample can be heard before it is installed | `test_voice_samples.py` |
 | VO-1 | The check of the computer advises an engine by its measured speed | `test_calibration.py` |
 | VO-1 | An own Piper voice appears in the list and can be removed | `test_local_voices.py` |
