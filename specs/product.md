@@ -89,7 +89,7 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | CH-5 | When the author changes, the message is spoken as "Alex: hello"; the next one of the same author without the name | `test_author_announcements.py` |
 | CH-5 | How a name like `xX_Dragon_123` is read | Open |
 | SP-1 | A message with a word of my list or of a chosen word set is skipped, or the word is replaced | `test_message_filters.py`, `test_filter_presets.py` |
-| SP-1 | A word of my list is found only as a whole word: `мат` does not hide «математика». The word sets find all forms | Planned: now it is found inside other words |
+| SP-1 | A word of my list is found only as a whole word: `мат` does not hide «математика». The word sets find all forms | `test_message_filters.py`, `test_filter_presets.py` |
 | SP-1 | The first start asks whether to block swearing | Planned |
 | SP-1 | If the filters cannot be read, Start does not begin the speech | `test_stream_text.py` |
 | SP-2 | A link or a mail address is not spoken, with or without `https://` | `test_message_filters.py` (rule 3) |

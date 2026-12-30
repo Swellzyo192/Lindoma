@@ -314,6 +314,25 @@ def test_swear_multiple_words():
     assert d.text == "*** и ***"
 
 
+@pytest.mark.parametrize("mode", [SWEAR_MODE_SKIP, SWEAR_MODE_REPLACE])
+def test_custom_words_do_not_match_inside_other_words(mode: str) -> None:
+    filt = MessageFilter(FilterSettings(swear_words=["мат", "окно", "cat"], swear_mode=mode))
+    text = "математика формат мaтч мат_1 мат2 мат+ематика вол+окно сatwalk"
+    decision = filt.check("viewer", text)
+    assert (decision.action, decision.text) == ("keep", text)
+
+
+def test_replace_only_complete_entries_with_their_surrounding_punctuation() -> None:
+    settings = FilterSettings(
+        swear_words=["мат", "тихий кот", "C++"], swear_mode=SWEAR_MODE_REPLACE
+    )
+    text = "«МАТ», мaт! тихий котик / тихий кoт, C++ и C++17"
+    assert (
+        MessageFilter(settings).check_content(text).text
+        == "«***», ***! тихий котик / ***, *** и C++17"
+    )
+
+
 def test_swear_word_with_regex_chars_is_literal():
     f, _ = make_filter(swear_words=["а.b"], swear_mode=SWEAR_MODE_REPLACE)
     assert f.check("u", "а.b").text == "***"
@@ -442,5 +461,7 @@ class TestSynthesisTimeoutSetting:
 
 @pytest.mark.parametrize("dot", [".", "\u2024"])
 def test_replacement_phrase_does_not_form_a_link(dot: str) -> None:
-    f, _ = make_filter(swear_words=["маяк"], swear_mode=SWEAR_MODE_REPLACE, swear_replacement=dot)
-    assert f.check("u", "exampleмаякcom").reason_code == "replacement_invalid"
+    f, _ = make_filter(
+        swear_words=["маяк"], swear_mode=SWEAR_MODE_REPLACE, swear_replacement=f"example{dot}test"
+    )
+    assert f.check("u", "viewer@маяк").reason_code == "replacement_invalid"
