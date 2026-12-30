@@ -113,6 +113,8 @@ def launch_gui(paths, user_paths=None):
         _sys.excepthook = ErrorReporter().report
     try:
         window = LindomaApp(paths=paths, user_paths=user_paths)
+        if not smoke and not window.confirm_first_start():
+            return 0
     except GuiStartupError as exc:
         from PyQt6.QtWidgets import QMessageBox
 
