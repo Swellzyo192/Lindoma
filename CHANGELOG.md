@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Optional live focus mode for messages addressed to the streamer; existing queued messages are unchanged.
+
 - Find an existing setting by the Russian or English name shown on its page, or by a synonym.
 - The blocked-word filter also recognises mixed Cyrillic and Latin lookalikes.
 

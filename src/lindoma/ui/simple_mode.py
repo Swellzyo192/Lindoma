@@ -28,6 +28,7 @@ from lindoma.ui.audio_section import AudioSection
 from lindoma.ui.calibration import CalibrationPanel
 from lindoma.ui.cards import Card, caption, label, name_widget
 from lindoma.ui.error_text import error_text
+from lindoma.ui.focus_panel import FocusPanel
 from lindoma.ui.i18n import tr
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.safe_text import plain, tooltip
@@ -101,6 +102,7 @@ class SimpleModeWindow(QMainWindow):
         self.voice = VoiceSection(self._controller)
         self.audio = AudioSection()
         self.calibration = CalibrationPanel()
+        self.focus = FocusPanel(self._controller)
         self.twitch = TwitchAccount()
         self._create_controls()
         self._setup_ui()
@@ -211,6 +213,7 @@ class SimpleModeWindow(QMainWindow):
         card.body.addWidget(self._target_label)
         card.body.addLayout(row)
         card.body.addWidget(self.twitch)
+        card.body.addWidget(self.focus)
         return card
 
     def _connect_sections(self) -> None:
@@ -346,6 +349,7 @@ class SimpleModeWindow(QMainWindow):
 
     def _on_platform_changed(self) -> None:
         youtube = self._is_youtube()
+        self.focus.set_platform(self.platform)
         self._channel_edit.setVisible(not youtube)
         self._video_id_edit.setVisible(youtube)
         self.twitch.setVisible(not youtube)

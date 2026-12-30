@@ -14,7 +14,7 @@ from lindoma.chat.twitch_session import TwitchSessionError
 from lindoma.core.language import use_language
 from lindoma.core.message_filters import FilterSettings
 from lindoma.core.runtime import SimpleModeController
-from lindoma.core.settings_store import SettingsFormatError
+from lindoma.core.settings_store import SettingsFormatError, update_settings
 from lindoma.user_paths import current
 
 
@@ -205,3 +205,60 @@ def test_statuses_follow_the_language_of_the_interface(monkeypatch: pytest.Monke
     texts = [text for text, _kind in session.statuses]
     assert any("skipped (no letters or digits)" in text for text in texts)
     assert not [text for text in texts if re.search("[А-Яа-я]", text)]
+
+
+@pytest.mark.parametrize("platform", ["twitch", "youtube"])
+def test_focus_uses_only_new_addressed_messages_and_does_not_consume_cooldown(
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+) -> None:
+    update_settings(
+        current().settings_file,
+        lambda data: data.update(
+            {
+                "focus": {
+                    "enabled": True,
+                    "twitch_aliases": ["streamer"],
+                    "youtube_aliases": ["streamer"],
+                    "prefixes": ["question"],
+                },
+            }
+        ),
+    )
+    settings = FilterSettings(cooldown_seconds=20)
+    with Session(monkeypatch, platform=platform, settings=settings) as session:
+        session.push("ordinary chat", "@streamer hello", "question: too soon")
+        assert wait_for(lambda: session.controller.played == 1)
+        assert session.speakers.finished == ["@streamer hello"]
+        assert session.controller.drop_counts == {"focus_filtered": 1, "cooldown": 1}
+
+
+@pytest.mark.parametrize("platform", ["twitch", "youtube"])
+def test_focus_respects_moderation_and_original_address_before_cut(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    update_settings(
+        current().settings_file,
+        lambda data: data.update(
+            {
+                "focus": {
+                    "enabled": True,
+                    "twitch_aliases": ["streamer"],
+                    "youtube_aliases": ["streamer"],
+                    "prefixes": ["question"],
+                },
+            }
+        ),
+    )
+    settings = FilterSettings(cooldown_seconds=0.0, swear_words=["маяк"], stream_text_limit=12)
+    with Session(monkeypatch, platform=platform, settings=settings) as session:
+        session.push(
+            "@streamer маяк",
+            "http://example.test/@streamer",
+            "@streamer_two nope",
+            "ordinary chat",
+            "hello friend @streamer",
+        )
+        assert wait_for(lambda: session.controller.played == 1)
+        assert session.speakers.finished == ["hello friend"]
+        assert session.controller.drop_counts == {"blocked_word": 1, "link": 1, "focus_filtered": 2}
