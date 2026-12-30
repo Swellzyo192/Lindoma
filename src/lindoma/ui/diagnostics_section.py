@@ -13,13 +13,17 @@ from lindoma.ui.i18n import tr
 from lindoma.ui.style_state import set_style_state
 from lindoma.user_paths import current
 
+DIAGNOSTIC_TITLES: dict[str, tuple[str, str]] = {
+    "save_button": ("Сохранить отчёт…", "Save a report…"),
+}
+
 
 class DiagnosticsSection(QWidget):
     """Writes the report where the user chooses; nothing is sent."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.save_button = QPushButton(tr("Сохранить отчёт…", "Save a report…"))
+        self.save_button = QPushButton(tr(*DIAGNOSTIC_TITLES["save_button"]))
         self.save_button.clicked.connect(self._choose)
         self.status = label("", "muted")
         note = tr(

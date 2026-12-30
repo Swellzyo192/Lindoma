@@ -776,7 +776,10 @@ def test_voices_of_one_package_share_a_card(tmp_path: Path) -> None:
 
 @pytest.mark.usefixtures("fake_index_copy")
 @pytest.mark.parametrize("language", ["ru", "en"])
-def test_catalog_fits_a_narrow_window(qapp: QApplication, tmp_path: Path, language: str) -> None:
+@pytest.mark.parametrize("wide_filter", [False, True], ids=["default", "wide-filter"])
+def test_catalog_fits_a_narrow_window(
+    qapp: QApplication, tmp_path: Path, language: str, *, wide_filter: bool
+) -> None:
     from lindoma.core.language import use_language
     from lindoma.ui.theme import WINUI_STYLESHEET
 
@@ -791,6 +794,8 @@ def test_catalog_fits_a_narrow_window(qapp: QApplication, tmp_path: Path, langua
     ]
     win = VoiceCatalogWindow(entries=entries, cache_dir=tmp_path)
     win.setStyleSheet(WINUI_STYLESHEET)
+    if wide_filter:
+        win._language_combo.setMinimumWidth(180)
     win.show()
     win.resize(600, 600)
     qapp.processEvents()
@@ -801,6 +806,128 @@ def test_catalog_fits_a_narrow_window(qapp: QApplication, tmp_path: Path, langua
     assert bar is not None
     assert bar.maximum() == 0
     win.close()
+
+
+def _settle_catalog(qapp: QApplication) -> None:
+    for _ in range(8):
+        qapp.processEvents()
+
+
+def _assert_catalog_keeps_cards_on_resize(
+    qapp: QApplication, main_window: MainWindow, catalog: VoiceCatalogWindow
+) -> None:
+    cards = catalog.cards()
+    page = catalog._page_label.text()
+    choices = [card._voice_box.currentIndex() for card in cards]
+    overflows: list[tuple[int, int]] = []
+    bar = catalog._scroll.horizontalScrollBar()
+    outer_bar = main_window.catalog_page.horizontalScrollBar()
+    assert bar is not None
+    assert outer_bar is not None
+    focus = cards[0]._select_btn
+    main_window.activateWindow()
+    focus.setFocus()
+    _settle_catalog(qapp)
+    assert focus.hasFocus()
+    for width in (960, 852, 860, 880, 1432, 1700, 960):
+        main_window.resize(width, 720)
+        _settle_catalog(qapp)
+        if bar.maximum() or outer_bar.maximum():
+            overflows.append((width, max(bar.maximum(), outer_bar.maximum())))
+        assert catalog.cards() == cards
+        assert catalog._page_label.text() == page
+        assert [card._voice_box.currentIndex() for card in cards] == choices
+        assert focus.hasFocus()
+    assert not overflows
+
+
+@pytest.mark.usefixtures("fake_index_copy")
+@pytest.mark.parametrize("installed", [False, True])
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_real_catalog_fits_large_text_at_column_threshold(
+    qapp: QApplication,
+    main_window: MainWindow,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    *,
+    installed: bool,
+) -> None:
+    from PyQt6.QtCore import QThreadPool
+
+    from lindoma.core.language import use_language
+    from lindoma.ui.theme import WINUI_STYLESHEET
+
+    def installed_voices(entries: list[CatalogVoice], _path: Path | None) -> set[str]:
+        return {entry.id for entry in entries if installed and entry.engine != "edge"}
+
+    monkeypatch.setattr(vc, "_installed_entries", installed_voices)
+    previous = qapp.styleSheet()
+    use_language(language)
+    qapp.setStyleSheet(WINUI_STYLESHEET.replace("font-size: 13px", "font-size: 13pt"))
+    main_window.show()
+    try:
+        main_window.resize(960, 720)
+        _settle_catalog(qapp)
+        main_window._open_simple_mode()
+        main_window._session().voice.catalog_button.click()
+        catalog = main_window._catalog_window
+        assert catalog is not None
+        assert catalog.windowTitle() == (
+            "Lindoma — каталог голосов" if language == "ru" else "Lindoma — voice catalog"
+        )
+        pool = QThreadPool.globalInstance()
+        assert pool is not None
+        assert pool.waitForDone(10000)
+        _settle_catalog(qapp)
+        while catalog._next.isEnabled():
+            catalog._next.click()
+            _settle_catalog(qapp)
+
+        _assert_catalog_keeps_cards_on_resize(qapp, main_window, catalog)
+    finally:
+        main_window.close()
+        qapp.setStyleSheet(previous)
+
+
+@pytest.mark.usefixtures("fake_index_copy")
+def test_catalog_refits_when_card_minimum_changes_at_same_width(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    from PyQt6.QtCore import Qt as QtCore
+
+    from lindoma.ui.theme import WINUI_STYLESHEET
+
+    entries = vc.build_catalog_entries(check_installed=False)
+    win = VoiceCatalogWindow(entries=entries, cache_dir=tmp_path)
+    win.setStyleSheet(WINUI_STYLESHEET)
+    win.show()
+    try:
+        win.resize(960, 720)
+        _settle_catalog(qapp)
+        cards = win.cards()
+        assert len(cards) >= 2
+        assert win._grid_columns == 2
+        viewport = win._scroll.viewport()
+        bar = win._scroll.horizontalScrollBar()
+        assert viewport is not None
+        assert bar is not None
+        min_width = viewport.width() // 2 + 20
+        for card in cards[:2]:
+            card.setMinimumWidth(min_width)
+        _settle_catalog(qapp)
+        assert win.width() == 960
+        assert win._grid_columns == 1
+        assert bar.maximum() == 0
+        assert win._scroll.horizontalScrollBarPolicy() == QtCore.ScrollBarPolicy.ScrollBarAsNeeded
+        assert win.cards() == cards
+        for card in cards[:2]:
+            card.setMinimumWidth(0)
+        _settle_catalog(qapp)
+        assert win._grid_columns == 2
+        assert bar.maximum() == 0
+        assert win.cards() == cards
+    finally:
+        win.close()
 
 
 def test_silero_preview_uses_local_engine_and_closes(qapp, tmp_path):

@@ -32,6 +32,14 @@ from lindoma.ui.i18n import tr
 from lindoma.ui.safe_text import plain
 from lindoma.ui.style_state import set_style_state
 
+EFFECT_TITLES: dict[str, tuple[str, str]] = {
+    "enabled": ("Менять голос через RVC", "Change the voice with RVC"),
+    "port": ("Порт сервера", "Server port"),
+    "models": ("Модель", "Model"),
+    "find_button": ("Найти модели на сервере", "Find models on the server"),
+}
+
+
 _SERVER_PAGE = "https://github.com/uziproj/rvc"
 
 
@@ -47,7 +55,7 @@ class EffectSection(QWidget):
     def __init__(self) -> None:
         super().__init__()
         saved = load_effect_settings()
-        self.enabled = QCheckBox(tr("Менять голос через RVC", "Change the voice with RVC"))
+        self.enabled = QCheckBox(tr(*EFFECT_TITLES["enabled"]))
         self.enabled.setChecked(saved.enabled)
         self.port = QSpinBox()
         self.port.setRange(1, MAX_PORT)
@@ -60,7 +68,7 @@ class EffectSection(QWidget):
         self.models.setPlaceholderText(tr("Сначала найдите модели", "Find the models first"))
         if saved.model_id:
             self._show_models([VoiceModel(saved.model_id, saved.model_name)])
-        self.find_button = QPushButton(tr("Найти модели на сервере", "Find models on the server"))
+        self.find_button = QPushButton(tr(*EFFECT_TITLES["find_button"]))
         self.find_button.clicked.connect(self.find_models)
         self.save_button = QPushButton(tr("Сохранить", "Save"))
         self.save_button.setProperty("role", "accent")
@@ -84,8 +92,8 @@ class EffectSection(QWidget):
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         rows: tuple[tuple[str, QWidget], ...] = (
-            (tr("Порт сервера", "Server port"), self.port),
-            (tr("Модель", "Model"), self.models),
+            (tr(*EFFECT_TITLES["port"]), self.port),
+            (tr(*EFFECT_TITLES["models"]), self.models),
         )
         for text, editor in rows:
             form.addRow(caption(text, editor), editor)

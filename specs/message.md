@@ -54,10 +54,10 @@ test chat has no cooldown, addressing or author name and follows 2-4 and 12.
 2. A blocked word never reaches an engine, not even one formed by the cut, a replacement, an
    addition, numbers or stress. `test_stream_text.py`, `test_filter_presets.py`,
    `test_silero_text.py`, `test_stress.py`
-3. The same holds for a link and a mail address, however it is written: they are searched in the
-   same form of the text as words, without stress marks and invisible characters, and a wide sign
-   counts as the usual one. `asp.net` and `main.py` are not links. `test_message_filters.py`,
-   `test_filter_settings.py`
+3. The same holds for a link and a mail address. Check each word as written and with browser
+   host mappings, without stress marks and invisible characters. Do not join parts across spaces
+   or interpret spoken words for punctuation. `asp.net` and `main.py` are not links.
+   `test_browser_address_forms.py`, `test_message_filters.py`, `test_filter_settings.py`
 4. With the optional steps off, Piper, Kokoro and Edge get the shown text; only stress marks may
    differ. An effect that is off leaves the sound as it is. `test_stream_text.py`,
    `test_voice_effect.py`

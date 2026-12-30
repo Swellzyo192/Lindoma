@@ -123,6 +123,8 @@ def test_link_skip_www():
         "сайт.ру\u0301с",
         "evil.c\u200bom",
         "google。com",
+        "example\u2024com",
+        "viewer@example\u2024test",
         "ivan＠example.dev",
         "ivan@example。test",
         "cs.go?t.me/x",
@@ -153,6 +155,11 @@ def test_link_without_scheme_is_a_link(text):
         "конец.",
         "запусти main.py",
         "wow.community",
+        "example dot com, пример точка рф",
+        "example . com, имя @ example . org",
+        "＠streamer ＡＳＰ．ＮＥＴ ｍａｉｎ．ｐｙ",
+        "example%252ecom",
+        "㏂com",
         "node.js/React",
         "main.py/main.js",
         "config.json/yaml",
@@ -166,6 +173,7 @@ def test_link_without_scheme_is_a_link(text):
         "info/commands",
         "socket.io/",
         "asp.net/core, vb.net",
+        "@streamer asp\u2024net main\u2024py",
         "жаль://",
         "C++ и прив+ет",
         "ник@метка。",
@@ -432,6 +440,7 @@ class TestSynthesisTimeoutSetting:
         assert load_synthesis_timeout_s() == 10.0
 
 
-def test_replacement_phrase_does_not_form_a_link() -> None:
-    f, _ = make_filter(swear_words=["бяка"], swear_mode=SWEAR_MODE_REPLACE, swear_replacement=".")
-    assert f.check("u", "evilбякаcom").reason_code == "replacement_invalid"
+@pytest.mark.parametrize("dot", [".", "\u2024"])
+def test_replacement_phrase_does_not_form_a_link(dot: str) -> None:
+    f, _ = make_filter(swear_words=["маяк"], swear_mode=SWEAR_MODE_REPLACE, swear_replacement=dot)
+    assert f.check("u", "exampleмаякcom").reason_code == "replacement_invalid"

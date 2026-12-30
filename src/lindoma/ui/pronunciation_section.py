@@ -10,6 +10,11 @@ from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.style_state import set_style_state
 
+PRONUNCIATION_TITLES: dict[str, tuple[str, str]] = {
+    "words": ("Словарь ударений", "Stress dictionary"),
+}
+
+
 _PROBLEMS = {
     stress.FORMAT: (
         "нужна запись «слово = сл+ово».",
@@ -71,7 +76,7 @@ class PronunciationSection(QWidget):
         )
         layout = QVBoxLayout(self)
         layout.addWidget(label(purpose, "muted"))
-        layout.addWidget(caption(tr("Словарь ударений", "Stress dictionary"), self.words))
+        layout.addWidget(caption(tr(*PRONUNCIATION_TITLES["words"]), self.words))
         layout.addWidget(self.words, 1)
         layout.addWidget(label(voices, "muted"))
         layout.addWidget(self.save_button)
