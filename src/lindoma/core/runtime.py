@@ -23,11 +23,12 @@ from typing import TYPE_CHECKING, Any
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.chat.twitch_session import normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
-from lindoma.core import audio_devices
+from lindoma.core import audio_devices, focus_mode
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.language import tr
 from lindoma.core.logger import get_logger, monotonic_ms
 from lindoma.core.message_filters import (
+    FilterDecision,
     FilterSettings,
     MessageFilter,
     load_synthesis_timeout_s,
@@ -199,8 +200,9 @@ class SimpleModeController:
         self._platform = (platform or "twitch").lower()
         self._log = get_logger("runtime")
         self._run_started_at: float | None = None
-        self._filter = MessageFilter(
-            filter_settings or FilterSettings(), clock, platform=self._platform
+        self._filter, self._focus = (
+            MessageFilter(filter_settings or FilterSettings(), clock, platform=self._platform),
+            focus_mode.load(),
         )
 
         self._thread: threading.Thread | None = None
@@ -807,8 +809,13 @@ class SimpleModeController:
             return False
         return True
 
+    def set_focus(self, settings: focus_mode.FocusSettings) -> None:
+        """One immutable snapshot for newly arriving messages."""
+        self._focus = settings
+
     def _filter_text(self, user: str, message: str) -> str | None:
         """Return the text to speak, or None for junk and spam."""
+        focus = self._focus
         limit = self._max_text or self._filter.settings.stream_text_limit
         if len(message) > MAX_RAW_CHAT:
             self._note_drop("input_length", "")
@@ -817,16 +824,23 @@ class SimpleModeController:
         if not text:
             return None
         decision = self._filter.check(user, text)
+        if decision.action != "skip" and not focus_mode.accepts(
+            text, decision.text, focus, self._platform
+        ):
+            decision = FilterDecision.skip("focus_filtered")
         if decision.action == "skip":
-            shown = clamp_text(text, limit)
-            self._note_drop(decision.reason_code, shown)
-            self._emit(
-                tr(
-                    f"отфильтровано ({decision.reason}): {user}: {shown}",
-                    f"skipped ({decision.reason}): {user}: {shown}",
-                ),
-                "info",
-            )
+            if decision.reason_code == "focus_filtered":
+                self._note_drop(decision.reason_code, "")
+            else:
+                shown = clamp_text(text, limit)
+                self._note_drop(decision.reason_code, shown)
+                self._emit(
+                    tr(
+                        f"отфильтровано ({decision.reason}): {user}: {shown}",
+                        f"skipped ({decision.reason}): {user}: {shown}",
+                    ),
+                    "info",
+                )
             return None
         try:
             prefix = checked_prefix(decision.text, limit, self._filter)
