@@ -89,6 +89,10 @@ def test_stressed_word_is_replaced_and_other_plus_signs_stay() -> None:
     assert replaced("C++ а+б пров+ерка", "x", "C++", "а+б", "пров+ерка").text == "x x x"
 
 
+def test_replacement_can_contain_an_unblocked_longer_word() -> None:
+    assert replaced("крол", "КРОЛик", "крол").text == "КРОЛик"
+
+
 def test_phrase_with_a_stressed_blocked_word_is_refused() -> None:
     assert replaced("крол", "кр+ол", "крол").reason_code == "replacement_invalid"
 
@@ -107,7 +111,7 @@ def test_longest_phrase_wins_and_the_rest_is_kept() -> None:
     ("text", "phrase", "words"),
     [
         ("a крол", "", ["крол"]),
-        ("a крол", "КРОЛик", ["крол"]),
+        ("a крол", "(КРОЛ)", ["крол"]),
         ("a крол", "fuck", ["крол"]),
         ("x крол", "другой", ["крол", "x другой"]),
     ],
