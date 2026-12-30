@@ -50,14 +50,14 @@ What is in none of the tables is not agreed: start with an issue.
 | CH-1 | I want to hear my Twitch or YouTube chat, so that I do not have to read it |
 | CH-2 | I want the speech to go on after a failure, so that I do not have to watch the window |
 | CH-3 | I want the speech to keep up with a fast chat, so that I do not answer old messages |
-| CH-4 | Planned (#109): I want to hear only the messages to me when the chat is too fast |
+| CH-4 | I want to hear only the messages to me when the chat is too fast |
 | CH-5 | I want to hear who wrote, so that I can answer by name |
 | SP-1 | I want words of my choice never spoken, so that viewers cannot make my stream say them |
 | SP-2 | I want links and mail addresses not spoken |
 | SP-3 | I want a blocked word caught when its letters are replaced by similar ones |
 | VO-1 | I want to choose a voice that I like and that my computer can handle |
 | VO-2 | I want Russian stress and numbers read correctly |
-| VO-3 | Planned (#95): I want English words of the chat read so that I understand them |
+| VO-3 | I want English words of the chat read so that I understand them |
 | VO-4 | Planned (#111): I want `@name` read naturally |
 | CO-1 | I want to skip, hold or drop messages at once |
 | CO-2 | I want to set volume, speed and output, so that the voice fits the sound of my stream |
@@ -84,8 +84,8 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | CH-3 | A message older than the limit, 20 s by default, is not spoken | `test_runtime.py` |
 | CH-3 | A second message of one viewer within the pause is not spoken | `test_runtime.py` |
 | CH-3 | The pause is 2 s by default; a pause that the user has set stays | Planned: now 5 s |
-| CH-3 | Equal waiting messages are spoken once (rule 17) | Planned (#107) |
-| CH-4 | With the switch on, a message that does not address me is not spoken and is counted | Planned |
+| CH-3 | Equal waiting messages are spoken once (rule 17) | `test_waiting_groups.py` |
+| CH-4 | With the switch on, a message that does not address me is not spoken and is counted | `test_stream_text.py`, `test_live_focus.py` |
 | CH-5 | When the author changes, the message is spoken as "Alex: hello"; the next one of the same author without the name | `test_author_announcements.py` |
 | CH-5 | How a name like `xX_Dragon_123` is read | Open |
 | SP-1 | A message with a word of my list or of a chosen word set is skipped, or the word is replaced | `test_message_filters.py`, `test_filter_presets.py` |
@@ -99,7 +99,7 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | VO-1 | An own Piper voice appears in the list and can be removed | `test_local_voices.py` |
 | VO-2 | A word of the stress dictionary gets its stress in Russian Piper, Kokoro and Silero voices | `test_stress.py` |
 | VO-2 | A Russian Silero voice reads `500$` as «пятьсот долларов» | `test_ru_numbers.py` |
-| VO-3 | An English word from my dictionary is read as I wrote it, in the test chat and on the stream | Planned |
+| VO-3 | An English word from my dictionary is read as I wrote it, in the test chat and on the stream | `test_phrase_page.py`, `test_stream_text.py` |
 | VO-4 | `@Alex` is read without the sign | Planned |
 | CO-1 | Skip stops the current message, and the next one sounds | `test_stream_skip.py` |
 | CO-1 | Pause lets the current message finish and holds the next; Clear drops the waiting ones | `test_runtime.py` |

@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from lindoma.chat.listeners import clamp_text
-from lindoma.core.stress import apply_stress
+from lindoma.core.stress import apply_stress, load_dictionary, replace_english
 from lindoma.core.text_limits import MAX_RAW_CHAT, MAX_TEXT_LIMIT
 from lindoma.tts.silero_text import (
+    EXPANDED_LENGTH,
     SileroInputError,
     normalize_silero_text,
     prepare_silero_speech,
@@ -51,11 +52,35 @@ def phrase_text(
     return spoken_text(prefix, engine, voice_id, message_filter)
 
 
+def _checked_english(text: str, words: dict[str, str], message_filter: MessageFilter) -> str:
+    # A moderation replacement can itself contain a dictionary word.
+    for _ in range(2):
+        spoken = replace_english(text, words)
+        if spoken == text:
+            return text
+        if len(spoken) > MAX_TEXT_LIMIT:
+            raise SileroInputError(EXPANDED_LENGTH)
+        text = _allowed(spoken, message_filter)
+        if text == spoken:
+            return text
+    code = "replacement_invalid"
+    raise SileroInputError(code)
+
+
 def spoken_text(text: str, engine: str, voice_id: str, message_filter: MessageFilter) -> str:
     """Return the text for the engine of an accepted message; SileroInputError when nothing."""
+    words = None
+    if (
+        engine == "silero"
+        and any(char.isascii() and char.isalpha() for char in text)
+        and voice_id in ENGINES[engine].voice_ids()
+    ):
+        words = load_dictionary(for_speech=True)
+        text = _checked_english(text, words, message_filter)
     if ENGINES[engine].silero_text:
         text = checked_silero_text(text, voice_id, message_filter)
-    return apply_stress(text, voice_id)
+    stressed = apply_stress(text, voice_id, words)
+    return _allowed(stressed, message_filter) if stressed != text else text
 
 
 def checked_silero_text(text: str, voice_id: str, message_filter: MessageFilter) -> str:

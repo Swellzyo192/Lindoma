@@ -18,22 +18,25 @@ import itertools
 import threading
 import time
 import uuid
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
 from lindoma.chat.twitch_session import normalize_twitch_channel
 from lindoma.chat.youtube_target import youtube_video_id
-from lindoma.core import audio_devices, author_speech
+from lindoma.core import audio_devices, author_speech, focus_mode
 from lindoma.core.bounded import StageStoppedError
 from lindoma.core.language import tr
 from lindoma.core.logger import get_logger, monotonic_ms
 from lindoma.core.message_filters import (
+    FilterDecision,
     FilterSettings,
     MessageFilter,
     load_synthesis_timeout_s,
     skip_reason,
 )
 from lindoma.core.message_queue import (
+    MAX_VIEWER_LENGTH,
     PauseClock,
     PendingMessage,
     PendingMessages,
@@ -198,8 +201,9 @@ class SimpleModeController:
         self._platform = (platform or "twitch").lower()
         self._log = get_logger("runtime")
         self._run_started_at: float | None = None
-        self._filter, self._authors = (
+        self._filter, self._focus, self._authors = (
             MessageFilter(filter_settings or FilterSettings(), clock, platform=self._platform),
+            focus_mode.load(),
             author_speech.AuthorState(),
         )
 
@@ -773,20 +777,35 @@ class SimpleModeController:
         def closed() -> bool:
             return session_queue and (self._queue is not queue or self._thread_stop.is_set())
 
-        def put(user: str, text: str) -> None:
+        def put(
+            user: str, text: str, group_at: float | None, focus: focus_mode.FocusSettings
+        ) -> None:
             if not closed():
-                self._enqueue(queue, user, text)
+                self._enqueue(queue, user, text, group_at=group_at, focus=focus)
 
         def handler(msg: ChatMessage) -> None:
             if closed():
                 return
-            text = self._filter_text(msg.user, msg.message)
-            if text is None or self._call_in_loop(put, msg.user, text):
+            arrival = time.monotonic()
+            focus = self._focus
+            text = self._filter_text(msg.user, msg.message, focus=focus)
+            if text is None:
                 return
-            if not session_queue:  # standalone handler (no owning event loop)
-                put(msg.user, text)
+            group_at = self._group_time(msg, text, arrival)
+            if not self._call_in_loop(put, msg.user, text, group_at, focus) and not session_queue:
+                put(msg.user, text, group_at, focus)  # standalone handler
 
         return handler
+
+    def _group_time(self, msg: ChatMessage, text: str, arrival: float) -> float | None:
+        # Distinct inputs can yield the same replacement or clipped prefix.
+        if (
+            self._queue_settings.group_duplicates
+            and 0 < len(msg.user) <= MAX_VIEWER_LENGTH
+            and text == clamp_text(msg.message, MAX_RAW_CHAT)
+        ):
+            return arrival
+        return None
 
     def _call_in_loop(self, callback: Callable[..., None], *args: object) -> bool:
         """Schedule the call on the session loop; False when no session runs."""
@@ -799,8 +818,17 @@ class SimpleModeController:
             return False
         return True
 
-    def _filter_text(self, user: str, message: str) -> str | None:
+    def set_focus(self, settings: focus_mode.FocusSettings) -> None:
+        """One immutable snapshot for newly arriving messages."""
+        if settings != self._focus:
+            # Even reverting a setting starts a new admission snapshot for groups.
+            self._focus = replace(settings)
+
+    def _filter_text(
+        self, user: str, message: str, *, focus: focus_mode.FocusSettings | None = None
+    ) -> str | None:
         """Return the text to speak, or None for junk and spam."""
+        focus = self._focus if focus is None else focus
         limit = self._max_text or self._filter.settings.stream_text_limit
         if len(message) > MAX_RAW_CHAT:
             self._note_drop("input_length", "")
@@ -809,16 +837,23 @@ class SimpleModeController:
         if not text:
             return None
         decision = self._filter.check(user, text)
+        if decision.action != "skip" and not focus_mode.accepts(
+            text, decision.text, focus, self._platform
+        ):
+            decision = FilterDecision.skip("focus_filtered")
         if decision.action == "skip":
-            shown = clamp_text(text, limit)
-            self._note_drop(decision.reason_code, shown)
-            self._emit(
-                tr(
-                    f"отфильтровано ({decision.reason}): {user}: {shown}",
-                    f"skipped ({decision.reason}): {user}: {shown}",
-                ),
-                "info",
-            )
+            if decision.reason_code == "focus_filtered":
+                self._note_drop(decision.reason_code, "")
+            else:
+                shown = clamp_text(text, limit)
+                self._note_drop(decision.reason_code, shown)
+                self._emit(
+                    tr(
+                        f"отфильтровано ({decision.reason}): {user}: {shown}",
+                        f"skipped ({decision.reason}): {user}: {shown}",
+                    ),
+                    "info",
+                )
             return None
         try:
             prefix = checked_prefix(decision.text, limit, self._filter)
@@ -828,10 +863,36 @@ class SimpleModeController:
         self._filter.mark_seen(user)
         return prefix
 
-    def _enqueue(self, queue: asyncio.Queue[QueueItem | None], user: str, text: str) -> None:
-        """Add the message; a full queue loses its oldest one."""
+    def _enqueue(
+        self,
+        queue: asyncio.Queue[QueueItem | None],
+        user: str,
+        text: str,
+        *,
+        group_at: float | None = None,
+        focus: focus_mode.FocusSettings | None = None,
+    ) -> None:
+        """Add the message; a full queue loses its oldest one unless the message joins."""
         msg_id = next(self._message_ids)
         received_at = self._pause_clock.now()
+        message = PendingMessage(
+            user,
+            text,
+            platform=self._platform,
+            message_id=msg_id,
+            focus_policy=focus if group_at is not None else None,
+        )
+        self._last_message_at = time.perf_counter()
+        self._idle_emitted = False
+        if group_at is not None and self._messages.join_group(
+            message,
+            group_at,
+            received_at,
+            self._queue_settings.group_window_s,
+            self._filter.settings.max_message_age_s,
+        ):
+            self._note_drop("duplicate_grouped", "", queue.qsize(), message_id=msg_id)
+            return
         if queue.full():
             self._drop_removed(queue)
         dropped = queue.get_nowait() if queue.full() else None
@@ -844,7 +905,7 @@ class SimpleModeController:
             )
             self._messages.discard(dropped.message_id)
         queue.put_nowait(QueueItem(user, text, msg_id, received_at))
-        self._messages.add(PendingMessage(user, text, platform=self._platform, message_id=msg_id))
+        self._messages.add(message, group_at=group_at, received_at=received_at)
         self._prepare_next()
         self._log.chat_message_received(
             platform=self._platform,
@@ -852,8 +913,6 @@ class SimpleModeController:
             queue_size=queue.qsize(),
             message_id=msg_id,
         )
-        self._last_message_at = time.perf_counter()
-        self._idle_emitted = False
 
     def _drop_removed(self, queue: asyncio.Queue[QueueItem | None]) -> None:
         """Free the places of the messages the user removed."""
@@ -916,12 +975,14 @@ class SimpleModeController:
         if not await self._load_voice(voice_id):
             return
         ready_at = self._pause_clock.now()
+        self._messages.voice_ready(ready_at)
         while not (stop.is_set() or self._thread_stop.is_set() or self._limit_reached):
             item = await queue.get()
             if item is None:
                 break
             # Waiting for the voice to load does not age a message.
-            item = item._replace(received_at=max(item.received_at, ready_at))
+            newest = self._messages.take_received_at(item)
+            item = item._replace(received_at=max(newest, ready_at))
             cancel = await self._wait_turn(item, queue, stop)
             spoken = skipped = False
             if cancel is not None:

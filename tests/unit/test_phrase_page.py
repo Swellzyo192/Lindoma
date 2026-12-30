@@ -27,6 +27,7 @@ from lindoma.tts.silero_errors import FAILURES
 from lindoma.ui import phrase_page
 from lindoma.ui.phrase_page import HISTORY_LINES, PhrasePage
 from lindoma.ui.preview_controller import preview_controller
+from lindoma.ui.pronunciation_section import PronunciationSection
 from lindoma.ui.simple_mode import SimpleModeWindow
 from lindoma.user_paths import current
 
@@ -135,6 +136,17 @@ def test_silero_reads_the_checked_text(page: PhrasePage, engine: Engine) -> None
     _say(page, "мне 5 лет")
     assert _settled(page)
     assert engine.spoken == ["мне пять лет"]
+
+
+def test_saved_english_word_reaches_test_chat(page: PhrasePage, engine: Engine) -> None:
+    section = PronunciationSection()
+    section.words.setPlainText("творог = твор+ог\nraid = рэйд")
+    section.save_button.click()
+    assert section.status.property("role") == "success"
+    page._session.select_voice(SILERO_VOICE)
+    _say(page, "RAID, творог 42")
+    assert _settled(page)
+    assert engine.spoken == ["рэйд, твор+ог сорок два"]
 
 
 def test_filters_and_the_length_limit_apply(page: PhrasePage, engine: Engine) -> None:

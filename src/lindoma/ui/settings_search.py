@@ -77,7 +77,7 @@ _ALIASES = {
         3,
         "settings-audio-output",
     ): "громкость устройство наушники динамики volume sound device headphones",
-    (4, "words"): "ударение произношение pronunciation",
+    (4, "words"): "ударение ударений stress",
     (5, "enabled"): "эффект voice",
     (5, "port"): "rvc",
     (5, "models"): "rvc",

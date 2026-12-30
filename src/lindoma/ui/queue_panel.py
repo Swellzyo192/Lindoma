@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import QWidget as QtWidget
 from typing_extensions import override
 
 from lindoma.core.message_filters import skip_reason
-from lindoma.ui.cards import caption, label
+from lindoma.ui.cards import caption, label, name_widget
 from lindoma.ui.i18n import tr
 from lindoma.ui.safe_text import plain, tooltip
 from lindoma.ui.style_state import set_style_state
@@ -41,7 +41,16 @@ def _card_key(message: object) -> tuple[str, ...]:
     Messages without an ID may share a key; their cards look the same, so any
     of them can stand for any other.
     """
-    shown = ("message_id", "platform", "user", "message", "is_subscriber", "is_vip", "is_mod")
+    shown = (
+        "message_id",
+        "platform",
+        "user",
+        "message",
+        "is_subscriber",
+        "is_vip",
+        "is_mod",
+        "group_count",
+    )
     return tuple(str(getattr(message, name, "")) for name in shown)
 
 
@@ -73,6 +82,13 @@ class QueueCard(QtWidget):
         author.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         author.setToolTip(tooltip(str(self._msg.user)))
         meta.addWidget(author, 1)
+        count = getattr(self._msg, "group_count", 1)
+        if isinstance(count, int) and count > 1:
+            grouped = QLabel(f"×{count}")
+            plain(grouped)
+            name_widget(grouped, "queueGroupCount")
+            grouped.setAccessibleName(tr("Сообщений: {0}", "Messages: {0}").format(count))
+            meta.addWidget(grouped)
         self._status_icon = plain(QLabel())
         meta.addWidget(self._status_icon)
         layout.addLayout(meta)
@@ -112,6 +128,7 @@ class QueueCard(QtWidget):
 def _drop_text(reason: str) -> str:
     texts = {
         "queue_full": tr("очередь переполнена", "the queue is full"),
+        "duplicate_grouped": tr("объединены", "grouped duplicates"),
         "stale": tr("устарели", "too old"),
         "skipped": tr("пропущены вручную", "skipped by hand"),
         "cleared": tr("очищены вручную", "cleared by hand"),
@@ -424,7 +441,10 @@ class QueuePanel(QWidget):
         if isinstance(volume, (float, int)):
             self.reflect_master_volume(round(volume * 100))
         sig = (
-            [(getattr(m, "message_id", ""), m.user, m.message) for m in pending],
+            [
+                (getattr(m, "message_id", ""), m.user, m.message, getattr(m, "group_count", 1))
+                for m in pending
+            ],
             paused,
             active_id,
             self._inflight_id,

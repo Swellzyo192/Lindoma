@@ -146,6 +146,7 @@ SKIP_REASONS = {
     "no_alphanumeric": ("нет букв/цифр", "no letters or digits"),
     "link": ("ссылка", "a link"),
     "cooldown": ("кулдаун", "the viewer writes too often"),
+    "focus_filtered": ("не мне", "not addressed to me"),
     "blocked_word": ("мат", "a blocked word"),
     "blocked_preset": ("словарь платформы", "a word from a preset"),
     "replacement_invalid": ("недопустимая замена", "the replacement phrase cannot be used"),
@@ -227,6 +228,11 @@ def _has_address(word: str) -> bool:
     if name and "." in domain.strip("."):
         return True
     return any(_is_address(host, slash) for host, slash in _HOST.findall(word))
+
+
+def is_link_word(word: str) -> bool:
+    """Check a surrounding-punctuation-delimited word with the chat's address filter."""
+    return _is_link(word.strip(_AROUND_WORD))
 
 
 def _hide_links(text: str) -> str:

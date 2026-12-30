@@ -21,10 +21,9 @@ Order of the text steps. A new step takes its place here:
 1. The whole message: links -> cooldown -> words -> addressed to the streamer? -> cut, then the
    links and words again. Only a message that passed all of it starts the cooldown. The result is
    the shown text: the queue, the history and the grouping use only it.
-   Planned: addressed to the streamer, grouping.
 2. For the engine: mentions -> author name -> replaced English words -> numbers and symbols ->
    stress. Links and words are checked again after the last step that changed the text.
-   Planned: mentions, English words.
+   Planned: mentions.
 
 - Lookalike letters belong to the comparison with the blocked words and never change the
   text.
@@ -37,9 +36,9 @@ Order of the text steps. A new step takes its place here:
 Settings:
 
 - A setting has one control.
-- A session keeps the filters and the queue settings it started with. Speed, stress words and the
+- A session keeps the filters and the queue settings it started with. Speed, pronunciation words and the
   effect apply from the next message prepared, the volume of a voice from the next one played, the
-  master volume at once. Planned: "only messages to me" applies to the messages received after
+  master volume at once. "only messages to me" applies to the messages received after
   the switch.
 
 ## Rules
@@ -88,9 +87,9 @@ test chat has no cooldown, addressing or author name and follows 2-4 and 12.
     are the same as without it. Each new option brings a test of this.
 16. Speech prepared ahead is made again if a message lost before it changes its text,
     for example the author name. `test_author_announcements.py`
-17. Planned: a group joins only waiting messages with the same shown text, keeps the place of the
+17. A group joins only waiting messages with the same shown text, keeps the place of the
     first and the age of the newest, and counts the joined ones with their own reason. While
-    author names are on, nothing is grouped.
+    author names are on, nothing is grouped. `test_waiting_groups.py`
 18. The window never waits for the network or for synthesis. No test.
 
 ## Session
