@@ -3,7 +3,8 @@
 English | [Русский (на GitHub)](https://github.com/Swellzyo192/Lindoma/blob/main/PORTABLE.ru.md)
 
 Both language versions of this guide are available in the repository. The portable ZIP contains
-this English `PORTABLE.md`.
+this English `PORTABLE.md`. This guide describes the current source; see the notes for changes
+in a particular release.
 
 Windows 10/11 x64. Python and the dependencies are bundled; no installation is needed.
 Extract the archive and start `Lindoma.exe`.
@@ -41,8 +42,27 @@ so keep a copy of that file before rolling back to those versions.
 
 Installing offline voices usually needs internet access. Once installed, they work without it.
 Edge voices are not downloaded and need an internet connection to speak.
-The **Your voices…** button adds a voice from your own files. See the [Silero guide](docs/silero.md)
-(in Russian) for installation and use without internet.
+The **Your voices…** button adds a voice from your own files. Silero uses a separately installed
+CPU runtime; CUDA is not available. See the [Silero guide](docs/silero.md) (in Russian) for
+installation, model licences and use without internet.
+
+## Windows global shortcuts
+
+In **Settings > Audio**, assign shortcuts for skipping the current message and for pause/resume.
+Both are unassigned by default. Windows reserves registered combinations while Lindoma runs.
+Choose unused combinations; clear the assignments to release them. Test the shortcuts with your
+game in the foreground before relying on them.
+
+## Experimental integrations
+
+- **RVC voice effect:** off by default. Requires a separate local server and a model that you
+  install yourself; Lindoma does not bundle, download or start RVC. If conversion fails, the
+  original speech plays.
+- **HTTP API and mobile panel:** only with explicit `--headless`, on this computer's loopback
+  address. The panel controls the API queue, not the desktop queue. There is no user
+  authentication: do not publish or forward the port or put it behind a reverse proxy.
+- **OBS control and Stream Deck:** not verified with real OBS or hardware. Ordinary OBS audio
+  capture does not need the experimental control adapter.
 
 ## Where files are stored
 
