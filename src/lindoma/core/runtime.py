@@ -34,6 +34,7 @@ from lindoma.core.message_filters import (
     skip_reason,
 )
 from lindoma.core.message_queue import (
+    MAX_VIEWER_LENGTH,
     PauseClock,
     PendingMessage,
     PendingMessages,
@@ -768,20 +769,32 @@ class SimpleModeController:
         def closed() -> bool:
             return session_queue and (self._queue is not queue or self._thread_stop.is_set())
 
-        def put(user: str, text: str) -> None:
+        def put(user: str, text: str, group_at: float | None) -> None:
             if not closed():
-                self._enqueue(queue, user, text)
+                self._enqueue(queue, user, text, group_at=group_at)
 
         def handler(msg: ChatMessage) -> None:
             if closed():
                 return
+            arrival = time.monotonic()
             text = self._filter_text(msg.user, msg.message)
-            if text is None or self._call_in_loop(put, msg.user, text):
+            if text is None:
                 return
-            if not session_queue:  # standalone handler (no owning event loop)
-                put(msg.user, text)
+            group_at = self._group_time(msg, text, arrival)
+            if not self._call_in_loop(put, msg.user, text, group_at) and not session_queue:
+                put(msg.user, text, group_at)  # standalone handler
 
         return handler
+
+    def _group_time(self, msg: ChatMessage, text: str, arrival: float) -> float | None:
+        # Distinct inputs can yield the same replacement or clipped prefix.
+        if (
+            self._queue_settings.group_duplicates
+            and 0 < len(msg.user) <= MAX_VIEWER_LENGTH
+            and text == clamp_text(msg.message, MAX_RAW_CHAT)
+        ):
+            return arrival
+        return None
 
     def _call_in_loop(self, callback: Callable[..., None], *args: object) -> bool:
         """Schedule the call on the session loop; False when no session runs."""
@@ -823,10 +836,29 @@ class SimpleModeController:
         self._filter.mark_seen(user)
         return prefix
 
-    def _enqueue(self, queue: asyncio.Queue[QueueItem | None], user: str, text: str) -> None:
-        """Add the message; a full queue loses its oldest one."""
+    def _enqueue(
+        self,
+        queue: asyncio.Queue[QueueItem | None],
+        user: str,
+        text: str,
+        *,
+        group_at: float | None = None,
+    ) -> None:
+        """Add the message; a full queue loses its oldest one unless the message joins."""
         msg_id = next(self._message_ids)
         received_at = self._pause_clock.now()
+        message = PendingMessage(user, text, platform=self._platform, message_id=msg_id)
+        self._last_message_at = time.perf_counter()
+        self._idle_emitted = False
+        if group_at is not None and self._messages.join_group(
+            message,
+            group_at,
+            received_at,
+            self._queue_settings.group_window_s,
+            self._filter.settings.max_message_age_s,
+        ):
+            self._note_drop("duplicate_grouped", "", queue.qsize(), message_id=msg_id)
+            return
         if queue.full():
             self._drop_removed(queue)
         dropped = queue.get_nowait() if queue.full() else None
@@ -839,7 +871,7 @@ class SimpleModeController:
             )
             self._messages.discard(dropped.message_id)
         queue.put_nowait(QueueItem(user, text, msg_id, received_at))
-        self._messages.add(PendingMessage(user, text, platform=self._platform, message_id=msg_id))
+        self._messages.add(message, group_at=group_at, received_at=received_at)
         self._prepare_next()
         self._log.chat_message_received(
             platform=self._platform,
@@ -847,8 +879,6 @@ class SimpleModeController:
             queue_size=queue.qsize(),
             message_id=msg_id,
         )
-        self._last_message_at = time.perf_counter()
-        self._idle_emitted = False
 
     def _drop_removed(self, queue: asyncio.Queue[QueueItem | None]) -> None:
         """Free the places of the messages the user removed."""
@@ -903,12 +933,14 @@ class SimpleModeController:
         if not await self._load_voice(voice_id):
             return
         ready_at = self._pause_clock.now()
+        self._messages.voice_ready(ready_at)
         while not (stop.is_set() or self._thread_stop.is_set() or self._limit_reached):
             item = await queue.get()
             if item is None:
                 break
             # Waiting for the voice to load does not age a message.
-            item = item._replace(received_at=max(item.received_at, ready_at))
+            newest = self._messages.take_received_at(item)
+            item = item._replace(received_at=max(newest, ready_at))
             cancel = await self._wait_turn(item, queue, stop)
             spoken = skipped = False
             if cancel is not None:

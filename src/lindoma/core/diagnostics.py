@@ -71,6 +71,7 @@ _ENUMS = {
         "filter",
         "cooldown",
         "queue_full",
+        "duplicate_grouped",
         "stale",
         "disconnected",
         "cleared",
