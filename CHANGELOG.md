@@ -16,6 +16,11 @@ All notable changes to this project are documented here. The format follows
 - Find an existing setting by the Russian or English name shown on its page, or by a synonym.
 - The blocked-word filter also recognises mixed Cyrillic and Latin lookalikes.
 
+### Changed
+
+- The default pause between messages from the same viewer is 2 seconds instead of 5.
+  A saved pause stays unchanged.
+
 ### Fixed
 
 - Custom blocked words now match whole words: `мат` no longer hides `математика`. Platform word sets are unchanged.

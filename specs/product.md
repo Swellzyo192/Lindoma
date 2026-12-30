@@ -83,7 +83,7 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | CH-2 | One failed message does not stop the next one (rule 9) | `test_runtime.py` |
 | CH-3 | A message older than the limit, 20 s by default, is not spoken | `test_runtime.py` |
 | CH-3 | A second message of one viewer within the pause is not spoken | `test_runtime.py` |
-| CH-3 | The pause is 2 s by default; a pause that the user has set stays | Planned: now 5 s |
+| CH-3 | The pause is 2 s by default; a pause that the user has set stays | `test_filter_settings.py` |
 | CH-3 | Equal waiting messages are spoken once (rule 17) | `test_waiting_groups.py` |
 | CH-4 | With the switch on, a message that does not address me is not spoken and is counted | `test_stream_text.py`, `test_live_focus.py` |
 | CH-5 | When the author changes, the message is spoken as "Alex: hello"; the next one of the same author without the name | `test_author_announcements.py` |

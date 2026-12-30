@@ -10,7 +10,7 @@ Filters, applied in order:
    punctuation-only).
 2. **links** - skip (default) or replace each URL with the word ``link``.
 3. **per-user cooldown** - skip repeat messages from the same user that arrive
-   within the cooldown window (default 5 s). The window is measured from the
+   within the cooldown window (default 2 s). The window is measured from the
    last *accepted* message, so ignored repeats do not push it forward.
 4. **swear** - the user's word list and the enabled presets of the chat platform
    (both empty by default); skip or replace each hit with the user's phrase.
@@ -59,7 +59,7 @@ if TYPE_CHECKING:
 # Portable mode re-points this constant (see lindoma.cli).
 SETTINGS_PATH = UserDataPaths().settings_file
 
-DEFAULT_COOLDOWN_SECONDS = 5.0
+DEFAULT_COOLDOWN_SECONDS = 2.0
 DEFAULT_MAX_MESSAGE_AGE_S = 20.0
 LINK_MODE_SKIP = "skip"
 LINK_MODE_REPLACE = "replace"
