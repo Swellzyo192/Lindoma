@@ -24,7 +24,7 @@ Order of the text steps. A new step takes its place here:
    Planned: grouping.
 2. For the engine: mentions -> author name -> replaced English words -> numbers and symbols ->
    stress. Links and words are checked again after the last step that changed the text.
-   Planned: mentions, author name, English words.
+   Planned: mentions, author name.
 
 - Lookalike letters belong to the comparison with the blocked words and never change the
   text.
@@ -37,7 +37,7 @@ Order of the text steps. A new step takes its place here:
 Settings:
 
 - A setting has one control.
-- A session keeps the filters and the queue settings it started with. Speed, stress words and the
+- A session keeps the filters and the queue settings it started with. Speed, pronunciation words and the
   effect apply from the next message prepared, the volume of a voice from the next one played, the
   master volume at once. "only messages to me" applies to the messages received after
   the switch.
