@@ -21,7 +21,7 @@ Order of the text steps. A new step takes its place here:
 1. The whole message: links -> cooldown -> words -> addressed to the streamer? -> cut, then the
    links and words again. Only a message that passed all of it starts the cooldown. The result is
    the shown text: the queue, the history and the grouping use only it.
-   Planned: addressed to the streamer, grouping.
+   Planned: grouping.
 2. For the engine: mentions -> author name -> replaced English words -> numbers and symbols ->
    stress. Links and words are checked again after the last step that changed the text.
    Planned: mentions, author name.
@@ -39,7 +39,7 @@ Settings:
 - A setting has one control.
 - A session keeps the filters and the queue settings it started with. Speed, pronunciation words and the
   effect apply from the next message prepared, the volume of a voice from the next one played, the
-  master volume at once. Planned: "only messages to me" applies to the messages received after
+  master volume at once. "only messages to me" applies to the messages received after
   the switch.
 
 ## Rules

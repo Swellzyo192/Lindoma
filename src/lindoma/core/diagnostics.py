@@ -70,6 +70,7 @@ _ENUMS = {
         "error",
         "filter",
         "cooldown",
+        "focus_filtered",
         "queue_full",
         "stale",
         "disconnected",

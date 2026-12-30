@@ -50,7 +50,7 @@ What is in none of the tables is not agreed: start with an issue.
 | CH-1 | I want to hear my Twitch or YouTube chat, so that I do not have to read it |
 | CH-2 | I want the speech to go on after a failure, so that I do not have to watch the window |
 | CH-3 | I want the speech to keep up with a fast chat, so that I do not answer old messages |
-| CH-4 | Planned (#109): I want to hear only the messages to me when the chat is too fast |
+| CH-4 | I want to hear only the messages to me when the chat is too fast |
 | CH-5 | Planned (#108): I want to hear who wrote, so that I can answer by name |
 | SP-1 | I want words of my choice never spoken, so that viewers cannot make my stream say them |
 | SP-2 | I want links and mail addresses not spoken |
@@ -85,7 +85,7 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | CH-3 | A second message of one viewer within the pause is not spoken | `test_runtime.py` |
 | CH-3 | The pause is 2 s by default; a pause that the user has set stays | Planned: now 5 s |
 | CH-3 | Equal waiting messages are spoken once (rule 17) | Planned (#107) |
-| CH-4 | With the switch on, a message that does not address me is not spoken and is counted | Planned |
+| CH-4 | With the switch on, a message that does not address me is not spoken and is counted | `test_stream_text.py`, `test_live_focus.py` |
 | CH-5 | When the author changes, the message is spoken as "Alex: hello"; the next one of the same author without the name | Planned |
 | CH-5 | How a name like `xX_Dragon_123` is read | Open |
 | SP-1 | A message with a word of my list or of a chosen word set is skipped, or the word is replaced | `test_message_filters.py`, `test_filter_presets.py` |
