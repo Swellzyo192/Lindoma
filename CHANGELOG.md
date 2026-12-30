@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Add English words such as `raid = рэйд` to the pronunciation dictionary for Silero v5.6 Russian voices in Test Chat and streams.
+
 - Find an existing setting by the Russian or English name shown on its page, or by a synonym.
 - The blocked-word filter also recognises mixed Cyrillic and Latin lookalikes.
 

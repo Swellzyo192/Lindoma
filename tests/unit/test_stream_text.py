@@ -15,6 +15,7 @@ from lindoma.core.language import use_language
 from lindoma.core.message_filters import FilterSettings
 from lindoma.core.runtime import SimpleModeController
 from lindoma.core.settings_store import SettingsFormatError
+from lindoma.core.stress import save_dictionary
 from lindoma.user_paths import current
 
 
@@ -26,6 +27,23 @@ def test_only_silero_gets_prepared_text(
         session.push("42 😀")
         assert wait_for(lambda: session.controller.played == 1)
     assert session.speakers.finished == [spoken]
+
+
+def test_next_stream_message_uses_saved_word_without_changing_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = FilterSettings(cooldown_seconds=0.0)
+    with Session(monkeypatch, voice=SILERO_VOICE, settings=settings) as session:
+        session.push("raid 1")
+        assert wait_for(lambda: session.controller.played == 1)
+        save_dictionary({"raid": "рэйд", "творог": "твор+ог"})
+        session.push("raid 2 творог")
+        assert wait_for(lambda: session.controller.played == 2)
+        assert [row.message.message for row in session.controller.spoken_history] == [
+            "raid 1",
+            "raid 2 творог",
+        ]
+    assert session.speakers.finished == ["raid один", "рэйд два твор+ог"]
 
 
 @pytest.mark.parametrize("platform", ["twitch", "youtube"])
