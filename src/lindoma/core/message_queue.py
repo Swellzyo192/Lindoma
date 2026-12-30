@@ -6,15 +6,25 @@ import asyncio
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from lindoma.core.focus_mode import FocusSettings
     from lindoma.core.speech import Speech
 
 HISTORY_SIZE = 100
+MAX_GROUP_VIEWERS = 128
+MAX_VIEWER_LENGTH = 128
+
+
+@dataclass(frozen=True)
+class _WaitingGroup:
+    started: float
+    newest_at: float
+    viewers: frozenset[str]
 
 
 @dataclass
@@ -28,6 +38,9 @@ class PendingMessage:
     is_vip: bool = False
     is_mod: bool = False
     message_id: str = ""
+    group_count: int = 1
+    waiting_group: _WaitingGroup | None = field(default=None, repr=False, compare=False)
+    focus_policy: FocusSettings | None = field(default=None, repr=False, compare=False)
 
 
 class QueueItem(NamedTuple):
@@ -59,6 +72,7 @@ class PendingMessages:
         self._inflight: PendingMessage | None = None
         self._inflight_cancel = threading.Event()
         self._playing_id: str | None = None
+        self._voice_ready_at: float | None = None
 
     def __contains__(self, message_id: str) -> bool:
         with self._lock:
@@ -84,9 +98,64 @@ class PendingMessages:
         with self._lock:
             self._playing_id = message_id
 
-    def add(self, message: PendingMessage) -> None:
+    def add(
+        self, message: PendingMessage, *, group_at: float | None = None, received_at: float = 0.0
+    ) -> None:
         with self._lock:
+            if group_at is not None:
+                group = _WaitingGroup(group_at, received_at, frozenset({message.user.casefold()}))
+                message = replace(message, waiting_group=group)
             self._messages[message.message_id] = message
+
+    def voice_ready(self, now: float) -> None:
+        with self._lock:
+            self._voice_ready_at = now
+
+    def join_group(
+        self, message: PendingMessage, wall: float, received_at: float, window: int, max_age: float
+    ) -> bool:
+        with self._lock:
+            leader = next(
+                (
+                    m
+                    for m in reversed(self._messages.values())
+                    if m.waiting_group is not None
+                    and m.focus_policy is message.focus_policy
+                    and m.message == message.message
+                ),
+                None,
+            )
+            if leader is None or leader is self._inflight or leader.waiting_group is None:
+                return False
+            group = leader.waiting_group
+            viewer = message.user.casefold()
+            if not 0 <= wall - group.started <= window or viewer in group.viewers:
+                return False
+            if len(group.viewers) >= MAX_GROUP_VIEWERS:
+                return False
+            if self._voice_ready_at is not None and max_age > 0:
+                age = received_at - max(group.newest_at, self._voice_ready_at)
+                if age > max_age:
+                    return False
+            self._messages[leader.message_id] = replace(
+                leader,
+                group_count=leader.group_count + 1,
+                waiting_group=replace(
+                    group, newest_at=received_at, viewers=group.viewers | {viewer}
+                ),
+            )
+            return True
+
+    def take_received_at(self, item: QueueItem) -> float:
+        """Close the group on dequeue and return its newest arrival time."""
+        with self._lock:
+            message = self._messages.get(item.message_id)
+            if message is not None and message.waiting_group is not None:
+                self._messages[item.message_id] = replace(
+                    message, waiting_group=None, focus_policy=None
+                )
+                return message.waiting_group.newest_at
+            return item.received_at
 
     def claim(self, message_id: str) -> threading.Event | None:
         """Mark the message as being spoken and return the event that cancels it.
@@ -153,6 +222,7 @@ class PendingMessages:
             self._messages.clear()
             self._inflight = None
             self._playing_id = None
+            self._voice_ready_at = None
 
 
 class SpokenMessage(NamedTuple):
