@@ -17,6 +17,13 @@ from lindoma.ui.theme import ACCENTS, MODES, Appearance, palette_for, theme_mana
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+APPEARANCE_TITLES: dict[str, tuple[str, str]] = {
+    "mode": ("&Тема", "&Theme"),
+    "accent": ("&Цвет акцента", "&Accent color"),
+    "language": ("&Язык интерфейса", "Interface &language"),
+}
+
+
 _SWATCH = 16
 
 
@@ -73,10 +80,10 @@ class AppearanceSection(QWidget):
     def _setup_layout(self) -> None:
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        form.addRow(tr("&Тема", "&Theme"), self.mode)
-        form.addRow(tr("&Цвет акцента", "&Accent color"), self.accent)
+        form.addRow(tr(*APPEARANCE_TITLES["mode"]), self.mode)
+        form.addRow(tr(*APPEARANCE_TITLES["accent"]), self.accent)
         form.addRow("", self.reset)
-        form.addRow(tr("&Язык интерфейса", "Interface &language"), self.language)
+        form.addRow(tr(*APPEARANCE_TITLES["language"]), self.language)
         note = tr(
             "Тема меняется сразу, язык — при следующем запуске Lindoma.",
             "The theme changes at once, the language on the next start of Lindoma.",

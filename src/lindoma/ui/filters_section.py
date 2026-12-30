@@ -31,10 +31,37 @@ from lindoma.core.message_filters import (
     save_filter_settings,
 )
 from lindoma.core.text_limits import MAX_TEXT_LIMIT
-from lindoma.ui.cards import Card, caption, label
+from lindoma.ui.cards import Card, caption, label, name_widget
 from lindoma.ui.error_text import error_text
 from lindoma.ui.i18n import tr
 from lindoma.ui.style_state import set_style_state
+
+FILTER_TITLES: dict[str, tuple[str, str]] = {
+    "cooldown": ("Пауза на зрителя, с", "Pause per viewer, s"),
+    "age": ("Пропускать старше, с", "Skip older than, s"),
+    "stream_length": ("Символов в сообщении", "Characters per message"),
+    "test_length": ("Символов в тест-чате", "Characters in the test chat"),
+    "links": ("Ссылки", "Links"),
+    "words": ("Запрещённые слова", "Blocked words"),
+    "word_action": ("При совпадении", "On a match"),
+    "phrase": ("Фраза замены", "Replacement phrase"),
+}
+
+
+def _preset_title(platform: str, name: str) -> str:
+    return f"{'YouTube' if platform == 'youtube' else 'Twitch'}: {name.lower()}"
+
+
+FILTER_TITLES.update(
+    {
+        f"settings-preset-{preset.id}": (
+            _preset_title(preset.platform, preset.label_ru),
+            _preset_title(preset.platform, preset.label_en),
+        )
+        for preset in PRESETS
+    }
+)
+
 
 _WORDS_HEIGHT = 110
 
@@ -118,14 +145,14 @@ class FiltersSection(QWidget):
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         rows: tuple[tuple[str, QWidget], ...] = (
-            (tr("Пауза на зрителя, с", "Pause per viewer, s"), self.cooldown),
-            (tr("Пропускать старше, с", "Skip older than, s"), self.age),
-            (tr("Символов в сообщении", "Characters per message"), self.stream_length),
-            (tr("Символов в тест-чате", "Characters in the test chat"), self.test_length),
-            (tr("Ссылки", "Links"), self.links),
-            (tr("Запрещённые слова", "Blocked words"), self.words),
-            (tr("При совпадении", "On a match"), self.word_action),
-            (tr("Фраза замены", "Replacement phrase"), self.phrase),
+            (tr(*FILTER_TITLES["cooldown"]), self.cooldown),
+            (tr(*FILTER_TITLES["age"]), self.age),
+            (tr(*FILTER_TITLES["stream_length"]), self.stream_length),
+            (tr(*FILTER_TITLES["test_length"]), self.test_length),
+            (tr(*FILTER_TITLES["links"]), self.links),
+            (tr(*FILTER_TITLES["words"]), self.words),
+            (tr(*FILTER_TITLES["word_action"]), self.word_action),
+            (tr(*FILTER_TITLES["phrase"]), self.phrase),
         )
         for text, editor in rows:
             form.addRow(caption(text, editor), editor)
@@ -147,8 +174,9 @@ class FiltersSection(QWidget):
         card.body.addWidget(label(note, "muted"))
         self.presets: dict[str, QCheckBox] = {}
         for preset in PRESETS:
-            platform = "YouTube" if preset.platform == "youtube" else "Twitch"
-            box = QCheckBox(f"{platform}: {tr(preset.label_ru, preset.label_en).lower()}")
+            key = f"settings-preset-{preset.id}"
+            box = QCheckBox(tr(*FILTER_TITLES[key]))
+            name_widget(box, key)
             box.setChecked(preset.id in enabled)
             self.presets[preset.id] = box
             card.body.addWidget(box)

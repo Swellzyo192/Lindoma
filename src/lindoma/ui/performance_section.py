@@ -23,6 +23,12 @@ from lindoma.ui.cards import Card, caption, label
 from lindoma.ui.i18n import tr
 from lindoma.ui.style_state import set_style_state
 
+QUEUE_TITLES: dict[str, tuple[str, str]] = {
+    "pause": ("Пауза между сообщениями, с", "Pause between messages, s"),
+    "size_limit": ("Сообщений в очереди", "Messages in the queue"),
+    "prepare_ahead": ("Готовить речь заранее", "Prepare speech ahead"),
+}
+
 
 class PerformanceSection(QWidget):
     """Edits the queue options; a running session keeps the ones it started with."""
@@ -39,7 +45,7 @@ class PerformanceSection(QWidget):
         self.size_limit = QSpinBox()
         self.size_limit.setRange(1, MAX_QUEUE_SIZE)
         self.size_limit.setValue(saved.size)
-        self.prepare_ahead = QCheckBox(tr("Готовить речь заранее", "Prepare speech ahead"))
+        self.prepare_ahead = QCheckBox(tr(*QUEUE_TITLES["prepare_ahead"]))
         self.prepare_ahead.setChecked(saved.prepare_ahead)
         self.save_button = QPushButton(tr("Сохранить", "Save"))
         self.save_button.setProperty("role", "accent")
@@ -59,8 +65,8 @@ class PerformanceSection(QWidget):
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         rows: tuple[tuple[str, QWidget], ...] = (
-            (tr("Пауза между сообщениями, с", "Pause between messages, s"), self.pause),
-            (tr("Сообщений в очереди", "Messages in the queue"), self.size_limit),
+            (tr(*QUEUE_TITLES["pause"]), self.pause),
+            (tr(*QUEUE_TITLES["size_limit"]), self.size_limit),
         )
         for text, editor in rows:
             form.addRow(caption(text, editor), editor)
