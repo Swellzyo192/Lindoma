@@ -26,7 +26,7 @@ Order of the text steps. A new step takes its place here:
    stress. Links and words are checked again after the last step that changed the text.
    Planned: mentions, author name, English words.
 
-- Planned: lookalike letters belong to the comparison with the blocked words and never change the
+- Lookalike letters belong to the comparison with the blocked words and never change the
   text.
 - The length limit counts the text of the viewer, not what the program adds.
 - If the viewer's own text fails the check after words or numbers were replaced, the filter

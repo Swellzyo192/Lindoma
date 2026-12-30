@@ -629,9 +629,6 @@
 "suppression:b280a73a40ba": 4
 },
 "src/lindoma/core/message_filters.py": {
-"ANN204:29b36ada7e74": 1,
-"TC003:6d69f2ac0901": 1,
-"TC003:912d2f5acee4": 1,
 "reportArgumentType:6f08c7625c6a": 2
 },
 "src/lindoma/core/model_transport.py": {

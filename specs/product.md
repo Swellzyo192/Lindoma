@@ -54,7 +54,7 @@ What is in none of the tables is not agreed: start with an issue.
 | CH-5 | Planned (#108): I want to hear who wrote, so that I can answer by name |
 | SP-1 | I want words of my choice never spoken, so that viewers cannot make my stream say them |
 | SP-2 | I want links and mail addresses not spoken |
-| SP-3 | Planned (#104): I want a blocked word caught when its letters are replaced by similar ones |
+| SP-3 | I want a blocked word caught when its letters are replaced by similar ones |
 | VO-1 | I want to choose a voice that I like and that my computer can handle |
 | VO-2 | I want Russian stress and numbers read correctly |
 | VO-3 | Planned (#95): I want English words of the chat read so that I understand them |
@@ -93,7 +93,7 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | SP-1 | The first start asks whether to block swearing | Planned |
 | SP-1 | If the filters cannot be read, Start does not begin the speech | `test_stream_text.py` |
 | SP-2 | A link or a mail address is not spoken, with or without `https://` | `test_message_filters.py` (rule 3) |
-| SP-3 | With `кот` blocked, `кoт` with a Latin `o` is not spoken; the text of others is unchanged | Planned |
+| SP-3 | With `кот` blocked, `кoт` with a Latin `o` is not spoken; the text of others is unchanged | `test_disguised_words.py`, `test_phrase_page.py` |
 | VO-1 | A voice with a published sample can be heard before it is installed | `test_voice_samples.py` |
 | VO-1 | The check of the computer advises an engine by its measured speed | `test_calibration.py` |
 | VO-1 | An own Piper voice appears in the list and can be removed | `test_local_voices.py` |

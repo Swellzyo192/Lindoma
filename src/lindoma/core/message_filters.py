@@ -26,10 +26,9 @@ import math
 import re
 import time
 import unicodedata
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
-from pathlib import Path
+from heapq import merge
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import unquote
 
@@ -52,6 +51,9 @@ from lindoma.core.text_limits import (
 from lindoma.user_paths import UserDataPaths
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
+
     from tldextract import TLDExtract
 
 # Portable mode re-points this constant (see lindoma.cli).
@@ -106,6 +108,12 @@ _FILE_EXTENSIONS = frozenset({"py", "md", "rs", "sh"})
 _NOT_LINKS = frozenset({"asp.net", "ado.net", "vb.net"})
 _AROUND_WORD = "()[]{}<>«»\"'.,!?;:…"
 _HOST = re.compile(r"(?<![\w-])([\w-]+(?:\.[\w-]+)+)(?::\d+)?(/(?=\S))?")
+_GLYPH_PAIRS = tuple(zip("aAeEcCkKoOpPxXyYBHMT", "аАеЕсСкКоОрРхХуУВНМТ", strict=True))
+_TO_CYRILLIC = str.maketrans(dict(_GLYPH_PAIRS))
+_TO_LATIN = str.maketrans({cyrillic: latin for latin, cyrillic in _GLYPH_PAIRS})
+_CYRILLIC = re.compile("[А-Яа-яЁё]")
+_LATIN = re.compile("[a-zA-Z]")
+_WORD = re.compile(r"[\w+]+")
 _BETWEEN_WORDS = re.compile(r"([\s,]+)")
 
 
@@ -255,8 +263,45 @@ def _word_patterns(settings: FilterSettings, platform: str | None) -> dict[str, 
     return {code: pattern for code, pattern in patterns.items() if pattern}
 
 
+def _word_views(text: str) -> tuple[str, ...]:
+    """Translate mixed-script words for comparison only. Every index still points into text."""
+    if not _LATIN.search(text) or not _CYRILLIC.search(text):
+        return (text,)
+
+    def translate(word: re.Match[str], table: dict[int, str]) -> str:
+        value = word[0]
+        return value.translate(table) if _LATIN.search(value) and _CYRILLIC.search(value) else value
+
+    ru = _WORD.sub(lambda word: translate(word, _TO_CYRILLIC), text)
+    en = _WORD.sub(lambda word: translate(word, _TO_LATIN), text)
+    return tuple(dict.fromkeys((text, ru, en)))
+
+
+def _matches(pattern: re.Pattern[str], views: tuple[str, ...]) -> Iterator[re.Match[str]]:
+    results = (pattern.finditer(view) for view in views)
+    end = 0
+    for hit in merge(*results, key=lambda hit: (hit.start(), -hit.end())):
+        if hit.start() >= end:
+            yield hit
+            end = hit.end()
+
+
+def _replace_words(text: str, pattern: re.Pattern[str], phrase: str) -> str:
+    pieces: list[str] = []
+    end = 0
+    for hit in _matches(pattern, _word_views(text)):
+        pieces.extend((text[end : hit.start()], phrase))
+        end = hit.end()
+    return "".join((*pieces, text[end:]))
+
+
 def _first_hit(text: str, patterns: dict[str, re.Pattern[str]]) -> str | None:
-    return next((code for code, pattern in patterns.items() if pattern.search(text)), None)
+    if not patterns:
+        return None
+    views = _word_views(text)
+    return next(
+        (code for code, pattern in patterns.items() if next(_matches(pattern, views), None)), None
+    )
 
 
 def _seconds(value: object, default: float) -> float:
@@ -395,7 +440,7 @@ class MessageFilter:
         clock: Callable[[], float] | None = None,
         path: Path | None = None,
         platform: str | None = None,
-    ):
+    ) -> None:
         self._settings = settings if settings is not None else load_filter_settings(path)
         self._clock = clock if clock is not None else time.monotonic
         self._platform = platform
@@ -446,7 +491,7 @@ class MessageFilter:
             return FilterDecision.skip(code)
         phrase = self._settings.swear_replacement
         for pattern in patterns.values():
-            plain = pattern.sub(lambda _: phrase, plain)
+            plain = _replace_words(plain, pattern, phrase)
         plain = plain[:MAX_TEXT_LIMIT]
         # The phrase, its neighbours or the cut can form a blocked word or a link again.
         if not phrase or _first_hit(plain, patterns) or _hide_links(plain) != plain:
