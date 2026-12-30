@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSplitter,
@@ -30,6 +31,7 @@ from lindoma.ui.lazy_page import LazyPage
 from lindoma.ui.preview_controller import preview_controller
 from lindoma.ui.queue_panel import QueuePanel
 from lindoma.ui.safe_text import plain, tooltip
+from lindoma.ui.stream_hotkeys import StreamHotkeys
 from lindoma.ui.theme import current_palette, theme_manager
 from lindoma.ui.window_geometry import fit_initial
 
@@ -74,6 +76,9 @@ class MainWindow(QMainWindow):
         self._close_timer.setInterval(100)
         self._close_timer.timeout.connect(self._retry_close)
         self._setup_ui()
+        self.hotkeys = StreamHotkeys(self)
+        self.hotkeys.skip.connect(self.queue_panel.skip_btn.click)
+        self.hotkeys.pause.connect(self.queue_panel.pause_btn.click)
         self.setMinimumSize(480, 360)
         fit_initial(self, 960, 720)
         theme_manager().changed.connect(self._retint_status)
@@ -192,6 +197,9 @@ class MainWindow(QMainWindow):
     @override
     def showEvent(self, a0: QShowEvent | None) -> None:
         super().showEvent(a0)
+        self.hotkeys.start()
+        if self.hotkeys.problem:
+            self.status_bar.showMessage(self.hotkeys.problem)
         # The window appears first; the session follows in the next turn of the event loop.
         QTimer.singleShot(0, self._show_session)
 
@@ -271,7 +279,9 @@ class MainWindow(QMainWindow):
         from lindoma.ui.settings_dialog import SettingsDialog
 
         if self._settings_window is None:
-            self._settings_window = SettingsDialog(self._session(), self._open_simple_mode, self)
+            self._settings_window = SettingsDialog(
+                self._session(), self._open_simple_mode, self, hotkeys=self.hotkeys
+            )
         self._settings_window.show()
         self._settings_window.raise_()
         self._settings_window.activateWindow()
@@ -375,6 +385,11 @@ class MainWindow(QMainWindow):
         for window in (self._catalog_window, self._settings_window, self.voice_picker):
             if window is not None:
                 window.close()
+        self.hotkeys.stop()
+        if self.hotkeys.problem:
+            QMessageBox.warning(
+                self, tr("Глобальные клавиши", "Global shortcuts"), self.hotkeys.problem
+            )
         self._save_volume()
         super().closeEvent(a0)
 

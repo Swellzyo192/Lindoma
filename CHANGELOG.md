@@ -9,6 +9,8 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - On first desktop launch, choose whether to block profanity in Twitch and YouTube chat. Existing profiles keep their filters.
+- Assign optional Windows global shortcuts to skip the current message or pause/resume the stream queue.
+
 
 - Add English words such as `raid = рэйд` to the pronunciation dictionary for Silero v5.6 Russian voices in Test Chat and streams.
 - Optional live focus mode for messages addressed to the streamer; existing queued messages are unchanged.

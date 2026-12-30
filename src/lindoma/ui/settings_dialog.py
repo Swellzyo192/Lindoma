@@ -25,6 +25,7 @@ from lindoma.ui.connections_section import CONNECTION_TITLES, ConnectionsSection
 from lindoma.ui.diagnostics_section import DIAGNOSTIC_TITLES, DiagnosticsSection
 from lindoma.ui.effect_section import EFFECT_TITLES, EffectSection
 from lindoma.ui.filters_section import FILTER_TITLES, FiltersSection
+from lindoma.ui.hotkey_card import HOTKEY_TITLES, HotkeyCard
 from lindoma.ui.i18n import tr
 from lindoma.ui.lazy_page import LazyPage
 from lindoma.ui.performance_section import QUEUE_TITLES, PerformanceSection
@@ -36,9 +37,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from lindoma.ui.simple_mode import SimpleModeWindow
+    from lindoma.ui.stream_hotkeys import StreamHotkeys
 
 
 AUDIO_TITLES: dict[str, tuple[str, str]] = {
+    **HOTKEY_TITLES,
     "settings-audio-output": ("Настроить вывод звука", "Set up the audio output"),
 }
 
@@ -65,6 +68,7 @@ def _audio(dialog: SettingsDialog) -> QWidget:
     button.clicked.connect(lambda: dialog.leave_for(dialog.session.show_audio))
     layout.addWidget(label(text, "muted"))
     layout.addWidget(button)
+    layout.addWidget(HotkeyCard(dialog.hotkeys))
     layout.addStretch()
     return page
 
@@ -87,10 +91,16 @@ class SettingsDialog(QDialog):
     """Settings of the application; those of the session stay on the stream page."""
 
     def __init__(
-        self, session: SimpleModeWindow, show_stream: Callable[[], None], parent: QWidget
+        self,
+        session: SimpleModeWindow,
+        show_stream: Callable[[], None],
+        parent: QWidget,
+        *,
+        hotkeys: StreamHotkeys | None = None,
     ) -> None:
         super().__init__(parent)
         self.session = session
+        self.hotkeys = hotkeys
         self._show_stream = show_stream
         self.setWindowTitle(tr("Настройки · Lindoma", "Settings · Lindoma"))
         self.setMinimumWidth(460)

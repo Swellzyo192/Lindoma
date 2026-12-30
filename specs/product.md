@@ -62,7 +62,7 @@ What is in none of the tables is not agreed: start with an issue.
 | CO-1 | I want to skip, hold or drop messages at once |
 | CO-2 | I want to set volume, speed and output, so that the voice fits the sound of my stream |
 | CO-3 | I want to see what was spoken, what was not and why |
-| CO-4 | Planned: I want to skip and pause with a key, so that I do not leave the game |
+| CO-4 | I want to skip and pause with a key, so that I do not leave the game |
 | SE-1 | I want to start without installing Python or registering an application |
 | SE-2 | I want to try a voice and the filters before the stream |
 | SE-3 | I want my settings, voices and sign-in to survive a restart and an update |
@@ -107,7 +107,7 @@ Test files are in `tests/unit/`. "Rule" is a rule of [message.md](message.md).
 | CO-2 | The voice sounds on the chosen device | Manual: Стрим, Громкость, скорость, устройство вывода |
 | CO-3 | The queue shows how many messages were not spoken and the reasons | `test_queue_panel_updates.py` |
 | CO-3 | The history has the last 100 spoken messages and no skipped ones | `test_spoken_history.py` |
-| CO-4 | With a game in front, the key I chose skips the message or pauses the speech | Planned |
+| CO-4 | With a game in front, the key I chose skips the message or pauses the speech | `test_global_hotkeys.py`; Manual (Windows game in front) |
 | SE-1 | `Lindoma.exe` from the unpacked ZIP opens a window without a console | Manual: Запуск, Открыть `Lindoma.exe` |
 | SE-1 | The first Twitch sign-in opens the browser and asks for no Client ID | `test_twitch_setup_button.py` |
 | SE-2 | Changes in the test chat do not change the stream | `test_phrase_page.py` |
