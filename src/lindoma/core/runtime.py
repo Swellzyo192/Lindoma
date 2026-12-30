@@ -18,6 +18,7 @@ import itertools
 import threading
 import time
 import uuid
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from lindoma.chat.listeners import ChatEventListener, ChatMessage, clamp_text
@@ -771,20 +772,23 @@ class SimpleModeController:
         def closed() -> bool:
             return session_queue and (self._queue is not queue or self._thread_stop.is_set())
 
-        def put(user: str, text: str, group_at: float | None) -> None:
+        def put(
+            user: str, text: str, group_at: float | None, focus: focus_mode.FocusSettings
+        ) -> None:
             if not closed():
-                self._enqueue(queue, user, text, group_at=group_at)
+                self._enqueue(queue, user, text, group_at=group_at, focus=focus)
 
         def handler(msg: ChatMessage) -> None:
             if closed():
                 return
             arrival = time.monotonic()
-            text = self._filter_text(msg.user, msg.message)
+            focus = self._focus
+            text = self._filter_text(msg.user, msg.message, focus=focus)
             if text is None:
                 return
             group_at = self._group_time(msg, text, arrival)
-            if not self._call_in_loop(put, msg.user, text, group_at) and not session_queue:
-                put(msg.user, text, group_at)  # standalone handler
+            if not self._call_in_loop(put, msg.user, text, group_at, focus) and not session_queue:
+                put(msg.user, text, group_at, focus)  # standalone handler
 
         return handler
 
@@ -811,11 +815,15 @@ class SimpleModeController:
 
     def set_focus(self, settings: focus_mode.FocusSettings) -> None:
         """One immutable snapshot for newly arriving messages."""
-        self._focus = settings
+        if settings != self._focus:
+            # Even reverting a setting starts a new admission snapshot for groups.
+            self._focus = replace(settings)
 
-    def _filter_text(self, user: str, message: str) -> str | None:
+    def _filter_text(
+        self, user: str, message: str, *, focus: focus_mode.FocusSettings | None = None
+    ) -> str | None:
         """Return the text to speak, or None for junk and spam."""
-        focus = self._focus
+        focus = self._focus if focus is None else focus
         limit = self._max_text or self._filter.settings.stream_text_limit
         if len(message) > MAX_RAW_CHAT:
             self._note_drop("input_length", "")
@@ -857,11 +865,18 @@ class SimpleModeController:
         text: str,
         *,
         group_at: float | None = None,
+        focus: focus_mode.FocusSettings | None = None,
     ) -> None:
         """Add the message; a full queue loses its oldest one unless the message joins."""
         msg_id = next(self._message_ids)
         received_at = self._pause_clock.now()
-        message = PendingMessage(user, text, platform=self._platform, message_id=msg_id)
+        message = PendingMessage(
+            user,
+            text,
+            platform=self._platform,
+            message_id=msg_id,
+            focus_policy=focus if group_at is not None else None,
+        )
         self._last_message_at = time.perf_counter()
         self._idle_emitted = False
         if group_at is not None and self._messages.join_group(

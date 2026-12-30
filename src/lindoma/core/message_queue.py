@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, NamedTuple
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from lindoma.core.focus_mode import FocusSettings
     from lindoma.core.speech import Speech
 
 HISTORY_SIZE = 100
@@ -39,6 +40,7 @@ class PendingMessage:
     message_id: str = ""
     group_count: int = 1
     waiting_group: _WaitingGroup | None = field(default=None, repr=False, compare=False)
+    focus_policy: FocusSettings | None = field(default=None, repr=False, compare=False)
 
 
 class QueueItem(NamedTuple):
@@ -117,7 +119,9 @@ class PendingMessages:
                 (
                     m
                     for m in reversed(self._messages.values())
-                    if m.waiting_group is not None and m.message == message.message
+                    if m.waiting_group is not None
+                    and m.focus_policy is message.focus_policy
+                    and m.message == message.message
                 ),
                 None,
             )
@@ -147,7 +151,9 @@ class PendingMessages:
         with self._lock:
             message = self._messages.get(item.message_id)
             if message is not None and message.waiting_group is not None:
-                self._messages[item.message_id] = replace(message, waiting_group=None)
+                self._messages[item.message_id] = replace(
+                    message, waiting_group=None, focus_policy=None
+                )
                 return message.waiting_group.newest_at
             return item.received_at
 
